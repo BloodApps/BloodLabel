@@ -1,0 +1,69 @@
+# The connection to Suno
+
+BloodLabel uses the user's own Suno account through [Suno's official MCP server](https://suno.com/mcp). It needs no key and spends the credits of the user's plan. Unofficial "Suno API" services and browser cookies are not used, because they risk the account.
+
+**State:** everything below works against a fake server. The real Suno has not been tried yet (#27).
+
+| Works against the fake server | Function of `suno.Suno` |
+|---|---|
+| Sign in through the browser, stay signed in, sign out | `sign_in`, `state`, `sign_out` |
+| Credits, downloads, plan, models | `account` |
+| The user's voices | `voices` |
+| Make two songs, without paying twice | `create` with an `Order` |
+| Follow songs | `wait`, `song` |
+| Download as MP3 or WAV, and spend a download credit only after a yes | `download`, `accept`, `save` |
+
+**Listening** is open until #27. `song_url` is a web page and not a sound file. Suno's tool descriptions name a stream address, and `try_stream` checks whether our sign-in may call it. If not, the app opens the song's page or downloads the song, which can cost a download credit.
+
+## Using it
+
+A program provides `{ secrets.Host, suno.Curl, suno.Browser.System, suno.Suno.Live(suno.Site.suno()) }` and needs the caps `[.Clock, .Fs, .Net, .Process, .Random]`. To run, it needs these packages: Ubuntu `libcurl4t64 libsecret-1-0 xdg-utils`, Arch `curl libsecret xdg-utils`.
+
+- **Call from a background task.** Calls wait for the network, `sign_in` up to 5 minutes. `state` never waits for the network. `stop` ends everything that waits.
+- **Show `State`.** With `SigningIn { opened: false }`, no browser started: show the address. With `SignedIn { kept: Memory }`, the sign-in ends with the app: say so. With `SignedOut { keyring: Some(Locked) }`, the user should unlock the keyring. The next call tries again.
+- **Make an `Order`, save it, then call `create`.** Remove the saved order once you have the ids or a refusal.
+- **`Unknown` means that Suno may have made the songs.** Send the same `Order` again, never a new one.
+- **`OrderTooOld` means that nothing was sent.** Suno may have forgotten the order, and sending it could cost credits again. Show the user's library at Suno instead.
+- **Ask before `accept`.** `download` never spends a credit. When it answers `NeedsCredit`, ask the user, then pass the offer on. If the answer to `accept` gets lost and Suno still wants a credit, a new offer comes back for a new question.
+- **`RateLimited`** is never repeated by itself. Wait `wait_s` seconds.
+
+## How it works
+
+**Sign-in** follows OAuth 2.1. The app reads Suno's metadata, registers itself, opens the browser and waits on `http://127.0.0.1:<port>/callback`, with a new port each time. A callback counts only with the right `state`, and it must name the server that was asked. The code works only together with a secret (PKCE) that never leaves the app. SHA-256 for that comes from Blood's `std.crypto`, which nobody has audited. A wrong hash would only make the sign-in fail.
+
+**Requests** go through libcurl of the system and not through Blood's own TLS, which is not audited. libcurl checks the certificate and the host name. Tokens go only to `suno.com` and its subdomains over HTTPS, and redirects are not followed. libcurl uses a proxy from `HTTPS_PROXY`.
+
+**Tokens** lie in the system keyring, or only in memory if there is none. They are renewed one minute before they end. A copy of the app that was started twice takes the newer token from the keyring.
+
+**Paying once:** Suno remembers the key of an order for 24 hours and answers a repeated call with the first songs, says its tool description. An `Order` fixes the key and the exact arguments. After a lost, late or unclear answer, `create` sends the same order again, three times at most. Once an attempt is in doubt, a later refusal says nothing about it, so the result stays `Unknown`. After 23 hours an order is not sent any more.
+
+## What is not protected
+
+- A program that runs as the same user can read an open keyring and the memory of the app. Tokens are wiped from memory only where that is easy.
+- If the keyring refuses to remove a token at sign-out, `SignedOut.keyring` says why. When Suno has confirmed the sign-out (`revoked`), that token is worthless.
+
+## Not known yet
+
+Only the real test can show whether Suno accepts the registration and the callback address, which protocol version it speaks, and whether a repeated key really returns the first songs. The names of the credit fields in `account-usage` are not documented: `account` tries a few likely ones, and `None` means that it found nothing.
+
+## Limits from Suno's terms
+
+Suno describes its MCP server for AI assistants. Its [terms](https://suno.com/terms) neither allow nor forbid a desktop app of one's own. So BloodLabel
+
+- uses only the account of the person who runs it, never shares or pools accounts and never resells;
+- gets songs only through Suno's own download;
+- is no competing music generator and collects nothing from Suno.
+
+## Trying it
+
+```sh
+blood build suno_try.main -o build/bin/suno_try
+build/bin/suno_try         # a tour against the fake server, costs nothing
+build/bin/suno_try real    # the real Suno with your own account
+```
+
+The real test asks for commands one after another: `sign-in`, `credits`, `voices`, `song FILE`, `wait ID...`, `listen ID`, `download ID mp3|wav FILE`, `sign-out`, `quit`. `song` and `download` can cost something, so they go on only after you type `yes`. `song` keeps the order in `FILE`. If the answer gets lost, the same command sends the same order again.
+
+To check that a repeated order is not paid twice, note the `credits`, send the same `FILE` once more, and compare.
+
+Do not paste addresses, ids, titles, lyrics, voices or your balance into an issue. Error names such as `NotAllowed`, and the status that `listen` shows, are fine.

@@ -1,0 +1,92 @@
+namespace suno_try
+
+/// What the terminal showed.
+priv shareable service Shown { fn text() -> str }
+
+/// Gives these answers one after another, then no more input.
+priv layer Script(answers: Vec<str>): Console, Shown {
+    let next: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    let shown: std.sync.Mutex<str> = std.sync.Mutex.new("")
+
+    fn print(text: str) {
+        shown.with { mut s =>
+            s.push(text)
+            s.push("\n")
+        }
+    }
+    fn ask(question: str) -> Option<str> {
+        shown.with { mut s => s.push(question) }
+        answers.get_cloned(next.fetch_add(1, .SeqCst))
+    }
+    fn text() -> str { shown.with { mut s => s.clone() } }
+}
+
+test "a song is only made after the typed yes" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("suno-try")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let order = dir.join("order.json")?
+            let site = suno.Site.local(suno_fake.Fake.port())
+            let answers: Vec<str> = ["sign-in", "song $order", "example pop", "Example", "la la/la", "y", "song $order", "example pop", "Example", "", ""]
+            provide { suno.Suno.Live(site), Script(answers) } {
+                real()
+                assert suno_fake.Fake.counts().songs == 0
+                assert !std.sys.Fs.exists(order)?
+                assert Shown.text().contains("Nothing was sent")
+            }
+        }
+    }
+}
+
+test "an order is saved before it is sent, and sending the file again pays once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("suno-try")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let order = dir.join("order.json")?
+            let site = suno.Site.local(suno_fake.Fake.port())
+            let answers: Vec<str> = ["sign-in", "song $order", "example pop", "Example", "la la/la", "yes", "song $order", "yes"]
+            provide { suno.Suno.Live(site), Script(answers) } {
+                real()
+                assert suno_fake.Fake.counts().songs == 2
+                assert suno_fake.Fake.counts().credits_spent == 10
+                assert suno.Order.is_doubtful(suno.Order.from_json(std.sys.Fs.read_text(order)?)?)
+                let calls = suno_fake.Fake.seen().filter { s => s.tool == "audio-create" }
+                assert calls.len() == 2
+                assert calls[0].arguments.contains("la la\\nla")
+                assert !calls[0].arguments.contains("instrumental")
+            }
+        }
+    }
+}
+
+test "a credit is only spent after the typed yes" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("suno-try")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let order = dir.join("order.json")?
+            let file = dir.join("song.mp3")?
+            let site = suno.Site.local(suno_fake.Fake.port())
+            let answers: Vec<str> = ["sign-in", "song $order", "example pop", "", "", "yes", "wait song-1 song-2", "download song-1 mp3 $file", "no", "credits", "download song-1 mp3 $file", "yes", "listen song-1", "voices", "nonsense", "sign-out", "quit"]
+            provide { suno.Suno.Live(site), Script(answers) } {
+                suno_fake.Fake.set(.SongNeedsCredit { on: true })
+                real()
+                let shown = Shown.text()
+                assert shown.contains("Nothing was spent")
+                assert suno_fake.Fake.counts().downloads_spent == 1
+                assert std.sys.Fs.read(file)?.len() == 4096
+                assert suno_fake.Fake.counts().revoked == 1
+                assert !shown.contains("fake-access") && !shown.contains("fake-refresh")
+                assert suno_fake.Fake.seen().filter({ s => s.confirm }).len() == 1
+            }
+        }
+    }
+}

@@ -12,7 +12,9 @@ The caps of planned packages are a first proposal. The task that creates a packa
 |---|---|---|---|---|
 | `window` | exists | #2 | The program and its window, empty so far | `[.Env, .Stdio]` |
 | `sound` | exists | #2 | Plays and records sound | `[]`, tests also `[.Env, .Process, .Scheduler]` |
-| `suno` | planned | #3 | Talks to Suno's MCP server, signs in through the system browser | `[.Net, .Process, .Clock, .Random]` |
+| `suno` | exists | #3 | Talks to Suno's MCP server through libcurl, signs in through the system browser, see [suno.md](suno.md) | `[.Clock, .Fs, .Net, .Process, .Random]`: `.Net` only for the local callback address, `.Fs` only to save a song; tests also `[.Env, .Scheduler]` |
+| `suno_fake` | exists | #3 | A fake Suno on this computer for tests | `[.Clock, .Fs, .Net, .Process, .Random, .Scheduler]`, `.Fs` and `.Process` only because it depends on `suno` |
+| `suno_try` | exists | #3 | A command to try `suno`: a tour against the fake server, or the real Suno | `[.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]` |
 | `secrets` | exists | #3 | Keeps tokens and keys in the system keyring, in memory without one | `[]`, reaches the keyring through C; tests also `[.Env]` |
 | `scene` | planned | #4 | Draws 3D scenes in the window | `[]` |
 | `library` | exists | #5 | Stores artists, songs and versions in the user's data folder, see [library.md](library.md) | `[.Fs]`, tests also `[.Env]` |
