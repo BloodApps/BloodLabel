@@ -135,19 +135,18 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
         // What was chosen last is still written.
         for job in move std.mem.replace(mut app.jobs, []) { let _ = jobs.try_send(move job) }
         let _ = jobs.try_send(.Quit)
-        // A key that was saved just now still goes to the keyring.
-        for job in move std.mem.replace(mut app.writer_jobs, []) { let _ = writer_jobs.try_send(move job) }
-        let _ = writer_jobs.try_send(.Quit)
         let _ = suno_jobs.try_send(.Quit)
         let _ = folder_jobs.try_send(.Quit)
         // Ends what still waits for Suno or for the dialog of the system.
         suno.Suno.stop()
         Folders.stop()
         p.quit()
+        std.tasks.Task.join_ok(move working)
+        // Only now is it known whether a first start that was just finished worked out.
+        hand_over_key(mut app, answers, writer_jobs)
         std.tasks.Task.join_ok(move connecting)
         std.tasks.Task.join_ok(move choosing)
         std.tasks.Task.join_ok(move writing)
-        std.tasks.Task.join_ok(move working)
         std.tasks.Task.join_ok(move playing)
     }
     p.close()
@@ -158,6 +157,15 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
     std.sync.Channel.release(move folder_jobs)
     std.sync.Channel.release(move writer_jobs)
     code
+}
+
+/// Takes over what the tasks answered, then sends what is still to be done with the key, and ends
+/// `writer_work`. For the end of the app, after `work` has ended: the end of the first start decides
+/// whether a typed key is kept.
+pub fn hand_over_key(mut s: App, answers: std.sync.Channel<Answer>, writer_jobs: std.sync.Channel<WriterJob>) {
+    while answers.try_recv() is .Ok(answer) { s.answer(move answer) }
+    for job in move std.mem.replace(mut s.writer_jobs, []) { let _ = writer_jobs.try_send(move job) }
+    let _ = writer_jobs.try_send(.Quit)
 }
 
 /// Writes what could not be written before the last answers were there. For the end of the app, when

@@ -840,6 +840,59 @@ test "a paste that is too long for a key is marked" {
     assert s.dialog == .Some(.Writer) && s.writer_jobs.len() == 1
 }
 
+test "what was found before the key was removed does not let Done through" {
+    let s = in_settings(.English)
+    s.settings.writer = "claude"
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    open_writer_dialog(mut d, mut s)
+    // The key that was saved before is answered first, the check is still on its way.
+    s.answer(.KeyKept { kept: .Some(.Keyring) })
+    d.turn(mut s)
+    d.click(mut s, .KeyButton)
+    assert s.writer_jobs.len() == 2 && s.writer_jobs[1] is .Forget
+    s.answer(.KeyFound { found: .Stored })
+    d.turn(mut s)
+    d.click(mut s, .Done)
+    assert s.dialog == .Some(.Writer) && s.pen.wrong is .Wait
+    s.answer(.KeyForgotten { failed: .None })
+    assert s.pen.found is .Missing
+}
+
+test "closing right after Finish still keeps the typed key" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("bl")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = new_user(.English)
+        s.folder = dir.join("label")?
+        s.config = dir.join("settings.json")?
+        tell(mut s, .Press { spot: .Choice { ix: 1 } })
+        s.answer(.KeyFound { found: .Missing })
+        s.writer_jobs = []
+        s.edit_key(.Put { text: KEY })
+        tell(mut s, .Press { spot: .Finish })
+        let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+        let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+        let writer_jobs: std.sync.Channel<WriterJob> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move jobs)
+        defer std.sync.Channel.release(move answers)
+        defer std.sync.Channel.release(move writer_jobs)
+        // As `run` does once the window is gone.
+        scope {
+            let working = fork { work(jobs, answers) }
+            for job in move std.mem.replace(mut s.jobs, []) { let _ = jobs.try_send(move job) }
+            let _ = jobs.try_send(.Quit)
+            std.tasks.Task.join_ok(move working)
+        }
+        hand_over_key(mut s, answers, writer_jobs)
+        let .Ok(first) = writer_jobs.try_recv() else { assert false; return }
+        let .Keep { key } = first else { assert false; return }
+        assert key.expose() == KEY
+        let .Ok(last) = writer_jobs.try_recv() else { assert false; return }
+        assert last is .Quit
+    }
+}
+
 test "the fields of every way can be reached at the smallest window in both languages" {
     for language in [Language.English, .German] {
         for found in [KeyState.Stored, .InMemory, .Locked, .NoKeyring] {

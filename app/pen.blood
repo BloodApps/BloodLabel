@@ -179,6 +179,7 @@ pub fn App.press_key_button(mut s: App) {
     match s.pen.found {
         .Stored | .InMemory | .Stuck => {
             s.pen.found = .Looking
+            s.forgetting = true
             s.writer_jobs.push(.Forget)
         }
         .Locked | .Silent => s.look_for_key(),
@@ -191,6 +192,8 @@ pub fn App.press_key_button(mut s: App) {
 /// Takes over what the keyring said about the key.
 pub fn App.take_key(mut s: App, found: KeyState) {
     s.checking = false
+    // It was asked before the key was to be removed, so it says nothing about now.
+    if s.forgetting { return }
     s.pen.found = found
     if s.pen.wrong is .Wait || (s.pen.wrong is .Missing && (found is .Stored || found is .InMemory)) { s.pen.wrong = .No }
 }
@@ -204,12 +207,13 @@ pub fn App.key_kept(mut s: App, kept: Option<secrets.Kept>) {
             .Memory { why } => (.Warn, if why is .Locked { .KeyOnlyLocked } else { .KeyOnlyMemory }),
         },
     }
-    if kept is .Some(k) { s.pen.found = if k is .Keyring { .Stored } else { .InMemory } }
+    if kept is .Some(k) && !s.forgetting { s.pen.found = if k is .Keyring { .Stored } else { .InMemory } }
     let _ = s.notify(kind, s.say(text))
 }
 
 /// Takes over how the removal of the key went.
 pub fn App.key_forgotten(mut s: App, failed: Option<secrets.Error>) {
+    s.forgetting = false
     if s.pen.wrong is .Wait { s.pen.wrong = .No }
     s.pen.found = match failed {
         .None => .Missing,

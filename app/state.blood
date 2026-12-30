@@ -214,6 +214,8 @@ pub struct App {
     pub writer_jobs: Vec<WriterJob> = []
     /// A `WriterJob.Check` has not been answered yet.
     pub checking: bool = false
+    /// A `WriterJob.Forget` has not been answered yet.
+    pub forgetting: bool = false
     /// What Suno last said.
     pub suno: suno.State = .SignedOut { keyring: .None }
     /// A sign-in was asked for and has not ended.
