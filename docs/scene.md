@@ -67,7 +67,7 @@ The still picture has simpler light, no glow and no mirroring floor. With no Vul
 
 ## Measured here
 
-A cloud computer with 4 cores and no graphics card, so every picture was drawn by llvmpipe on the processor. **This says nothing about 60 pictures per second on your computer.**
+A cloud computer with 4 cores and no graphics card, so every picture was drawn by llvmpipe on the processor. **This says nothing about 60 pictures per second on a real computer**, see the next table for that.
 
 | What | Result |
 |---|---|
@@ -77,6 +77,18 @@ A cloud computer with 4 cores and no graphics card, so every picture was drawn b
 | `--measure` at 1280 × 800, scene 980 × 800 | 60 ms a frame in the middle, 87 ms for the slowest 1%. It fails, as expected |
 | Start to one finished picture, live and still | 0.73 s and 0.95 s |
 | Size of the program | 8.7 MB |
+
+## Measured on a real computer
+
+Ryzen 9 9950X3D with a Radeon 610M in the processor and an RTX 5080, screen on the RTX 5080 (5120 × 1440, 240 Hz), KDE Wayland. `--measure`, 1,200 pictures, three runs each. The limit is 17.5 ms for the slowest 1% of the time from picture to picture.
+
+| Graphics | Time on the graphics device, middle | Picture to picture, slowest 1% | Result |
+|---|---|---|---|
+| RTX 5080 | 0.2 ms | 16.9 to 17.0 ms | passes |
+| 610M, picked by the window | 4.6 to 5.3 ms | 18.8 to 19.8 ms | fails |
+| 610M, XWayland | 4.8 to 6.1 ms | 26.4 to 28.3 ms | fails |
+
+**The target of 60 pictures per second is not reached on the graphics the window picks itself.** The 610M is fast enough for the scene: without a pace it drew a picture every 5.8 ms in the middle and 8.8 to 9.6 ms for the slowest 1%. Why pictures are late at a pace of 60 is not proven. The screen hangs on the other card, so every picture of the 610M has to be carried across, which may be the reason.
 
 ## What a pixel costs
 
@@ -108,7 +120,8 @@ One thing to watch: [BloodRunner measured](https://github.com/BloodApps/BloodRun
 
 ## Not tested
 
-- No real graphics card of any kind, so no frame rate and no look on real hardware.
+- How it looks on real hardware: nobody has looked yet, only frame times were measured.
+- A computer whose only graphics is a small chip with the screen on it.
 - Wayland: only on a hidden `weston`. Minimizing, covering, fractional scaling and a 240 Hz screen are untried.
 - X11: only on `Xvfb` without a window manager. Minimizing is untried.
 - A lost graphics device (driver restart, suspend). The program would end with a message, or worse.
