@@ -1,0 +1,472 @@
+namespace suno
+
+// Sign-in, renewal and sign-out against `suno_fake`, which answers on 127.0.0.1.
+
+priv fn sign_in_error() -> Option<Error> needs { Suno } { (try Suno.sign_in()).err() }
+priv fn stream_error() -> Option<Error> needs { Suno } { (try Suno.try_stream("song-1")).err() }
+
+/// How often something was asked for.
+priv fn asked(path: str) -> u64 needs { suno_fake.Fake } {
+    let n: u64 = 0
+    for s in suno_fake.Fake.seen() { if s.path == path { n += 1 } }
+    n
+}
+
+/// The saved tokens as text.
+priv fn saved(server: str) -> str needs { secrets.Secrets } {
+    let .Some(secret) = secrets.Secrets.find(server) ?? .None else { return "" }
+    secret.expose().to_owned()
+}
+
+test "challenge matches the example of RFC 7636" {
+    assert challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+}
+
+test "the header of a 401 is read" {
+    let h = "Bearer realm=\"a, b\", resource_metadata=\"https://api.suno.com/x\",scope=\"one two\""
+    assert auth_value(h, "resource_metadata") == .Some("https://api.suno.com/x")
+    assert auth_value(h, "scope") == .Some("one two")
+    assert auth_value(h, "error") == .None
+    assert auth_value("Bearer error=\"no scope=\\\"x", "scope") == .None
+}
+
+test "signing in follows the metadata and proves itself with the verifier" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                assert suno_fake.Fake.counts().sign_ins == 1
+                assert Suno.state() is .SignedIn { .. }
+                assert Suno.try_stream("song-1")?.status == 200
+                for path in ["/auth/register", "/auth/token"] { assert asked(path) == 1 }
+                for s in suno_fake.Fake.seen() { assert s.has_token == s.path.starts_with("/v0/") }
+            }
+        }
+    }
+}
+
+test "all three metadata addresses are tried in order" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                suno_fake.Fake.set(.MetadataAt { place: 2 })
+                Suno.sign_in()?
+                let paths: Vec<str> = []
+                for s in suno_fake.Fake.seen() { if s.path.contains("/.well-known/") { paths.push(s.path.clone()) } }
+                assert paths == ["/.well-known/oauth-protected-resource/mcp", "/.well-known/oauth-authorization-server/auth",
+                    "/.well-known/openid-configuration/auth", "/auth/.well-known/openid-configuration"]
+                suno_fake.Fake.set(.MetadataAt { place: 1 })
+                Suno.sign_in()?
+            }
+        }
+    }
+}
+
+test "a foreign token address is refused before anything is sent" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                for field in ["token_endpoint", "registration_endpoint", "revocation_endpoint"] {
+                    suno_fake.Fake.set(.Metadata { field: field.clone(), value: .Some("\"https://evil.invalid/x\"") })
+                    assert sign_in_error() == .Some(.BadAddress)
+                    suno_fake.Fake.set(.Metadata { field: field.clone(), value: .Some("\"http://127.0.0.1:${suno_fake.Fake.port()}/auth/${if field == "token_endpoint" { "token" } else if field == "registration_endpoint" { "register" } else { "revoke" }}\"") })
+                }
+                assert asked("/auth/register") == 0
+                assert asked("/auth/token") == 0
+                Suno.sign_in()?
+            }
+        }
+    }
+}
+
+test "a foreign sign-in address is not opened" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                for address in ["https://evil.invalid/x", "file:///etc/passwd", "javascript:alert(1)", "--help"] {
+                    suno_fake.Fake.set(.Metadata { field: "authorization_endpoint", value: .Some("\"$address\"") })
+                    assert sign_in_error() == .Some(.BadAddress)
+                }
+                assert Suno.state() == .SignedOut { keyring: .None }
+                assert asked("/auth/register") == 0
+            }
+        }
+    }
+}
+
+test "metadata with a wrong issuer or resource is refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                let server = "http://127.0.0.1:${suno_fake.Fake.port()}"
+                for change in [("resource", "\"$server/other\"", "\"$server/mcp\""), ("issuer", "\"$server/other\"", "\"$server/auth\"")] {
+                    suno_fake.Fake.set(.Metadata { field: change.0.clone(), value: .Some(change.1.clone()) })
+                    assert sign_in_error() == .Some(.SignInRefused)
+                    suno_fake.Fake.set(.Metadata { field: change.0.clone(), value: .Some(change.2.clone()) })
+                }
+                assert asked("/auth/register") == 0
+                Suno.sign_in()?
+            }
+        }
+    }
+}
+
+test "a server without S256 is refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                suno_fake.Fake.set(.Metadata { field: "code_challenge_methods_supported", value: .Some("[\"plain\"]") })
+                assert sign_in_error() == .Some(.SignInRefused)
+                suno_fake.Fake.set(.Metadata { field: "code_challenge_methods_supported", value: .None })
+                assert sign_in_error() == .Some(.SignInRefused)
+                assert asked("/auth/register") == 0
+            }
+        }
+    }
+}
+
+test "a wrong iss ends the sign-in" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.WrongIss) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                assert sign_in_error() == .Some(.SignInRefused)
+                assert asked("/auth/token") == 0
+                assert Suno.state() == .SignedOut { keyring: .None }
+            }
+        }
+    }
+}
+
+test "a missing iss ends the sign-in" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.NoIss) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                assert sign_in_error() == .Some(.SignInRefused)
+                assert asked("/auth/token") == 0
+                assert Suno.state() == .SignedOut { keyring: .None }
+            }
+        }
+    }
+}
+
+test "saying no ends the sign-in" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Deny) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                assert sign_in_error() == .Some(.SignInRefused)
+                assert asked("/auth/token") == 0
+            }
+        }
+    }
+}
+
+test "a missing iss is fine when the server does not promise it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.NoIss) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                suno_fake.Fake.set(.PromiseIss { on: false })
+                Suno.sign_in()?
+            }
+        }
+    }
+}
+
+test "a callback with a wrong state first does not matter" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.WrongStateFirst) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+            }
+        }
+    }
+}
+
+test "a silent connection first does not hold up the sign-in" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.SilentFirst) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                let start = std.sys.Clock.now()
+                Suno.sign_in()?
+                assert std.sys.Clock.now() - start < 2000000000
+            }
+        }
+    }
+}
+
+test "a code is sent only once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                suno_fake.Fake.fault("token", .DropAfter)
+                assert sign_in_error() == .Some(.Lost)
+                assert asked("/auth/token") == 1
+            }
+        }
+    }
+}
+
+test "two calls with an expired token renew it once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.expire_tokens()
+                let (a, b) = all { Suno.try_stream("song-1")?, Suno.try_stream("song-1")? }
+                assert a.status == 200
+                assert b.status == 200
+                assert suno_fake.Fake.counts().renewals == 1
+            }
+        }
+    }
+}
+
+test "a token is renewed before it ends" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                suno_fake.Fake.set(.TokenLife { seconds: 30 })
+                Suno.sign_in()?
+                suno_fake.Fake.set(.TokenLife { seconds: 3600 })
+                for _ in 0..2 { assert Suno.try_stream("song-1")?.status == 200 }
+                assert suno_fake.Fake.counts().renewals == 1
+                // No answer said 401.
+                assert asked("/v0/audio/song-1/stream") == 2
+            }
+        }
+    }
+}
+
+test "a renewed refresh token is kept before it is used" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            let server = "http://127.0.0.1:${suno_fake.Fake.port()}/mcp"
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                assert saved(server).contains("fake-refresh-1")
+                suno_fake.Fake.expire_tokens()
+                let _ = Suno.try_stream("song-1")?
+                assert saved(server).contains("fake-refresh-2")
+                assert !saved(server).contains("fake-refresh-1")
+            }
+        }
+    }
+}
+
+test "an answer without a refresh token keeps the old one" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.set(.KeepRefresh { on: true })
+                for _ in 0..2 {
+                    suno_fake.Fake.expire_tokens()
+                    assert Suno.try_stream("song-1")?.status == 200
+                }
+                assert suno_fake.Fake.counts().renewals == 2
+            }
+        }
+    }
+}
+
+test "a newer token of a second app is used" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                provide { Suno.Live(site) } {
+                    assert Suno.state() is .SignedIn { .. }
+                    suno_fake.Fake.expire_tokens()
+                    assert Suno.try_stream("song-1")?.status == 200
+                }
+                // This app still has the token of before.
+                assert Suno.try_stream("song-1")?.status == 200
+                assert suno_fake.Fake.counts().renewals == 1
+            }
+        }
+    }
+}
+
+test "a lost renewal is repeated once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.expire_tokens()
+                suno_fake.Fake.fault("token", .DropBefore)
+                assert Suno.try_stream("song-1")?.status == 200
+                assert asked("/auth/token") == 3
+                suno_fake.Fake.expire_tokens()
+                suno_fake.Fake.fault("token", .DropBefore)
+                suno_fake.Fake.fault("token", .DropBefore)
+                assert stream_error() == .Some(.Lost)
+                assert Suno.state() is .SignedIn { .. }
+            }
+        }
+    }
+}
+
+test "a refused renewal signs out" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            let server = "http://127.0.0.1:${suno_fake.Fake.port()}/mcp"
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.end_session()
+                assert stream_error() == .Some(.SignedOut)
+                assert Suno.state() == .SignedOut { keyring: .None }
+                assert saved(server) == ""
+            }
+        }
+    }
+}
+
+test "a server error during renewal keeps the tokens" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.expire_tokens()
+                suno_fake.Fake.fault("token", .Status { code: 503, reason: "x", retry_after_s: .None })
+                assert stream_error() == .Some(.Server { status: 503 })
+                assert Suno.state() is .SignedIn { .. }
+                assert Suno.try_stream("song-1")?.status == 200
+            }
+        }
+    }
+}
+
+test "signing out revokes and forgets" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            let server = "http://127.0.0.1:${suno_fake.Fake.port()}/mcp"
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                let out = Suno.sign_out()
+                assert out.revoked
+                assert out.keyring == .None
+                assert suno_fake.Fake.counts().revoked == 1
+                assert Suno.state() == .SignedOut { keyring: .None }
+                assert saved(server) == ""
+                assert stream_error() == .Some(.SignedOut)
+            }
+        }
+    }
+}
+
+test "signing out offline still forgets" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            let server = "http://127.0.0.1:${suno_fake.Fake.port()}/mcp"
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.fault("revoke", .DropBefore)
+                let out = Suno.sign_out()
+                assert !out.revoked
+                assert Suno.state() == .SignedOut { keyring: .None }
+                assert saved(server) == ""
+            }
+        }
+    }
+}
+
+test "odd token answers are refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                suno_fake.Fake.fault("token", .NotJson)
+                assert sign_in_error() == .Some(.BadAnswer)
+                suno_fake.Fake.fault("register", .Status { code: 400, reason: "x", retry_after_s: .None })
+                assert sign_in_error() == .Some(.SignInRefused)
+                suno_fake.Fake.fault("metadata", .Redirect { to: "https://evil.invalid/" })
+                suno_fake.Fake.set(.MetadataAt { place: 0 })
+                assert sign_in_error() is .Some(_)
+                suno_fake.Fake.set(.MetadataAt { place: 1 })
+                Suno.sign_in()?
+            }
+        }
+    }
+}
+
+test "token answers are read strictly" {
+    let before = Tokens { access: "a", refresh: "fake-refresh-1", expires_s: 0, client_id: "c", issuer: "i", token_url: "t", revoke_url: "", scope: "" }
+    let good = read_tokens("{\"access_token\":\"fake-access-1\",\"token_type\":\"bearer\"}", before, 100)?
+    assert good.access == "fake-access-1"
+    assert good.refresh == "fake-refresh-1"
+    assert good.expires_s == 3700
+    for text in ["{\"access_token\":\"\",\"token_type\":\"bearer\"}", "{\"access_token\":\"a\\nb\",\"token_type\":\"bearer\"}",
+        "{\"access_token\":\"a b\",\"token_type\":\"bearer\"}", "{\"access_token\":\"a\",\"token_type\":\"mac\"}", "{\"access_token\":\"a\"}", "[]", ""] {
+        assert (try read_tokens(text, before, 100)).err() == .Some(.BadAnswer)
+    }
+}

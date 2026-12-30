@@ -53,3 +53,107 @@ pub enum Error {
     /// The file exists or cannot be written.
     File,
 }
+
+/// Whether somebody is signed in.
+@derive(Eq, Show)
+pub enum State {
+    /// `keyring` says why it could not be read, for example `Locked`. Then somebody may be signed
+    /// in, and the next call that needs Suno tries again. `None`: nobody is signed in.
+    SignedOut { keyring: Option<secrets.Error> },
+    /// The user has to agree in the browser. `opened` is false when no browser started: show `url`.
+    SigningIn { url: str, opened: bool },
+    /// With `Memory` the sign-in is gone when the app ends. Tell the user.
+    SignedIn { kept: secrets.Kept },
+}
+
+/// How signing out went. The tokens are gone from this app in any case.
+@derive(Copy, Eq, Show)
+pub struct SignedOut {
+    /// Suno confirmed that the tokens do not work any more.
+    pub revoked: bool
+    /// Why the keyring did not remove them. Then the next start may still find them.
+    pub keyring: Option<secrets.Error>
+}
+
+/// What Suno's stream address said.
+@derive(Eq, Show)
+pub struct StreamCheck { pub status: u16, pub content_type: str }
+
+/// The user's own Suno account. Calls wait for the network, so make them in a background task.
+pub shareable service Suno {
+    /// Does not wait for the network. The first call reads the keyring.
+    fn state() -> State
+    /// Opens the browser and waits up to 5 minutes. Meanwhile `state` is `SigningIn`.
+    fn sign_in() fails { Error }
+    /// Ends the tokens at Suno and removes them here, also when Suno cannot be reached.
+    fn sign_out() -> SignedOut
+    /// Ends a waiting `sign_in` and every running request. For closing the app.
+    fn stop()
+    /// Only for the real test: may this sign-in call Suno's stream address?
+    fn try_stream(id: str) -> StreamCheck fails { Error }
+}
+
+/// Talks to the Suno of `site`.
+pub layer Suno.Live(site: Site): Suno needs { Transport, Browser, secrets.Secrets, std.sys.Net, std.sys.Clock, std.sys.Random } {
+    let tokens: std.sync.Mutex<Held> = new_held()
+    let view: std.sync.Mutex<Option<State>> = new_view()
+    let stops: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    let signing: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+
+    fn state() -> State {
+        if view.with({ mut v => v.clone() }) is .Some(s) { return s.clone() }
+        tokens.with { mut h =>
+            load(site, mut h)
+            show_state(view, state_of(h))
+            state_of(h)
+        }
+    }
+
+    fn sign_in() fails { Error } {
+        let (_, first) = signing.compare_exchange(false, true, .SeqCst, .SeqCst)
+        if !first { fail .AlreadySigningIn }
+        defer signing.store(false, .SeqCst)
+        let before = stops.load(.SeqCst)
+        let result = try run_sign_in(site,
+            { url, opened => view.with { mut v => v = .Some(.SigningIn { url: url.clone(), opened }) } },
+            { => stops.load(.SeqCst) != before })
+        tokens.with { mut h =>
+            if result is .Ok(t) { keep(site, mut h, t) } else { load(site, mut h) }
+            view.with { mut v => v = .Some(state_of(h)) }
+        }
+        if result is .Err(e) { fail e.clone() }
+    }
+
+    fn sign_out() -> SignedOut {
+        tokens.with { mut h =>
+            load(site, mut h)
+            let revoked = h.tokens is .Some(t) && revoke(site, t)
+            let keyring = forget(site, mut h)
+            show_state(view, state_of(h))
+            SignedOut { revoked, keyring }
+        }
+    }
+
+    fn stop() {
+        let _ = stops.fetch_add(1, .SeqCst)
+        Transport.stop_all()
+    }
+
+    fn try_stream(id: str) -> StreamCheck fails { Error } {
+        let origin = check_address(site, site.server)?.origin
+        let request = Request { url: "$origin/v0/audio/${checked_id(id)?}/stream", plain: site.local, connect_ms: site.connect_ms, total_ms: site.tool_ms }
+        let answer = authorized(site, tokens, view, request, 65536, .Start)?
+        StreamCheck { status: answer.status, content_type: header(answer.headers, "content-type") ?? "" }
+    }
+}
+
+/// An id becomes a part of an address, so it may have only letters, digits, `-` and `_`.
+priv fn checked_id(id: str) -> str fails { Error } {
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        let fits = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+        if !fits { fail .BadValue { field: "id" } }
+    }
+    if id.is_empty() || id.len() > 100 { fail .BadValue { field: "id" } }
+    id.clone()
+}

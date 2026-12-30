@@ -149,8 +149,20 @@ priv fn transport_failed(e: TransportError) -> Error {
     }
 }
 
+/// How much of an answer is wanted.
+@derive(Copy)
+priv enum Reading {
+    Whole,
+    /// Only the start of the body, which may never end.
+    Start,
+}
+
 /// Sends `request` once and reads the whole answer, at most `max` bytes.
 priv fn exchange(request: Request, max: u64) -> Answer needs { Transport } fails { Error } {
+    read_answer(request, max, .Whole)?
+}
+
+priv fn read_answer(request: Request, max: u64, reading: Reading) -> Answer needs { Transport } fails { Error } {
     let id = Transport.open(request) catch { e => fail transport_failed(e) }
     defer Transport.close(id)
     let head = Transport.head(id) catch { e => fail transport_failed(e) }
@@ -159,7 +171,10 @@ priv fn exchange(request: Request, max: u64) -> Answer needs { Transport } fails
     loop {
         let n = Transport.read(id, mut buffer.items.slice_mut(0, buffer.len())) catch { e => fail transport_failed(e) }
         if n == 0 { break }
-        if body.len() + n > max { fail .BadAnswer }
+        if body.len() + n > max {
+            if reading is .Start { break }
+            fail .BadAnswer
+        }
         body.push_bytes(buffer.view_of()[0..n])
     }
     Answer { status: head.status, headers: head.headers, body }

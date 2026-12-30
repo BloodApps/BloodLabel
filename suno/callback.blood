@@ -82,6 +82,7 @@ priv fn oldest(callers: Vec<Caller>) -> u64 {
 
 /// Reads what has arrived and answers a whole request.
 priv fn look(mut c: Caller, port: u16, expected: Expected) -> Look needs { std.sys.Net } {
+    let hung_up = false
     loop {
         let n = std.sys.Net.recv_upto(c.fd, mut c.got, 4096) catch {
             std.sys.IoError { kind, .. } => {
@@ -89,10 +90,11 @@ priv fn look(mut c: Caller, port: u16, expected: Expected) -> Look needs { std.s
                 return .Done
             }
         }
-        if n == 0 || c.got.len() > MAX_REQUEST { return .Done }
+        if c.got.len() > MAX_REQUEST { return .Done }
+        if n == 0 { hung_up = true; break }
     }
     let text = std.text.from_utf8_lossy(c.got)
-    let end = text.find("\r\n\r\n") ?? { return .Waiting }
+    let end = text.find("\r\n\r\n") ?? { return if hung_up { Look.Done } else { .Waiting } }
     match judge(read_request(text[0..end].clone(), port), expected) {
         .Err(status) => { answer_caller(c.fd, status, FAILED_PAGE); .Done }
         .Ok(.Some(code)) => { answer_caller(c.fd, 200, DONE_PAGE); .Code { code: code.clone() } }

@@ -1,0 +1,215 @@
+namespace suno
+
+/// Which tokens a text shows. suno_fake.Fake tokens start with `fake-access` and `fake-refresh`.
+priv fn shows_token(text: str) -> bool { text.contains("fake-access") || text.contains("fake-refresh") || text.contains("fake-code") }
+
+test "signs in, and a new start is still signed in" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                assert Suno.state() == .SignedOut { keyring: .None }
+                Suno.sign_in()?
+                assert Suno.state() == .SignedIn { kept: .Keyring }
+                provide { Suno.Live(site) } {
+                    assert Suno.state() == .SignedIn { kept: .Keyring }
+                    assert Suno.try_stream("song-1")?.status == 200
+                }
+            }
+        }
+    }
+}
+
+test "a locked keyring is not the same as signed out" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.Some(.Locked)), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                assert Suno.state() == .SignedOut { keyring: .Some(.Locked) }
+                Suno.sign_in()?
+                assert Suno.state() == .SignedIn { kept: .Memory { why: .Locked } }
+                assert Suno.try_stream("song-1")?.status == 200
+                let out = Suno.sign_out()
+                assert out.keyring == .Some(.Locked)
+            }
+        }
+    }
+}
+
+test "no browser leaves the address to click" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.NoBrowser) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                assert state_url() == ""
+                let _ = all {
+                    Suno.sign_in()?,
+                    {
+                        while state_url().is_empty() { pause(5) }
+                        assert Suno.state() is .SigningIn { opened: false, .. }
+                        suno_fake.Fake.visit(state_url(), .Agree)
+                    }
+                }
+                assert Suno.state() is .SignedIn { .. }
+            }
+        }
+    }
+}
+
+/// The address while a sign-in waits, otherwise nothing.
+priv fn state_url() -> str needs { Suno } {
+    if Suno.state() is .SigningIn { url, .. } { url.clone() } else { "" }
+}
+
+test "a second sign-in at once is refused, and stopping ends the first" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Never) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                let start = std.sys.Clock.now()
+                let (first, _) = all {
+                    (try Suno.sign_in()).err(),
+                    {
+                        while state_url().is_empty() { pause(5) }
+                        assert (try Suno.sign_in()).err() == .Some(.AlreadySigningIn)
+                        Suno.stop()
+                    }
+                }
+                assert first == .Some(.Stopped)
+                assert std.sys.Clock.now() - start < 2000000000
+                assert Suno.state() == .SignedOut { keyring: .None }
+            }
+        }
+    }
+}
+
+test "a failed sign-in leaves the old one" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.fault("register", .Status { code: 500, reason: "x", retry_after_s: .None })
+                assert (try Suno.sign_in()).err() == .Some(.Server { status: 500 })
+                assert Suno.state() == .SignedIn { kept: .Keyring }
+                assert Suno.try_stream("song-1")?.status == 200
+            }
+        }
+    }
+}
+
+test "state answers at once during a slow renewal" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.expire_tokens()
+                suno_fake.Fake.fault("token", .Slow { ms: 1000 })
+                let (_, longest) = all {
+                    Suno.try_stream("song-1")?,
+                    {
+                        let longest: u64 = 0
+                        for _ in 0..20 {
+                            let start = std.sys.Clock.now()
+                            assert Suno.state() is .SignedIn { .. }
+                            longest = std.num.max(longest, std.sys.Clock.now() - start)
+                            pause(20)
+                        }
+                        longest
+                    }
+                }
+                assert longest < 50000000
+            }
+        }
+    }
+}
+
+test "damaged tokens in the keyring count as signed out" {
+    provide { std.sys.Host, Curl, secrets.Secrets.Test(.None), NoBrowser } {
+        let good = "{\"v\":1,\"access\":\"fake-access-1\",\"refresh\":\"fake-refresh-1\",\"expires_s\":1,\"client_id\":\"c\",\"issuer\":\"http://127.0.0.1:9/auth\",\"token_url\":\"http://127.0.0.1:9/auth/token\",\"revoke_url\":\"\",\"scope\":\"\"}"
+        let site = Site.local(9)
+        let _ = secrets.Secrets.keep(site.server, std.Redacted.new(good.clone()))
+        provide { Suno.Live(site) } { assert Suno.state() is .SignedIn { .. } }
+        for bad in ["x", "{}", "[]", good.replace("\"v\":1", "\"v\":2"), good.replace("fake-access-1", ""), good.replace("fake-access-1", "a\\nb"),
+            good.replace("http://127.0.0.1:9/auth/token", "https://evil.invalid/")] {
+            let _ = secrets.Secrets.keep(site.server, std.Redacted.new(bad.clone()))
+            provide { Suno.Live(site) } { assert Suno.state() == .SignedOut { keyring: .None } }
+        }
+    }
+}
+
+priv layer NoBrowser: Browser { fn open(_url: str) -> bool { false } }
+
+test "no error, state or value shows a token" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                assert (try Suno.sign_in()).err() == .None
+                let texts: Vec<str> = [std.text.show(Suno.state()), std.text.show((try Suno.try_stream("bad id")).err()), std.text.show(Suno.try_stream("song-1")?)]
+                suno_fake.Fake.expire_tokens()
+                for fault in [suno_fake.Fault.NotJson, .DropAfter, .Status { code: 500, reason: "fake-refresh-1", retry_after_s: .None }] {
+                    suno_fake.Fake.fault("token", fault)
+                    suno_fake.Fake.fault("token", fault)
+                    texts.push(std.text.show((try Suno.try_stream("song-1")).err()))
+                }
+                texts.push(std.text.show(Suno.sign_out()))
+                for text in texts { assert !shows_token(text) }
+            }
+        }
+    }
+}
+
+test "signing in writes no file" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.MemFs, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.Some(.NoBus)), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            let before = std.sys.Fs.list("/")?.len()
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.expire_tokens()
+                assert Suno.try_stream("song-1")?.status == 200
+                assert Suno.state() == .SignedIn { kept: .Memory { why: .NoBus } }
+            }
+            assert std.sys.Fs.list("/")?.len() == before
+        }
+    }
+}
+
+@target(os: "linux")
+test "the system browser gets the address, or says that there is none" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("suno-browser")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let out = dir.join("out")?
+        let program = dir.join("open")?
+        std.sys.write_text(program, "#!/bin/sh\nprintf '%s' \"$1\" > '$out'\n")?
+        let _ = std.sys.Process.run(std.sys.argv_command(["chmod", "755", program.clone()]))?
+        assert start_browser(program, "https://example.invalid/?a=1&b=2")
+        for _ in 0..100 {
+            if (std.sys.Fs.read_text(out) ?? "") != "" { break }
+            pause(20)
+        }
+        assert std.sys.Fs.read_text(out)? == "https://example.invalid/?a=1&b=2"
+        assert !start_browser("/nonexistent/open", "https://example.invalid/")
+        // `xdg-open` found no browser.
+        assert !start_browser("false", "https://example.invalid/")
+    }
+}

@@ -184,3 +184,20 @@ test "the wait ends at its limit, and at once when stopped" {
         assert std.perf.now_ns() - start < 500000000
     }
 }
+
+test "a caller that hangs up at once is still heard" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let l = callback_listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (code, _) = all {
+            waited(l, port, false, 1000),
+            {
+                let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+                defer std.sys.Net.close_quiet(move fd)
+                std.sys.Net.send(fd, "GET /callback?code=a&state=S HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n")?
+            }
+        }
+        assert code == .Ok("a")
+    }
+}

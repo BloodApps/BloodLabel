@@ -1,0 +1,143 @@
+namespace suno
+
+// The tokens while the app runs. `tokens` is locked during a renewal, so there is only one at a time.
+// `view` is what `state` shows, so `state` never waits for a renewal.
+
+priv struct Held {
+    // False until the keyring was read.
+    loaded: bool
+    tokens: Option<Tokens>
+    // Why the keyring could not be read.
+    broken: Option<secrets.Error>
+    kept: secrets.Kept
+}
+
+/// Renew this long before the end.
+priv const EARLY_S: u64 = 60
+
+priv fn new_held() -> std.sync.Mutex<Held> {
+    std.sync.Mutex.new(Held { loaded: false, tokens: .None, broken: .None, kept: .Keyring })
+}
+
+priv fn new_view() -> std.sync.Mutex<Option<State>> { std.sync.Mutex.new(Option<State>.None) }
+
+/// What the keyring has now.
+priv fn read_keyring(site: Site) -> Option<Tokens> needs { secrets.Secrets } fails { secrets.Error } {
+    let .Some(secret) = secrets.Secrets.find(site.server)? else { return .None }
+    let text = secret.expose().to_owned()
+    tokens_from_json(site, text)
+}
+
+/// Reads the keyring the first time, and again after a failure: the user may have unlocked it.
+priv fn load(site: Site, mut h: Held) needs { secrets.Secrets } {
+    if h.tokens.is_some() || (h.loaded && h.broken.is_none()) { return () }
+    h.loaded = true
+    try {
+        h.tokens = read_keyring(site)?
+        h.broken = .None
+        h.kept = .Keyring
+    } catch { e => h.broken = .Some(e) }
+}
+
+priv fn keep(site: Site, mut h: Held, t: Tokens) needs { secrets.Secrets } {
+    h.kept = secrets.Secrets.keep(site.server, std.Redacted.new(tokens_to_json(t)))
+    h.tokens = .Some(t.clone())
+    h.loaded = true
+    h.broken = .None
+}
+
+priv fn state_of(h: Held) -> State {
+    if h.tokens.is_some() { .SignedIn { kept: h.kept } } else { .SignedOut { keyring: h.broken } }
+}
+
+/// Shows `state`, but does not hide a sign-in that waits for the user.
+priv fn show_state(view: std.sync.Mutex<Option<State>>, state: State) {
+    view.with { mut v =>
+        if v is .Some(.SigningIn { .. }) { return () }
+        v = .Some(state.clone())
+    }
+}
+
+/// A token that works for the next minute. `failed` is one that the server refused.
+priv fn working_token(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, failed: Option<str>) -> str needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+    tokens.with { mut h =>
+        load(site, mut h)
+        let result = try token_or_new(site, mut h, failed)
+        show_state(view, state_of(h))
+        result?
+    }
+}
+
+priv fn is_usable(t: Tokens, failed: Option<str>, now: u64) -> bool {
+    let refused = failed is .Some(f) && f == t.access
+    !refused && t.expires_s > now + EARLY_S
+}
+
+priv fn token_or_new(site: Site, mut h: Held, failed: Option<str>) -> str needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+    let now = now_s()
+    let .Some(first) = h.tokens.clone() else { fail .SignedOut }
+    if is_usable(first, failed, now) { return first.access.clone() }
+    let t = first.clone()
+    // A second copy of the app may have renewed it already.
+    if newer(site, t) is .Some(other) {
+        if is_usable(other, failed, now) {
+            h.tokens = .Some(other.clone())
+            return other.access.clone()
+        }
+        t = other.clone()
+    }
+    if t.refresh.is_empty() { return sign_out_locally(site, mut h)? }
+    // A lost answer may be repeated: the server has the old refresh token until the new one is used.
+    let answer = renew_once(site, t) catch {
+        Error.Lost | Error.TimedOut => renew_once(site, t)?,
+        _ => ?,
+    }
+    match answer {
+        .Renewed { tokens } => {
+            keep(site, mut h, tokens)
+            tokens.access.clone()
+        }
+        .Ended => {
+            if newer(site, t) is .Some(other) && is_usable(other, failed, now) {
+                h.tokens = .Some(other.clone())
+                return other.access.clone()
+            }
+            sign_out_locally(site, mut h)?
+        }
+    }
+}
+
+/// The tokens in the keyring, if they are not `t`.
+priv fn newer(site: Site, t: Tokens) -> Option<Tokens> needs { secrets.Secrets } {
+    let .Some(other) = read_keyring(site) ?? .None else { return .None }
+    if other.access == t.access && other.refresh == t.refresh { .None } else { .Some(other) }
+}
+
+priv fn sign_out_locally(site: Site, mut h: Held) -> str needs { secrets.Secrets } fails { Error } {
+    let _ = forget(site, mut h)
+    fail .SignedOut
+}
+
+/// Forgets the tokens here and in the keyring. Returns why the keyring refused.
+priv fn forget(site: Site, mut h: Held) -> Option<secrets.Error> needs { secrets.Secrets } {
+    h.tokens = .None
+    h.loaded = true
+    h.broken = .None
+    (try secrets.Secrets.forget(site.server)).err()
+}
+
+/// Sends `request` with a token, and once more with a new one if the server refuses the first.
+priv fn authorized(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, request: Request, max: u64, reading: Reading) -> Answer needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+    let _ = check_address(site, request.url)?
+    let token = working_token(site, tokens, view, .None)?
+    let answer = read_answer(with_token(request, token), max, reading)?
+    if answer.status != 401 { return answer }
+    let next = working_token(site, tokens, view, .Some(token))?
+    read_answer(with_token(request, next), max, reading)?
+}
+
+priv fn with_token(request: Request, token: str) -> Request {
+    let r = request.clone()
+    r.headers.push(("Authorization", "Bearer $token"))
+    r
+}
