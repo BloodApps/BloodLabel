@@ -16,7 +16,7 @@ The caps of planned packages are a first proposal. The task that creates a packa
 | `suno_fake` | exists | #3 | A fake Suno on this computer for tests | `[.Clock, .Fs, .Net, .Process, .Random, .Scheduler]`, `.Fs` and `.Process` only because it depends on `suno` |
 | `suno_try` | exists | #3 | A command to try `suno`: a tour against the fake server, or the real Suno | `[.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]` |
 | `secrets` | exists | #3 | Keeps tokens and keys in the system keyring, in memory without one | `[]`, reaches the keyring through C; tests also `[.Env]` |
-| `scene` | planned | #4 | Draws 3D scenes in the window | `[]` |
+| `scene` | exists | #4 | Draws 3D scenes in the window, see [scene.md](scene.md); `scene/example` (`[.Env, .Stdio]`) shows it | `[]`, reaches the graphics device and X11 through C |
 | `library` | exists | #5 | Stores artists, songs and versions in the user's data folder, see [library.md](library.md) | `[.Fs]`, tests also `[.Env]` |
 | `player` | planned | #6 | Plays songs, gives loudness and spectrum | `[.Fs, .Scheduler]` |
 | `writer` | planned | #7 | Suggests artists, lyrics and style prompts, through Claude or a local model | `[.Net, .Clock]` |
@@ -44,4 +44,4 @@ The other tasks add no package:
 
 ## The window library
 
-`ui.sh` downloads Blood's window library `ui` at a fixed commit, applies `ui-patch/` and puts it into `build/deps/`. `window` allows its C code with `allow_ffi: true`.
+`ui.sh` downloads Blood's window library `ui` at a fixed commit, applies `ui-patch/` and puts it into `build/deps/`. `window` and `scene` allow its C code with `allow_ffi: true`. The patch also asks for the strong graphics chip and adds four functions, with which another package can draw into the window (`ui-patch/files/linux/br_scene_host.h`).

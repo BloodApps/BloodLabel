@@ -1,0 +1,234 @@
+/// The invented pictures of the example: a cover, a label and the back of the sleeve. Everything is
+/// computed here; no file and no outside picture is used.
+namespace scene.example
+
+priv fn channel(color: u32, shift: u32) -> f32 { ((color >> shift) & 0xffu32).to_f32() }
+
+/// A colour between `a` and `b`, both `0xRRGGBB`.
+pub fn blend(a: u32, b: u32, t: f32) -> u32 {
+    let k = std.f32.clamp(t, 0.0, 1.0)
+    let out: u32 = 0
+    for shift in [16u32, 8u32, 0u32] {
+        let v = channel(a, shift) + (channel(b, shift) - channel(a, shift)) * k
+        out = out | ((v + 0.5).to_u32() << shift)
+    }
+    out
+}
+
+/// Lays `color` over one texel, `cover` 0 to 1 of it; `glow` 0 to 1 makes the texel shine by itself.
+pub fn dab(mut p: scene.Picture, x: u64, y: u64, color: u32, cover: f32, glow: f32) {
+    let a = (y * p.w + x) * 4
+    let old = (p.rgba[a].to_u32() << 16) | (p.rgba[a + 1].to_u32() << 8) | p.rgba[a + 2].to_u32()
+    let c = blend(old, color, cover)
+    p.rgba[a] = (c >> 16).to_u8()
+    p.rgba[a + 1] = (c >> 8).to_u8()
+    p.rgba[a + 2] = c.to_u8()
+    let was = p.rgba[a + 3].to_f32()
+    p.rgba[a + 3] = (was + (glow * 255.0 - was) * std.f32.clamp(cover, 0.0, 1.0) + 0.5).to_u8()
+}
+
+priv fn span(p: scene.Picture, low: f32, high: f32, limit: u64) -> (u64, u64) {
+    let a = std.f32.clamp(low - 1.0, 0.0, limit.to_f32()).to_u64()
+    let b = std.f32.clamp(high + 2.0, 0.0, limit.to_f32()).to_u64()
+    (a, b)
+}
+
+/// A line with round ends, `half` thick on each side.
+pub fn stroke(mut p: scene.Picture, ax: f32, ay: f32, bx: f32, by: f32, half: f32, color: u32) {
+    let (x0, x1) = span(p, std.f32.min(ax, bx) - half, std.f32.max(ax, bx) + half, p.w)
+    let (y0, y1) = span(p, std.f32.min(ay, by) - half, std.f32.max(ay, by) + half, p.h)
+    let dx = bx - ax
+    let dy = by - ay
+    let len = std.f32.max(dx * dx + dy * dy, 0.0001)
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let px = x.to_f32() + 0.5 - ax
+            let py = y.to_f32() + 0.5 - ay
+            let h = std.f32.clamp((px * dx + py * dy) / len, 0.0, 1.0)
+            let d = std.f32.hypot(px - dx * h, py - dy * h)
+            let cover = std.f32.clamp(half + 0.5 - d, 0.0, 1.0)
+            if cover > 0.0 { dab(mut p, x, y, color, cover, 0.0) }
+        }
+    }
+}
+
+/// A filled rectangle.
+pub fn fill(mut p: scene.Picture, left: f32, top: f32, right: f32, bottom: f32, color: u32) {
+    let (x0, x1) = span(p, left, right, p.w)
+    let (y0, y1) = span(p, top, bottom, p.h)
+    for y in y0..y1 {
+        for x in x0..x1 {
+            let fx = x.to_f32()
+            let fy = y.to_f32()
+            let cover = std.f32.clamp(std.f32.min(fx + 1.0, right) - std.f32.max(fx, left), 0.0, 1.0)
+                * std.f32.clamp(std.f32.min(fy + 1.0, bottom) - std.f32.max(fy, top), 0.0, 1.0)
+            if cover > 0.0 { dab(mut p, x, y, color, cover, 0.0) }
+        }
+    }
+}
+
+priv fn noise(x: u64, y: u64) -> u32 {
+    let n = (x * 374761393 + y * 668265263) & 0xffffffff
+    let m = ((n ^ (n >> 13)) * 1274126177) & 0xffffffff
+    ((m ^ (m >> 16)) & 0xffff).to_u32()
+}
+
+priv const HORIZON: f32 = 0.635
+
+// The height of a ridge at `u`, as a share of the picture above the horizon.
+priv fn ridge(u: f32, phase: f32, size: f32) -> f32 {
+    let a = std.f32.sin_cos(u * 11.0 + phase)
+    let b = std.f32.sin_cos(u * 27.0 + phase * 2.3)
+    let edge = std.f32.smoothstep(0.08, 0.5, std.f32.abs(u - 0.5))
+    size * edge * (1.0 + 0.35 * a.0 + 0.18 * b.0)
+}
+
+// One texel of the landscape on the cover: its colour and how much it shines.
+priv fn landscape(u: f32, v: f32, aa: f32) -> (u32, f32) {
+    let du = u - 0.5
+    let dv = v - 0.43
+    let r = std.f32.hypot(du, dv)
+    if v < HORIZON {
+        let color = blend(0x120c38u32, 0x5a1f6eu32, v / HORIZON * 1.5)
+        color = blend(color, 0xd9477au32, (v - 0.36) / 0.28)
+        // A halo around the sun.
+        color = blend(color, 0xff7a66u32, std.f32.exp(-(r - 0.23) * (r - 0.23) * 90.0) * 0.45)
+        let glow: f32 = 0.0
+        // The sun, cut into bars in its lower half.
+        let disk = std.f32.clamp((0.235 - r) / aa + 0.5, 0.0, 1.0)
+        if disk > 0.0 {
+            let t = (dv + 0.235) / 0.47
+            let bar = 0.036
+            let at = std.f32.rem_euclid(v, bar) / bar
+            let gap = std.f32.clamp((t - 0.48) * 1.25, 0.0, 0.55)
+            let open = std.f32.clamp((at - gap) * bar / aa, 0.0, 1.0)
+            let sun = blend(0xffe38au32, 0xff3d7fu32, t * 1.15 - 0.05)
+            color = blend(color, sun, disk * open)
+            glow = disk * open
+        }
+        // Two ridges, the far one lighter.
+        let far = HORIZON - ridge(u, 1.3, 0.15)
+        if v > far { color = blend(0x3b1b5eu32, 0x6d2a6eu32, (v - far) * 6.0); glow = 0.0 }
+        if std.f32.abs(v - far) < aa * 1.6 { color = 0xff6fa8u32; glow = 0.35 }
+        let near = HORIZON - ridge(u, 4.1, 0.085)
+        if v > near { color = 0x1b0f38u32; glow = 0.0 }
+        if std.f32.abs(v - near) < aa * 1.6 { color = 0x53e0e6u32; glow = 0.45 }
+        return (color, glow)
+    }
+    // The sea: a grid running to the horizon and the sun broken up on the water.
+    let depth = (v - HORIZON) / (1.0 - HORIZON)
+    let color = blend(0x2a1150u32, 0x07061cu32, depth * 1.6)
+    let glow: f32 = 0.0
+    let row = std.f32.rem_euclid(std.f32.sqrt(depth) * 9.0, 1.0)
+    let line = std.f32.clamp(1.0 - std.f32.abs(row - 0.5) * 2.0, 0.0, 1.0)
+    let across = std.f32.rem_euclid(du / (depth + 0.12) * 3.2, 1.0)
+    let column = std.f32.clamp(1.0 - std.f32.abs(across - 0.5) * (depth + 0.12) * 190.0, 0.0, 1.0)
+    let row_line = if line > 0.93 { (line - 0.93) * 14.0 } else { 0.0 }
+    color = blend(color, 0x3f8fc4u32, std.f32.max(row_line, column) * std.f32.min(depth * 3.0, 0.75))
+    let wide = 0.19 - depth * 0.09 + 0.035 * std.f32.sin_cos(v * 190.0).0
+    let dash = std.f32.sin_cos(v * 330.0 + std.f32.sin_cos(v * 71.0).0 * 3.0).0
+    if std.f32.abs(du) < wide && dash > 0.15 + depth * 0.5 {
+        color = blend(0xffb066u32, 0xe2386fu32, depth * 1.7)
+        glow = 0.4 * (1.0 - depth)
+    }
+    (color, glow)
+}
+
+/// The front of the sleeve: an invented test pressing with a low sun over water.
+pub fn cover(size: u64) -> scene.Picture {
+    let p = scene.Picture.filled(size, size, 0x120c38u32)
+    let s = size.to_f32()
+    let aa = 1.0 / s
+    for y in 0..size {
+        let v = (y.to_f32() + 0.5) / s
+        for x in 0..size {
+            let u = (x.to_f32() + 0.5) / s
+            let (color, glow) = landscape(u, v, aa)
+            let color = color
+            // A grain like print on card, and a few stars.
+            let n = noise(x, y)
+            let color = blend(color, if n & 1u32 == 0u32 { 0xffffffu32 } else { 0x000000u32 }, (n >> 1 & 0x1fu32).to_f32() / 1100.0)
+            let star = v < 0.27 && noise(x / 3, y / 3) % 911u32 == 7u32 && x % 3 == 1 && y % 3 == 1
+            dab(mut p, x, y, if star { 0xfff3ddu32 } else { color }, 1.0, if star { 0.8 } else { glow })
+        }
+    }
+    let ink = 0xfff1dcu32
+    let big = s * 0.092
+    write(mut p, "TEST", s * 0.075, s * 0.665, big, s * 0.017, big * 0.2, ink)
+    write(mut p, "PRESSING", s * 0.075, s * 0.775, big, s * 0.017, big * 0.2, ink)
+    let small = s * 0.026
+    write(mut p, "AN INVENTED RECORD", s * 0.077, s * 0.905, small, s * 0.0042, small * 0.45, 0xc9b8e8u32)
+    write(mut p, "BL-001", s * 0.066, s * 0.066, small, s * 0.0045, small * 0.3, ink)
+    let side = "STEREO"
+    write(mut p, side, s * 0.934 - text_width(side, small, small * 0.3), s * 0.066, small, s * 0.0045, small * 0.3, ink)
+    // A thin frame.
+    let a = s * 0.032
+    let b = s - a
+    let w = s * 0.0022
+    stroke(mut p, a, a, b, a, w, ink)
+    stroke(mut p, b, a, b, b, w, ink)
+    stroke(mut p, b, b, a, b, w, ink)
+    stroke(mut p, a, b, a, a, w, ink)
+    p
+}
+
+/// The paper label in the middle of the record. The square is as wide as the label.
+pub fn label(size: u64) -> scene.Picture {
+    let p = scene.Picture.filled(size, size, 0xf1a13du32)
+    let s = size.to_f32()
+    let aa = 1.0 / s
+    for y in 0..size {
+        let v = (y.to_f32() + 0.5) / s - 0.5
+        for x in 0..size {
+            let u = (x.to_f32() + 0.5) / s - 0.5
+            let r = std.f32.hypot(u, v)
+            let color = blend(0xffc04du32, 0xee6a4au32, v + 0.5)
+            // Sun bars in the upper part, the same motif as on the cover.
+            let d = std.f32.hypot(u, v + 0.02)
+            if d < 0.2 && v < -0.035 && std.f32.rem_euclid(v, 0.034) > 0.013 { color = 0x2a1150u32 }
+            if std.f32.abs(r - 0.465) < aa * 1.5 || std.f32.abs(r - 0.092) < aa * 1.5 { color = 0x2a1150u32 }
+            let n = noise(x, y)
+            dab(mut p, x, y, blend(color, 0x000000u32, (n & 0xfu32).to_f32() / 260.0), 1.0, 0.0)
+        }
+    }
+    let ink = 0x1b0f38u32
+    centred(mut p, "TEST PRESSING", 0.57, 0.072, 0.012, ink)
+    centred(mut p, "SIDE A", 0.69, 0.05, 0.009, ink)
+    centred(mut p, "33 1/3 RPM", 0.78, 0.038, 0.007, ink)
+    write(mut p, "BL-001", s * 0.12, s * 0.475, s * 0.034, s * 0.006, s * 0.008, ink)
+    write(mut p, "STEREO", s * 0.69, s * 0.475, s * 0.034, s * 0.006, s * 0.008, ink)
+    p
+}
+
+priv fn centred(mut p: scene.Picture, text: str, top: f32, height: f32, weight: f32, color: u32) {
+    let s = p.w.to_f32()
+    let h = height * s
+    let width = text_width(text, h, h * 0.22)
+    write(mut p, text, (s - width) * 0.5, top * s, h, weight * s, h * 0.22, color)
+}
+
+/// The back of the sleeve.
+pub fn back(size: u64) -> scene.Picture {
+    let p = scene.Picture.filled(size, size, 0xe9dcc4u32)
+    let s = size.to_f32()
+    let ink = 0x1b0f38u32
+    centred(mut p, "TEST PRESSING", 0.085, 0.07, 0.012, ink)
+    fill(mut p, s * 0.09, s * 0.2, s * 0.91, s * 0.206, ink)
+    for side in 0..2u64 {
+        let left = s * (0.09 + 0.43 * side.to_f32())
+        write(mut p, if side == 0 { "SIDE A" } else { "SIDE B" }, left, s * 0.255, s * 0.034, s * 0.0065, s * 0.01, ink)
+        for row in 0..5u64 {
+            let top = s * (0.34 + 0.07 * row.to_f32())
+            let long = 0.12 + (noise(row, side + 3) % 100u32).to_f32() / 100.0 * 0.16
+            fill(mut p, left, top, left + s * 0.02, top + s * 0.02, 0xd9477au32)
+            fill(mut p, left + s * 0.04, top + s * 0.004, left + s * (0.04 + long), top + s * 0.016, 0x8a7ca0u32)
+        }
+    }
+    // Something like a bar code.
+    let x = s * 0.66
+    for i in 0..34u64 {
+        if noise(i, 9) % 3u32 != 0u32 { fill(mut p, x + s * 0.0072 * i.to_f32(), s * 0.8, x + s * (0.0072 * i.to_f32() + 0.0045), s * 0.89, ink) }
+    }
+    write(mut p, "NOT FOR SALE", s * 0.09, s * 0.855, s * 0.03, s * 0.005, s * 0.008, ink)
+    p
+}

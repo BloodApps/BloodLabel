@@ -1,0 +1,17 @@
+/// `scene`: draws lit 3D scenes into the window of `ui`, with our own wgpu pipelines.
+Package {
+    name: "scene"
+    caps: []
+    deps: [Dep { name: "ui", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["br_scene_*"]
+        // Elsewhere the C files only hold stubs that say "no renderer".
+        common: Link { c_sources: ["linux/scene_wgpu.c", "linux/still_x11.c"] }
+        linux: Link {
+            // br_scene_host.h is a copy of the one in ui-patch/; check.sh compares them.
+            include_dirs: ["linux"]
+            c_flags: ["-std=c23"]
+            libs: ["optional=wgpu_native", "optional=xcb"]
+        }
+    }
+}
