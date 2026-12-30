@@ -243,6 +243,26 @@ test "a stream that goes over a limit plays up to there" {
     }
 }
 
+test "files that are no plain files, and too large ones, have their own message" {
+    provide { Decoder, sound.Native, std.tasks.PoolTasks } { provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("br_player")?
+        defer remove(move dir)
+        std.sys.Fs.write("${dir.path()}/huge.wav", Vec.filled<u8>(MAX_WAV_BYTES + 1, 0))?
+        let p = Player.new("br_no_such_device")
+        scope {
+            let running = fork { p.run() }
+            assert wait_for(p, p.load_file("${dir.path()}/huge.wav")).problem == .Some(.TooLarge)
+            if std.sys.Fs.exists("/dev/null") ?? false {
+                let problem = wait_for(p, p.load_file("/dev/null")).problem
+                assert problem == .Some(.Unreadable { detail: "it is not a file" })
+            }
+            p.quit()
+            std.tasks.Task.join_ok(move running)
+        }
+        p.close()
+    } }
+}
+
 test "one byte at a time and feeding after the end work through the player" {
     provide { Decoder, sound.Native, std.tasks.PoolTasks } { provide { std.sys.Host } {
         let p = Player.new("br_no_such_device")

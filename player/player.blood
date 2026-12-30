@@ -495,19 +495,23 @@ priv fn read_file(path: str) -> Intake needs { std.sys.Fs } {
         let bytes = std.sys.Fs.read_regular_bounded(path, MAX_WAV_BYTES)?
         intake_file(std.bytes.Bytes.into_vec(move bytes), MAX_FRAMES)
     } catch {
-        std.sys.IoError { kind, .. } => intake_failed(why(kind))
+        std.sys.IoError { kind, .. } => intake_failed(why(path, kind))
     }
 }
 
-priv fn why(kind: std.sys.IoKind) -> Problem {
+priv fn why(path: str, kind: std.sys.IoKind) -> Problem needs { std.sys.Fs } {
     match kind {
         .NotFound => .Unreadable { detail: "it does not exist" }
         .Denied | .NotPermitted => .Unreadable { detail: "access is denied" }
         .IsDir => .Unreadable { detail: "it is a folder" }
-        // `read_regular_bounded` says this for a file that is too large.
-        .Invalid => .TooLarge
+        // `read_regular_bounded` says this for a file that is too large, and for a pipe or device.
+        .Invalid => if is_file(path) { .TooLarge } else { .Unreadable { detail: "it is not a file" } }
         _ => .Unreadable { detail: "the system reports $kind" }
     }
+}
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.kind == .File } catch { std.sys.IoError { .. } => false }
 }
 
 /// Does a few milliseconds of work for one song and passes on what is finished.
