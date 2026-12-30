@@ -102,3 +102,12 @@ test "the floor is drawn after what it mirrors and before what stands on it" {
     assert p.list[6] == 0 && p.list[8] == 0
     assert near(p.draws[26], 1.0) && near(p.draws[2 * 28 + 26], 0.0)
 }
+
+test "the still picture shows the scene" {
+    let w = small_world()
+    let p = w.still(Orbit { target: V3.new(0.0, 1.0, 0.0), pitch: 0.2, distance: 5.0 }, 64, 48)
+    assert p.w == 64 && p.h == 48 && p.rgba.len() == 64 * 48 * 4
+    let middle = (24 * 64 + 32) * 4
+    assert p.rgba[middle] > 40u8 && p.rgba[middle + 1] < 30u8
+    assert p.rgba[0] < 20u8
+}

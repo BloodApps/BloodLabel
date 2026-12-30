@@ -14,7 +14,7 @@ The caps of planned packages are a first proposal. The task that creates a packa
 | `sound` | exists | #2 | Plays and records sound | `[]`, tests also `[.Env, .Process, .Scheduler]` |
 | `suno` | planned | #3 | Talks to Suno's MCP server, signs in through the system browser | `[.Net, .Process, .Clock, .Random]` |
 | `secrets` | planned | #3 | Keeps tokens and keys in the system keyring | `[]`, reaches the keyring through C |
-| `scene` | exists | #4 | Draws 3D scenes in the window | `[]`, reaches the graphics device through C |
+| `scene` | exists | #4 | Draws 3D scenes in the window, see [scene.md](scene.md); `scene/example` (`[.Env, .Stdio]`) shows it | `[]`, reaches the graphics device and X11 through C |
 | `library` | exists | #5 | Stores artists, songs and versions in the user's data folder, see [library.md](library.md) | `[.Fs]`, tests also `[.Env]` |
 | `player` | planned | #6 | Plays songs, gives loudness and spectrum | `[.Fs, .Scheduler]` |
 | `writer` | planned | #7 | Suggests artists, lyrics and style prompts, through Claude or a local model | `[.Net, .Clock]` |
