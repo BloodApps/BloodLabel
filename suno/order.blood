@@ -1,0 +1,175 @@
+namespace suno
+
+/// What the user wants. Empty texts and `None` are left out, then Suno decides.
+pub struct NewSong {
+    /// At most 5000 characters.
+    pub lyrics: str = ""
+    /// Genre and mood, at most 1000 characters. An artist's name lets the song fail.
+    pub style: str = ""
+    /// At most 256 characters.
+    pub title: str = ""
+    /// What to stay away from, at most 1000 characters.
+    pub negative_style: str = ""
+    pub vocal_gender: Option<Gender> = .None
+    /// One of `Suno.voices`. It always sings, also with `instrumental`.
+    pub voice_id: Option<str> = .None
+    /// One of `Account.models`.
+    pub model: Option<str> = .None
+    pub instrumental: bool = false
+    /// 0 to 1, like the next two.
+    pub style_influence: Option<f64> = .None
+    pub weirdness: Option<f64> = .None
+    /// Only together with `voice_id`.
+    pub audio_influence: Option<f64> = .None
+    /// 0 to 4.
+    pub variety: Option<u64> = .None
+}
+
+@derive(Copy, Eq, Show)
+pub enum Gender { Male, Female }
+
+/// One wish to pay once. Suno remembers its key for 24 hours and answers a repeated call with the
+/// first songs, so the same order can be sent again without paying again. A new order is a new
+/// wish and costs credits again.
+///
+/// Save `to_json` before `Suno.create`. After a crash load it and call `create` again.
+pub struct Order {
+    priv key: str
+    // The exact text of every attempt.
+    priv arguments: str
+    priv created_s: u64
+    // Suno may have made the songs, and we do not know.
+    priv doubtful: bool
+}
+
+/// Checks `song` against Suno's limits. Nothing is sent yet.
+pub fn Order.new(song: NewSong) -> Order needs { std.sys.Random, std.sys.Clock } fails { Error } {
+    let fields: Vec<str> = []
+    let limited: Vec<(str, str, u64)> = [("lyrics", song.lyrics.clone(), 5000), ("style", song.style.clone(), 1000), ("negative_style", song.negative_style.clone(), 1000), ("title", song.title.clone(), 256)]
+    for t in limited {
+        if std.text.char_count(t.1) > t.2 { fail .TooLong { field: t.0.clone() } }
+        if !t.1.is_empty() { fields.push("\"${t.0}\":${std.json.encode(t.1)}") }
+    }
+    if song.lyrics.trim().is_empty() && song.style.trim().is_empty() && !song.instrumental { fail .BadValue { field: "lyrics" } }
+    if song.vocal_gender is .Some(g) { fields.push(if g is .Female { "\"vocal_gender\":\"female\"" } else { "\"vocal_gender\":\"male\"" }) }
+    if song.voice_id is .Some(id) { fields.push("\"voice_id\":${std.json.encode(id)}") }
+    if song.model is .Some(m) { fields.push("\"model\":${std.json.encode(m)}") }
+    if song.instrumental { fields.push("\"instrumental\":true") }
+
+    let controls: Vec<str> = []
+    for c in [("style_influence", song.style_influence), ("weirdness", song.weirdness), ("audio_influence", song.audio_influence)] {
+        let .Some(x) = c.1 else { continue }
+        // Written like this, "not a number" fails, too.
+        if !(x >= 0.0 && x <= 1.0) { fail .BadValue { field: c.0.clone() } }
+        controls.push("\"${c.0}\":${std.json.Value.from_f64(x).encode()}")
+    }
+    if song.audio_influence.is_some() && song.voice_id.is_none() { fail .BadValue { field: "audio_influence" } }
+    if song.variety is .Some(n) {
+        if n > 4 { fail .BadValue { field: "variety" } }
+        controls.push("\"variety\":$n")
+    }
+    if !controls.is_empty() { fields.push("\"controls\":{${std.text.join(controls, ",")}}") }
+
+    let random = std.sys.Random.bytes(16) catch { _ => fail .BadOrder }
+    let key = "bl-${std.enc.hex_str(random)}"
+    fields.push("\"idempotency_key\":\"$key\"")
+    Order { key, arguments: "{${std.text.join(fields, ",")}}", created_s: now_s(), doubtful: false }
+}
+
+/// The order as text, to be saved before `Suno.create`. It contains the lyrics, but no token.
+pub fn Order.to_json(o: Order) -> str {
+    "{\"v\":1,\"key\":${std.json.encode(o.key)},\"arguments\":${std.json.encode(o.arguments)},\"created_s\":${o.created_s},\"check\":\"${order_check(o.key, o.arguments, o.created_s)}\"}"
+}
+
+/// Loads a saved order. It counts as doubtful, because a crash hides whether it was sent.
+pub fn Order.from_json(text: str) -> Order fails { Error } {
+    let v = std.json.decode_value_bytes(text, 8) catch { _ => fail .BadOrder }
+    let version = if v.get_view("v") is .Some(n) { n.as_u64() ?? 0 } else { 0 }
+    let created_s = if v.get_view("created_s") is .Some(n) { n.as_u64() ?? 0 } else { 0 }
+    let key = text_field(v, "key")
+    let arguments = text_field(v, "arguments")
+    // Another text under the same key would be refused, and another key would pay again.
+    if version != 1 || text_field(v, "check") != order_check(key, arguments, created_s) { fail .BadOrder }
+    Order { key, arguments, created_s, doubtful: true }
+}
+
+/// True when Suno may already have made the songs and we do not know.
+pub fn Order.is_doubtful(o: Order) -> bool { o.doubtful }
+
+/// Finds damage and changes by mistake.
+priv fn order_check(key: str, arguments: str, created_s: u64) -> str {
+    std.enc.hex_str(std.crypto.sha256("$created_s $key $arguments"))
+}
+
+/// Suno remembers a key for 24 hours. An hour is left for clocks that differ.
+priv const ORDER_LIFE_S: u64 = 82800
+
+/// How an attempt went.
+priv enum Attempt {
+    Made { ids: Vec<str> },
+    // Suno did not make anything.
+    No { why: Error },
+    Unclear { why: Error },
+}
+
+/// Sends the order until it is clear what happened, at most three times.
+priv fn send_order(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, dialect: std.sync.Mutex<Dialect>, stops: std.sync.Atomic<u64>, mut order: Order) -> Vec<str> needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+    let now = now_s()
+    if now > order.created_s + ORDER_LIFE_S || order.created_s > now + 300 { fail .OrderTooOld }
+    let before = stops.load(.SeqCst)
+    let last = Error.BadAnswer
+    for attempt in 0..3 {
+        if attempt > 0 { std.sys.Clock.sleep(std.time.millis((if attempt == 1 { site.pauses_ms.0 } else { site.pauses_ms.1 }).to_i64())) }
+        if stops.load(.SeqCst) != before { return give_up(order, .Stopped)? }
+        // What goes wrong here goes wrong before the order is sent.
+        try {
+            let _ = working_token(site, tokens, view, .None)?
+            agree(site, tokens, view, dialect)?
+        } catch { e => return give_up(order, e)? }
+        match try_order(site, tokens, view, dialect, order) {
+            .Made { ids } => {
+                order.doubtful = false
+                return ids.clone()
+            }
+            .No { why } => return give_up(order, why)?,
+            .Unclear { why } => {
+                order.doubtful = true
+                if why is .Stopped { return give_up(order, why)? }
+                last = why.clone()
+            }
+        }
+    }
+    give_up(order, last)?
+}
+
+/// Once an attempt is in doubt, a later refusal says nothing about it.
+priv fn give_up(order: Order, why: Error) -> Vec<str> fails { Error } {
+    if order.doubtful { fail .Unknown { after: std.text.show(why) } }
+    fail why.clone()
+}
+
+priv fn try_order(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, dialect: std.sync.Mutex<Dialect>, order: Order) -> Attempt needs { Transport, secrets.Secrets, std.sys.Clock } {
+    match try call_tool(site, tokens, view, dialect, "audio-create", order.arguments, site.create_ms, true) {
+        .Ok(v) => {
+            let ids = created_ids(v)
+            if ids.is_empty() { .Unclear { why: .BadAnswer } } else { .Made { ids } }
+        }
+        .Err(e) => match e {
+            .Offline | .Tls | .NoLibrary | .BadAddress | .SignedOut
+            | .RateLimited { .. } | .DailyLimit | .NoCredits | .NeedsPlan | .NotAllowed | .NotFound | .Refused { .. } => .No { why: e.clone() },
+            _ => .Unclear { why: e.clone() },
+        },
+    }
+}
+
+/// The ids of the new songs, or nothing when the answer has none that can be used.
+priv fn created_ids(v: std.json.Value) -> Vec<str> {
+    let ids: Vec<str> = []
+    if v.get_view("clip_ids") is .Some(list) {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(item) && (try checked_id(item.as_str() ?? "")).ok() is .Some(id) { ids.push(id.clone()) }
+        }
+    }
+    if ids.is_empty() && (try checked_id(text_field(v, "id"))).ok() is .Some(id) { ids.push(id.clone()) }
+    ids
+}

@@ -42,7 +42,8 @@ pub enum Error {
     Server { status: u16 },
     /// Suno answered with something this package does not understand.
     BadAnswer,
-    /// Suno may have made the songs. Only the same `Order` may be sent again.
+    /// Suno may have made the songs. Only the same `Order` may be sent again. `after` names the last
+    /// thing that went wrong, for a log.
     Unknown { after: str },
     /// Suno may have forgotten the order. The songs may be in the user's library.
     OrderTooOld,
@@ -89,14 +90,34 @@ pub shareable service Suno {
     fn sign_out() -> SignedOut
     /// Ends a waiting `sign_in` and every running request. For closing the app.
     fn stop()
+    /// The plan, the credits and the models.
+    fn account() -> Account fails { Error }
+    /// A page of voices. Start with `.None`, then pass `Voices.next`.
+    fn voices(collection: Collection, cursor: Option<str>) -> Voices fails { Error }
+    /// Spends credits: two songs for each order. Returns their ids. After `Unknown` send the same
+    /// `Order` again, never a new one: it finds the songs without paying twice.
+    fn create(mut order: Order) -> Vec<str> fails { Error }
+    /// Follows up to 12 songs. Suno answers after about 50 seconds at the latest. Call it again
+    /// while songs are not where they should be.
+    fn wait(ids: Vec<str>, until: Until) -> Vec<Song> fails { Error }
+    /// How one song is now, without waiting for it to change.
+    fn song(id: str) -> Song fails { Error }
+    /// Asks for a file. Never spends a download credit.
+    fn download(id: str, format: AudioFormat) -> Download fails { Error }
+    /// Spends one download credit. Call it only after the user said yes to this `Offer`. When the
+    /// answer gets lost and Suno asks for a credit again, there is a new `Offer` for the user.
+    fn accept(move offer: Offer) -> Download fails { Error }
+    /// Writes a new file and returns its length. An existing file is an error, a failed one is removed.
+    fn save(link: Link, path: str) -> u64 fails { Error }
     /// Only for the real test: may this sign-in call Suno's stream address?
     fn try_stream(id: str) -> StreamCheck fails { Error }
 }
 
 /// Talks to the Suno of `site`.
-pub layer Suno.Live(site: Site): Suno needs { Transport, Browser, secrets.Secrets, std.sys.Net, std.sys.Clock, std.sys.Random } {
+pub layer Suno.Live(site: Site): Suno needs { Transport, Browser, secrets.Secrets, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs } {
     let tokens: std.sync.Mutex<Held> = new_held()
     let view: std.sync.Mutex<Option<State>> = new_view()
+    let dialect: std.sync.Mutex<Dialect> = new_dialect()
     let stops: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
     let signing: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
 
@@ -121,6 +142,7 @@ pub layer Suno.Live(site: Site): Suno needs { Transport, Browser, secrets.Secret
             if result is .Ok(t) { keep(site, mut h, t) } else { load(site, mut h) }
             view.with { mut v => v = .Some(state_of(h)) }
         }
+        dialect.with { mut d => d.version = "" }
         if result is .Err(e) { fail e.clone() }
     }
 
@@ -138,6 +160,42 @@ pub layer Suno.Live(site: Site): Suno needs { Transport, Browser, secrets.Secret
         let _ = stops.fetch_add(1, .SeqCst)
         Transport.stop_all()
     }
+
+    fn account() -> Account fails { Error } {
+        read_account(call_tool(site, tokens, view, dialect, "account-usage", "{}", site.tool_ms, false)?)?
+    }
+
+    fn voices(collection: Collection, cursor: Option<str>) -> Voices fails { Error } {
+        read_voices(call_tool(site, tokens, view, dialect, "voices-list", voices_arguments(collection, cursor), site.tool_ms, false)?)?
+    }
+
+    fn create(mut order: Order) -> Vec<str> fails { Error } { send_order(site, tokens, view, dialect, stops, mut order)? }
+
+    fn wait(ids: Vec<str>, until: Until) -> Vec<Song> fails { Error } {
+        read_songs(call_tool(site, tokens, view, dialect, "audio-wait", wait_arguments(ids, until)?, site.wait_ms, false)?)?
+    }
+
+    fn song(id: str) -> Song fails { Error } {
+        read_song(call_tool(site, tokens, view, dialect, "audio-retrieve", "{\"id\":${std.json.encode(checked_id(id)?)}}", site.tool_ms, false)?)?
+    }
+
+    fn download(id: str, format: AudioFormat) -> Download fails { Error } {
+        read_download(site, id, format, call_tool(site, tokens, view, dialect, "audio-download", download_arguments(id, format, false)?, site.wait_ms, false)?)?
+    }
+
+    fn accept(move offer: Offer) -> Download fails { Error } {
+        let Offer { id, format } = move offer
+        let first = try {
+            read_download(site, id, format, call_tool(site, tokens, view, dialect, "audio-download", download_arguments(id, format, true)?, site.wait_ms, true)?)?
+        }
+        if first is .Err(e) && is_doubt(e) {
+            // The credit may be spent. Without `confirm` this cannot spend another one.
+            return read_download(site, id, format, call_tool(site, tokens, view, dialect, "audio-download", download_arguments(id, format, false)?, site.wait_ms, false)?)?
+        }
+        first?
+    }
+
+    fn save(link: Link, path: str) -> u64 fails { Error } { save_file(site, link, path)? }
 
     fn try_stream(id: str) -> StreamCheck fails { Error } {
         let origin = check_address(site, site.server)?.origin

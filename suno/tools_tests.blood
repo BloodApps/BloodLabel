@@ -1,0 +1,451 @@
+namespace suno
+
+priv fn account_error() -> Option<Error> needs { Suno } { (try Suno.account()).err() }
+
+/// Makes two songs, `song-1` and `song-2`.
+priv fn make_songs() needs { Suno, std.sys.Random, std.sys.Clock } fails { Error } {
+    let order = Order.new(NewSong { style: "example pop", title: "Example" })?
+    let _ = Suno.create(mut order)?
+}
+
+priv fn json(text: str) -> std.json.Value { std.json.Value.parse(text) ?? std.json.Value.Null }
+
+test "credits, downloads, plan and models are read" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                let a = Suno.account()?
+                assert a.credits == .Some(500)
+                assert a.downloads == .Some(10)
+                assert a.plan == "Example Plan"
+                assert a.models == ["example-1"]
+                assert a.features == ["audio.download"]
+                assert a.renews_on == .Some("2030-01-31")
+            }
+        }
+    }
+}
+
+test "an account without credits in it is no account" {
+    assert (try read_account(json("{\"plan\":\"api\"}"))).err() == .Some(.BadAnswer)
+    let a = read_account(json("{\"suno_account\":{\"plan\":{\"name\":\"Example\"}}}"))?
+    assert a.plan == "Example"
+    // Nothing is guessed.
+    assert a.credits == .None
+}
+
+test "an unknown status is Other, missing details are empty" {
+    let s = read_song(json("{\"id\":\"song-1\",\"status\":\"dancing\",\"song_url\":\"javascript:alert(1)\"}"))?
+    assert s.status == .Other
+    assert s.title == ""
+    assert s.page_url == .None
+    assert s.duration_s == .None
+    assert (try read_song(json("{\"status\":\"complete\"}"))).err() == .Some(.BadAnswer)
+    // Suno says so about a song that it could not read, which is not a song that failed.
+    let unread = read_song(json("{\"id\":\"song-1\",\"error\":\"Example\"}"))?
+    assert unread.status == .Other
+    assert unread.error == .Some("Example")
+    let warned = read_song(json("{\"id\":\"song-1\",\"status\":\"complete\",\"moderation_warning\":\"Example notice\"}"))?
+    assert warned.notice == .Some("Example notice")
+}
+
+test "both ways to ask for a credit are understood" {
+    let site = Site.local(9)
+    for text in ["{\"status\":\"requires_credit\"}", "{\"requires_credit\":true}", "{\"requires_credit\":{\"cost\":1}}"] {
+        assert (try read_download(site, "song-1", .Mp3, json(text))).ok() is .Some(.NeedsCredit { .. })
+    }
+    for text in ["{\"status\":\"processing\"}", "{\"processing\":true}"] {
+        assert (try read_download(site, "song-1", .Mp3, json(text))).ok() is .Some(.Processing)
+    }
+    for text in ["{}", "{\"url\":\"https://evil.invalid/x\"}", "{\"requires_credit\":false}"] {
+        assert (try read_download(site, "song-1", .Mp3, json(text))).err() == .Some(.BadAnswer)
+    }
+}
+
+test "voices come page by page" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                let first = Suno.voices(.Loved, .None)?
+                assert first.voices[0].name == "Example Voice"
+                assert first.voices[0].is_owned
+                assert first.next == .Some("page-2")
+                let second = Suno.voices(.Own, first.next)?
+                assert second.voices[0].id == "voice-2"
+                assert second.next == .None
+                let seen = tool_calls("voices-list")
+                assert seen[0].arguments.contains("\"collection\":\"loved\"")
+                assert !seen[0].arguments.contains("cursor")
+                assert seen[1].arguments.contains("\"collection\":\"own\"")
+                assert seen[1].arguments.contains("\"cursor\":\"page-2\"")
+            }
+        }
+    }
+}
+
+test "a song is followed from queued to complete" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.set(.WaitsUntilPlayable { calls: 2 })
+                make_songs()?
+                for expected in [Status.Queued, .Queued, .Streaming, .Complete] {
+                    let songs = Suno.wait(["song-1", "song-2"], .Complete)?
+                    assert songs.len() == 2
+                    assert songs[1].id == "song-2"
+                    for s in songs { assert s.status == expected }
+                }
+                let s = Suno.song("song-1")?
+                assert s.title == "Example"
+                assert s.duration_s == .Some(61.5)
+                assert s.model == .Some("example-1")
+                assert s.style == .Some("example pop")
+                assert s.page_url == .Some("https://example.invalid/song/song-1")
+                assert tool_calls("audio-wait")[0].arguments.contains("\"until\":\"complete\"")
+            }
+        }
+    }
+}
+
+test "one song fails, the other goes on" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.set(.SecondFails { on: true })
+                make_songs()?
+                let _ = Suno.wait(["song-1", "song-2"], .Playable)?
+                let songs = Suno.wait(["song-1", "song-2", "song-9"], .Playable)?
+                assert songs[0].status == .Complete
+                assert songs[1].status == .Failed
+                assert songs[1].error == .Some("Example: could not be made")
+                assert songs[2].status == .Other
+                assert Suno.wait(["song-1"], .Playable)?.len() == 1
+                assert (try Suno.song("song-9")).err() == .Some(.NotFound)
+                let none: Vec<str> = []
+                assert (try Suno.wait(none, .Playable)).err() == .Some(.BadValue { field: "ids" })
+                assert (try Suno.wait(["a b"], .Playable)).err() == .Some(.BadValue { field: "id" })
+            }
+        }
+    }
+}
+
+test "each refusal has its error" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                let rows: Vec<(u16, str, Error)> = [
+                    (402, "insufficient_credits", .NoCredits), (402, "quota_exhausted", .NoCredits),
+                    (429, "daily_limit_exceeded", .DailyLimit), (429, "quota_exceeded", .DailyLimit),
+                    (429, "rate_limited", .RateLimited { wait_s: 60 }),
+                    (403, "plan_required", .NeedsPlan), (403, "trial_restricted", .NeedsPlan), (403, "feature_not_on_plan", .NeedsPlan),
+                    (403, "no_permission", .NotAllowed), (403, "forbidden", .NotAllowed),
+                    (404, "not_found", .NotFound), (404, "invalid_asset", .NotFound),
+                    (400, "invalid_request", .Refused { text: "Example refusal" }), (400, "invalid_format", .Refused { text: "Example refusal" }),
+                ]
+                for row in rows {
+                    suno_fake.Fake.fault("account-usage", .Status { code: row.0, reason: row.1.clone(), retry_after_s: .None })
+                    assert account_error() == .Some(row.2.clone())
+                    suno_fake.Fake.fault("account-usage", .ToolError { code: row.1.clone(), reason: "" })
+                    assert account_error() == .Some(row.2.clone())
+                }
+                let more: Vec<(u16, Error)> = [(500, Error.Server { status: 500 }), (503, .Server { status: 503 }), (402, .NoCredits), (429, .RateLimited { wait_s: 60 }), (403, .NotAllowed), (404, .NotFound), (409, .Unclear { text: "Example refusal" })]
+                for c in more {
+                    suno_fake.Fake.fault("account-usage", .Status { code: c.0, reason: "", retry_after_s: .None })
+                    assert account_error() == .Some(c.1.clone())
+                }
+                suno_fake.Fake.fault("account-usage", .ToolError { code: "strange", reason: "" })
+                assert account_error() == .Some(.Unclear { text: "Example refusal" })
+                suno_fake.Fake.fault("account-usage", .RpcError { code: -32602, text: "Example" })
+                assert account_error() == .Some(.Refused { text: "Example" })
+                suno_fake.Fake.fault("account-usage", .RpcError { code: -32603, text: "Example" })
+                assert account_error() == .Some(.Unclear { text: "Example" })
+            }
+        }
+    }
+}
+
+test "a rate limit is reported once with its wait" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.fault("account-usage", .Status { code: 429, reason: "rate_limited", retry_after_s: .Some(7) })
+                assert account_error() == .Some(.RateLimited { wait_s: 7 })
+                assert tool_calls("account-usage").len() == 1
+            }
+        }
+    }
+}
+
+test "a refusal text is cleaned" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                let long = "line\nfake-access-1 fake-refresh-1 ${std.text.repeat("\u{fc}", 600)}"
+                suno_fake.Fake.fault("account-usage", .RpcError { code: -32602, text: long })
+                let .Some(.Refused { text }) = account_error() else { fail Error.BadAnswer }
+                assert std.text.char_count(text) <= 500
+                assert !text.contains("\n")
+                assert !text.contains("fake-access-1") && !text.contains("fake-refresh-1")
+                assert text.starts_with("line ")
+            }
+        }
+    }
+}
+
+test "download never confirms" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                make_songs()?
+                suno_fake.Fake.set(.SongNeedsCredit { on: true })
+                for _ in 0..3 { assert Suno.download("song-1", .Mp3)? is .NeedsCredit { .. } }
+                assert suno_fake.Fake.counts().downloads_spent == 0
+                for s in tool_calls("audio-download") {
+                    assert !s.confirm
+                    assert !s.arguments.contains("confirm")
+                }
+            }
+        }
+    }
+}
+
+test "only an accepted offer spends a credit" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                make_songs()?
+                suno_fake.Fake.set(.SongNeedsCredit { on: true })
+                let .NeedsCredit { offer } = Suno.download("song-1", .Wav)? else { fail Error.BadAnswer }
+                assert Suno.accept(move offer)? is .Ready { .. }
+                assert suno_fake.Fake.counts().downloads_spent == 1
+                let seen = tool_calls("audio-download")
+                assert seen[1].confirm
+                assert seen[1].arguments.contains("\"wav\"") && seen[1].arguments.contains("song-1")
+                // The song is paid now.
+                assert Suno.download("song-1", .Mp3)? is .Ready { .. }
+                assert suno_fake.Fake.counts().downloads_spent == 1
+            }
+        }
+    }
+}
+
+test "a lost answer after accept asks again without confirming" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                make_songs()?
+                suno_fake.Fake.set(.SongNeedsCredit { on: true })
+                let .NeedsCredit { offer } = Suno.download("song-1", .Mp3)? else { fail Error.BadAnswer }
+                suno_fake.Fake.fault("audio-download", .DropAfter)
+                assert Suno.accept(move offer)? is .Ready { .. }
+                assert suno_fake.Fake.counts().downloads_spent == 1
+                // This time Suno has not seen the yes, so the user is asked again.
+                let .NeedsCredit { offer: second } = Suno.download("song-2", .Mp3)? else { fail Error.BadAnswer }
+                suno_fake.Fake.fault("audio-download", .DropBefore)
+                assert Suno.accept(move second)? is .NeedsCredit { .. }
+                assert suno_fake.Fake.counts().downloads_spent == 1
+                assert tool_calls("audio-download").filter({ s => s.confirm }).len() == 2
+            }
+        }
+    }
+}
+
+test "a download that is being prepared says so" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                make_songs()?
+                suno_fake.Fake.set(.Preparing { calls: 1 })
+                assert Suno.download("song-1", .Mp3)? is .Processing
+                assert Suno.download("song-1", .Mp3)? is .Ready { .. }
+            }
+        }
+    }
+}
+
+test "a saved file has every byte, and saving sends no token" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            let dir = std.r#test.TempDir.with_prefix("suno-save")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let path = dir.join("song.mp3")?
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                make_songs()?
+                let .Ready { link } = Suno.download("song-1", .Mp3)? else { fail Error.BadAnswer }
+                assert Suno.save(link, path)? == 4096
+                assert std.sys.Fs.read(path)?.view_of() == suno_fake.file_bytes().view_of()
+                for s in suno_fake.Fake.seen() { if s.path.starts_with("/file/") { assert !s.has_token } }
+            }
+        }
+    }
+}
+
+test "an existing file is kept" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            let dir = std.r#test.TempDir.with_prefix("suno-save")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let path = dir.join("song.mp3")?
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                make_songs()?
+                let .Ready { link } = Suno.download("song-1", .Mp3)? else { fail Error.BadAnswer }
+                std.sys.write_text(path, "mine")?
+                assert (try Suno.save(link, path)).err() == .Some(.File)
+                assert std.sys.Fs.read_text(path)? == "mine"
+                assert (try Suno.save(link, dir.join("missing/song.mp3")?)).err() == .Some(.File)
+                assert asked("/file/song-1.mp3") == 0
+            }
+        }
+    }
+}
+
+test "a broken download leaves no file" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            let dir = std.r#test.TempDir.with_prefix("suno-save")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let path = dir.join("song.mp3")?
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                make_songs()?
+                let .Ready { link } = Suno.download("song-1", .Mp3)? else { fail Error.BadAnswer }
+                for c in [(suno_fake.Fault.Cut, Error.Lost), (.DropAfter, .Lost), (.NoEnd, .TimedOut), (.Status { code: 403, reason: "", retry_after_s: .None }, .NotFound),
+                    (.Status { code: 500, reason: "", retry_after_s: .None }, .Server { status: 500 }), (.Redirect { to: "https://files.example.invalid/x" }, .BadAddress)] {
+                    suno_fake.Fake.fault("file", c.0)
+                    assert (try Suno.save(link, path)).err() == .Some(c.1.clone())
+                    assert !std.sys.Fs.exists(path)?
+                }
+            }
+        }
+    }
+}
+
+test "a download address may redirect up to three times" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            let dir = std.r#test.TempDir.with_prefix("suno-save")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let path = dir.join("song.mp3")?
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                make_songs()?
+                let .Ready { link } = Suno.download("song-1", .Mp3)? else { fail Error.BadAnswer }
+                let there = "http://127.0.0.1:${suno_fake.Fake.port()}/file/song-1.mp3?signature=fake-signature"
+                for _ in 0..3 { suno_fake.Fake.fault("file", .Redirect { to: there.clone() }) }
+                assert Suno.save(link, path)? == 4096
+                for _ in 0..4 { suno_fake.Fake.fault("file", .Redirect { to: there.clone() }) }
+                assert (try Suno.save(link, dir.join("other.mp3")?)).err() == .Some(.BadAnswer)
+            }
+        }
+    }
+}
+
+@target(os: "linux")
+test "a full disk is an error" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                make_songs()?
+                let .Ready { link } = Suno.download("song-1", .Mp3)? else { fail Error.BadAnswer }
+                let full = std.sys.Fs.open("/dev/full", .Append)?
+                defer std.sys.Fs.close_quiet(move full)
+                assert (try copy_file(site, link, full)).err() == .Some(.File)
+            }
+        }
+    }
+}
+
+test "a link does not show its address" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                make_songs()?
+                let .Ready { link } = Suno.download("song-1", .Mp3)? else { fail Error.BadAnswer }
+                assert !std.text.show(link).contains("signature")
+            }
+        }
+    }
+}
+
+test "the stream check returns status and type and reads no more than 64 KiB" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                let start = std.sys.Clock.now()
+                assert Suno.try_stream("song-1")? == StreamCheck { status: 200, content_type: "audio/mpeg" }
+                assert std.sys.Clock.now() - start < 1500000000
+                for id in ["", "a/b", "../x", "a?b", "a b"] { assert (try Suno.try_stream(id)).err() == .Some(.BadValue { field: "id" }) }
+            }
+        }
+    }
+}

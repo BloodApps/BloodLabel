@@ -1,0 +1,451 @@
+namespace suno
+
+priv fn create_error(mut order: Order) -> Option<Error> needs { Suno } { (try Suno.create(mut order)).err() }
+
+priv fn create_saved(text: str) -> Vec<str> needs { Suno } fails { Error } {
+    let order = Order.from_json(text)?
+    Suno.create(mut order)?
+}
+
+test "a lost answer is repeated with the same key and pays once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.fault("audio-create", .DropAfter)
+                let order = Order.new(NewSong { lyrics: "la la", style: "example pop", title: "Example" })?
+                assert Suno.create(mut order)? == ["song-1", "song-2"]
+                assert !Order.is_doubtful(order)
+
+                let seen = tool_calls("audio-create")
+                assert seen.len() == 2
+                for s in seen { assert s.key == seen[0].key && s.arguments == seen[0].arguments }
+                assert suno_fake.Fake.counts().songs == 2
+                assert suno_fake.Fake.counts().credits_spent == 10
+            }
+        }
+    }
+}
+
+test "a late answer pays once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.fault("audio-create", .Slow { ms: 1500 })
+                let order = Order.new(NewSong { lyrics: "la la", style: "example pop", title: "Example" })?
+                assert Suno.create(mut order)? == ["song-1", "song-2"]
+                assert !Order.is_doubtful(order)
+
+                let seen = tool_calls("audio-create")
+                assert seen.len() == 2
+                for s in seen { assert s.key == seen[0].key && s.arguments == seen[0].arguments }
+                assert suno_fake.Fake.counts().songs == 2
+                assert suno_fake.Fake.counts().credits_spent == 10
+            }
+        }
+    }
+}
+
+test "a server error pays once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.fault("audio-create", .StatusAfter { code: 502 })
+                let order = Order.new(NewSong { lyrics: "la la", style: "example pop", title: "Example" })?
+                assert Suno.create(mut order)? == ["song-1", "song-2"]
+                assert !Order.is_doubtful(order)
+
+                let seen = tool_calls("audio-create")
+                assert seen.len() == 2
+                for s in seen { assert s.key == seen[0].key && s.arguments == seen[0].arguments }
+                assert suno_fake.Fake.counts().songs == 2
+                assert suno_fake.Fake.counts().credits_spent == 10
+            }
+        }
+    }
+}
+
+test "an unreadable answer pays once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.fault("audio-create", .StatusAfter { code: 200 })
+                let order = Order.new(NewSong { lyrics: "la la", style: "example pop", title: "Example" })?
+                assert Suno.create(mut order)? == ["song-1", "song-2"]
+                assert !Order.is_doubtful(order)
+
+                let seen = tool_calls("audio-create")
+                assert seen.len() == 2
+                for s in seen { assert s.key == seen[0].key && s.arguments == seen[0].arguments }
+                assert suno_fake.Fake.counts().songs == 2
+                assert suno_fake.Fake.counts().credits_spent == 10
+            }
+        }
+    }
+}
+
+test "a conflict pays once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.fault("audio-create", .StatusAfter { code: 409 })
+                let order = Order.new(NewSong { lyrics: "la la", style: "example pop", title: "Example" })?
+                assert Suno.create(mut order)? == ["song-1", "song-2"]
+                assert !Order.is_doubtful(order)
+
+                let seen = tool_calls("audio-create")
+                assert seen.len() == 2
+                for s in seen { assert s.key == seen[0].key && s.arguments == seen[0].arguments }
+                assert suno_fake.Fake.counts().songs == 2
+                assert suno_fake.Fake.counts().credits_spent == 10
+            }
+        }
+    }
+}
+
+test "a request that never arrived is repeated" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.fault("audio-create", .DropBefore)
+                let order = Order.new(NewSong { lyrics: "la la", style: "example pop", title: "Example" })?
+                assert Suno.create(mut order)? == ["song-1", "song-2"]
+                assert !Order.is_doubtful(order)
+
+                let seen = tool_calls("audio-create")
+                assert seen.len() == 2
+                for s in seen { assert s.key == seen[0].key && s.arguments == seen[0].arguments }
+                assert suno_fake.Fake.counts().songs == 2
+                assert suno_fake.Fake.counts().credits_spent == 10
+            }
+        }
+    }
+}
+
+test "an expired token during create pays once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                let _ = Suno.account()?
+                suno_fake.Fake.expire_tokens()
+                let order = Order.new(NewSong { lyrics: "la la", style: "example pop", title: "Example" })?
+                assert Suno.create(mut order)? == ["song-1", "song-2"]
+                assert suno_fake.Fake.counts().renewals == 1
+
+                let seen = tool_calls("audio-create")
+                assert seen.len() == 2
+                for s in seen { assert s.key == seen[0].key && s.arguments == seen[0].arguments }
+                assert suno_fake.Fake.counts().songs == 2
+                assert suno_fake.Fake.counts().credits_spent == 10
+            }
+        }
+    }
+}
+
+test "an order loaded after a crash pays once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                let order = Order.new(NewSong { lyrics: "la la", style: "example pop", title: "Example" })?
+                let saved_order = Order.to_json(order)
+                let ids = Suno.create(mut order)?
+                let loaded = Order.from_json(saved_order)?
+                assert Order.is_doubtful(loaded)
+                assert Suno.create(mut loaded)? == ids
+
+                let seen = tool_calls("audio-create")
+                assert seen.len() == 2
+                for s in seen { assert s.key == seen[0].key && s.arguments == seen[0].arguments }
+                assert suno_fake.Fake.counts().songs == 2
+                assert suno_fake.Fake.counts().credits_spent == 10
+            }
+        }
+    }
+}
+
+test "three lost answers end as unknown, and the same order later finds its songs" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                for _ in 0..3 { suno_fake.Fake.fault("audio-create", .DropAfter) }
+                let order = Order.new(NewSong { lyrics: "la la", style: "example pop", title: "Example" })?
+                assert create_error(mut order) == .Some(.Unknown { after: "Error.Lost" })
+                assert Order.is_doubtful(order)
+                assert Suno.create(mut order)? == ["song-1", "song-2"]
+
+                let seen = tool_calls("audio-create")
+                assert seen.len() == 4
+                for s in seen { assert s.key == seen[0].key && s.arguments == seen[0].arguments }
+                assert suno_fake.Fake.counts().songs == 2
+                assert suno_fake.Fake.counts().credits_spent == 10
+            }
+        }
+    }
+}
+
+test "a refusal after a lost answer stays unknown" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.fault("audio-create", .DropAfter)
+                suno_fake.Fake.fault("audio-create", .Status { code: 429, reason: "rate_limited", retry_after_s: .None })
+                let order = Order.new(NewSong { lyrics: "la la", style: "example pop", title: "Example" })?
+                assert create_error(mut order) is .Some(.Unknown { .. })
+                assert Order.is_doubtful(order)
+                // Also in a later call.
+                suno_fake.Fake.fault("audio-create", .ToolError { code: "insufficient_credits", reason: "" })
+                assert create_error(mut order) is .Some(.Unknown { .. })
+                assert Suno.create(mut order)? == ["song-1", "song-2"]
+
+                let seen = tool_calls("audio-create")
+                assert seen.len() == 4
+                for s in seen { assert s.key == seen[0].key && s.arguments == seen[0].arguments }
+                assert suno_fake.Fake.counts().songs == 2
+                assert suno_fake.Fake.counts().credits_spent == 10
+            }
+        }
+    }
+}
+
+test "a clear refusal is no doubt" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.fault("audio-create", .ToolError { code: "insufficient_credits", reason: "" })
+                let order = Order.new(NewSong { lyrics: "la la", style: "example pop", title: "Example" })?
+                assert create_error(mut order) == .Some(.NoCredits)
+                assert !Order.is_doubtful(order)
+                assert tool_calls("audio-create").len() == 1
+                assert suno_fake.Fake.counts().credits_spent == 0
+            }
+        }
+    }
+}
+
+test "nothing is in doubt when Suno was not asked" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                let order = Order.new(NewSong { lyrics: "la la", style: "example pop", title: "Example" })?
+                assert create_error(mut order) == .Some(.SignedOut)
+                assert !Order.is_doubtful(order)
+                Suno.sign_in()?
+                suno_fake.Fake.fault("tools/list", .DropBefore)
+                assert create_error(mut order) == .Some(.Lost)
+                assert !Order.is_doubtful(order)
+                assert tool_calls("audio-create").is_empty()
+            }
+        }
+    }
+}
+
+test "a lost session does not pay twice" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                suno_fake.Fake.set(.Protocol { old: true })
+                Suno.sign_in()?
+                let _ = Suno.account()?
+                suno_fake.Fake.set(.LoseSession)
+                let order = Order.new(NewSong { lyrics: "la la", style: "example pop", title: "Example" })?
+                assert Suno.create(mut order)? == ["song-1", "song-2"]
+
+                let seen = tool_calls("audio-create")
+                assert seen.len() == 2
+                for s in seen { assert s.key == seen[0].key && s.arguments == seen[0].arguments }
+                assert suno_fake.Fake.counts().songs == 2
+                assert suno_fake.Fake.counts().credits_spent == 10
+            }
+        }
+    }
+}
+
+test "the same order sent twice at once pays once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                let order = Order.new(NewSong { lyrics: "la la", style: "example pop", title: "Example" })?
+                let text = Order.to_json(order)
+                let (a, b) = all { create_saved(text)?, create_saved(text)? }
+                assert a == b
+
+                let seen = tool_calls("audio-create")
+                assert seen.len() == 2
+                for s in seen { assert s.key == seen[0].key && s.arguments == seen[0].arguments }
+                assert suno_fake.Fake.counts().songs == 2
+                assert suno_fake.Fake.counts().credits_spent == 10
+            }
+        }
+    }
+}
+
+test "stopping during create leaves the order unknown" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                let _ = Suno.account()?
+                suno_fake.Fake.fault("audio-create", .Slow { ms: 900 })
+                let (outcome, _) = all {
+                    {
+                        let order = Order.new(NewSong { lyrics: "la la", style: "example pop", title: "Example" })?
+                        let error = create_error(mut order)
+                        (error, order)
+                    },
+                    {
+                        while tool_calls("audio-create").is_empty() { pause(5) }
+                        Suno.stop()
+                    }
+                }
+                let (error, order) = outcome
+                assert error == .Some(.Unknown { after: "Error.Stopped" })
+                assert Order.is_doubtful(order)
+                assert Suno.create(mut order)? == ["song-1", "song-2"]
+
+                let seen = tool_calls("audio-create")
+                assert seen.len() == 2
+                for s in seen { assert s.key == seen[0].key && s.arguments == seen[0].arguments }
+                assert suno_fake.Fake.counts().songs == 2
+                assert suno_fake.Fake.counts().credits_spent == 10
+            }
+        }
+    }
+}
+
+test "an old order is not sent" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                let ages: Vec<i64> = [82810, -400]
+                for age in ages {
+                    let order = Order { created_s: (now_s().to_i64() - age).to_u64(), ..Order.new(NewSong { style: "example pop" })? }
+                    assert create_error(mut order) == .Some(.OrderTooOld)
+                }
+                assert tool_calls("audio-create").is_empty()
+            }
+        }
+    }
+}
+
+test "two wishes for the same song have two keys" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                make_songs()?
+                make_songs()?
+                let seen = tool_calls("audio-create")
+                assert seen[0].key != seen[1].key
+                assert seen[0].key.starts_with("bl-") && seen[0].key.len() == 35
+                assert suno_fake.Fake.counts().songs == 4
+            }
+        }
+    }
+}
+
+test "a changed or damaged order is refused" {
+    provide { std.sys.Host } {
+        let text = Order.to_json(Order.new(NewSong { lyrics: "la la", style: "example pop" })?)
+        assert (try Order.from_json(text)).is_ok()
+        for bad in ["", "{}", text[0..text.len() - 5].clone(), text.replace("la la", "la lu"), text.replace("bl-", "xx-"), text.replace("\"v\":1", "\"v\":2"), text.replace("\"created_s\":", "\"created_s\":1")] {
+            assert (try Order.from_json(bad)).err() == .Some(.BadOrder)
+        }
+    }
+}
+
+test "the arguments hold what was asked for and nothing else" {
+    provide { std.sys.Host } {
+        let full = Order.new(NewSong {
+            lyrics: "a \"b\"\n", style: "example pop", title: "Example", negative_style: "loud", vocal_gender: .Some(.Female), voice_id: .Some("voice-1"),
+            model: .Some("example-1"), style_influence: .Some(0.5), weirdness: .Some(0.0), audio_influence: .Some(1.0), variety: .Some(2),
+        })?
+        let v = json(full.arguments)
+        assert text_field(v, "lyrics") == "a \"b\"\n"
+        assert text_field(v, "vocal_gender") == "female"
+        let .Some(controls) = v.get_view("controls") else { fail Error.BadAnswer }
+        assert controls.encode() == "{\"style_influence\":0.5,\"weirdness\":0.0,\"audio_influence\":1.0,\"variety\":2}"
+        let small = Order.new(NewSong { instrumental: true })?
+        assert json(small.arguments).len() == 2
+        assert !small.arguments.contains("null")
+    }
+}
+
+priv fn order_error(song: NewSong) -> Option<Error> needs { std.sys.Random, std.sys.Clock } { (try Order.new(song)).err() }
+
+test "texts and sliders outside of Suno's limits are refused before anything is sent" {
+    provide { std.sys.Host } {
+        assert order_error(NewSong { lyrics: std.text.repeat("\u{fc}", 5000) }) == .None
+        assert order_error(NewSong { lyrics: std.text.repeat("a", 5001) }) == .Some(.TooLong { field: "lyrics" })
+        assert order_error(NewSong { style: std.text.repeat("a", 1001) }) == .Some(.TooLong { field: "style" })
+        assert order_error(NewSong { style: "a", negative_style: std.text.repeat("a", 1001) }) == .Some(.TooLong { field: "negative_style" })
+        assert order_error(NewSong { style: "a", title: std.text.repeat("a", 257) }) == .Some(.TooLong { field: "title" })
+        assert order_error(NewSong { style: "a", weirdness: .Some(1.1) }) == .Some(.BadValue { field: "weirdness" })
+        assert order_error(NewSong { style: "a", style_influence: .Some(-0.1) }) == .Some(.BadValue { field: "style_influence" })
+        assert order_error(NewSong { style: "a", variety: .Some(5) }) == .Some(.BadValue { field: "variety" })
+        assert order_error(NewSong { style: "a", audio_influence: .Some(0.5) }) == .Some(.BadValue { field: "audio_influence" })
+        assert order_error(NewSong { title: "a" }) == .Some(.BadValue { field: "lyrics" })
+    }
+}

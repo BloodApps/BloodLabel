@@ -1,0 +1,288 @@
+namespace suno
+
+/// The user's plan and what is left of it. Suno does not document the names of these fields, so
+/// `None` means that this package did not find the value.
+@derive(Eq, Show)
+pub struct Account {
+    pub plan: str
+    pub credits: Option<u64>
+    /// Downloads that the plan still allows.
+    pub downloads: Option<u64>
+    pub renews_on: Option<str>
+    /// What `NewSong.model` accepts.
+    pub models: Vec<str>
+    pub features: Vec<str>
+}
+
+/// Whose voices to list: the user's own, or the ones they saved.
+@derive(Copy, Eq, Show)
+pub enum Collection { Own, Loved }
+
+@derive(Eq, Show)
+pub struct Voice { pub id: str, pub name: str, pub description: str, pub image_url: Option<str>, pub is_owned: bool }
+
+/// One page of voices. Pass `next` to get the page after it.
+@derive(Eq, Show)
+pub struct Voices { pub voices: Vec<Voice>, pub next: Option<str> }
+
+@derive(Copy, Eq, Show)
+pub enum Status {
+    Queued,
+    /// It can be heard already, but not all of it is there.
+    Streaming,
+    Complete,
+    Failed,
+    /// Something this package does not know, or a song that Suno could not read just now.
+    Other,
+}
+
+/// What `Suno.wait` waits for: that a song can be heard, or that it is finished.
+@derive(Copy, Eq, Show)
+pub enum Until { Playable, Complete }
+
+@derive(Show)
+pub struct Song {
+    pub id: str
+    pub title: str
+    pub status: Status
+    /// The song's page at Suno, not a sound file.
+    pub page_url: Option<str>
+    pub cover_url: Option<str>
+    pub created_at: Option<str>
+    pub duration_s: Option<f64>
+    pub model: Option<str>
+    pub style: Option<str>
+    /// Suno's words about why it failed or could not be read.
+    pub error: Option<str>
+    /// Suno's words when it replaced an artist's name. Show them.
+    pub notice: Option<str>
+}
+
+@derive(Copy, Eq, Show)
+pub enum AudioFormat { Mp3, Wav }
+
+/// What came of asking for a file.
+@derive(Show)
+pub enum Download {
+    /// Give it to `Suno.save` soon.
+    Ready { link: Link },
+    /// Suno still prepares the file. Ask again after a second.
+    Processing,
+    /// It costs one download credit. Ask the user, then call `Suno.accept`.
+    NeedsCredit { offer: Offer },
+}
+
+/// A download that costs one credit. Only `Suno.download` makes one, and `Suno.accept` uses it up.
+@derive(Show)
+pub struct Offer { priv id: str, priv format: AudioFormat }
+
+/// Where a file lies. The address works without a sign-in, so it never shows itself.
+@derive(Show)
+pub struct Link { priv url: std.Redacted<str>, pub expires_at: Option<str> }
+
+priv fn some_text(v: std.json.Value, name: str) -> Option<str> {
+    let text = text_field(v, name)
+    if text.is_empty() { .None } else { .Some(text) }
+}
+
+priv fn either(a: Option<str>, b: Option<str>) -> Option<str> { if a.is_some() { a.clone() } else { b.clone() } }
+
+priv fn first_text(v: std.json.Value, names: [str]) -> Option<str> {
+    for name in names {
+        let text = some_text(v, name)
+        if text.is_some() { return text }
+    }
+    .None
+}
+
+/// The first of `names` that is a number.
+priv fn first_number(v: std.json.Value, names: [str]) -> Option<u64> {
+    for name in names {
+        if v.get_view(name) is .Some(n) && n.as_f64() is .Some(x) && x >= 0.0 && x < 1e15 { return .Some(x.to_u64()) }
+    }
+    .None
+}
+
+priv fn texts(v: std.json.Value, name: str) -> Vec<str> {
+    let found: Vec<str> = []
+    if v.get_view(name) is .Some(list) {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(item) && item.as_str() is .Some(text) { found.push(text.clone()) }
+        }
+    }
+    found
+}
+
+/// An address that the app may show or open. Anything but a web page is left out.
+priv fn web_address(v: std.json.Value, name: str) -> Option<str> {
+    let url = text_field(v, name)
+    if (try parse_address(url, false)).is_ok() { .Some(url) } else { .None }
+}
+
+priv fn read_account(v: std.json.Value) -> Account fails { Error } {
+    let .Some(a) = v.get_view("suno_account") else { fail .BadAnswer }
+    if !a.is_object() { fail .BadAnswer }
+    let plan = text_field(a, "plan")
+    if plan.is_empty() { plan = text_field(a, "plan_name") }
+    if plan.is_empty() && a.get_view("plan") is .Some(p) { plan = text_field(p, "name") }
+    Account {
+        plan,
+        credits: first_number(a, ["credits_remaining", "credits_left", "remaining_credits", "total_credits_left", "credits"]),
+        downloads: first_number(a, ["downloads_remaining", "download_credits_remaining", "download_credits", "remaining_downloads"]),
+        renews_on: first_text(a, ["renews_on", "renews_at", "period_end"]),
+        models: texts(v, "allowed_models"), features: texts(v, "features"),
+    }
+}
+
+priv fn voices_arguments(collection: Collection, cursor: Option<str>) -> str {
+    let which = if collection is .Own { "own" } else { "loved" }
+    let page = if cursor is .Some(c) { ",\"cursor\":${std.json.encode(c)}" } else { "" }
+    "{\"collection\":\"$which\",\"limit\":100$page}"
+}
+
+priv fn read_voices(v: std.json.Value) -> Voices fails { Error } {
+    let .Some(list) = v.get_view("voices") else { fail .BadAnswer }
+    let voices: Vec<Voice> = []
+    for i in 0..list.len() {
+        let .Some(item) = list.at_view(i) else { continue }
+        let id = text_field(item, "id")
+        if id.is_empty() { continue }
+        voices.push(Voice {
+            id, name: text_field(item, "name"), description: text_field(item, "description"), image_url: web_address(item, "image_url"),
+            is_owned: item.get_view("is_owned") is .Some(b) && (b.as_bool() ?? false),
+        })
+    }
+    Voices { voices, next: some_text(v, "next_cursor") }
+}
+
+priv fn wait_arguments(ids: Vec<str>, until: Until) -> str fails { Error } {
+    if ids.is_empty() || ids.len() > 12 { fail .BadValue { field: "ids" } }
+    let quoted: Vec<str> = []
+    for id in ids { quoted.push(std.json.encode(checked_id(id)?)) }
+    let word = if until is .Playable { "playable" } else { "complete" }
+    "{\"ids\":[${std.text.join(quoted, ",")}],\"until\":\"$word\"}"
+}
+
+priv fn read_songs(v: std.json.Value) -> Vec<Song> fails { Error } {
+    let songs: Vec<Song> = []
+    if v.get_view("clips") is .Some(list) && list.is_array() {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(item) { songs.push(read_song(item)?) }
+        }
+    } else {
+        songs.push(read_song(v)?)
+    }
+    songs
+}
+
+priv fn read_song(v: std.json.Value) -> Song fails { Error } {
+    let id = checked_id(text_field(v, "id")) catch { _ => fail .BadAnswer }
+    let status: Status = match text_field(v, "status") {
+        "queued" => Status.Queued,
+        "streaming" => Status.Streaming,
+        "complete" => Status.Complete,
+        "error" => Status.Failed,
+        _ => Status.Other,
+    }
+    let nothing = std.json.Value.Null
+    let more = v.get_view("metadata") ?? nothing
+    let duration = if v.get_view("duration") is .Some(d) { d.as_f64() } else if more.get_view("duration") is .Some(d) { d.as_f64() } else { Option<f64>.None }
+    Song {
+        id, title: text_field(v, "title"), status, page_url: web_address(v, "song_url"), cover_url: web_address(v, "image_url"),
+        created_at: some_text(v, "created_at"), duration_s: duration,
+        model: either(some_text(more, "model"), some_text(v, "model")), style: either(some_text(more, "style"), some_text(v, "style")),
+        error: some_text(v, "error"), notice: some_text(v, "moderation_warning"),
+    }
+}
+
+/// `confirm` spends a download credit. Only `Suno.accept` sets it.
+priv fn download_arguments(id: str, format: AudioFormat, confirm: bool) -> str fails { Error } {
+    let word = if format is .Mp3 { "mp3" } else { "wav" }
+    let yes = if confirm { ",\"confirm\":true" } else { "" }
+    "{\"id\":${std.json.encode(checked_id(id)?)},\"format\":\"$word\"$yes}"
+}
+
+/// Whether `v` says `word`, as its status or as a field of that name.
+priv fn says(v: std.json.Value, word: str) -> bool {
+    if text_field(v, "status") == word { return true }
+    let .Some(f) = v.get_view(word) else { return false }
+    f.is_object() || (f.as_bool() ?? false)
+}
+
+priv fn read_download(site: Site, id: str, format: AudioFormat, v: std.json.Value) -> Download fails { Error } {
+    if says(v, "requires_credit") { return .NeedsCredit { offer: Offer { id: id.clone(), format } } }
+    let url = text_field(v, "url")
+    if url.is_empty() {
+        if says(v, "processing") { return .Processing }
+        fail .BadAnswer
+    }
+    let _ = check_file_address(site, url) catch { _ => fail .BadAnswer }
+    .Ready { link: Link { url: std.Redacted.new(url), expires_at: some_text(v, "expires_at") } }
+}
+
+/// Whether a paid call may have worked although this is what came back.
+priv fn is_doubt(e: Error) -> bool {
+    match e {
+        .Lost | .TimedOut | .Server { .. } | .BadAnswer | .Unclear { .. } => true,
+        _ => false,
+    }
+}
+
+// --- Files ---
+
+priv const MAX_FILE: u64 = 1073741824
+
+/// Opens the file at `url` and follows up to three redirects by itself, each of them checked.
+/// No token is sent: the address is the permission.
+priv fn open_file(site: Site, url: str) -> u64 needs { Transport } fails { Error } {
+    let place = url.clone()
+    for _ in 0..4 {
+        let _ = check_file_address(site, place)?
+        let id = Transport.open(Request { url: place.clone(), plain: site.local, connect_ms: site.connect_ms, total_ms: 0, idle_s: site.idle_s }) catch { e => fail transport_failed(e) }
+        let head = Transport.head(id) catch { e => {
+            Transport.close(id)
+            fail transport_failed(e)
+        } }
+        if head.status == 200 { return id }
+        Transport.close(id)
+        match head.status {
+            301 | 302 | 303 | 307 | 308 => place = header(head.headers, "location") ?? "",
+            // The address is only good for a while.
+            401 | 403 | 404 | 410 => fail .NotFound,
+            429 => fail .RateLimited { wait_s: 60 },
+            s => {
+                if s >= 500 { fail .Server { status: s } }
+                fail .BadAnswer
+            }
+        }
+    }
+    fail .BadAnswer
+}
+
+/// Writes the file behind `link` to `path`, which must not exist. A failure leaves nothing.
+priv fn save_file(site: Site, link: Link, path: str) -> u64 needs { Transport, std.sys.Fs } fails { Error } {
+    let fd = std.sys.Fs.open(path, .CreateNew) catch { _ => fail .File }
+    let result = try copy_file(site, link, fd)
+    let closed = (try std.sys.Fs.close(move fd)).is_ok()
+    if result is .Ok(n) && closed { return n }
+    std.sys.Fs.remove(path) ?? ()
+    if result is .Err(e) { fail e.clone() }
+    fail .File
+}
+
+priv fn copy_file(site: Site, link: Link, fd: std.os.Fd) -> u64 needs { Transport, std.sys.Fs } fails { Error } {
+    let url = link.url.expose().to_owned()
+    let id = open_file(site, url)?
+    defer Transport.close(id)
+    let buffer = Vec.filled<u8>(65536, 0)
+    let total: u64 = 0
+    loop {
+        let n = Transport.read(id, mut buffer.items.slice_mut(0, buffer.len())) catch { e => fail transport_failed(e) }
+        if n == 0 { break }
+        total += n
+        if total > MAX_FILE { fail .BadAnswer }
+        std.sys.Fs.write_all(fd, buffer.view_of()[0..n]) catch { _ => fail .File }
+    }
+    if total == 0 { fail .BadAnswer }
+    total
+}

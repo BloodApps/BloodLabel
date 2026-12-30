@@ -1,0 +1,272 @@
+namespace suno
+
+// MCP over streamable HTTP, only what calling tools needs. The version of 2026-07-28 has no
+// session. A server that does not know it gets `initialize` and the version of 2025-11-25.
+
+/// Takes a stream of server-sent events apart.
+priv struct Events {
+    line: std.bytes.Bytes
+    // The `data` lines of the event that is arriving.
+    data: Vec<str>
+    // The last byte was `\r`, which ends a line together with a following `\n`.
+    after_return: bool
+}
+
+priv fn new_events() -> Events { Events { line: std.bytes.Bytes.new(), data: [], after_return: false } }
+
+/// The data of every event that `bytes` completes.
+priv fn feed_events(mut e: Events, bytes: [u8]) -> Vec<str> {
+    let found: Vec<str> = []
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if b == '\n' && e.after_return {
+            e.after_return = false
+            continue
+        }
+        e.after_return = b == '\r'
+        if b != '\n' && b != '\r' {
+            e.line.push_byte(b)
+            continue
+        }
+        let line = std.text.from_utf8_lossy(e.line)
+        e.line.clear()
+        if line.is_empty() {
+            if !e.data.is_empty() { found.push(std.text.join(e.data, "\n")) }
+            e.data.clear()
+        } else if line == "data" {
+            e.data.push("")
+        } else if line.starts_with("data:") {
+            let start: u64 = if line.starts_with("data: ") { 6 } else { 5 }
+            e.data.push(line[start..line.len()].clone())
+        }
+    }
+    found
+}
+
+/// Whether `text` is the answer to the message `id`. Notifications and requests of the server are not.
+priv fn answers(text: str, id: u64) -> bool {
+    let v = std.json.decode_value_bytes(text, 32) ?? { return false }
+    let same = v.get_view("id") is .Some(n) && n.as_u64() == .Some(id)
+    same && (v.get_view("result").is_some() || v.get_view("error").is_some())
+}
+
+/// What we agreed on with the server. An empty `version`: nothing yet.
+priv struct Dialect {
+    version: str
+    // Only in the old version, and only if the server wants one.
+    session: str
+    // The tools of the server, empty when it did not name all of them.
+    tools: Vec<str>
+    last_id: u64
+}
+
+priv const NEW_VERSION: str = "2026-07-28"
+priv const OLD_VERSION: str = "2025-11-25"
+priv const MAX_ANSWER: u64 = 8388608
+
+priv fn new_dialect() -> std.sync.Mutex<Dialect> {
+    std.sync.Mutex.new(Dialect { version: "", session: "", tools: [], last_id: 0 })
+}
+
+/// `params` are the fields of the object, without its braces. `id` 0 makes a notification.
+priv fn rpc_request(site: Site, d: Dialect, id: u64, method: str, name: str, params: str, total_ms: u32) -> Request {
+    let headers = [("Content-Type", "application/json"), ("Accept", "application/json, text/event-stream")].to_vec()
+    let fields = params.clone()
+    if d.version == NEW_VERSION {
+        headers.push(("Mcp-Method", method.clone()))
+        if !name.is_empty() { headers.push(("Mcp-Name", name.clone())) }
+        if !fields.is_empty() { fields.push(",") }
+        fields.push("\"_meta\":{\"io.modelcontextprotocol/protocolVersion\":\"$NEW_VERSION\",\"io.modelcontextprotocol/clientInfo\":{\"name\":\"BloodLabel\",\"version\":\"1\"},\"io.modelcontextprotocol/clientCapabilities\":{}}")
+    }
+    if !d.version.is_empty() { headers.push(("MCP-Protocol-Version", d.version.clone())) }
+    if !d.session.is_empty() { headers.push(("MCP-Session-Id", d.session.clone())) }
+    let number = if id == 0 { "" } else { "\"id\":$id," }
+    Request {
+        url: site.server.clone(), plain: site.local, post: true, headers, connect_ms: site.connect_ms, total_ms,
+        body: std.bytes.of_str("{\"jsonrpc\":\"2.0\",$number\"method\":\"$method\",\"params\":{$fields}}"),
+    }
+}
+
+/// The versions a refusing server offers instead.
+priv fn offered(answer: Answer) -> Vec<str> {
+    let found: Vec<str> = []
+    let v = std.json.decode_value_bytes(answer.body, 32) ?? { return found }
+    let .Some(error) = v.get_view("error") else { return found }
+    let .Some(data) = error.get_view("data") else { return found }
+    for version in [NEW_VERSION, OLD_VERSION] {
+        if lists(data, "supported", version) { found.push(version.clone()) }
+    }
+    found
+}
+
+/// Finds out once which protocol the server speaks. This never costs anything, so that nothing
+/// that costs something has to be sent twice for it.
+priv fn agree(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, dialect: std.sync.Mutex<Dialect>) needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+    dialect.with { mut d =>
+        if !d.version.is_empty() { return () }
+        let next = Dialect { version: NEW_VERSION, session: "", tools: [], last_id: d.last_id }
+        let answer = list_tools(site, tokens, view, mut next)?
+        if answer.status == 400 || answer.status == 404 || answer.status == 405 || answer.status == 406 {
+            // The same version again would mean that something else is wrong.
+            if offered(answer).contains(NEW_VERSION) { fail refusal(answer) }
+            start_session(site, tokens, view, mut next)?
+            answer = list_tools(site, tokens, view, mut next)?
+        }
+        next.tools = tool_names(rpc_result(answer)?)
+        d = next.clone()
+    }
+}
+
+priv fn list_tools(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, mut d: Dialect) -> Answer needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+    d.last_id += 1
+    authorized(site, tokens, view, rpc_request(site, d, d.last_id, "tools/list", "", "", site.tool_ms), MAX_ANSWER, .Event { id: d.last_id })?
+}
+
+/// Empty when there are more pages: then a missing name proves nothing.
+priv fn tool_names(result: std.json.Value) -> Vec<str> {
+    let names: Vec<str> = []
+    if !text_field(result, "nextCursor").is_empty() { return names }
+    if result.get_view("tools") is .Some(list) {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(tool) { names.push(text_field(tool, "name")) }
+        }
+    }
+    names
+}
+
+/// `initialize` of the old protocol.
+priv fn start_session(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, mut d: Dialect) needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+    d.version = ""
+    d.last_id += 1
+    let params = "\"protocolVersion\":\"$OLD_VERSION\",\"capabilities\":{},\"clientInfo\":{\"name\":\"BloodLabel\",\"version\":\"1\"}"
+    let answer = authorized(site, tokens, view, rpc_request(site, d, d.last_id, "initialize", "", params, site.tool_ms), MAX_ANSWER, .Event { id: d.last_id })?
+    let version = text_field(rpc_result(answer)?, "protocolVersion")
+    let known: Vec<str> = [OLD_VERSION, "2025-06-18", "2025-03-26"]
+    if !known.contains(version) { fail .BadAnswer }
+    d.version = version
+    d.session = header(answer.headers, "mcp-session-id") ?? ""
+    let ready = authorized(site, tokens, view, rpc_request(site, d, 0, "notifications/initialized", "", "", site.tool_ms), MAX_ANSWER, .Start)?
+    if ready.status != 200 && ready.status != 202 && ready.status != 204 { fail refusal(ready) }
+}
+
+/// Calls a tool with `arguments`, a JSON object, and returns its result, which is an object.
+/// `costs`: never sends it a second time by itself.
+priv fn call_tool(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, dialect: std.sync.Mutex<Dialect>, name: str, arguments: str, total_ms: u32, costs: bool) -> std.json.Value needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+    let again = !costs
+    loop {
+        agree(site, tokens, view, dialect)?
+        let d = dialect.with { mut d =>
+            d.last_id += 1
+            d.clone()
+        }
+        if !d.tools.is_empty() && !d.tools.contains(name) { fail .NotFound }
+        let request = rpc_request(site, d, d.last_id, "tools/call", name, "\"name\":${std.json.encode(name)},\"arguments\":$arguments", total_ms)
+        let answer = authorized(site, tokens, view, request, MAX_ANSWER, .Event { id: d.last_id })?
+        let lost_session = answer.status == 404 && !d.session.is_empty()
+        if lost_session || answer.status == 400 {
+            // Agree anew before the next call.
+            dialect.with { mut now => if now.session == d.session { now.version = "" } }
+        }
+        if lost_session {
+            if again {
+                again = false
+                continue
+            }
+            fail .Lost
+        }
+        return tool_value(rpc_result(answer) catch { e => fail clean_error(tokens, e) }) catch { e => fail clean_error(tokens, e) }
+    }
+}
+
+/// The `result` of a JSON-RPC answer.
+priv fn rpc_result(answer: Answer) -> std.json.Value fails { Error } {
+    if answer.status != 200 { fail refusal(answer) }
+    let v = json_of(answer.body)?
+    if v.get_view("error") is .Some(error) {
+        let text = text_field(error, "message")
+        let code = if error.get_view("code") is .Some(c) { c.as_i64() ?? 0 } else { 0 }
+        if code == -32600 || code == -32601 || code == -32602 { fail .Refused { text } }
+        fail .Unclear { text }
+    }
+    let .Some(result) = v.get_view("result") else { fail .BadAnswer }
+    result.to_owned()
+}
+
+/// The object that a tool answered with, or the error it reported.
+priv fn tool_value(result: std.json.Value) -> std.json.Value fails { Error } {
+    let failed = result.get_view("isError") is .Some(e) && (e.as_bool() ?? false)
+    let value = std.json.Value.Null
+    let texts = ""
+    if result.get_view("structuredContent") is .Some(s) && s.is_object() {
+        value = s.to_owned()
+    } else if result.get_view("content") is .Some(content) {
+        for i in 0..content.len() {
+            let .Some(item) = content.at_view(i) else { continue }
+            let text = text_field(item, "text")
+            let parsed = std.json.decode_value_bytes(text, 32) ?? std.json.Value.Null
+            if parsed.is_object() && !value.is_object() { value = parsed.clone() }
+            texts.push(text)
+        }
+    }
+    if failed {
+        if value.is_object() { fail refused(0, value, .None) }
+        fail .Unclear { text: texts }
+    }
+    if !value.is_object() { fail .BadAnswer }
+    value
+}
+
+/// The error for an HTTP answer that is not a success.
+priv fn refusal(answer: Answer) -> Error {
+    let wait = if header(answer.headers, "retry-after") is .Some(w) { (try std.num.parse_u64(w)).ok() } else { Option<u64>.None }
+    refused(answer.status, std.json.decode_value_bytes(answer.body, 32) ?? std.json.Value.Null, wait)
+}
+
+/// Turns a status, or 0, and Suno's `code` and `reason` into an error.
+priv fn refused(status: u16, v: std.json.Value, wait: Option<u64>) -> Error {
+    let code = text_field(v, "code")
+    let reason = text_field(v, "reason")
+    let text = text_field(v, "error")
+    if text.is_empty() { text = text_field(v, "message") }
+    if status == 402 || (one_of(code, ["insufficient_credits", "quota_exhausted"]) || one_of(reason, ["insufficient_credits", "quota_exhausted"])) { return .NoCredits }
+    if (one_of(code, ["daily_limit_exceeded", "quota_exceeded"]) || one_of(reason, ["daily_limit_exceeded", "quota_exceeded"])) { return .DailyLimit }
+    if status == 429 || (one_of(code, ["rate_limited"]) || one_of(reason, ["rate_limited"])) { return .RateLimited { wait_s: std.num.min(wait ?? 60, 86400).to_u32() } }
+    if (one_of(code, ["plan_required", "trial_restricted", "feature_not_on_plan"]) || one_of(reason, ["plan_required", "trial_restricted", "feature_not_on_plan"])) { return .NeedsPlan }
+    if status == 401 || status == 403 || (one_of(code, ["no_permission", "forbidden"]) || one_of(reason, ["no_permission", "forbidden"])) { return .NotAllowed }
+    if status == 404 || (one_of(code, ["not_found", "invalid_asset"]) || one_of(reason, ["not_found", "invalid_asset"])) { return .NotFound }
+    if status == 400 || (one_of(code, ["invalid_request", "invalid_format", "format_unsupported"]) || one_of(reason, ["invalid_request", "invalid_format", "format_unsupported"])) { return .Refused { text } }
+    if status >= 500 { return .Server { status } }
+    .Unclear { text }
+}
+
+priv fn one_of(word: str, list: [str]) -> bool {
+    for w in list { if w == word { return true } }
+    false
+}
+
+/// Makes Suno's words safe to show.
+priv fn clean_error(tokens: std.sync.Mutex<Held>, e: Error) -> Error {
+    match e {
+        .Refused { text } => .Refused { text: clean_text(tokens, text) },
+        .Unclear { text } => .Unclear { text: clean_text(tokens, text) },
+        other => other.clone(),
+    }
+}
+
+/// At most 500 characters, without control characters and without the tokens.
+priv fn clean_text(tokens: std.sync.Mutex<Held>, text: str) -> str {
+    let plain = text.clone()
+    if tokens.with({ mut h => h.tokens.clone() }) is .Some(t) {
+        for token in [t.access.clone(), t.refresh.clone()] {
+            if !token.is_empty() { plain = plain.replace(token, "...") }
+        }
+    }
+    let short = ""
+    let count: u64 = 0
+    for c in plain.chars() {
+        if count == 500 { break }
+        count += 1
+        if c < 32 || (c >= 127 && c < 160) { short.push(" ") } else { std.text.push_char(mut short, c) }
+    }
+    short
+}

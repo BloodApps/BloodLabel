@@ -155,6 +155,8 @@ priv enum Reading {
     Whole,
     /// Only the start of the body, which may never end.
     Start,
+    /// The answer to this JSON-RPC message. In a stream of events the rest is not waited for.
+    Event { id: u64 },
 }
 
 /// Sends `request` once and reads the whole answer, at most `max` bytes.
@@ -168,6 +170,23 @@ priv fn read_answer(request: Request, max: u64, reading: Reading) -> Answer need
     let head = Transport.head(id) catch { e => fail transport_failed(e) }
     let body = std.bytes.Bytes.new()
     let buffer = Vec.filled<u8>(65536, 0)
+    let is_stream = head.status == 200 && (header(head.headers, "content-type") ?? "").starts_with("text/event-stream")
+    if reading is .Event { id: wanted } && is_stream {
+        let events = new_events()
+        let total: u64 = 0
+        loop {
+            let n = Transport.read(id, mut buffer.items.slice_mut(0, buffer.len())) catch { e => fail transport_failed(e) }
+            if n == 0 { fail .Lost }
+            total += n
+            if total > max { fail .BadAnswer }
+            for data in feed_events(mut events, buffer.view_of()[0..n]) {
+                if answers(data, wanted) {
+                    body.push_str(data)
+                    return Answer { status: head.status, headers: head.headers.clone(), body }
+                }
+            }
+        }
+    }
     loop {
         let n = Transport.read(id, mut buffer.items.slice_mut(0, buffer.len())) catch { e => fail transport_failed(e) }
         if n == 0 { break }

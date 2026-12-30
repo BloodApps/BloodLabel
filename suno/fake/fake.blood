@@ -78,10 +78,12 @@ pub struct Counts { pub songs: u64, pub credits_spent: u64, pub downloads_spent:
 pub enum Visit { Agree, Deny, WrongStateFirst, WrongIss, NoIss, SilentFirst, Never, NoBrowser }
 
 pub shareable service Fake {
+    /// The port on 127.0.0.1, for `suno.Site.local`.
     fn port() -> u16
     /// The next request for `on` meets this fault once. `on` is a tool, a method such as
     /// `tools/list`, or `resource`, `metadata`, `register`, `token`, `revoke`, `file`, `stream`.
     fn fault(on: str, what: Fault)
+    /// Changes how the server behaves from the next request on.
     fn set(what: Setting)
     /// The access tokens stop working, the refresh tokens do not.
     fn expire_tokens()
@@ -89,20 +91,26 @@ pub shareable service Fake {
     fn end_session()
     /// Everything that arrived, in order.
     fn seen() -> Vec<Seen>
+    /// What the server has done so far.
     fn counts() -> Counts
     /// Opens the sign-in address like a browser does, a moment later.
     fn visit(url: str, how: Visit)
+    /// Ends `serve`. Tests call `finish`, which also waits for it.
     fn stop()
 
-    // For `serve`.
+    /// For `serve`: whether `stop` was called.
     fn is_stopped() -> bool
+    /// For `serve`: the next connection. Fails with `WouldBlock` when there is none.
     fn next_caller() -> std.os.Fd from {} fails { std.sys.IoError }
+    /// For `serve`: the next job of `visit`.
     fn next_visit() -> Option<(str, Visit)>
+    /// For `serve`: does the work of one request.
     fn handle(request: Incoming) -> Reply
-    /// Where the sign-in page leads. `None`: it shows an error.
+    /// For `serve`: where the sign-in page leads. `None`: it shows an error.
     fn authorize(url: str) -> Option<str>
 }
 
+/// Listens as soon as it is provided, and answers while `serve` runs.
 pub layer Fake.Live: Fake needs { std.sys.Net } fails { std.sys.IoError } {
     let listener: std.os.Fd = open_listener()?
     defer std.sys.Net.close_quiet(move listener)
@@ -315,7 +323,11 @@ priv fn respond(mut w: World, r: Incoming) -> Reply {
             .RpcError { code, text } => message_reply(w, "{\"jsonrpc\":\"2.0\",\"id\":${rpc_id(message)},\"error\":{\"code\":$code,\"message\":${quoted(text)}}}"),
             .NotJson => json_reply(200, "this is not JSON"),
             .NoEnd => Reply { status: 200, headers: "Content-Type: text/event-stream\r\n", body: bytes_of(": wait\n\n"), hold: true },
-            .TooLarge => json_reply(200, "\"${std.text.repeat("a", 9000000)}\""),
+            .TooLarge => if w.stream {
+                Reply { status: 200, headers: "Content-Type: text/event-stream\r\n", body: bytes_of(": ${std.text.repeat("a", 9000000)}\n"), hold: true }
+            } else {
+                json_reply(200, "\"${std.text.repeat("a", 9000000)}\"")
+            },
             .TooDeep => json_reply(200, "{\"jsonrpc\":\"2.0\",\"id\":${rpc_id(message)},\"result\":${std.text.repeat("[", 100)}${std.text.repeat("]", 100)}}"),
             .Redirect { to } => Reply { status: 302, headers: "Location: $to\r\n" },
         }
