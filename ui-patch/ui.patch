@@ -490,10 +490,20 @@ index 669619c..df88ef6 100644
  }
  #endif
 diff --git a/linux/wgpu_linux.c b/linux/wgpu_linux.c
-index e131f42..681833f 100644
+index e131f42..1051e27 100644
 --- a/linux/wgpu_linux.c
 +++ b/linux/wgpu_linux.c
-@@ -1035,6 +1035,35 @@ void ui_gpu_release_image(UiGpu *g, uint32_t image) {
+@@ -811,6 +811,9 @@ UiGpu *ui_gpu_create(const UiSurface *surf, uint32_t width_pt, uint32_t height_p
+     WGPURequestAdapterOptions aopts = WGPU_REQUEST_ADAPTER_OPTIONS_INIT;
+     aopts.backendType = WGPUBackendType_Vulkan;
+     aopts.compatibleSurface = g->surface;
++    // Two graphics chips: take the strong one. The small one in the processor was too slow for the
++    // 3D scenes when the screen hangs on the other card (docs/scene.md).
++    aopts.powerPreference = WGPUPowerPreference_HighPerformance;
+     AdapterWait *aw = calloc(1, sizeof(*aw));
+     if (!aw) { ui_gpu_destroy(g); return NULL; }
+     atomic_init(&aw->refs, 2u);
+@@ -1035,6 +1038,35 @@ void ui_gpu_release_image(UiGpu *g, uint32_t image) {
      if (g && slot != UINT32_MAX) drop_image(&g->images[slot]);
  }
  
@@ -529,7 +539,7 @@ index e131f42..681833f 100644
  // Draws 'count' image instances from 'first', one draw per run of instances naming the same image;
  // an instance whose image is not uploaded draws nothing.
  static void draw_images(UiGpu *g, WGPURenderPassEncoder rp, uint32_t first, uint32_t count) {
-@@ -2084,6 +2113,10 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
+@@ -2084,6 +2116,10 @@ uint32_t ui_gpu_upload_image(UiGpu *g, uint32_t image, const uint8_t *rgba, uint
      return 0;
  }
  
@@ -540,7 +550,7 @@ index e131f42..681833f 100644
  void ui_gpu_release_image(UiGpu *g, uint32_t image) {
      (void)g; (void)image;
  }
-@@ -2244,6 +2277,7 @@ UI_LINUX_DEP_LIB("freetype");
+@@ -2244,6 +2280,7 @@ UI_LINUX_DEP_LIB("freetype");
  #include <hb.h>
  #include <hb-ft.h>
  #include "hb_linux.h"
@@ -548,7 +558,7 @@ index e131f42..681833f 100644
  
  #define MEASURE_PATH_CAP  1024u
  #define MEASURE_FONT_CAP  64u
-@@ -2287,6 +2321,7 @@ typedef struct {
+@@ -2287,6 +2324,7 @@ typedef struct {
      uint64_t          clock;
      uint64_t          next_reg_id;
      MeasureWidthEntry widths[MEASURE_WIDTH_CAP];
@@ -556,7 +566,7 @@ index e131f42..681833f 100644
  } UiMeasureCtx;
  
  static pthread_mutex_t g_measure_mu = PTHREAD_MUTEX_INITIALIZER;
-@@ -2574,35 +2609,9 @@ float ui_text_measure(
+@@ -2574,35 +2612,9 @@ float ui_text_measure(
      }
      if (fb == f) fb = NULL;
  
