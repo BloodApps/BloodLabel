@@ -9,5 +9,13 @@ Lock {
       hash: "blake3:29300753598b7b2ed59578eaa5fb46863b027a5ff465fd2a8732e2ff4b8557e7"
       path: "pkg/audio"
     }
+    LockedDep {
+      name: "theme"
+      url: "https://github.com/BloodApps/BloodTheme.git"
+      version: "0.1.0"
+      commit: "9bdf56ef089fc6ec73a9bda39642d6d4a2f6ae71"
+      hash: "blake3:2e4a9c2a722eb90d6c3e8155095f1dc6795ece9e92de579c135ac7dae82d6265"
+      path: "theme"
+    }
   ]
 }

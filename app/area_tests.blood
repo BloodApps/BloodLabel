@@ -1,0 +1,110 @@
+namespace app
+
+/// Each letter is 10 wide.
+priv fn laid(text: str, width: f32) -> Area {
+    let a = Area.new()
+    let _ = a.edit(.Put { text: text.clone() })
+    a.lay_out(width) { piece => letters(piece) }
+    a
+}
+
+priv fn letters(text: str) -> f32 {
+    let n: f32 = 0.0
+    for i in 0..text.len() { if text.byte(i) & 0xC0 != 0x80 { n += 10.0 } }
+    n
+}
+
+priv fn lines_of(text: str, width: f32) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in break_lines(text, width, |piece| letters(piece)) { out.push(text[line.from..line.to].clone()) }
+    out
+}
+
+test "lines break before a word that does not fit" {
+    assert lines_of("", 100.0) == [""]
+    assert lines_of("one two", 100.0) == ["one two"]
+    assert lines_of("one two three", 80.0) == ["one two", "three"]
+    assert lines_of("one\n\ntwo\n", 80.0) == ["one", "", "two", ""]
+}
+
+test "a word that is wider than the line is broken inside" {
+    assert lines_of("abcdefghij", 40.0) == ["abcd", "efgh", "ij"]
+    assert lines_of("äöüäöü", 30.0) == ["äöü", "äöü"]
+    // Even a line without room gets a letter, so it ends.
+    assert lines_of("abc", 1.0) == ["a", "b", "c"]
+}
+
+test "no letter is lost, and the lines are in order" {
+    for width in [1.0f32, 25.0, 60.0, 95.0, 400.0] {
+        let text = "Two voices,  one fire\n and a fiddle that was older than both."
+        let last: u64 = 0
+        for line in break_lines(text, width, |piece| letters(piece)) {
+            assert line.from >= last && line.to >= line.from
+            assert text[last..line.from].trim().is_empty()
+            last = line.to
+        }
+        assert text[last..].trim().is_empty()
+    }
+}
+
+test "typing, deleting and moving" {
+    let a = laid("one two three", 80.0)
+    assert a.selection.caret == 13 && a.row() == 1 && a.caret_x() == 50.0
+    let _ = a.edit(.Move { way: .Up, select: false })
+    assert a.row() == 0 && a.selection.caret == 5
+    let _ = a.edit(.Move { way: .Up, select: false })
+    assert a.selection.caret == 0
+    let _ = a.edit(.Move { way: .WordRight, select: true })
+    assert a.selected() == "one "
+    assert a.edit(.Put { text: "1 " }) && a.text() == "1 two three"
+    assert a.edit(.Erase { way: .WordRight }) && a.text() == "1 three"
+    assert a.edit(.Erase { way: .Left }) && a.text() == "1three"
+    let _ = a.edit(.Move { way: .TextEnd, select: false })
+    assert !a.edit(.Erase { way: .Right })
+}
+
+test "Up and Down aim at the same place across a short line" {
+    let a = laid("abcdef\nx\nabcdef", 200.0)
+    let _ = a.edit(.Move { way: .LineStart, select: false })
+    for _i in 0..4u64 { let _ = a.edit(.Move { way: .Right, select: false }) }
+    let _ = a.edit(.Move { way: .Up, select: false })
+    assert a.selection.caret == 8
+    let _ = a.edit(.Move { way: .Up, select: false })
+    assert a.selection.caret == 4
+}
+
+test "a letter of several bytes is one step" {
+    let a = laid("ä🎸", 200.0)
+    let _ = a.edit(.Move { way: .Left, select: false })
+    assert a.selection.caret == 2
+    assert a.edit(.Erase { way: .Left }) && a.text() == "🎸"
+    let _ = a.edit(.Place { at: 2, select: false })
+    assert a.selection.caret == 0
+}
+
+test "undo and redo" {
+    let a = laid("one", 200.0)
+    let _ = a.edit(.SelectAll)
+    assert a.edit(.Put { text: "two" })
+    assert a.edit(.Undo) && a.text() == "one"
+    assert a.edit(.Redo) && a.text() == "two"
+    assert !a.edit(.Redo)
+}
+
+test "pasted line ends become one kind, and lines are laid out again" {
+    let a = laid("x", 200.0)
+    assert a.is_laid()
+    assert a.edit(.Put { text: "\r\na\rb" }) && a.text() == "x\na\nb"
+    assert !a.is_laid()
+}
+
+test "text of an input method is not in the text yet" {
+    let a = laid("x", 200.0)
+    assert !a.edit(.Compose { text: "ni" }) && a.text() == "x" && a.composing == "ni"
+    assert a.edit(.Put { text: "ni" }) && a.composing.is_empty()
+}
+
+test "a click finds the nearest place" {
+    let a = laid("abc", 200.0)
+    assert a.lines[0].nearest(-5.0) == 0 && a.lines[0].nearest(14.0) == 1 && a.lines[0].nearest(16.0) == 2 && a.lines[0].nearest(900.0) == 3
+}

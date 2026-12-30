@@ -1,0 +1,55 @@
+namespace app
+
+test "colours are read, and nothing else is" {
+    assert colour("#e0483e") == .Some(0xe0483e)
+    assert colour("#FFFFFF") == .Some(0xffffff)
+    assert colour("") is .None && colour("e0483e0") is .None && colour("#e0483") is .None && colour("#e0483g") is .None && colour("#é0483") is .None
+}
+
+test "contrast is that of WCAG" {
+    assert std.f32.abs(contrast(0xffffff, 0) - 21.0) < 0.01
+    assert contrast(0x808080, 0x808080) == 1.0
+    assert std.f32.abs(contrast(0x777777, 0xffffff) - 4.48) < 0.01
+}
+
+test "mixing goes from one colour to the other" {
+    assert mix(0x102030, 0xf0e0d0, 0.0) == 0x102030
+    assert mix(0x102030, 0xf0e0d0, 1.0) == 0xf0e0d0
+    assert mix(0, 0xffffff, 0.5) == 0x808080
+}
+
+test "the main button gets darker as docs/design.md says" {
+    let dark = Look.of("vein", false)
+    assert dark.accent_moved(false) == 0xc51a30 && dark.accent_moved(true) == 0xaa172a
+    let light = Look.of("vein", true)
+    assert light.accent_moved(false) == 0xbe172d && light.accent_moved(true) == 0xa41427
+}
+
+test "texts can be read in every theme and both modes" {
+    for t in theme.all() {
+        for light in [false, true] {
+            let l = Look.of(t.id, light)
+            for (text, ground) in [(l.p.text, l.p.bg), (l.p.text, l.p.panel), (l.p.text, l.p.raised), (l.p.quiet, l.p.bg), (l.p.quiet, l.p.panel), (l.p.side_text, l.p.side), (l.p.side_quiet, l.p.side), (l.p.accent_text, l.p.bg), (l.p.bad, l.p.panel), (l.p.on_accent, l.p.accent), (l.p.on_accent, l.accent_moved(false)), (l.p.on_accent, l.accent_moved(true))] {
+                assert contrast(text, ground) >= 4.5
+            }
+            // The initials on the colour of a band, whatever it is.
+            for band in [0u32, 0xffffff, 0x777777, 0x5fbf8a, 0xe0483e] {
+                let (fill, text) = l.badge(.Some(band))
+                assert fill == band && contrast(text, fill) >= 4.5
+            }
+        }
+    }
+}
+
+test "every font of every theme is in the folder of the app" {
+    provide { std.sys.Host } {
+        for t in theme.all() {
+            let f = t.design.fonts
+            let files: Vec<str> = [f.text.file.clone(), f.code.file.clone(), f.heading.file.clone(), f.small_heading.file.clone()]
+            if f.spare is .Some(spare) { files.push(spare.file.clone()) }
+            for file in files { assert std.sys.Fs.exists("app/fonts/$file")? }
+        }
+    }
+}
+
+test "an unknown theme is Vein" { assert Look.of("nothing", false).p.accent == Look.of("vein", false).p.accent }

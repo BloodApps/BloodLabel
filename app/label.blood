@@ -1,0 +1,114 @@
+/// The bands of the label as the app shows them, and the work on the disk.
+///
+/// Reading a folder can take long, for example on a slow drive. So the window never does it: it puts
+/// a `Job` into a queue, `work` does it on a task of its own, and an `Answer` comes back.
+namespace app
+
+/// What the app shows of a band or a solo artist.
+@derive(Eq, Show)
+pub struct Band {
+    /// The folder of the band, which is its name for the app.
+    pub folder: str,
+    pub name: str,
+    pub solo: bool = false,
+    pub genre: str = "",
+    pub about: str = "",
+    pub colour: Option<u32> = .None,
+    pub members: Vec<library.Person> = [],
+    /// The titles of the songs.
+    pub songs: Vec<str> = [],
+}
+
+/// Something to do on the disk.
+@derive(Show)
+pub enum Job {
+    /// Read the label in `folder`.
+    Read { folder: str },
+    /// Create a band, and the label folder first if `create` is true.
+    Sign { folder: str, create: bool, artist: library.Artist },
+    Quit,
+}
+
+/// What came out of a `Job`.
+@derive(Eq, Show)
+pub enum Answer {
+    /// The bands, and how many folders cannot be read.
+    Bands { bands: Vec<Band>, unreadable: u64 },
+    /// There is no folder at the place of the label.
+    Missing,
+    /// The folder is there but cannot be read.
+    Broken,
+    Signed { band: Band },
+    NotSigned,
+}
+
+/// Does jobs until `Job.Quit`. Runs on a task of its own.
+pub fn work(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>) needs { std.sys.Fs } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { return }
+        if job is .Quit { return }
+        let _ = answers.try_send(perform(move job))
+    }
+}
+
+/// Does one job.
+pub fn perform(move job: Job) -> Answer needs { std.sys.Fs } {
+    match move job {
+        .Read { folder } => match try library.Library.open(folder) {
+            .Ok(lib) => read(lib),
+            .Err(e) => if e.kind is .NotFound { .Missing } else { .Broken },
+        }
+        .Sign { folder, create, artist } => {
+            let opened = if create { try library.Library.create(folder) } else { try library.Library.open(folder) }
+            let .Ok(lib) = move opened else { return .NotSigned }
+            let made: Option<library.Entry<library.Artist>> = try lib.create_artist(move artist)
+            if made is .Some(entry) { .Signed { band: band_of(lib, entry) } } else { .NotSigned }
+        }
+        .Quit => .NotSigned,
+    }
+}
+
+priv fn read(lib: library.Library) -> Answer needs { std.sys.Fs } {
+    let .Ok(found) = try lib.artists() else { return .Broken }
+    let bands: Vec<Band> = []
+    for entry in found.entries { bands.push(band_of(lib, entry)) }
+    .Bands { bands, unreadable: found.problems.len() }
+}
+
+priv fn band_of(lib: library.Library, entry: library.Entry<library.Artist>) -> Band needs { std.sys.Fs } {
+    let a = entry.value
+    let songs: Vec<str> = []
+    match try lib.songs(entry) {
+        .Ok(found) => for song in found.entries { songs.push(song.value.title.clone()) },
+        .Err(_) => (),
+    }
+    Band {
+        folder: entry.folder()
+        name: a.name.clone()
+        solo: a.kind is .Solo
+        genre: a.style.clone()
+        about: a.bio.clone()
+        colour: if a.colours.is_empty() { .None } else { colour(a.colours[0]) }
+        members: a.members.clone()
+        songs
+    }
+}
+
+/// Up to two letters for a badge: the first ones of the first and the last word.
+pub fn initials(name: str) -> str {
+    let words: Vec<str> = []
+    for word in name.split(" ") { if !word.trim().is_empty() { words.push(word.trim()) } }
+    if words.is_empty() { return "?" }
+    let first = first_letter(words[0])
+    if words.len() == 1 { return first }
+    "$first${first_letter(words[words.len() - 1])}"
+}
+
+priv fn first_letter(word: str) -> str { std.text.upper(word[0..ui.doc.boundary(word, 1, .After)]) }
+
+/// The names of the members in one line.
+pub fn Band.people(b: Band) -> str {
+    let names: Vec<str> = []
+    for person in b.members { names.push(person.name.clone()) }
+    std.text.join(names, ", ")
+}

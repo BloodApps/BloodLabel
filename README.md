@@ -4,7 +4,7 @@ BloodLabel is a desktop app that works like a small record label of your own: yo
 
 It ships empty: no artists, songs, keys or account data come with it. Your data belongs in a data folder on your computer, never in this repository.
 
-**What works today:** a window opens, and it is empty. Everything else is planned, see [docs/architecture.md](docs/architecture.md).
+**What works today:** you can sign bands and see them in your roster. Everything else is planned, see [docs/architecture.md](docs/architecture.md).
 
 BloodLabel is written in [Blood](https://blood-lang.org/) ([source](https://github.com/anomalyco/blood)). Another language is also called Blood (`jkindrix/blood`), and its documentation does not apply here. Blood is early pre-alpha, so the version is pinned in `workspace.blood`.
 
@@ -23,9 +23,11 @@ Only `xcb-imdkit` may be missing: then the window has no input methods on X11.
 blood=$(./setup.sh)                  # compiler, window library and wgpu-native, into build/
 export PATH="$blood:$PATH"
 export BLOOD_CC="$PWD/build/cc/clang"
-blood build window.main -o build/bin/window
-build/bin/window
+blood build app.main -o build/bin/app
+build/bin/app
 ```
+
+Your bands are stored in `BloodLabel` in your music folder. `build/bin/app --folder FOLDER` uses another one.
 
 ## Check
 
@@ -52,7 +54,7 @@ Keys, tokens, account data, e-mail addresses, paths from your home folder and re
 
 | Folder | What it is |
 |---|---|
-| `window/` | The program and its window |
+| `app/` | The app: its window, look, pages and texts. `app/fonts/` holds the fonts of BloodTheme with their licences |
 | `sound/` | Plays and records sound through PulseAudio or PipeWire |
 | `player/` | Plays songs from files and streams, and measures them for pictures |
 | `secrets/` | Keeps tokens and keys in the system keyring through libsecret |
@@ -64,4 +66,4 @@ Keys, tokens, account data, e-mail addresses, paths from your home folder and re
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The window library `ui` and its patch have their own licence, see [ui-patch/LICENSE-ui](ui-patch/LICENSE-ui).
+MIT, see [LICENSE](LICENSE). The window library `ui` and its patch have their own licence, see [ui-patch/LICENSE-ui](ui-patch/LICENSE-ui). The fonts in `app/fonts/` are under the SIL Open Font License, and the licence of each one lies beside it.

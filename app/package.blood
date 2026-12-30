@@ -1,0 +1,16 @@
+Package {
+    name: "app"
+    // `.Env` for the arguments, the home folder and the language, `.Fs` for the library and songs,
+    // `.Scheduler` for the tasks that play songs and read the library.
+    caps: [.Env, .Fs, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "library", caps: [.Fs] }
+        Dep { name: "motion", caps: [] }
+        Dep { name: "player", allow_ffi: true, caps: [] }
+        Dep { name: "sound", allow_ffi: true, caps: [] }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.doc", caps: [] }
+        Dep { name: "ui.tokens", caps: [] }
+        Dep { name: "theme", source: .Git { url: "https://github.com/BloodApps/BloodTheme.git", rev: "9bdf56ef089fc6ec73a9bda39642d6d4a2f6ae71", path: "theme" } }
+    ]
+}
