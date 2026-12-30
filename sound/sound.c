@@ -43,6 +43,10 @@ int64_t br_sound_drain(uint64_t id) {
     (void)id;
     return UNSUPPORTED;
 }
+int64_t br_sound_waiting(uint64_t id) {
+    (void)id;
+    return UNSUPPORTED;
+}
 void br_sound_stop(uint64_t id) { (void)id; }
 void br_sound_close(uint64_t id) { (void)id; }
 int64_t br_sound_list(int32_t direction, uint8_t *out, size_t cap) {
@@ -117,6 +121,8 @@ typedef struct {
 #define PA_STREAM_READY 2
 #define PA_STREAM_FAILED 3
 #define PA_STREAM_TERMINATED 4
+#define PA_STREAM_INTERPOLATE_TIMING 0x0002
+#define PA_STREAM_AUTO_TIMING_UPDATE 0x0008
 #define PA_STREAM_DONT_MOVE 0x0200
 #define PA_STREAM_ADJUST_LATENCY 0x2000
 #define PA_OPERATION_RUNNING 0
@@ -174,6 +180,7 @@ typedef void (*source_cb)(pa_context *, const pa_source_info *, int, void *);
     X(int, pa_stream_get_state, (const pa_stream *))                                               \
     X(const char *, pa_stream_get_device_name, (const pa_stream *))                                \
     X(size_t, pa_stream_writable_size, (const pa_stream *))                                        \
+    X(int, pa_stream_get_latency, (pa_stream *, pa_usec_t *, int *))                               \
     X(int, pa_stream_write,                                                                        \
       (pa_stream *, const void *, size_t, void (*)(void *), int64_t, int))                         \
     X(int, pa_stream_peek, (pa_stream *, const void **, size_t *))                                 \
@@ -219,6 +226,8 @@ typedef struct {
     int recording;
     int default_device;
     size_t frame;      // bytes of one sample for every channel
+    uint32_t rate;
+    uint64_t written;  // frames handed over since the stream opened
     size_t read_offset; // how much of the current recorded fragment was taken
     int draining;       // a drain is under way: the server takes one at a time
     int drain_failed;
@@ -441,6 +450,7 @@ static int64_t find(Connection *c, const char *device) {
 static int64_t start_stream(Connection *c, const char *device, uint32_t rate, uint32_t channels) {
     pa_sample_spec spec = {PA_SAMPLE_S16LE, rate, (uint8_t)channels};
     c->frame = 2 * (size_t)channels;
+    c->rate = rate;
     c->stream = pa_stream_new(c->context, c->recording ? "record" : "playback", &spec, NULL);
     if (!c->stream) return BAD_FORMAT;
     pa_stream_set_state_callback(c->stream, on_stream_state, c);
@@ -459,6 +469,8 @@ static int64_t start_stream(Connection *c, const char *device, uint32_t rate, ui
     } else {
         attr.tlength = (uint32_t)(rate / 10 * c->frame);
         attr.prebuf = (uint32_t)(rate / 200 * c->frame);
+        // Both keep the answer of `br_sound_waiting` up to date without asking the server again.
+        flags |= PA_STREAM_INTERPOLATE_TIMING | PA_STREAM_AUTO_TIMING_UPDATE;
         pa_stream_set_write_callback(c->stream, on_request, c);
         started = pa_stream_connect_playback(c->stream, device, &attr, flags, NULL, NULL);
     }
@@ -533,9 +545,32 @@ int64_t br_sound_write(uint64_t id, const int16_t *samples, size_t count) {
         } else {
             size_t part = room < left_over ? room - room % c->frame : left_over;
             if (pa_stream_write(c->stream, data, part, NULL, 0, 0) < 0) result = DISCONNECTED;
+            c->written += part / c->frame;
             data += part;
             left_over -= part;
         }
+    }
+    pa_threaded_mainloop_unlock(c->loop);
+    leave(id);
+    return result;
+}
+
+// Frames that were written and not heard yet. Never waits for the server.
+int64_t br_sound_waiting(uint64_t id) {
+    Connection *c = enter(id);
+    if (!c) return CLOSED;
+    pa_threaded_mainloop_lock(c->loop);
+    int64_t result = c->recording ? BAD_FORMAT : ended(c);
+    if (result == 0) {
+        pa_usec_t time = 0;
+        int negative = 0;
+        // Until the server has told its timing, count a full buffer of 100 ms.
+        uint64_t frames = c->rate / 10;
+        if (pa_stream_get_latency(c->stream, &time, &negative) == 0) {
+            if (time > 60000000) time = 60000000;
+            frames = negative ? 0 : time * c->rate / 1000000;
+        }
+        result = (int64_t)(frames < c->written ? frames : c->written);
     }
     pa_threaded_mainloop_unlock(c->loop);
     leave(id);
