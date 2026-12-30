@@ -165,7 +165,7 @@ test "the page repeats nothing from the request" {
         }
         for answer in answers {
             assert !answer.contains("script")
-            for line in ["Cache-Control: no-store", "Referrer-Policy: no-referrer", "Content-Security-Policy: default-src 'none'", "Connection: close"] {
+            for line in ["Cache-Control: no-store", "Referrer-Policy: no-referrer", "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'", "Connection: close"] {
                 assert answer.contains("\r\n$line\r\n")
             }
         }
@@ -200,4 +200,14 @@ test "a caller that hangs up at once is still heard" {
         }
         assert code == .Ok("a")
     }
+}
+
+test "the page is in two languages and loads nothing" {
+    for done in [true, false] {
+        let page = browser_page(done)
+        assert page.contains("<section lang=\"en\">")
+        assert page.contains("prefers-color-scheme:light")
+        for load in ["<script", "src=", "href=", "url(", "@import", "\u{df}"] { assert !page.contains(load) }
+    }
+    assert browser_page(true) != browser_page(false)
 }
