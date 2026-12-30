@@ -1,0 +1,11 @@
+Package {
+    name: "sound"
+    caps: []
+    // The tests read the environment, call `pactl` and start tasks.
+    test_caps: [.Env, .Process, .Scheduler]
+    ffi: Ffi {
+        symbols: ["br_sound_*"]
+        common: Link { c_sources: ["sound.c"] }
+        linux: Link { libs: ["dl", "pthread"] }
+    }
+}

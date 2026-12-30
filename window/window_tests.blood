@@ -1,0 +1,12 @@
+namespace window
+
+test "the title is the name of the app" {
+    assert title() == "BloodLabel"
+}
+
+test "unknown options are refused" {
+    assert options([]) is .Some(_)
+    assert options(["--check"]) is .Some(_)
+    assert options(["--measure"]) is .Some(_)
+    assert options(["--nope"]) is .None && options(["--check", "--nope"]) is .None
+}
