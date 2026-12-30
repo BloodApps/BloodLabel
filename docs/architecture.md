@@ -10,7 +10,6 @@ The caps of planned packages are a first proposal. The task that creates a packa
 
 | Package | State | Task | What it is for | `caps` |
 |---|---|---|---|---|
-| `window` | exists | #2 | The program and its window, empty so far | `[.Env, .Stdio]` |
 | `sound` | exists | #2 | Plays and records sound | `[]`, tests also `[.Env, .Process, .Scheduler]` |
 | `suno` | exists | #3 | Talks to Suno's MCP server through libcurl, signs in through the system browser, see [suno.md](suno.md) | `[.Clock, .Fs, .Net, .Process, .Random]`: `.Net` only for the local callback address, `.Fs` only to save a song; tests also `[.Env, .Scheduler]` |
 | `suno_fake` | exists | #3 | A fake Suno on this computer for tests | `[.Clock, .Fs, .Net, .Process, .Random, .Scheduler]`, `.Fs` and `.Process` only because it depends on `suno` |
@@ -20,7 +19,7 @@ The caps of planned packages are a first proposal. The task that creates a packa
 | `library` | exists | #5 | Stores artists, songs and versions in the user's data folder, see [library.md](library.md) | `[.Fs]`, tests also `[.Env]` |
 | `player` | exists | #6 | Plays songs, gives loudness and spectrum, decodes MP3 through C | `[]`, tests also `[.Fs, .Env, .Process, .Scheduler]` |
 | `writer` | planned | #7 | Suggests artists, lyrics and style prompts, through Claude or a local model | `[.Net, .Clock]` |
-| `app` | planned | #8 | The app itself: frame, pages and settings. Connects the other packages | everything its packages need |
+| `app` | exists | #8 | The app itself: frame, pages, texts and later settings, see [design.md](design.md). Connects the other packages | `[.Env, .Fs, .Scheduler, .Stdio]` |
 | `landr` | only if built | #13 | Mastering through LANDR's API | `[.Net]` |
 
 The other tasks add no package:
@@ -44,4 +43,4 @@ The other tasks add no package:
 
 ## The window library
 
-`ui.sh` downloads Blood's window library `ui` at a fixed commit, applies `ui-patch/` and puts it into `build/deps/`. `window` and `scene` allow its C code with `allow_ffi: true`. The patch also asks for the strong graphics chip and adds four functions, with which another package can draw into the window (`ui-patch/files/linux/br_scene_host.h`).
+`ui.sh` downloads Blood's window library `ui` at a fixed commit, applies `ui-patch/` and puts it into `build/deps/`. `app` and `scene` allow its C code with `allow_ffi: true`. The patch also asks for the strong graphics chip and adds four functions, with which another package can draw into the window (`ui-patch/files/linux/br_scene_host.h`).
