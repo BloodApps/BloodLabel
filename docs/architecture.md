@@ -14,7 +14,7 @@ The caps of planned packages are a first proposal. The task that creates a packa
 | `sound` | exists | #2 | Plays and records sound | `[]`, tests also `[.Env, .Process, .Scheduler]` |
 | `suno` | planned | #3 | Talks to Suno's MCP server, signs in through the system browser | `[.Net, .Process, .Clock, .Random]` |
 | `secrets` | planned | #3 | Keeps tokens and keys in the system keyring | `[]`, reaches the keyring through C |
-| `scene` | planned | #4 | Draws 3D scenes in the window | `[]` |
+| `scene` | exists | #4 | Draws 3D scenes in the window, see [scene.md](scene.md); `scene/example` (`[.Env, .Stdio]`) shows it | `[]`, reaches the graphics device and X11 through C |
 | `library` | planned | #5 | Stores artists, songs and versions in the user's data folder | `[.Fs, .Random]` |
 | `player` | planned | #6 | Plays songs, gives loudness and spectrum | `[.Fs, .Scheduler]` |
 | `writer` | planned | #7 | Suggests artists, lyrics and style prompts, through Claude or a local model | `[.Net, .Clock]` |
@@ -42,4 +42,4 @@ The other tasks add no package:
 
 ## The window library
 
-`ui.sh` downloads Blood's window library `ui` at a fixed commit, applies `ui-patch/` and puts it into `build/deps/`. `window` allows its C code with `allow_ffi: true`.
+`ui.sh` downloads Blood's window library `ui` at a fixed commit, applies `ui-patch/` and puts it into `build/deps/`. `window` and `scene` allow its C code with `allow_ffi: true`.

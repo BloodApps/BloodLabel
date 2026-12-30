@@ -1,0 +1,380 @@
+/// The program: opens the window, draws when something changed and measures itself on request.
+namespace scene.example
+
+const TITLE: str = "Test Pressing"
+priv const PERIOD_NS: u64 = 16_666_667
+priv const SOFTWARE_NOTE: str = "Still picture: this computer's graphics\ndriver draws on the processor, too\nslowly to move it."
+priv const NO_DEVICE_NOTE: str = "Still picture: there is no graphics\ndriver that can draw it live."
+
+/// What the command line asked for.
+pub struct Options {
+    /// Draw this many frames by itself, print the timings and end. 0 is a normal window.
+    pub frames: u64 = 0
+    /// Fail when something is not as it should be.
+    pub check: bool = false
+    /// Fail when a frame was too slow.
+    pub measure: bool = false
+    /// Do not wait for the next sixtieth of a second.
+    pub unpaced: bool = false
+    /// Show the picture by copying it through memory, to compare.
+    pub copy: bool = false
+    /// Behave as if there were no graphics device for the scene.
+    pub still: bool = false
+    /// Draw live even on a driver that runs on the processor.
+    pub force_3d: bool = false
+    pub spin: bool = false
+    pub less_motion: bool = false
+    /// Write one picture of the window to this PNG file and end.
+    pub shot: str = ""
+    pub yaw: f32 = 0.0
+    pub pitch: f32 = 0.0
+}
+
+/// `None` when an argument is unknown or lacks its value.
+pub fn options(args: Vec<str>) -> Option<Options> {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        let arg = args[i]
+        i += 1
+        match arg {
+            "--check" => { o.check = true; o.force_3d = true }
+            "--measure" => { o.measure = true; o.force_3d = true; o.spin = true; if o.frames == 0 { o.frames = 1200 } }
+            "--unpaced" => o.unpaced = true
+            "--copy" => o.copy = true
+            "--still" => o.still = true
+            "--force-3d" => o.force_3d = true
+            "--spin" => o.spin = true
+            "--less-motion" => o.less_motion = true
+            "--frames" => {
+                if i >= args.len() { return .None }
+                let .Some(n) = (try std.num.parse_u64(args[i])).ok() else { return .None }
+                o.frames = n
+                o.spin = true
+                o.force_3d = true
+                i += 1
+            }
+            "--shot" => {
+                if i >= args.len() { return .None }
+                o.shot = args[i].clone()
+                i += 1
+            }
+            "--yaw" => {
+                if i >= args.len() { return .None }
+                let .Some(x) = (try std.num.parse_f64(args[i])).ok() else { return .None }
+                o.yaw = x.to_f32()
+                i += 1
+            }
+            "--pitch" => {
+                if i >= args.len() { return .None }
+                let .Some(x) = (try std.num.parse_f64(args[i])).ok() else { return .None }
+                o.pitch = x.to_f32()
+                i += 1
+            }
+            _ => return .None
+        }
+    }
+    .Some(o)
+}
+
+/// Reads the command line and runs.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Stdio } {
+    let args: Vec<str> = []
+    let i: u64 = 0
+    while std.sys.Env.arg(i) is .Some(a) { args.push(a); i += 1 }
+    let .Some(o) = options(args) else {
+        std.sys.Stdio.eprintln("Usage: scene.example [--check] [--measure] [--frames N] [--unpaced] [--copy] [--force-3d] [--still] [--spin] [--less-motion] [--shot FILE.png [--yaw A] [--pitch B]]")
+        return 2
+    }
+    provide { ui.WindowHost, scene.Gpu, scene.StillWindow } { run(o) }
+}
+
+priv fn start(o: Options) -> App {
+    let camera = start_camera()
+    camera.turn(o.yaw, o.pitch)
+    let app = App.new(camera)
+    app.less_motion = o.less_motion
+    app.spin = o.spin && !o.less_motion
+    app
+}
+
+/// Opens the window, or falls back to a still picture, and answers the exit code.
+pub fn run(o: Options) -> u8 needs { ui.WindowHost, scene.Gpu, scene.StillWindow, std.sys.Stdio } {
+    let stage = record_world(1024)
+    let mode: ui.SurfaceMode = if o.shot.len() > 0 { .Headless {} } else { .Standard { min_w_pt: 800.0, min_h_pt: 520.0 } }
+    let sh = ui.Window.open(1280.0, 800.0, TITLE, .Dark, mode)
+    if !sh.is_open() { return no_window(mut stage, o) }
+    defer sh.close()
+    let app = start(o)
+    let w = ui.Scene.open<Msg>(512, 1280.0, 800.0)
+    if o.still { return run_still(mut sh, mut w, app, mut stage, o, NO_DEVICE_NOTE) }
+    match try scene.Renderer.open(sh.host_handle(), stage, 1u32) {
+        .Ok(r) => {
+            if r.software() && !o.force_3d {
+                app.live = false
+                app.spin = false
+                app.note = SOFTWARE_NOTE.clone()
+            }
+            let code = if o.check { check(mut sh, mut w, mut app, mut r, mut stage) }
+                else if o.shot.len() > 0 { shot(mut sh, mut w, mut app, mut r, mut stage, o) }
+                else { window(mut sh, mut w, mut app, mut r, mut stage, o) }
+            r.close()
+            code
+        }
+        .Err(e) => {
+            std.sys.Stdio.eprintln("No live 3D (${e}). Showing a still picture.")
+            if o.check || o.measure { return 1 }
+            run_still(mut sh, mut w, app, mut stage, o, NO_DEVICE_NOTE)
+        }
+    }
+}
+
+// ------------------------------------------------------------------ the loop
+
+/// What one turn of the loop did.
+@derive(Copy)
+struct Tick {
+    drew: bool = false
+    presented: bool = false
+    open: bool = true
+    failed: bool = false
+    /// Time the processor needed until everything was handed to the graphics device.
+    work_ns: u64 = 0
+    /// Time the graphics device needed, only when waited for.
+    gpu_ns: u64 = 0
+    /// Time for the copy through memory, only with `--copy`.
+    copy_ns: u64 = 0
+}
+
+struct Loop {
+    events: buf<ui.engine.HostEvent>
+    clock: u64
+    due: u64
+    period: u64 = PERIOD_NS
+    wait_gpu: bool = false
+    copy: bool = false
+    copied: ui.ImageId
+}
+
+fn Loop.new() -> Loop {
+    let now = std.perf.now_ns()
+    let events = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    Loop { events, clock: now, due: now, copied: ui.ImageId.none() }
+}
+
+/// The most pixels the scene is drawn with. A larger room, for example on a screen with two pixels
+/// for each point, shows it stretched: that keeps a small graphics chip at sixty pictures a second.
+pub const BUDGET: f32 = 1_100_000.0
+
+// The size of the picture in pixels: the window without the column of text, within `budget`.
+fn room(mut w: ui.Scene<Msg>, sh: ui.Window, budget: f32) -> (u32, u32) needs { scene.Gpu } {
+    let points = w.vp()
+    if points.w <= SIDE || points.h < 1.0 { return (0u32, 0u32) }
+    let scale = scene.pixel_scale(sh.host_handle())
+    let wide = (points.w - SIDE) * scale
+    let high = points.h * scale
+    let keep = std.f32.min(std.f32.sqrt(budget / std.f32.max(wide * high, 1.0)), 1.0)
+    ((wide * keep + 0.5).to_u32(), (high * keep + 0.5).to_u32())
+}
+
+// Puts what moves where it belongs for this picture.
+priv fn play(mut stage: scene.World, app: App) {
+    let turned = record_place().mul(scene.M4.rotate_z(-app.angle))
+    let arc = arc_place(app.camera.yaw)
+    for i in 0..stage.nodes.len() {
+        // The parts of the record are the things that skip the first shadow caster.
+        if stage.nodes[i].skip == 1u32 { stage.nodes[i].place = turned }
+        if stage.nodes[i].material.surface == .Glow { stage.nodes[i].place = arc }
+    }
+}
+
+// Draws the scene if it has to be, draws the window if it has to be, then waits for the next reason.
+fn tick(
+    mut l: Loop, mut sh: ui.Window, mut w: ui.Scene<Msg>, mut app: App, mut r: scene.Renderer, mut stage: scene.World,
+) -> Tick needs { ui.WindowHost, scene.Gpu } {
+    let t = Tick {}
+    let began = std.perf.now_ns()
+    let seen = scene.on_screen(sh.host_handle())
+    let due = began >= l.due
+    if due {
+        let seconds = std.f32.min((began - l.clock).to_f32() / 1_000_000_000.0, 0.1)
+        l.clock = began
+        if seen && app.animate(seconds) { app.changed = true }
+    }
+    let (width, height) = room(mut w, sh, BUDGET)
+    let stale = app.changed || width != r.width || height != r.height
+    if seen && due && stale && width > 0 && height > 0 {
+        play(mut stage, app)
+        if (try r.draw(stage, app.camera, width, height)).is_err() {
+            t.failed = true
+            return t
+        }
+        if l.wait_gpu {
+            let at = std.perf.now_ns()
+            r.wait()
+            t.gpu_ns = std.perf.now_ns() - at
+        }
+        if l.copy {
+            let at = std.perf.now_ns()
+            let .Ok(p) = try r.read() else { t.failed = true; return t }
+            l.copied = sh.replace_image(l.copied, p.rgba.view_of(), p.w, p.h)
+            app.image = l.copied
+            t.copy_ns = std.perf.now_ns() - at
+        } else {
+            app.image = r.image()
+        }
+        app.changed = false
+        w.invalidate()
+        t.drew = true
+        // Keep the beat, but do not try to catch up after a pause.
+        l.due = if began > l.due + l.period { began + l.period } else { l.due + l.period }
+    }
+    let kind = w.step_host_with(app, mut sh, draw)
+    if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() {
+        t.presented = sh.present(mut w, kind, w.wants_frame()) != 0
+    }
+    t.work_ns = std.perf.now_ns() - began - t.gpu_ns
+
+    let now = std.perf.now_ns()
+    let (wide, high) = room(mut w, sh, BUDGET)
+    let wait: u64 = if !seen {
+        200u64
+    } else if app.moving() || app.changed || wide != r.width || high != r.height {
+        if l.due > now { (l.due - now + 999_999) / 1_000_000 } else { 0u64 }
+    } else if w.wants_frame() {
+        8u64
+    } else {
+        500u64
+    }
+    t.open = {
+        let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut l.events, 0u64, 32u64)
+        sh.poll_inputs_with(wait, mut into, mut w, mut app, ui.OutlineText {}, draw, on)
+    }
+    t
+}
+
+// The normal window, also used to measure.
+priv fn window(
+    mut sh: ui.Window, mut w: ui.Scene<Msg>, mut app: App, mut r: scene.Renderer, mut stage: scene.World, o: Options,
+) -> u8 needs { ui.WindowHost, scene.Gpu, std.sys.Stdio } {
+    let _ = w.step_host_with(app, mut sh, draw)
+    let l = Loop.new()
+    l.copy = o.copy
+    l.wait_gpu = o.frames > 0
+    if o.unpaced { l.period = 0 }
+    let work: Vec<u64> = []
+    let gpu: Vec<u64> = []
+    let copies: Vec<u64> = []
+    let gaps: Vec<u64> = []
+    let last: u64 = 0
+    let shown: u64 = 0
+    loop {
+        let t = tick(mut l, mut sh, mut w, mut app, mut r, mut stage)
+        if t.failed {
+            std.sys.Stdio.eprintln("The graphics device stopped drawing.")
+            return 1
+        }
+        if o.frames > 0 && t.drew {
+            let now = std.perf.now_ns()
+            work.push(t.work_ns)
+            gpu.push(t.gpu_ns)
+            copies.push(t.copy_ns)
+            if last > 0 { gaps.push(now - last) }
+            last = now
+            if t.presented { shown += 1 }
+            if work.len() >= o.frames {
+                std.sys.Stdio.eprintln("device ${r.adapter()}")
+                std.sys.Stdio.eprintln("scene ${r.width}x${r.height} pixels, ${scene.pixel_scale(sh.host_handle())} pixels per point")
+                std.sys.Stdio.eprintln("frames ${work.len()} presented ${shown}")
+                line("work us", work)
+                line("gpu us", gpu)
+                if o.copy { line("copy us", copies) }
+                line("frame us", gaps)
+                if shown < o.frames / 2 { std.sys.Stdio.eprintln("FAIL: only ${shown} of ${o.frames} frames reached the window"); return 1 }
+                if o.measure && at(sorted(gaps), 99) > 17_500_000 { std.sys.Stdio.eprintln("FAIL: slower than 60 pictures per second"); return 1 }
+                return 0
+            }
+        }
+        if !t.open { break }
+    }
+    // Closed before all frames were drawn.
+    if o.frames > 0 { 1 } else { 0 }
+}
+
+priv fn line(name: str, v: Vec<u64>) needs { std.sys.Stdio } {
+    let a = sorted(v)
+    std.sys.Stdio.eprintln("${name} p50 ${at(a, 50) / 1000} p99 ${at(a, 99) / 1000} max ${at(a, 100) / 1000}")
+}
+
+priv fn sorted(v: Vec<u64>) -> Vec<u64> { let c = v.clone(); c.sort(); c }
+priv fn at(v: Vec<u64>, percent: u64) -> u64 { if v.is_empty() { 0 } else { v[(v.len() - 1) * percent / 100] } }
+
+// ------------------------------------------------------------------ one picture, and still pictures
+
+priv fn shot(
+    mut sh: ui.Window, mut w: ui.Scene<Msg>, mut app: App, mut r: scene.Renderer, mut stage: scene.World, o: Options,
+) -> u8 needs { ui.WindowHost, scene.Gpu, std.sys.Stdio } {
+    let _ = w.step_host_with(app, mut sh, draw)
+    // A written picture is not in a hurry: all its pixels are drawn.
+    let (width, height) = room(mut w, sh, 64_000_000.0)
+    play(mut stage, app)
+    if (try r.draw(stage, app.camera, width, height)).is_err() { std.sys.Stdio.eprintln("FAIL: cannot draw the scene"); return 1 }
+    app.image = r.image()
+    if save(mut sh, mut w, app, o.shot) { 0 } else { std.sys.Stdio.eprintln("FAIL: cannot write ${o.shot}"); 1 }
+}
+
+priv fn save(mut sh: ui.Window, mut w: ui.Scene<Msg>, app: App, path: str) -> bool needs { ui.WindowHost } {
+    w.invalidate()
+    let kind = w.step_host_with(app, mut sh, draw)
+    let _ = sh.present_offscreen(mut w, kind, false)
+    sh.screenshot(path)
+}
+
+// The window of `ui` works, the live scene does not: a picture drawn once by the processor.
+priv fn run_still(
+    mut sh: ui.Window, mut w: ui.Scene<Msg>, move app: App, mut stage: scene.World, o: Options, note: str,
+) -> u8 needs { ui.WindowHost } {
+    play(mut stage, app)
+    let picture = stage.still(app.camera, 980, 800)
+    app.live = false
+    app.spin = false
+    app.note = note.clone()
+    app.shape = picture.w.to_f32() / picture.h.to_f32()
+    app.image = sh.upload_image(picture.rgba.view_of(), picture.w, picture.h)
+    if o.shot.len() > 0 { return if save(mut sh, mut w, app, o.shot) { 0 } else { 1 } }
+    let l = Loop.new()
+    let _ = w.step_host_with(app, mut sh, draw)
+    let began = std.perf.now_ns()
+    loop {
+        let kind = w.step_host_with(app, mut sh, draw)
+        if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() { let _ = sh.present(mut w, kind, w.wants_frame()) }
+        if o.frames > 0 && std.perf.now_ns() - began > 1_000_000_000 { return 0 }
+        let open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut l.events, 0u64, 32u64)
+            sh.poll_inputs_with(if w.wants_frame() { 8u64 } else { 500u64 }, mut into, mut w, mut app, ui.OutlineText {}, draw, on)
+        }
+        if !open { return 0 }
+    }
+}
+
+// `ui` cannot open a window, which on Linux means: no graphics driver it can use.
+priv fn no_window(mut stage: scene.World, o: Options) -> u8 needs { scene.StillWindow, std.sys.Stdio } {
+    std.sys.Stdio.eprintln("Cannot open the window: no usable graphics driver. Showing a still picture.")
+    let app = start(o)
+    play(mut stage, app)
+    let picture = stage.still(app.camera, 960, 720)
+    // Nobody may see the terminal, so the picture says it, too.
+    write(mut picture, "STILL PICTURE - NO GRAPHICS DRIVER", 28.0, 682.0, 14.0, 2.2, 4.0, 0xa1a1aau32)
+    let limit: u32 = if o.check || o.frames > 0 { 1500u32 } else { 0u32 }
+    match scene.show_still(picture, "Test Pressing - still picture", limit) {
+        .Closed => 0
+        .Verified => {
+            std.sys.Stdio.eprintln("ok: the still picture was on the screen")
+            if o.measure { 1 } else { 0 }
+        }
+        .Impossible => {
+            std.sys.Stdio.eprintln("There is no X11 display to show it on either. This program needs Vulkan.")
+            1
+        }
+    }
+}

@@ -1,0 +1,75 @@
+/// Pictures on surfaces, for example a cover on its sleeve.
+namespace scene
+
+/// RGBA8 texels in sRGB, row by row from the top. The alpha of a picture on a surface is not its
+/// opacity: it says where the surface glows by itself.
+pub struct Picture {
+    pub w: u64
+    pub h: u64
+    pub rgba: Vec<u8>
+}
+
+/// A picture of one colour, `0xRRGGBB`, that does not glow.
+pub fn Picture.filled(w: u64, h: u64, rgb: u32) -> Picture {
+    let px: Vec<u8> = Vec.with_capacity(w * h * 4)
+    for _ in 0..w * h {
+        px.push((rgb >> 16).to_u8())
+        px.push((rgb >> 8).to_u8())
+        px.push(rgb.to_u8())
+        px.push(0u8)
+    }
+    Picture { w, h, rgba: px }
+}
+
+priv fn to_linear(c: u8) -> f32 {
+    let x = c.to_f32() / 255.0
+    if x <= 0.04045 { x / 12.92 } else { std.f32.pow((x + 0.055) / 1.055, 2.4) }
+}
+
+priv fn to_srgb(x: f32) -> u8 {
+    let c = std.f32.clamp(x, 0.0, 1.0)
+    let s = if c <= 0.0031308 { c * 12.92 } else { 1.055 * std.f32.pow(c, 1.0 / 2.4) - 0.055 }
+    (s * 255.0 + 0.5).to_u8()
+}
+
+/// The picture and every smaller copy of it, one after the other, down to one texel: what the
+/// graphics device reads when a surface is small on the screen. Answers the texels and the count.
+pub fn Picture.mip_chain(p: Picture) -> (Vec<u8>, u32) {
+    let linear: Vec<f32> = Vec.with_capacity(256)
+    for i in 0..256u64 { linear.push(to_linear(i.to_u8())) }
+    // Encoding through a table is much faster than one power function for each texel.
+    let encode: Vec<u8> = Vec.with_capacity(4096)
+    for i in 0..4096u64 { encode.push(to_srgb(i.to_f32() / 4095.0)) }
+    let all: Vec<u8> = Vec.with_capacity(p.w * p.h * 6)
+    for i in 0..p.rgba.len() { all.push(p.rgba[i]) }
+    let at: u64 = 0
+    let w = p.w
+    let h = p.h
+    let levels: u32 = 1
+    while w > 1 || h > 1 {
+        let nw = std.num.max(w / 2, 1u64)
+        let nh = std.num.max(h / 2, 1u64)
+        let next = all.len()
+        for y in 0..nh {
+            for x in 0..nw {
+                let x1 = std.num.min(x * 2 + 1, w - 1)
+                let y1 = std.num.min(y * 2 + 1, h - 1)
+                let a = at + (y * 2 * w + x * 2) * 4
+                let b = at + (y * 2 * w + x1) * 4
+                let c = at + (y1 * w + x * 2) * 4
+                let d = at + (y1 * w + x1) * 4
+                for k in 0..3u64 {
+                    let sum = linear[all[a + k].to_u64()] + linear[all[b + k].to_u64()] + linear[all[c + k].to_u64()] + linear[all[d + k].to_u64()]
+                    all.push(encode[(sum * 0.25 * 4095.0 + 0.5).to_u64()])
+                }
+                let alpha = all[a + 3].to_u32() + all[b + 3].to_u32() + all[c + 3].to_u32() + all[d + 3].to_u32()
+                all.push((alpha / 4).to_u8())
+            }
+        }
+        at = next
+        w = nw
+        h = nh
+        levels += 1
+    }
+    (all, levels)
+}

@@ -1,0 +1,40 @@
+namespace scene.example
+
+test "unknown options and missing values are refused" {
+    assert options([]) is .Some(_)
+    assert options(["--check"]) is .Some(_)
+    assert options(["--measure"]) is .Some(_)
+    assert options(["--frames", "100", "--unpaced"]) is .Some(_)
+    assert options(["--shot", "a.png", "--yaw", "-0.5"]) is .Some(_)
+    assert options(["--nope"]) is .None
+    assert options(["--frames"]) is .None && options(["--frames", "many"]) is .None
+    assert options(["--yaw", "left"]) is .None
+}
+
+test "less motion stops everything that moves by itself" {
+    let a = App.new(start_camera())
+    assert !a.moving()
+    a.spin = true
+    assert a.moving() && a.animate(0.1) && a.angle > 0.3
+    a.camera.spin_yaw = 2.0
+    a.less_motion = true
+    let yaw = a.camera.yaw
+    assert !a.moving() && !a.animate(0.1) && a.camera.yaw == yaw
+}
+
+test "a still picture does not move" {
+    let a = App.new(start_camera())
+    a.live = false
+    a.spin = true
+    assert !a.moving() && !a.animate(0.1)
+}
+
+test "the bent light stays behind what is looked at" {
+    let start = start_camera().yaw
+    for turned in [0.0f32, 1.5, 3.14, 4.7] {
+        let at = arc_place(start + turned).point(scene.V3.new(0.0, 0.0, 0.0))
+        let (s, c) = std.f32.sin_cos(start + turned)
+        // Seen from the camera, its middle is farther away than what is looked at.
+        assert at.x * s + at.z * c < -0.3
+    }
+}

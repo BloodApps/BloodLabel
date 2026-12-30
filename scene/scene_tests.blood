@@ -1,0 +1,113 @@
+/// The parts of `scene` that need no graphics device.
+namespace scene
+
+fn near(a: f32, b: f32) -> bool { std.f32.abs(a - b) < 0.001 }
+
+test "what the camera looks at is in the middle of the picture" {
+    let c = Orbit { yaw: 0.8, pitch: 0.4, target: V3.new(1.0, 2.0, -0.5) }
+    let m = c.view_projection(1.6).m
+    let p = c.target
+    let w = m[3] * p.x + m[7] * p.y + m[11] * p.z + m[15]
+    assert near((m[0] * p.x + m[4] * p.y + m[8] * p.z + m[12]) / w, 0.0)
+    assert near((m[1] * p.x + m[5] * p.y + m[9] * p.z + m[13]) / w, 0.0)
+    assert near(w, c.distance)
+}
+
+test "the camera stays above the floor and within reach" {
+    let c = Orbit { target: V3.new(0.0, 0.0, 0.0) }
+    c.turn(0.0, -10.0)
+    assert c.pitch > 0.0
+    c.turn(0.0, 10.0)
+    assert c.pitch < std.f32.PI / 2.0
+    c.zoom(0.001)
+    assert near(c.distance, 3.2)
+    c.zoom(1000.0)
+    assert near(c.distance, 10.0)
+}
+
+test "a push runs out" {
+    let c = Orbit { target: V3.new(0.0, 0.0, 0.0), spin_yaw: 2.0 }
+    let turns: u64 = 0
+    while c.moving() {
+        c.glide(0.016)
+        turns += 1
+        assert turns < 1000
+    }
+    assert c.yaw > 0.3 && c.yaw < 1.0
+}
+
+test "a rectangle faces where right crosses up" {
+    let m = Mesh {}
+    m.quad(V3.new(0.0, 0.0, 0.0), V3.new(1.0, 0.0, 0.0), V3.new(0.0, 1.0, 0.0))
+    assert m.vertices.len() == 44 && m.indices.len() == 6
+    assert near(m.vertices[5], 1.0)
+    // The first corner is top left, where the picture starts.
+    assert near(m.vertices[0], -1.0) && near(m.vertices[1], 1.0)
+    assert near(m.vertices[6], 0.0) && near(m.vertices[7], 0.0)
+}
+
+test "every index of a mesh names a vertex" {
+    let m = Mesh {}
+    m.ring(0.2, 1.0, 0.0, -1.0, 1.0, 12)
+    m.rim(1.0, 0.1, 12)
+    m.floor(3.0, 0.0, 12)
+    m.arc(V3.new(0.0, 0.0, 0.0), 1.0, 0.1, 0.0, std.f32.PI, 12)
+    let vertices = (m.vertices.len() / 11).to_u32()
+    for i in m.indices { assert i < vertices }
+}
+
+test "smaller copies of a picture keep its brightness" {
+    let p = Picture.filled(8, 4, 0x000000u32)
+    // A checker of black and white.
+    for y in 0..4u64 {
+        for x in 0..8u64 {
+            if (x + y) % 2 == 0 { for k in 0..3u64 { p.rgba[(y * 8 + x) * 4 + k] = 255u8 } }
+        }
+    }
+    let (all, levels) = p.mip_chain()
+    assert levels == 4
+    assert all.len() == (32 + 8 + 2 + 1) * 4
+    // Half the light is 188 in sRGB, not 128.
+    let last = all[all.len() - 4]
+    assert last > 185u8 && last < 191u8
+}
+
+fn small_world() -> World {
+    let w = World { light: Lighting {
+        key_dir: V3.new(0.0, 1.0, 1.0), key_color: V3.new(1.0, 1.0, 1.0)
+        rim_dir: V3.new(1.0, 0.0, 0.0), rim_color: V3.new(1.0, 1.0, 1.0)
+        low: V3.new(0.0, 0.0, 0.0), high: V3.new(0.0, 0.0, 0.0)
+    } }
+    let card = Mesh {}
+    card.quad(V3.new(0.0, 1.0, 0.0), V3.new(1.0, 0.0, 0.0), V3.new(0.0, 1.0, 0.0))
+    let card = w.mesh(move card)
+    let floor = Mesh {}
+    floor.floor(5.0, 0.0, 16)
+    let floor = w.mesh(move floor)
+    let red = w.picture(Picture.filled(2, 2, 0xff0000u32))
+    let _ = w.place(Node { mesh: card, place: M4.identity(), material: Material { color: V3.new(1.0, 1.0, 1.0), picture: red } })
+    let _ = w.place(Node { mesh: floor, place: M4.identity(), material: Material { surface: .Floor, color: V3.new(0.02, 0.02, 0.02) } })
+    w
+}
+
+test "the floor is drawn after what it mirrors and before what stands on it" {
+    let w = small_world()
+    let p = w.pack(Orbit { target: V3.new(0.0, 1.0, 0.0) }, 1.5)
+    assert p.frame.len() == 132
+    assert p.draws.len() == 3 * 28
+    assert p.list.len() == 9
+    // Mesh, picture and blending of each draw: the mirrored card, the floor, the card.
+    assert p.list[0] == 0 && p.list[2] == 0
+    assert p.list[3] == 1 && p.list[5] == 1
+    assert p.list[6] == 0 && p.list[8] == 0
+    assert near(p.draws[26], 1.0) && near(p.draws[2 * 28 + 26], 0.0)
+}
+
+test "the still picture shows the scene" {
+    let w = small_world()
+    let p = w.still(Orbit { target: V3.new(0.0, 1.0, 0.0), pitch: 0.2, distance: 5.0 }, 64, 48)
+    assert p.w == 64 && p.h == 48 && p.rgba.len() == 64 * 48 * 4
+    let middle = (24 * 64 + 32) * 4
+    assert p.rgba[middle] > 40u8 && p.rgba[middle + 1] < 30u8
+    assert p.rgba[0] < 20u8
+}
