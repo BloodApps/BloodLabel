@@ -48,7 +48,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net,
         ui.WindowHost, player.Decoder, sound.Native, std.tasks.PoolTasks
         // Suno is asked for nothing until the user wants it, and a measured window never does.
         suno.Curl, secrets.Host, suno.Browser.System, suno.Suno.Live(suno.Site.suno())
-        PortalNative, Folders.Portal
+        PortalNative, Folders.Portal, writer.Writer.Live(writer.Site.official())
     } {
         if o.check && text_fault() is .Some(fault) { std.sys.Stdio.eprintln("FAIL: ${fault}"); return 1 }
         run(start(o), o, fonts)
@@ -107,26 +107,31 @@ priv fn font_folder() -> str needs { std.sys.Fs } {
 }
 
 /// Opens the window and starts the tasks behind it. Answers the exit code.
-pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, player.Decoder, sound.Native, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, suno.Suno, Folders } {
+pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, player.Decoder, sound.Native, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, suno.Suno, Folders, writer.Writer } {
     let sh = ui.Window.open(WINDOW.w, WINDOW.h, title(), app.look.window_theme(), .Standard { min_w_pt: WINDOW_MIN.w, min_h_pt: WINDOW_MIN.h })
     if !sh.is_open() {
         std.sys.Stdio.eprintln("Cannot open a window. On Linux this needs Vulkan and Wayland or X11.")
         return 1
     }
-    defer sh.close()
     app.look.load_fonts(mut sh, fonts)
     let p = player.Player.new("")
     let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded()
     let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
     let suno_jobs: std.sync.Channel<SunoJob> = std.sync.Channel.unbounded()
     let folder_jobs: std.sync.Channel<FolderJob> = std.sync.Channel.unbounded()
+    let writer_jobs: std.sync.Channel<WriterJob> = std.sync.Channel.unbounded()
     let code: u8 = 0
+    let closing = std.sync.Atomic.new(false)
     scope {
         let playing = fork { p.run() }
         let working = fork { work(jobs, answers) }
         let connecting = fork { suno_work(suno_jobs, answers) }
         let choosing = fork { folder_work(folder_jobs, answers) }
-        code = window(mut sh, mut app, jobs, answers, suno_jobs, folder_jobs, p, o, fonts)
+        let writing = fork { writer_work(writer_jobs, answers, closing) }
+        code = window(mut sh, mut app, jobs, answers, suno_jobs, folder_jobs, writer_jobs, p, o, fonts)
+        // Gone at once: a task may still wait for the keyring.
+        sh.close()
+        closing.store(true, .SeqCst)
         // What was chosen last is still written.
         for job in move std.mem.replace(mut app.jobs, []) { let _ = jobs.try_send(move job) }
         let _ = jobs.try_send(.Quit)
@@ -136,9 +141,12 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
         suno.Suno.stop()
         Folders.stop()
         p.quit()
+        std.tasks.Task.join_ok(move working)
+        // Only now is it known whether a first start that was just finished worked out.
+        hand_over_key(mut app, answers, writer_jobs)
         std.tasks.Task.join_ok(move connecting)
         std.tasks.Task.join_ok(move choosing)
-        std.tasks.Task.join_ok(move working)
+        std.tasks.Task.join_ok(move writing)
         std.tasks.Task.join_ok(move playing)
     }
     p.close()
@@ -147,7 +155,17 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
     std.sync.Channel.release(move answers)
     std.sync.Channel.release(move suno_jobs)
     std.sync.Channel.release(move folder_jobs)
+    std.sync.Channel.release(move writer_jobs)
     code
+}
+
+/// Takes over what the tasks answered, then sends what is still to be done with the key, and ends
+/// `writer_work`. For the end of the app, after `work` has ended: the end of the first start decides
+/// whether a typed key is kept.
+pub fn hand_over_key(mut s: App, answers: std.sync.Channel<Answer>, writer_jobs: std.sync.Channel<WriterJob>) {
+    while answers.try_recv() is .Ok(answer) { s.answer(move answer) }
+    for job in move std.mem.replace(mut s.writer_jobs, []) { let _ = writer_jobs.try_send(move job) }
+    let _ = writer_jobs.try_send(.Quit)
 }
 
 /// Writes what could not be written before the last answers were there. For the end of the app, when
@@ -181,8 +199,9 @@ pub fn exchange(mut s: App, jobs: std.sync.Channel<Job>, answers: std.sync.Chann
     s.follow(p.moment(), info) || changed
 }
 
-/// Passes on what `on` wrote down for Suno and for the dialog of the system.
-pub fn send_out(mut s: App, suno_jobs: std.sync.Channel<SunoJob>, folder_jobs: std.sync.Channel<FolderJob>) {
+/// Passes on what `on` wrote down for Suno, for the dialog of the system and for the writer.
+pub fn send_out(mut s: App, suno_jobs: std.sync.Channel<SunoJob>, folder_jobs: std.sync.Channel<FolderJob>, writer_jobs: std.sync.Channel<WriterJob>) {
+    for job in move std.mem.replace(mut s.writer_jobs, []) { let _ = writer_jobs.try_send(move job) }
     for job in move std.mem.replace(mut s.suno_jobs, []) { let _ = suno_jobs.try_send(job) }
     for job in move std.mem.replace(mut s.folder_jobs, []) { let _ = folder_jobs.try_send(move job) }
 }
@@ -193,6 +212,7 @@ priv fn use_clipboard(mut s: App, sh: ui.Window) -> bool needs { ui.WindowHost }
     match move clip {
         .Copy { text } => { let _ = sh.clipboard_write(text) }
         .Paste => if sh.clipboard_read() is .Some(text) { let _ = s.draft.about.edit(.Put { text }) },
+        .PasteKey => if sh.clipboard_read() is .Some(text) { s.edit_key(.Put { text }) },
     }
     true
 }
@@ -223,7 +243,7 @@ pub fn fit(mut s: App, mut w: ui.Scene<Msg>, measure: |str| -> f32) {
     if s.dialog is .Some(.NewBand) && s.draft.about.lay_out(s.about_wide(), measure) { w.invalidate() }
 }
 
-priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, suno_jobs: std.sync.Channel<SunoJob>, folder_jobs: std.sync.Channel<FolderJob>, p: player.Player, o: Options, fonts: str) -> u8 needs { ui.WindowHost, std.sys.Stdio } {
+priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, suno_jobs: std.sync.Channel<SunoJob>, folder_jobs: std.sync.Channel<FolderJob>, writer_jobs: std.sync.Channel<WriterJob>, p: player.Player, o: Options, fonts: str) -> u8 needs { ui.WindowHost, std.sys.Stdio } {
     let w = ui.Scene.open<Msg>(1024, WINDOW.w, WINDOW.h)
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let playing: Option<player.Song> = .None
@@ -236,7 +256,7 @@ priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, ans
         let began = std.perf.now_ns()
         let moving = app.tick(began)
         let news = exchange(mut app, jobs, answers, p, mut playing)
-        send_out(mut app, suno_jobs, folder_jobs)
+        send_out(mut app, suno_jobs, folder_jobs, writer_jobs)
         prepare(mut app, mut w, mut sh, fonts)
         if moving || news || o.frames > 0 { w.invalidate() }
         let kind = w.step_host_with(app, mut sh, draw)

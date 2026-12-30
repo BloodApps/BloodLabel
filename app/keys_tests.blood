@@ -550,20 +550,369 @@ test "a theme shows at once, and Cancel or Escape go back" {
     assert s.dialog is .None && s.settings.theme == "rescue" && s.jobs.len() == 1
 }
 
-test "only the first writer can be chosen" {
-    let s = in_settings(.English)
-    let d = desk(WINDOW_MIN)
-    d.turn(mut s)
+// Who writes the lyrics. Nothing here reaches a keyring or a network.
+
+/// Not a real key.
+priv const KEY: str = "invented-key-0000"
+
+/// Opens the dialog from the settings with the keyboard.
+priv fn open_writer_dialog(mut d: Desk, mut s: App) {
     s.go_to(.Writer)
     d.turn(mut s)
     d.key(mut s, .Enter)
-    assert s.dialog == .Some(.Writer) && s.focus == .Choice { ix: 0 }
+}
+
+/// Whether the key is nowhere it could be read: not in the picture, a message or the settings.
+priv fn hidden(d: Desk, s: App) -> bool {
+    for (text, _) in texts_of(d.w) { if text.contains(KEY) { return false } }
+    for note in s.notes { if note.text.contains(KEY) { return false } }
+    !s.settings.to_text().contains(KEY)
+}
+
+priv fn keeps(s: App) -> u64 {
+    let n: u64 = 0
+    for job in s.writer_jobs { if job is .Keep { key } { assert key.expose() == KEY; n += 1 } }
+    n
+}
+
+test "the three ways are chosen with the arrow keys, and Cancel keeps what was" {
+    let s = in_settings(.English)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    open_writer_dialog(mut d, mut s)
+    assert s.dialog == .Some(.Writer) && s.focus == .Choice { ix: 0 } && s.writer_jobs.is_empty()
     d.key(mut s, .Down)
-    assert s.focus == .Choice { ix: 0 }
-    d.click(mut s, .Choice { ix: 1 })
-    assert s.dialog == .Some(.Writer) && !s.chose_writer
+    assert s.pen.way == 1 && s.focus == .Choice { ix: 1 } && s.writer_jobs.len() == 1 && s.writer_jobs[0] is .Check
+    d.key(mut s, .Down)
+    assert s.pen.way == 2 && s.id_of(.Key) is .None && s.id_of(.Address) is .Some(_)
+    d.key(mut s, .Up)
+    d.key(mut s, .Tab)
+    assert s.focus == .Key
+    d.send(mut s, .Commit { text: KEY })
     d.key(mut s, .Escape)
-    assert s.dialog is .None && s.settings.writer == "me"
+    assert s.dialog is .None && s.settings.writer == "me" && keeps(s) == 0 && s.pen.key.is_empty() && s.jobs.is_empty() && s.focus == .Writer
+}
+
+test "Claude is chosen and its key saved with the keyboard alone, and the key is never shown" {
+    for language in [Language.English, .German] {
+        let s = in_settings(language)
+        let d = desk(WINDOW_MIN)
+        d.turn(mut s)
+        open_writer_dialog(mut d, mut s)
+        d.key(mut s, .Down)
+        s.answer(.KeyFound { found: .Missing })
+        d.turn(mut s)
+        assert shows(d, s, .KeyNone)
+        assert round(mut d, mut s, false).len() == 4
+        // Without a key it does not go on.
+        d.click(mut s, .Done)
+        assert s.dialog == .Some(.Writer) && s.pen.wrong is .Missing && s.focus == .Key && shows(d, s, .KeyMissing)
+        d.send(mut s, .Commit { text: "two words" })
+        d.key(mut s, .Enter)
+        assert s.pen.wrong is .Bad && s.dialog == .Some(.Writer) && keeps(s) == 0
+        d.ctrl(mut s, .Char { ch: 'a' })
+        d.send(mut s, .Commit { text: "$KEY\n" })
+        assert s.pen.key == KEY && s.pen.wrong is .No && hidden(d, s)
+        d.key(mut s, .Backspace)
+        assert s.pen.key.len() == KEY.len() - 1
+        d.send(mut s, .Commit { text: "0" })
+        d.key(mut s, .Enter)
+        assert s.dialog is .None && s.settings.writer == "claude" && keeps(s) == 1 && s.pen.key.is_empty() && s.focus == .Writer
+        assert read_settings(last_saved(s).to_text(), Settings {}) == .Some(s.settings.clone()) && hidden(d, s)
+        for job in s.jobs { if job is .Save { path: _, text } { assert !text.contains(KEY) } }
+        assert !std.text.show(s.writer_jobs[s.writer_jobs.len() - 1]).contains(KEY)
+        s.answer(.KeyKept { kept: .Some(.Keyring) })
+        d.turn(mut s)
+        assert s.notes.len() == 1 && s.notes[0].kind is .Ok && s.notes[0].text == s.say(.KeySaved)
+    }
+}
+
+test "a key is pasted from the clipboard, and nothing copies it" {
+    let s = in_settings(.English)
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    open_writer_dialog(mut d, mut s)
+    d.key(mut s, .Down)
+    d.key(mut s, .Tab)
+    d.ctrl(mut s, .Char { ch: 'v' })
+    assert s.clip == .Some(.PasteKey)
+    s.clip = .None
+    s.edit_key(.Put { text: " $KEY \n" })
+    assert s.pen.key == KEY
+    d.ctrl(mut s, .Char { ch: 'a' })
+    d.ctrl(mut s, .Char { ch: 'c' })
+    d.ctrl(mut s, .Char { ch: 'x' })
+    assert s.clip is .None && s.pen.key == KEY
+    d.ctrl(mut s, .Backspace)
+    assert s.pen.key.is_empty()
+}
+
+test "a stored key is removed, and a keyring that keeps it is told" {
+    let s = in_settings(.English)
+    s.settings.writer = "claude"
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    open_writer_dialog(mut d, mut s)
+    assert s.focus == .Choice { ix: 1 } && s.writer_jobs.len() == 1
+    s.answer(.KeyFound { found: .Stored })
+    d.turn(mut s)
+    assert shows(d, s, .KeyStored) && s.id_of(.KeyButton) is .Some(_)
+    d.key(mut s, .Tab)
+    d.key(mut s, .Tab)
+    assert s.focus == .KeyButton
+    d.key(mut s, .Enter)
+    assert s.writer_jobs[1] is .Forget && s.focus == .Key
+    // Done does not take Claude while the keyring is still removing the key.
+    d.click(mut s, .Done)
+    assert s.dialog == .Some(.Writer) && s.pen.wrong is .Wait && s.focus == .Key && shows(d, s, .KeyWait)
+    s.answer(.KeyForgotten { failed: .Some(.Locked) })
+    d.turn(mut s)
+    assert shows(d, s, .KeyStuck) && s.id_of(.KeyButton) is .Some(_)
+    d.click(mut s, .KeyButton)
+    s.answer(.KeyForgotten { failed: .None })
+    d.turn(mut s)
+    assert s.pen.found is .Missing && shows(d, s, .KeyNone) && s.id_of(.KeyButton) is .None
+    // The removal stays, and Done does not take Claude without a key.
+    d.click(mut s, .Done)
+    assert s.dialog == .Some(.Writer) && s.pen.wrong is .Missing
+}
+
+test "a locked keyring is told and asked again, and does not hold up Done" {
+    let s = in_settings(.German)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    open_writer_dialog(mut d, mut s)
+    d.key(mut s, .Down)
+    s.answer(.KeyFound { found: .Locked })
+    d.turn(mut s)
+    assert shows(d, s, .KeyringLocked)
+    d.click(mut s, .KeyButton)
+    assert s.writer_jobs.len() == 2 && s.writer_jobs[1] is .Check
+    s.answer(.KeyFound { found: .Locked })
+    d.turn(mut s)
+    d.click(mut s, .Done)
+    assert s.dialog is .None && s.settings.writer == "claude" && keeps(s) == 0
+    for why in [secrets.Error.Locked, .NoService] {
+        s.answer(.KeyKept { kept: .Some(.Memory { why }) })
+        assert s.notes[s.notes.len() - 1].text == s.say(if why is .Locked { .KeyOnlyLocked } else { .KeyOnlyMemory })
+    }
+}
+
+test "only an address of this computer is taken for the local model" {
+    let s = in_settings(.English)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    open_writer_dialog(mut d, mut s)
+    d.key(mut s, .Down)
+    d.key(mut s, .Down)
+    d.key(mut s, .Tab)
+    assert s.focus == .Address && s.pen.address.value == "http://127.0.0.1:8787/v1"
+    d.ctrl(mut s, .Char { ch: 'a' })
+    d.send(mut s, .Commit { text: "http://models.example:8787/v1" })
+    d.key(mut s, .Enter)
+    assert s.dialog == .Some(.Writer) && s.pen.address_wrong && s.focus == .Address && shows(d, s, .AddressNote)
+    d.ctrl(mut s, .Char { ch: 'a' })
+    d.send(mut s, .Commit { text: "http://localhost:9000" })
+    assert !s.pen.address_wrong
+    d.key(mut s, .Enter)
+    let saved = last_saved(s)
+    assert s.dialog is .None && saved.writer == "local" && saved.local_address == "http://localhost:9000" && s.writer_jobs.len() == 1
+    // It is there again the next time.
+    open_writer_dialog(mut d, mut s)
+    assert s.pen.way == 2 && s.pen.address.value == "http://localhost:9000"
+}
+
+test "at the first start Finish marks a missing key, takes a typed one, and Skip drops it" {
+    for skip in [false, true] {
+        let s = new_user(.German)
+        let d = desk(WINDOW_MIN)
+        d.turn(mut s)
+        for _i in 0..3u64 { d.key(mut s, .Tab) }
+        d.key(mut s, .Down)
+        assert s.chose_writer && s.pen.way == 1 && s.focus == .Choice { ix: 1 }
+        s.answer(.KeyFound { found: .Missing })
+        d.turn(mut s)
+        d.key(mut s, .Tab)
+        assert s.focus == .Key
+        d.key(mut s, .Tab)
+        d.key(mut s, .Tab)
+        assert s.focus == .Finish
+        d.key(mut s, .Enter)
+        assert s.setup && !s.finishing && s.jobs.is_empty() && s.pen.wrong is .Missing && s.focus == .Key
+        d.send(mut s, .Commit { text: KEY })
+        assert hidden(d, s)
+        d.click(mut s, if skip { .SkipSetup } else { .Finish })
+        // The key goes to the keyring only when the first start is over.
+        assert keeps(s) == 0
+        let .SetUp { folder: _, path: _, text } = s.jobs.pop()? else { assert false; return }
+        let .Some(read) = read_settings(text, Settings {}) else { assert false; return }
+        assert read.writer == (if skip { "me" } else { "claude" })
+        s.answer(.SetUp { made: true, saved: true })
+        assert !text.contains(KEY) && keeps(s) == (if skip { 0 } else { 1 }) && s.pen.key.is_empty()
+    }
+}
+
+test "a key that the keyring refused is not shown as stored, also after opening again" {
+    let s = in_settings(.English)
+    s.settings.writer = "claude"
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    open_writer_dialog(mut d, mut s)
+    s.answer(.KeyFound { found: .Missing })
+    s.edit_key(.Put { text: KEY })
+    d.turn(mut s)
+    d.click(mut s, .Done)
+    s.answer(.KeyKept { kept: .Some(.Memory { why: .Locked }) })
+    open_writer_dialog(mut d, mut s)
+    s.answer(.KeyFound { found: .InMemory })
+    d.turn(mut s)
+    assert shows(d, s, .KeyInMemory) && !shows(d, s, .KeyStored) && !shows(d, s, .KeyNote) && s.id_of(.KeyButton) is .Some(_)
+    d.click(mut s, .Done)
+    assert s.dialog is .None
+}
+
+test "Done and Finish wait while the keyring is asked" {
+    for setup in [false, true] {
+        let s = if setup { new_user(.English) } else { in_settings(.English) }
+        let d = desk(WINDOW_MIN)
+        d.turn(mut s)
+        if !setup { open_writer_dialog(mut d, mut s) }
+        // At the first start the card may lie below the part of the page that shows.
+        tell(mut s, .Press { spot: .Choice { ix: 1 } })
+        d.turn(mut s)
+        d.click(mut s, if setup { .Finish } else { .Done })
+        assert s.pen.wrong is .Wait
+        assert s.focus == .Key
+        assert s.jobs.is_empty()
+        assert shows(d, s, .KeyWait)
+        assert setup == s.setup && (setup || s.dialog == .Some(.Writer))
+        s.answer(.KeyFound { found: .Stored })
+        assert s.pen.wrong is .No
+        d.turn(mut s)
+        d.click(mut s, if setup { .Finish } else { .Done })
+        if setup { assert s.jobs.len() == 1 && s.finishing } else { assert s.dialog is .None }
+    }
+}
+
+test "only one check of the keyring waits, however often the dialog is opened" {
+    let s = in_settings(.English)
+    s.settings.writer = "claude"
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    for _i in 0..4u64 {
+        open_writer_dialog(mut d, mut s)
+        d.key(mut s, .Up)
+        d.key(mut s, .Down)
+        d.key(mut s, .Escape)
+    }
+    assert s.writer_jobs.len() == 1 && s.writer_jobs[0] is .Check
+    s.answer(.KeyFound { found: .Stored })
+    open_writer_dialog(mut d, mut s)
+    assert s.writer_jobs.len() == 2
+}
+
+test "Skip after a Finish that failed stores no key" {
+    let s = new_user(.English)
+    tell(mut s, .Press { spot: .Choice { ix: 1 } })
+    s.answer(.KeyFound { found: .Missing })
+    s.edit_key(.Put { text: KEY })
+    tell(mut s, .Press { spot: .Finish })
+    s.answer(.SetUp { made: false, saved: false })
+    assert s.setup && keeps(s) == 0 && s.pen.key == KEY
+    tell(mut s, .Press { spot: .SkipSetup })
+    s.answer(.SetUp { made: true, saved: true })
+    assert !s.setup && keeps(s) == 0 && s.pen.key.is_empty() && s.settings.writer == "me"
+}
+
+test "a paste that is too long for a key is marked" {
+    let s = in_settings(.English)
+    s.settings.writer = "claude"
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    open_writer_dialog(mut d, mut s)
+    s.answer(.KeyFound { found: .Stored })
+    s.edit_key(.Put { text: std.text.repeat("x", 4000) })
+    d.turn(mut s)
+    assert s.pen.wrong is .Bad && s.pen.key.len() <= 600 && shows(d, s, .KeyBad)
+    d.click(mut s, .Done)
+    assert s.dialog == .Some(.Writer) && s.writer_jobs.len() == 1
+}
+
+test "what was found before the key was removed does not let Done through" {
+    let s = in_settings(.English)
+    s.settings.writer = "claude"
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    open_writer_dialog(mut d, mut s)
+    // The key that was saved before is answered first, the check is still on its way.
+    s.answer(.KeyKept { kept: .Some(.Keyring) })
+    d.turn(mut s)
+    d.click(mut s, .KeyButton)
+    assert s.writer_jobs.len() == 2 && s.writer_jobs[1] is .Forget
+    s.answer(.KeyFound { found: .Stored })
+    d.turn(mut s)
+    d.click(mut s, .Done)
+    assert s.dialog == .Some(.Writer) && s.pen.wrong is .Wait
+    s.answer(.KeyForgotten { failed: .None })
+    assert s.pen.found is .Missing
+}
+
+test "closing right after Finish still keeps the typed key" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("bl")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = new_user(.English)
+        s.folder = dir.join("label")?
+        s.config = dir.join("settings.json")?
+        tell(mut s, .Press { spot: .Choice { ix: 1 } })
+        s.answer(.KeyFound { found: .Missing })
+        s.writer_jobs = []
+        s.edit_key(.Put { text: KEY })
+        tell(mut s, .Press { spot: .Finish })
+        let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+        let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+        let writer_jobs: std.sync.Channel<WriterJob> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move jobs)
+        defer std.sync.Channel.release(move answers)
+        defer std.sync.Channel.release(move writer_jobs)
+        // As `run` does once the window is gone.
+        scope {
+            let working = fork { work(jobs, answers) }
+            for job in move std.mem.replace(mut s.jobs, []) { let _ = jobs.try_send(move job) }
+            let _ = jobs.try_send(.Quit)
+            std.tasks.Task.join_ok(move working)
+        }
+        hand_over_key(mut s, answers, writer_jobs)
+        let .Ok(first) = writer_jobs.try_recv() else { assert false; return }
+        let .Keep { key } = first else { assert false; return }
+        assert key.expose() == KEY
+        let .Ok(last) = writer_jobs.try_recv() else { assert false; return }
+        assert last is .Quit
+    }
+}
+
+test "the fields of every way can be reached at the smallest window in both languages" {
+    for language in [Language.English, .German] {
+        for found in [KeyState.Stored, .InMemory, .Locked, .NoKeyring] {
+            for setup in [true, false] {
+                let s = if setup { new_user(language) } else { in_settings(language) }
+                let d = desk(WINDOW_MIN)
+                d.turn(mut s)
+                if !setup { open_writer_dialog(mut d, mut s) }
+                s.pen.way = 1
+                s.pen.found = found
+                s.pen.wrong = .Bad
+                d.turn(mut s)
+                // `round` looks that every stop is inside the window.
+                let way = round(mut d, mut s, false)
+                assert way.contains(.Key) && way.contains(.KeyButton) == found.has_button()
+                s.pen.way = 2
+                s.pen.address_wrong = true
+                d.turn(mut s)
+                assert round(mut d, mut s, false).contains(.Address)
+            }
+        }
+    }
 }
 
 test "another folder is asked about before it is opened" {

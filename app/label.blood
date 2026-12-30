@@ -58,6 +58,12 @@ pub enum Answer {
     /// Signed out. `stuck` says that the keyring did not remove the sign-in.
     /// `unconfirmed` says that Suno did not confirm the end of the sign-in.
     SignedOut { state: suno.State, stuck: bool, unconfirmed: bool },
+    /// Whether a key for Claude is stored.
+    KeyFound { found: KeyState },
+    /// The key was taken. `None`: it is not one.
+    KeyKept { kept: Option<secrets.Kept> },
+    /// The key was removed, or the keyring says why not.
+    KeyForgotten { failed: Option<secrets.Error> },
     /// The dialog for a folder was closed, or there is none.
     Picked { picked: Picked },
 }

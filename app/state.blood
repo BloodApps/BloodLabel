@@ -124,6 +124,8 @@ pub enum Order {
 pub enum Clip {
     Copy { text: str },
     Paste,
+    /// Pastes into the field for the key.
+    PasteKey,
 }
 
 /// Everything the user can do.
@@ -147,6 +149,9 @@ pub enum Msg {
     Grab { at: u64, select: bool },
     LetGo,
     Clip { clip: Clip, cut: bool },
+    /// What is done in the field for the key, and in that for the address of the local model.
+    KeyEdit { edit: KeyEdit },
+    AddressTyped { change: ui.FieldChange },
     /// Jumps to a place in the song, or by some seconds.
     Seek { ms: u64 },
     SeekBy { ms: i64 },
@@ -217,6 +222,13 @@ pub struct App {
     pub finishing: bool = false
     /// A writer was picked at the first start.
     pub chose_writer: bool = false
+    /// Who writes the lyrics, as far as it is chosen at the first start or in the dialog.
+    pub pen: Pen = Pen {}
+    pub writer_jobs: Vec<WriterJob> = []
+    /// A `WriterJob.Check` has not been answered yet.
+    pub checking: bool = false
+    /// A `WriterJob.Forget` has not been answered yet.
+    pub forgetting: bool = false
     /// What Suno last said.
     pub suno: suno.State = .SignedOut { keyring: .None }
     /// A sign-in was asked for and has not ended.
@@ -281,6 +293,8 @@ pub struct App {
     pub scrolls: Scrolls = Scrolls {}
     /// How high the part of the page that scrolls was in the last picture.
     pub page_high: f32 = 0.0
+    /// How high the fields of the writer were in the last picture.
+    pub fields_high: f32 = 0.0
 
     /// The focus should go here. The loop does it once the part is on the screen.
     pub want: Option<Spot> = .None
@@ -322,6 +336,7 @@ pub fn App.use_settings(mut s: App, move settings: Settings) {
 /// Shows the first start instead of the roster. Nothing is read or created before it is done.
 pub fn App.start_setup(mut s: App) {
     s.setup = true
+    s.pen = Pen.of(s.settings)
     s.jobs = []
     s.label = .Ready
 }
@@ -569,6 +584,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
             let later = std.mem.replace(mut s.later, .None)
             if made {
                 if !saved { let _ = s.notify(.Warn, s.say(.SettingsNotSaved)) }
+                s.send_key()
                 s.setup = false
                 s.known = true
                 s.show(.Roster)
@@ -592,6 +608,9 @@ pub fn App.answer(mut s: App, move a: Answer) {
             if s.has_lost_folder() { s.go_to(.Roster) }
             s.read()
         }
+        .KeyFound { found } => s.take_key(found),
+        .KeyKept { kept } => s.key_kept(kept),
+        .KeyForgotten { failed } => s.key_forgotten(failed),
         .Saved => (),
         .SaveFailed => { let _ = s.notify(.Warn, s.say(.SettingsNotSaved)) }
         .NotSigned => {
@@ -752,7 +771,7 @@ priv fn App.finish_setup(mut s: App) {
 priv fn App.done(mut s: App) {
     match s.dialog {
         .Some(.Theme) => { s.keep(); s.close_dialog() }
-        .Some(.Writer) => s.close_dialog(),
+        .Some(.Writer) => if s.take_writer() { s.send_key(); s.keep(); s.close_dialog() },
         .Some(.FolderPath) => match typed_folder(s.path.value, s.home) {
             .Some(folder) => { s.close_dialog(); s.take_folder(folder) }
             .None => { s.path_wrong = true; s.go_to(.Path) }
@@ -775,7 +794,8 @@ priv fn App.cancel(mut s: App) {
             s.apply_look()
             s.close_dialog()
         }
-        .Some(.Writer) | .Some(.FolderPath) | .Some(.FolderAsk) | .Some(.FolderCreate) => s.close_dialog(),
+        .Some(.Writer) => { s.pen.key = ""; s.close_dialog() }
+        .Some(.FolderPath) | .Some(.FolderAsk) | .Some(.FolderCreate) => s.close_dialog(),
         _ => (),
     }
 }
@@ -813,9 +833,11 @@ priv fn App.act(mut s: App, spot: Spot) {
             s.picking = true
             s.folder_jobs.push(.Pick { title: s.say(.PickFolder) })
         },
-        .SkipSetup | .Finish => s.finish_setup(),
-        .Choice { ix } => if ix == 0 { s.chose_writer = true },
-        .Writer => s.open_form(.Writer, .Choice { ix: 0 }),
+        .SkipSetup => if s.setup && !s.finishing { s.skip_writer(); s.finish_setup() },
+        .Finish => if s.setup && !s.finishing && s.take_writer() { s.finish_setup() },
+        .Choice { ix } => if ix < 3 && (s.dialog == .Some(.Writer) || (s.setup && s.dialog is .None)) { s.choose_writer(ix) },
+        .KeyButton => s.press_key_button(),
+        .Writer => if s.dialog is .None { s.open_writer(); s.open_form(.Writer, .Choice { ix: s.pen.way }) },
         .ThemeChange => {
             s.old_theme = s.settings.theme.clone()
             s.old_mode = s.settings.mode.clone()
@@ -876,6 +898,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             // In a row of chips or cards the arrow keys choose, as with radio buttons.
             if next is .Genre { ix } && s.draft.genre != .Some(ix) { s.act(next) }
             if next is .ThemeCard { ix: _ } || next is .Mode { ix: _ } { s.act(next) }
+            if next is .Choice { ix } && s.pen.way != ix { s.act(next) }
             s.go_to(next)
         }
         .Escape => {
@@ -899,6 +922,11 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if !s.draft.name.value.trim().is_empty() { s.draft.name_missing = false }
         },
         .Edit { edit } => if !s.draft.saving { let _ = s.draft.about.edit(move edit) },
+        .KeyEdit { edit } => s.edit_key(move edit),
+        .AddressTyped { change } => {
+            let _ = s.pen.address.apply_change(change)
+            s.pen.address_wrong = false
+        }
         .Grab { at, select } => { s.dragging = true; let _ = s.draft.about.edit(.Place { at, select }) }
         .LetGo => s.dragging = false,
         .Clip { clip, cut } => {

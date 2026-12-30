@@ -60,11 +60,18 @@ pub enum Spot {
     KeepWriting,
     Discard,
     Choice { ix: u64 },
+    /// The field for the key for Claude, the button beside its state, and the field for the address
+    /// of the local model.
+    Key,
+    KeyButton,
+    Address,
     ThemeCard { ix: u64 },
     Mode { ix: u64 },
     Path,
     Done,
     // Parts that only move or scroll.
+    /// The fields below the chosen writer, which scroll into view with it.
+    WriterFields,
     Dialog,
     Menu,
     Note { id: u64 },
@@ -140,7 +147,7 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
 pub fn Spot.same_stop(a: Spot, b: Spot) -> bool { a.neighbour(0) == b.neighbour(0) }
 
 /// Whether the part is a field for typing, which always shows its focus.
-pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .About || spot is .Path || spot is .Search }
+pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .About || spot is .Path || spot is .Search || spot is .Key || spot is .Address }
 
 /// The part that scrolls `spot`, if any.
 pub fn Spot.scroller(spot: Spot) -> Spot {
@@ -149,16 +156,16 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
         .MenuBand { ix: _ } => .MenuScroll,
         .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .ClearFiltersHere => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
-        .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu => .PageScroll,
+        .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Key | .KeyButton | .Address => .PageScroll,
         .Name | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } => .DialogScroll,
         _ => .Nothing,
     }
 }
 
-/// The part that scrolls `spot` as things are now. The cards of the writer stand on a page at the
-/// first start and in a dialog in the settings.
+/// The part that scrolls `spot` as things are now. The cards of the writer and their fields stand
+/// on a page at the first start and in a dialog in the settings.
 pub fn App.scroller_of(s: App, spot: Spot) -> Spot {
-    if spot is .Choice { ix: _ } { return if s.dialog is .Some(_) { .DialogScroll } else { .PageScroll } }
+    if spot is .Choice { ix: _ } || spot is .Key || spot is .KeyButton || spot is .Address { return if s.dialog is .Some(_) { .DialogScroll } else { .PageScroll } }
     spot.scroller()
 }
 
@@ -182,7 +189,8 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             return out
         }
         .Some(.Writer) => {
-            for spot in [Spot.Choice { ix: 0 }, Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
+            for spot in s.writer_stops() { out.push(Halt { zone: .Above, spot }) }
+            for spot in [Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
             return out
         }
         .Some(.FolderPath) => {
@@ -214,7 +222,8 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         out.push(Halt { zone: .Page, spot: .ChangeFolder })
         if !(s.suno is .SignedIn { kept: _ }) { out.push(Halt { zone: .Page, spot: .Suno }) }
         if s.address() is .Some(_) { out.push(Halt { zone: .Page, spot: .CopyAddress }) }
-        for spot in [Spot.Choice { ix: 0 }, Spot.SkipSetup, Spot.Finish] { out.push(Halt { zone: .Page, spot }) }
+        for spot in s.writer_stops() { out.push(Halt { zone: .Page, spot }) }
+        for spot in [Spot.SkipSetup, Spot.Finish] { out.push(Halt { zone: .Page, spot }) }
         s.last_stops(mut out)
         return out
     }
@@ -323,8 +332,7 @@ pub fn App.roved(s: App, to: Rove) -> Spot {
         .Genre { ix: _ } => GENRES.len(),
         .LanguageItem { ix: _ } | .Mode { ix: _ } => 2,
         .ThemeCard { ix: _ } => theme.all().len(),
-        // Only the first writer can be chosen until `writer` is there.
-        .Choice { ix: _ } => 1,
+        .Choice { ix: _ } => 3,
         _ => s.bands.len(),
     }
     if n == 0 { return .Nothing }
