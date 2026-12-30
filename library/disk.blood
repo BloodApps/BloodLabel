@@ -1,0 +1,150 @@
+namespace library
+
+// How the package writes, see "Crashes and a full disk" in docs/library.md. Everything new is
+// written completely into a staging folder and forced to the disk. Then one rename puts it in
+// place. Before that rename nobody sees anything, after it there is only cleaning left.
+
+/// Holds unfinished writes. It is inside the library, because a rename cannot leave the disk.
+priv const STAGING: str = ".bloodlabel-tmp"
+/// Holds what was deleted, in numbered folders.
+priv const TRASH: str = ".trash"
+
+priv fn parent(path: str) -> str { std.path.parent(path) ?? "" }
+
+priv fn leaf(path: str) -> str { std.path.relative(parent(path), path) }
+
+/// Makes renames and new names in `dir` survive a power cut.
+priv fn sync_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.sync_dir_os(std.path.OsPath.from_str(dir))?
+}
+
+/// Creates one level only. A deleted artist folder must not come back without its file.
+priv fn ensure_dir(dir: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if make_dir(dir)? { sync_dir(parent(dir))? }
+}
+
+/// Whether the folder is new.
+priv fn make_dir(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    try {
+        std.sys.Fs.create_dir(dir)?
+        true
+    } catch {
+        error => if error.kind == std.sys.IoKind.Exists { false } else { fail error },
+    }
+}
+
+/// A new, empty folder in `dir` with a number higher than all others.
+priv fn next_slot(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    ensure_dir(dir)?
+    let last: u64 = 0
+    for entry in std.sys.Fs.list(dir)? { last = std.num.max(last, slot_number(entry.name)) }
+    loop (n: u64 = last + 1) {
+        let slot = "$dir/$n"
+        if make_dir(slot)? { break slot }
+        continue(n + 1)
+    }
+}
+
+/// 0 for names that no slot has.
+priv fn slot_number(name: str) -> u64 {
+    // Longer numbers would leave no room for the next one.
+    if name.len() > 18 { return 0 }
+    let n = std.num.parse_u64(name) ?? 0
+    if "$n" == name { n } else { 0 }
+}
+
+priv fn staging(lib: Library) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    next_slot("${lib.root}/$STAGING")?
+}
+
+/// Cleans up. A failure is ignored on purpose: the work itself is done or has its own error, and
+/// leftovers do no harm.
+priv fn discard(path: str) needs { std.sys.Fs } {
+    std.sys.Fs.remove_tree(path) catch { std.sys.IoError { kind, .. } => { let _ = kind } }
+}
+
+priv fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let kind = try { std.sys.Fs.stat(path)?.kind } catch {
+        error => if error.kind == std.sys.IoKind.NotFound { fail Error.Missing { path: path.clone() } } else { fail error },
+    }
+    match kind {
+        .File => std.sys.Fs.read(path)?,
+        .Symlink => fail .Link { path: path.clone() },
+        .Dir | .Other => fail .Damaged { path: path.clone(), detail: "not a file" },
+    }
+}
+
+/// Like `read_file`, but no file counts as an empty one.
+priv fn read_or_empty(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    try { read_file(path)? } catch {
+        Error.Missing { .. } => [],
+        _ => ?,
+    }
+}
+
+/// Puts `bytes` into the file `path`, which is afterwards completely old or completely new.
+/// With `seen`, the file must still hold that, else it fails with `ChangedOnDisk`.
+priv fn replace(lib: Library, path: str, seen: Option<Vec<u8>>, bytes: [u8]) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let slot = staging(lib)?
+    defer discard(slot)
+    std.sys.Fs.write_durable("$slot/file", bytes, std.os.SyncMode.Stable)?
+    // After the slow write, so that little time is left for an edit that nobody notices.
+    // Reading also refuses links and folders.
+    let now = read_or_empty(path)?
+    if seen is .Some(expected) && now != expected { fail .ChangedOnDisk { path: path.clone() } }
+    std.sys.Fs.rename("$slot/file", path)?
+    sync_dir(parent(path))?
+}
+
+/// `replace` checked with `seen`, which then becomes `bytes`.
+priv fn update(lib: Library, path: str, mut seen: Vec<u8>, move bytes: Vec<u8>) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    try { replace(lib, path, .Some(seen.clone()), bytes.view_of())? } catch {
+        std.sys.IoError { kind, path: at } => {
+            // Only the last step failed, and the file is new already. Without this, the next save
+            // would blame the user for a change that the app made.
+            let now: Option<Vec<u8>> = try read_file(path)
+            if now is .Some(found) && found == bytes { seen = move bytes }
+            fail std.sys.IoError { kind, path: at }
+        },
+        _ => ?,
+    }
+    seen = move bytes
+}
+
+/// Moves the folder `from` to `dir` as `name`, or as `name (2)` and so on if that is taken, and
+/// gives the new path. The system itself refuses to put a folder over a file, a link or a folder
+/// that holds something, so nothing is ever replaced.
+priv fn place_folder(from: str, dir: str, name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    loop (n: u64 = 1) {
+        let to = "$dir/${numbered(name, n)}"
+        let placed = try {
+            std.sys.Fs.rename(from, to)?
+            true
+        } catch {
+            // Something else is wrong when the place is free, for example a missing `dir`.
+            error => if std.sys.Fs.exists(to) ?? false { false } else { fail error },
+        }
+        if placed {
+            sync_dir(dir)?
+            break to
+        }
+        continue(n + 1)
+    }
+}
+
+/// Moves a file or folder into the trash next to it.
+priv fn to_trash(path: str) -> Deleted needs { std.sys.Fs } fails { std.sys.IoError } {
+    let slot = next_slot("${parent(path)}/$TRASH")?
+    // Before the move, or a power cut could lose the folder that holds the only copy.
+    sync_dir(parent(slot))?
+    let name = leaf(path)
+    try { std.sys.Fs.rename(path, "$slot/$name")? } catch {
+        error => {
+            discard(slot)
+            fail error
+        },
+    }
+    sync_dir(slot)?
+    sync_dir(parent(path))?
+    Deleted { name: name.clone(), path: "$slot/$name" }
+}

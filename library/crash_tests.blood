@@ -1,0 +1,131 @@
+namespace library
+
+// A `CutSweepTarget` may only raise this type.
+priv fn cut() -> std.sys.IoError { std.sys.IoError { kind: std.sys.IoKind.Invalid, path: "" } }
+
+/// Cuts the power before and after every write of the target, and once more after its end.
+priv fn survives() -> bool needs { std.sim.Disk, std.sim.CutSweepTarget } fails { std.sys.IoError } {
+    let sweep = std.sim.sim_fs_cut_sweep()?
+    if !sweep.passed() { let _ = dbg("edge ${sweep.first_bad().0} of ${sweep.edges()}, before: ${sweep.first_bad().1}") }
+    sweep.passed() && sweep.edges() > 0
+}
+
+/// A disk with only `space` bytes more. 0 means no limit.
+priv fn limit(space: u64) needs { std.sim.Disk } {
+    std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: 0, space })
+}
+
+priv fn reset() needs { std.sim.Disk } fails { std.sys.IoError } {
+    limit(0)
+    let _ = std.sim.Disk.run(std.sim.SimOp.Reset)?
+}
+
+priv const OLD: str = "the old text"
+priv const NEW: str = "the new text, which is longer than the old one"
+
+priv fn holds(path: str, text: str) -> bool needs { std.sys.Fs } {
+    (try std.sys.Fs.read(path)) is .Ok(found) && found == bytes(text)
+}
+
+layer ReplaceCut: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        try { replace(Library.create("/l")?, "/l/f", .None, bytes(OLD).view_of())? } catch { _ => fail cut() }
+    }
+    fn run() fails { std.sys.IoError } {
+        try { replace(Library.open("/l")?, "/l/f", .Some(bytes(OLD)), bytes(NEW).view_of())? } catch { _ => fail cut() }
+    }
+    fn verify() -> bool fails { std.sys.IoError } {
+        let _ = Library.open("/l")?
+        holds("/l/f", OLD) || holds("/l/f", NEW)
+    }
+}
+
+test "replace survives a power cut" {
+    provide { std.sim.SimDisk, std.sys.SimFs, ReplaceCut } { assert survives()? }
+}
+
+layer TrashCut: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        try {
+            let lib = Library.create("/l")?
+            let slot = staging(lib)?
+            std.sys.Fs.write_durable("$slot/f", bytes(OLD).view_of(), std.os.SyncMode.Stable)?
+            let _ = place_folder(slot, "/l", "A")?
+        } catch { _ => fail cut() }
+    }
+    fn run() fails { std.sys.IoError } { let _ = to_trash("/l/A")? }
+    fn verify() -> bool fails { std.sys.IoError } {
+        let _ = Library.open("/l")?
+        let kept = holds("/l/A/f", OLD)
+        kept != holds("/l/.trash/1/A/f", OLD) && kept == std.sys.Fs.exists("/l/A")?
+    }
+}
+
+test "trash survives a power cut" {
+    provide { std.sim.SimDisk, std.sys.SimFs, TrashCut } { assert survives()? }
+}
+
+test "full disk" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let saved: u64 = 0
+        let refused: u64 = 0
+        for space: u64 in 1..200 {
+            reset()?
+            let lib = Library.create("/l")?
+            replace(lib, "/l/f", .None, bytes(OLD).view_of())?
+            limit(space)
+            let done = try {
+                replace(lib, "/l/f", .Some(bytes(OLD)), bytes(NEW).view_of())?
+                true
+            } catch {
+                // Any other error fails the test.
+                std.sys.IoError { kind, .. } if kind == std.sys.IoKind.Other { code: std.os.ENOSPC } => false,
+                _ => ?,
+            }
+            limit(0)
+            if done {
+                saved += 1
+                assert holds("/l/f", NEW)
+            } else {
+                refused += 1
+                assert holds("/l/f", OLD)
+            }
+            assert is_tidy()?
+        }
+        assert saved > 0 && refused > 0
+    }
+}
+
+test "write errors" {
+    provide { std.sim.SimDisk, std.sys.SimFs } {
+        let saved: u64 = 0
+        let refused: u64 = 0
+        for n: u64 in 1..=60 {
+            reset()?
+            let lib = Library.create("/l")?
+            replace(lib, "/l/f", .None, bytes(OLD).view_of())?
+            let seen = bytes(OLD)
+            // The count starts at the reset, so it includes the writes above.
+            std.sim.Disk.faults(std.sim.SimFsFaults { eio_at: n, space: 0 })
+            let done = try {
+                update(lib, "/l/f", mut seen, bytes(NEW))?
+                true
+            } catch {
+                std.sys.IoError { .. } => false,
+                _ => ?,
+            }
+            limit(0)
+            if done {
+                saved += 1
+                assert holds("/l/f", NEW)
+            } else {
+                refused += 1
+                assert holds("/l/f", OLD) || holds("/l/f", NEW)
+                // The user is not blamed for a change that the app made.
+                update(lib, "/l/f", mut seen, bytes(NEW))?
+            }
+            assert seen == bytes(NEW)
+        }
+        assert saved > 0 && refused > 0
+    }
+}
