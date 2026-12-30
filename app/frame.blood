@@ -5,7 +5,7 @@ namespace app
 pub fn draw(s: App, mut v: ui.View<Msg>) {
     let l = s.look
     v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.bg)) }) }) { mut v =>
-        if s.dialog is .None && !s.menu { shortcuts(mut v, s) }
+        if s.dialog is .None && !s.menu && !s.tongues { shortcuts(mut v, s) }
         v.col("frame", ui.Box { h: .Fill }) { mut v =>
             if s.is_wide() {
                 v.row("over", ui.Box { h: .Fill }) { mut v =>
@@ -20,6 +20,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
         }
         notes(mut v, s)
         if s.menu { band_menu(mut v, s) }
+        if s.tongues { language_menu(mut v, s) }
         if s.dialog is .Some(which) { dialog(mut v, s, which) }
         if s.tip is .Some((text, at)) { tooltip(mut v, s, text, at) }
     }
@@ -38,7 +39,7 @@ pub fn shortcuts(mut v: ui.View<Msg>, s: App) {
         v.key(.Down, ui.Mods {}, .Rove { to: .After })
         v.key(.Home, ui.Mods {}, .Rove { to: .First })
         v.key(.End, ui.Mods {}, .Rove { to: .Last })
-        if s.focus is .Genre { ix: _ } {
+        if s.focus is .Genre { ix: _ } || s.focus is .ThemeCard { ix: _ } || s.focus is .Mode { ix: _ } {
             v.key(.Left, ui.Mods {}, .Rove { to: .Before })
             v.key(.Right, ui.Mods {}, .Rove { to: .After })
         }
@@ -49,7 +50,7 @@ pub fn shortcuts(mut v: ui.View<Msg>, s: App) {
         v.key(.Home, ui.Mods {}, .Seek { ms: 0 })
         v.key(.End, ui.Mods {}, .Seek { ms: s.deck.loaded_ms })
     }
-    if s.dialog is .Some(_) || s.menu { return }
+    if s.dialog is .Some(_) || s.menu || s.tongues { return }
     v.key(.F { n: 6 }, ui.Mods {}, .Zones { back: false })
     v.key(.F { n: 6 }, shift, .Zones { back: true })
     v.key(.PageUp, ui.Mods {}, .Turn { up: true })
@@ -61,6 +62,7 @@ pub fn shortcuts(mut v: ui.View<Msg>, s: App) {
 
 /// "12 bands" for the side bar, or nothing while that is not known.
 priv fn count_line(s: App) -> str {
+    if s.setup { return "" }
     match s.label {
         .Ready => if s.bands.is_empty() { s.say(.NoBands) } else { s.language.count(.BandOne, .BandMany, s.bands.len()) },
         .Reading { since_ns: _ } => s.say(.Loading),
@@ -101,22 +103,23 @@ priv fn brand(mut v: ui.View<Msg>, s: App) {
     }
 }
 
-priv fn two_lines(mut v: ui.View<Msg>, s: App, first: str, second: str, width: f32) -> bool {
+priv fn two_lines(mut v: ui.View<Msg>, s: App, first: str, second: str, width: f32, off: bool) -> bool {
     let l = s.look
     let cut = false
     v.col("lines", ui.Box { w: .Fixed(width) }) { mut v =>
-        cut = write_cut(mut v, "first", first, l.tight(.Label, first), l.p.side_text, width)
+        cut = write_cut(mut v, "first", first, l.tight(.Label, first), if off { l.p.side_quiet } else { l.p.side_text }, width)
         if !second.is_empty() { cut = write_cut(mut v, "second", second, l.tight(.Small, second), l.p.side_quiet, width) || cut }
     }
     cut
 }
 
 priv fn roster_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing, inner: f32) {
-    let on = s.page is .Roster
+    let off = s.setup
+    let on = !off && s.page is .Roster
     let count = count_line(s)
-    let b = Shape { w, ..nav_shape(s, TWO_LINES, on) }
+    let b = Shape { w, off, hover: .Some(if off { s.look.p.side } else { s.look.p.raised }), ..nav_shape(s, TWO_LINES, on) }
     press_box(mut v, s, .Roster, "roster", "${s.say(.LabelRoster)}, $count", "", b) { mut v =>
-        let _ = two_lines(mut v, s, s.say(.LabelRoster), count, inner)
+        let _ = two_lines(mut v, s, s.say(.LabelRoster), count, inner, off)
     }
     if on { v.describe(ui.SELECTED, "") }
 }
@@ -129,10 +132,11 @@ priv fn add_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing) {
 }
 
 priv fn settings_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing) {
-    let on = s.page is .Settings
+    let off = s.setup
+    let on = !off && s.page is .Settings
     let l = s.look
-    let b = Shape { w, pad: ui.Insets.xy(if w is .Hug { l.d.space.m.to_f32() } else { l.d.space.s.to_f32() }, 0.0), ..nav_shape(s, l.d.control_height.to_f32(), on) }
-    press_box(mut v, s, .Settings, "settings", s.say(.Settings), "", b) { mut v => write(mut v, s, "text", s.say(.Settings), .Label, l.p.side_text) }
+    let b = Shape { w, off, hover: .Some(if off { l.p.side } else { l.p.raised }), pad: ui.Insets.xy(if w is .Hug { l.d.space.m.to_f32() } else { l.d.space.s.to_f32() }, 0.0), ..nav_shape(s, l.d.control_height.to_f32(), on) }
+    press_box(mut v, s, .Settings, "settings", s.say(.Settings), "", b) { mut v => write(mut v, s, "text", s.say(.Settings), .Label, if off { l.p.side_quiet } else { l.p.side_text }) }
     if on { v.describe(ui.SELECTED, "") }
 }
 
@@ -161,7 +165,7 @@ priv fn side_bar(mut v: ui.View<Msg>, s: App) {
                 v.row("heading", ui.Box { pad: ui.Insets { left: m + u, top: u, right: m, bottom: 0.0 } }) { mut v => write(mut v, s, "text", s.say(.Bands), .SmallLabel, l.p.side_quiet) }
                 band_list(mut v, s, inner)
             }
-            v.row("new", ui.Box { pad: side }) { mut v => add_item(mut v, s, .Fill) }
+            if !s.setup { v.row("new", ui.Box { pad: side }) { mut v => add_item(mut v, s, .Fill) } }
             v.spacer("room", .Fill, .Fill)
             v.row("last", ui.Box { pad: side }) { mut v => settings_item(mut v, s, .Fill) }
         }
@@ -200,7 +204,7 @@ priv fn band_item(mut v: ui.View<Msg>, s: App, ix: u64, on: bool, inner: f32) {
     let cut = v.measure_text(b.name, s.look.tight(.Label, b.name)) > width || v.measure_text(second, s.look.tight(.Small, second)) > width
     press_box(mut v, s, .Band { ix }, "band", "${b.name}, $second", if cut { "${b.name}\n$second" } else { "" }, nav_shape(s, TWO_LINES, on)) { mut v =>
         badge(mut v, s, "badge", b.name, b.colour, BADGE_SIDE)
-        let _ = two_lines(mut v, s, b.name, second, width)
+        let _ = two_lines(mut v, s, b.name, second, width, false)
     }
     if on { v.describe(ui.SELECTED, "") }
 }
@@ -216,7 +220,7 @@ priv fn top_bar(mut v: ui.View<Msg>, s: App) {
             v.spacer("gap", .Fixed(u), .Hug)
             roster_item(mut v, s, .Hug, shown)
             if !s.bands.is_empty() { menu_button(mut v, s) }
-            add_item(mut v, s, .Hug)
+            if !s.setup { add_item(mut v, s, .Hug) }
             v.spacer("room", .Fill, .Hug)
             settings_item(mut v, s, .Hug)
         }

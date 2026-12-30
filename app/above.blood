@@ -6,7 +6,7 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
     let l = s.look
     let come = s.movement.at(.Dialog, .Open, 1.0)
     let rise = if s.less_motion { 0.0 } else { l.d.motion.open_distance.to_f32() * (1.0 - come) }
-    let wide = std.f32.min(match which { .NewBand => DIALOG_WIDE, .Discard => QUESTION_WIDE }, s.size.w - DIALOG_ROOM * 2.0)
+    let wide = std.f32.min(match which { .NewBand | .Theme | .Writer | .FolderPath => DIALOG_WIDE, .Discard | .FolderAsk => QUESTION_WIDE }, s.size.w - DIALOG_ROOM * 2.0)
     let shadow = l.shadows.window
     let pad = l.d.space.l.to_f32()
     v.stack("scrim", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, fade_exit: true }) }) { mut v =>
@@ -23,6 +23,10 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
                 match which {
                     .NewBand => { v.describe_label(s.say(.NewTitle)); new_band(mut v, s, wide - pad * 2.0, pad) }
                     .Discard => { v.describe_label(s.say(.DiscardTitle)); discard(mut v, s, pad) }
+                    .Theme => { v.describe_label(s.say(.ThemeTitle)); theme_dialog(mut v, s, wide - pad * 2.0, pad) }
+                    .Writer => { v.describe_label(s.say(.WriterTitle)); writer_dialog(mut v, s, wide - pad * 2.0, pad) }
+                    .FolderPath => { v.describe_label(s.say(.PathTitle)); path_dialog(mut v, s, wide - pad * 2.0, pad) }
+                    .FolderAsk => { v.describe_label(s.say(.FolderAsk)); folder_dialog(mut v, s, wide - pad * 2.0, pad) }
                 }
             }
         }
@@ -130,6 +134,22 @@ priv fn name_field(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
         v.on_key(.Enter, ui.Mods {}, .Press { spot: .Sign })
         v.describe_label(s.say(.BandName))
         mark(mut v, v.last_id(), .Name, "")
+    }
+}
+
+/// The field for the path of a folder.
+pub fn path_field(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let high = l.d.control_height.to_f32()
+    v.stack("field", ui.Box { h: .Fixed(high) }) { mut v =>
+        v.rect("back", ui.Box { h: .Fill, style: v.style(field_style(s, .Path, s.path_wrong)) })
+        v.decorative()
+        focus_ring(mut v, s, .Path, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
+        let text = v.style(ui.Style { font: l.font(.Text, s.path.value), color: .Some(ink(l.p.text)), caret_ink: .Some(ink(l.p.text)), pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+        v.text_field("input", "~/", s.path, ui.FieldSpec { w: .Fixed(wide), h: .Fixed(high), font: .Some(l.font(.Text, s.path.value)), style: text }, |move change| Msg.PathTyped { change })
+        v.on_key(.Enter, ui.Mods {}, .Press { spot: .Done })
+        v.describe_label(s.say(.PathName))
+        mark(mut v, v.last_id(), .Path, "")
     }
 }
 

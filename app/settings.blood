@@ -1,0 +1,84 @@
+/// What the user chose, and the file that keeps it between starts.
+///
+/// The file is `bloodlabel/settings.json` in the folder for settings of the user. It never holds a
+/// key or a token: those go only to the package `secrets`.
+namespace app
+
+/// The choices of the user.
+@derive(Eq, Show, std.Json)
+pub struct Settings {
+    /// The folder of the label.
+    pub folder: str = ""
+    /// The `id` of the theme, as `theme.find` takes it.
+    pub theme: str = "vein"
+    /// `"dark"` or `"light"`.
+    pub mode: str = "dark"
+    /// `"en"` or `"de"`.
+    pub language: str = "en"
+    /// Only colours and fades move.
+    pub less_motion: bool = false
+    /// Who writes the lyrics. Only `"me"` until the package `writer` is there.
+    pub writer: str = "me"
+    /// Puts the finished files in order for LANDR.
+    pub landr: bool = false
+}
+
+/// Whether the light mode was chosen.
+pub fn Settings.is_light(s: Settings) -> bool { s.mode == "light" }
+
+/// The chosen language.
+pub fn Settings.tongue(s: Settings) -> Language { if s.language == "de" { .German } else { .English } }
+
+/// The text of the settings file.
+pub fn Settings.to_text(s: Settings) -> str { "${std.json.encode(s)}\n" }
+
+/// Reads the text of a settings file. A key that is missing or has a wrong value keeps the value
+/// of `base`, and unknown keys are ignored. `None` if the text is not a JSON object.
+pub fn read_settings(text: str, base: Settings) -> Option<Settings> {
+    let parsed: Option<std.json.Value> = try std.json.Value.parse(text)
+    let .Some(v) = move parsed else { return .None }
+    if !(v is .Object { keys: _, values: _ }) { return .None }
+    let out = base.clone()
+    if text_of(v, "folder") is .Some(folder) { if folder.starts_with("/") { out.folder = move folder } }
+    if text_of(v, "theme") is .Some(id) { if !id.is_empty() { out.theme = move id } }
+    if text_of(v, "mode") is .Some(mode) { if mode == "dark" || mode == "light" { out.mode = move mode } }
+    if text_of(v, "language") is .Some(language) { if language == "en" || language == "de" { out.language = move language } }
+    if flag_of(v, "less_motion") is .Some(on) { out.less_motion = on }
+    if flag_of(v, "landr") is .Some(on) { out.landr = on }
+    .Some(out)
+}
+
+priv fn text_of(v: std.json.Value, key: str) -> Option<str> {
+    let .Some(found) = v.get_view(key) else { return .None }
+    found.as_str()
+}
+
+priv fn flag_of(v: std.json.Value, key: str) -> Option<bool> {
+    let .Some(found) = v.get_view(key) else { return .None }
+    found.as_bool()
+}
+
+/// Where the settings are kept: below `XDG_CONFIG_HOME`, or `.config` in the home folder. "" when
+/// neither is a whole path, so that nothing is written beside the program.
+pub fn settings_file(config_home: str, home: str) -> str {
+    if config_home.starts_with("/") { return "$config_home/bloodlabel/settings.json" }
+    if home.starts_with("/") { "$home/.config/bloodlabel/settings.json" } else { "" }
+}
+
+/// Writes the settings file, and its folder if that is missing. An older file is replaced as a whole.
+pub fn write_settings(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let done: Option<bool> = try {
+        std.sys.Fs.make_dir_all(std.path.parent(path)?)?
+        std.sys.write_text(path, text)?
+        true
+    }
+    done ?? false
+}
+
+/// A folder as somebody typed it, with the home folder in place of `~`. `None` unless it is a
+/// whole path.
+pub fn typed_folder(text: str, home: str) -> Option<str> {
+    let t = text.trim()
+    let full = if t == "~" { home.clone() } else if t.starts_with("~/") && !home.is_empty() { "$home${t[1..]}" } else { t.clone() }
+    if full.starts_with("/") { .Some(std.path.normalize(full)) } else { .None }
+}

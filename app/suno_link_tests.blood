@@ -1,0 +1,69 @@
+/// Signing in and out on the task of its own, against the fake Suno. The real one is never asked.
+namespace app
+
+/// The next answer that is not the progress of a sign-in.
+priv fn outcome(answers: std.sync.Channel<Answer>) -> Answer {
+    loop {
+        let .Ok(a) = try answers.recv() else { return .NotSigned }
+        if a is .Suno { state } { if state is .SigningIn { url: _, opened: _ } { continue } }
+        return a
+    }
+}
+
+test "signing in and out at the fake Suno" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                let jobs: std.sync.Channel<SunoJob> = std.sync.Channel.unbounded()
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                defer std.sync.Channel.release(move answers)
+                scope {
+                    let worker = fork { suno_work(jobs, answers) }
+                    let _ = jobs.try_send(.Check)
+                    assert outcome(answers) == .Suno { state: .SignedOut { keyring: .None } }
+                    let _ = jobs.try_send(.SignIn)
+                    assert outcome(answers) == .SignInEnded { state: .SignedIn { kept: .Keyring }, problem: .None }
+                    let _ = jobs.try_send(.SignOut)
+                    assert outcome(answers) == .SignedOut { state: .SignedOut { keyring: .None }, stuck: false }
+                    let _ = jobs.try_send(.Quit)
+                    std.tasks.Task.join_ok(move worker)
+                }
+                assert suno_fake.Fake.counts().sign_ins == 1 && suno_fake.Fake.counts().revoked >= 1
+                // Nothing was spent.
+                assert suno_fake.Fake.counts().credits_spent == 0
+            }
+        }
+    }
+}
+
+test "a sign-in shows the address, and Cancel and closing the app end it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.NoBrowser) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                for last in [SunoJob.Cancel, .Quit] {
+                    let jobs: std.sync.Channel<SunoJob> = std.sync.Channel.unbounded()
+                    let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                    defer std.sync.Channel.release(move jobs)
+                    defer std.sync.Channel.release(move answers)
+                    scope {
+                        let worker = fork { suno_work(jobs, answers) }
+                        let _ = jobs.try_send(.SignIn)
+                        let .Ok(first) = try answers.recv() else { assert false; return }
+                        let .Suno { state } = first else { assert false; return }
+                        let .SigningIn { url, opened } = state else { assert false; return }
+                        assert !opened && url.starts_with("http://127.0.0.1:")
+                        let _ = jobs.try_send(last)
+                        assert outcome(answers) == .SignInEnded { state: .SignedOut { keyring: .None }, problem: .None }
+                        let _ = jobs.try_send(.Quit)
+                        std.tasks.Task.join_ok(move worker)
+                    }
+                }
+            }
+        }
+    }
+}

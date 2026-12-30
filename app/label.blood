@@ -26,6 +26,12 @@ pub enum Job {
     Read { folder: str },
     /// Create a band, and the label folder first if `create` is true.
     Sign { folder: str, create: bool, artist: library.Artist },
+    /// Write the settings file.
+    Save { path: str, text: str },
+    /// The end of the first start: create the label folder, then write the settings file.
+    SetUp { folder: str, path: str, text: str },
+    /// Open another label folder, creating it if needed, then write the settings file.
+    Switch { folder: str, path: str, text: str },
     Quit,
 }
 
@@ -40,6 +46,20 @@ pub enum Answer {
     Broken,
     Signed { band: Band },
     NotSigned,
+    /// The settings file was written.
+    Saved,
+    /// It could not be written.
+    SaveFailed,
+    /// Whether the folder is there now, and the settings are written.
+    SetUp { made: bool, saved: bool },
+    Switched { folder: str, made: bool, saved: bool },
+    /// The state of Suno.
+    Suno { state: suno.State },
+    SignInEnded { state: suno.State, problem: Option<SignInProblem> },
+    /// Signed out. `stuck` says that the keyring did not remove the sign-in.
+    SignedOut { state: suno.State, stuck: bool },
+    /// The dialog for a folder was closed, or there is none.
+    Picked { picked: Picked },
 }
 
 /// Does jobs until `Job.Quit`. Runs on a task of its own.
@@ -64,8 +84,24 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Fs } {
             let made: Option<library.Entry<library.Artist>> = try lib.create_artist(move artist)
             if made is .Some(entry) { .Signed { band: band_of(lib, entry) } } else { .NotSigned }
         }
+        .Save { path, text } => if write_settings(path, text) { .Saved } else { .SaveFailed },
+        .SetUp { folder, path, text } => {
+            let (made, saved) = open_and_keep(folder, path, text)
+            .SetUp { made, saved }
+        }
+        .Switch { folder, path, text } => {
+            let (made, saved) = open_and_keep(folder, path, text)
+            .Switched { folder, made, saved }
+        }
         .Quit => .NotSigned,
     }
+}
+
+// Creates the label folder if needed. The settings are written only when it is there; "" is no file.
+priv fn open_and_keep(folder: str, path: str, text: str) -> (bool, bool) needs { std.sys.Fs } {
+    let made: Option<library.Library> = try library.Library.create(folder)
+    if made is .None { return (false, false) }
+    (true, path.is_empty() || write_settings(path, text))
 }
 
 priv fn read(lib: library.Library) -> Answer needs { std.sys.Fs } {

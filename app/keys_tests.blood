@@ -98,7 +98,7 @@ test "every page can be used with the keyboard, also without bands" {
         s.known = true
         s.answer(.Missing)
         s.focus = .Nothing
-        assert round(mut d, mut s, false) == [Spot.Roster, .Settings, .TryAgain]
+        assert round(mut d, mut s, false) == [Spot.Roster, .Settings, .TryAgain, .ChangeFolder]
         d.key(mut s, .Enter)
         assert s.label is .Reading { since_ns: _ } || s.focus is .Roster
     }
@@ -352,6 +352,298 @@ test "every page and state can be drawn in every size, language and mode" {
                         assert (s.id_of(.Play) is .Some(_)) == s.deck.can_play()
                         // What the keyboard goes to is there, or can be scrolled to.
                         for stop in s.stops() { assert s.id_of(stop.spot) is .Some(_) || stop.spot.scroller() is .PageScroll }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The first start and the settings.
+
+priv fn tell(mut s: App, move msg: Msg) { let _ = on(mut s, move msg, ui.Cmds.new<Msg>()) }
+
+/// A new user with an empty label at the first start.
+priv fn new_user(language: Language) -> App {
+    let s = App.new(language, "/users/x/Music/BloodLabel", "/users/x", false, 0)
+    s.config = "/users/x/.config/bloodlabel/settings.json"
+    s.start_setup()
+    s
+}
+
+/// A user who finished the first start, with the settings open.
+priv fn in_settings(language: Language) -> App {
+    let s = label(2)
+    s.language = language
+    s.config = "/c/settings.json"
+    s.page = .Settings
+    s
+}
+
+test "the first start reads and creates nothing, and shows no sample data" {
+    let s = new_user(.English)
+    assert s.jobs.is_empty() && s.bands.is_empty() && !s.can_sign()
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    assert round(mut d, mut s, false) == [Spot.ChangeFolder, .Suno, .Choice { ix: 0 }, .SkipSetup, .Finish]
+    // Settings and a new band cannot be opened yet.
+    d.ctrl(mut s, .Char { ch: ',' })
+    d.ctrl(mut s, .Char { ch: 'n' })
+    d.click(mut s, .Settings)
+    d.click(mut s, .Roster)
+    assert s.setup && s.page == .Roster && s.dialog is .None && s.jobs.is_empty()
+}
+
+test "the first start is finished with the keyboard, and only then are the folder and the settings written" {
+    let s = new_user(.German)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    for _i in 0..3u64 { d.key(mut s, .Tab) }
+    assert s.focus == .Choice { ix: 0 } && !s.chose_writer
+    d.key(mut s, .Space)
+    assert s.chose_writer
+    d.key(mut s, .Tab)
+    d.key(mut s, .Tab)
+    assert s.focus == .Finish
+    d.key(mut s, .Enter)
+    d.key(mut s, .Enter)
+    assert s.jobs.len() == 1
+    let .SetUp { folder, path, text } = s.jobs.pop()? else { assert false; return }
+    assert folder == "/users/x/Music/BloodLabel" && path == "/users/x/.config/bloodlabel/settings.json"
+    assert read_settings(text, Settings {}) == .Some(Settings { folder: "/users/x/Music/BloodLabel", language: "de" })
+    s.answer(.SetUp { made: true, saved: true })
+    d.turn(mut s)
+    assert !s.setup && s.known && s.focus == .Roster && s.label is .Reading { since_ns: _ } && s.jobs.len() == 1
+}
+
+test "a folder that cannot be made keeps the first start" {
+    let s = new_user(.English)
+    tell(mut s, .Press { spot: .SkipSetup })
+    s.answer(.SetUp { made: false, saved: false })
+    assert s.setup && !s.finishing && s.notes.len() == 1 && s.notes[0].kind is .Bad
+}
+
+test "Suno is connected, waited for and cancelled with one button" {
+    let s = new_user(.English)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    d.key(mut s, .Tab)
+    d.key(mut s, .Tab)
+    d.key(mut s, .Enter)
+    assert s.signing && s.suno_jobs == [SunoJob.SignIn]
+    d.key(mut s, .Enter)
+    assert s.suno_jobs == [SunoJob.SignIn, .Cancel]
+    s.answer(.SignInEnded { state: .SignedOut { keyring: .None }, problem: .None })
+    assert !s.signing && s.notes.is_empty()
+    // No browser: the address is shown with a button that copies it.
+    d.key(mut s, .Enter)
+    s.answer(.Suno { state: .SigningIn { url: "https://suno.example/sign-in", opened: false } })
+    d.turn(mut s)
+    d.key(mut s, .Tab)
+    assert s.focus == .CopyAddress
+    d.key(mut s, .Enter)
+    assert s.clip == .Some(.Copy { text: "https://suno.example/sign-in" })
+    s.answer(.SignInEnded { state: .SignedIn { kept: .Keyring }, problem: .None })
+    d.turn(mut s)
+    // Both buttons are gone, and the keyboard is on the next step.
+    assert s.focus == .Choice { ix: 0 } && s.id_of(.Suno) is .None
+}
+
+test "every way a sign-in can fail is told" {
+    for problem in [SignInProblem.Offline, .TooLong, .Refused, .NoLibrary, .Other] {
+        let s = new_user(.English)
+        s.signing = true
+        s.answer(.SignInEnded { state: .SignedOut { keyring: .None }, problem: .Some(problem) })
+        assert s.notes.len() == 1 && s.notes[0].kind is .Bad && !s.signing
+    }
+    let s = new_user(.English)
+    s.answer(.SignInEnded { state: .SignedIn { kept: .Memory { why: .NoService } }, problem: .None })
+    assert s.notes.len() == 1 && s.notes[0].kind is .Warn
+    s.answer(.Suno { state: .SignedOut { keyring: .Some(.Locked) } })
+    assert s.notes.len() == 2
+    assert sign_in_problem(.Stopped) is .None && sign_in_problem(.Offline) == .Some(.Offline)
+}
+
+test "the settings are used with the keyboard in every size" {
+    for size in SIZES {
+        let s = in_settings(.English)
+        let d = desk(size)
+        d.turn(mut s)
+        let way = round(mut d, mut s, false)
+        for spot in [Spot.Suno, .Writer, .Landr, .ThemeChange, .LessMotion, .LanguageMenu, .ChangeFolder] { assert way.contains(spot) }
+    }
+}
+
+test "LANDR is off at first, and switches save at once" {
+    assert !Settings {}.landr
+    let s = in_settings(.English)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    s.go_to(.Landr)
+    d.turn(mut s)
+    d.key(mut s, .Space)
+    assert s.settings.landr && s.jobs.len() == 1
+    s.go_to(.LessMotion)
+    d.turn(mut s)
+    d.key(mut s, .Enter)
+    assert s.less_motion && s.settings.less_motion && s.jobs.len() == 2
+    let .Save { path, text } = s.jobs.pop()? else { assert false; return }
+    assert path == "/c/settings.json" && text.contains("\"less_motion\":true") && text.contains("\"landr\":true")
+}
+
+test "the language changes at once in its menu" {
+    let s = in_settings(.English)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    s.go_to(.LanguageMenu)
+    d.turn(mut s)
+    d.key(mut s, .Enter)
+    assert s.tongues && s.focus == .LanguageItem { ix: 0 }
+    d.key(mut s, .Down)
+    d.key(mut s, .Enter)
+    assert !s.tongues && s.language == .German && s.settings.language == "de" && s.focus == .LanguageMenu && s.jobs.len() == 1
+    d.key(mut s, .Enter)
+    d.key(mut s, .Escape)
+    assert !s.tongues && s.focus == .LanguageMenu && s.language == .German
+}
+
+test "a theme shows at once, and Cancel or Escape go back" {
+    let s = in_settings(.English)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    s.go_to(.ThemeChange)
+    d.turn(mut s)
+    d.key(mut s, .Enter)
+    assert s.dialog == .Some(.Theme) && s.focus == .ThemeCard { ix: 0 }
+    d.key(mut s, .Right)
+    assert s.settings.theme == "arterial" && s.restyle && s.jobs.is_empty()
+    d.key(mut s, .Tab)
+    d.key(mut s, .Right)
+    assert s.settings.mode == "light" && s.look.light
+    d.key(mut s, .Escape)
+    assert s.dialog is .None && s.settings.theme == "vein" && !s.look.light && s.jobs.is_empty() && s.focus == .ThemeChange
+    d.key(mut s, .Enter)
+    d.key(mut s, .End)
+    assert s.settings.theme == "rescue" && s.focus == .ThemeCard { ix: 6 }
+    let inside = round(mut d, mut s, false)
+    assert inside.len() == 4
+    s.go_to(.Done)
+    d.turn(mut s)
+    d.key(mut s, .Enter)
+    assert s.dialog is .None && s.settings.theme == "rescue" && s.jobs.len() == 1
+}
+
+test "only the first writer can be chosen" {
+    let s = in_settings(.English)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    s.go_to(.Writer)
+    d.turn(mut s)
+    d.key(mut s, .Enter)
+    assert s.dialog == .Some(.Writer) && s.focus == .Choice { ix: 0 }
+    d.key(mut s, .Down)
+    assert s.focus == .Choice { ix: 0 }
+    d.click(mut s, .Choice { ix: 1 })
+    assert s.dialog == .Some(.Writer) && !s.chose_writer
+    d.key(mut s, .Escape)
+    assert s.dialog is .None && s.settings.writer == "me"
+}
+
+test "another folder is asked about before it is opened" {
+    let s = in_settings(.German)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    s.go_to(.ChangeFolder)
+    d.turn(mut s)
+    d.key(mut s, .Enter)
+    d.key(mut s, .Enter)
+    assert s.picking && s.folder_jobs.len() == 1
+    s.answer(.Picked { picked: .Folder { path: "/data/label" } })
+    d.turn(mut s)
+    // The safe button has the keyboard.
+    assert s.dialog == .Some(.FolderAsk) && s.focus == .Cancel && s.jobs.is_empty()
+    d.key(mut s, .Tab)
+    d.key(mut s, .Enter)
+    let .Switch { folder, path, text } = s.jobs.pop()? else { assert false; return }
+    assert folder == "/data/label" && path == "/c/settings.json" && text.contains("/data/label")
+    // Nothing changes before the folder is there.
+    assert s.folder == "/l"
+    s.answer(.Switched { folder: "/data/label", made: true, saved: true })
+    assert s.folder == "/data/label" && s.settings.folder == "/data/label" && s.bands.is_empty() && s.page == .Settings
+}
+
+test "without a dialog of the system the path is typed" {
+    let s = in_settings(.English)
+    s.home = "/users/x"
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    tell(mut s, .Press { spot: .ChangeFolder })
+    s.answer(.Picked { picked: .Unavailable })
+    d.turn(mut s)
+    assert s.dialog == .Some(.FolderPath) && s.focus == .Path
+    s.path.set("music")
+    d.key(mut s, .Enter)
+    assert s.path_wrong && s.dialog == .Some(.FolderPath)
+    s.path.set("~/Label")
+    d.key(mut s, .Enter)
+    assert s.dialog == .Some(.FolderAsk) && s.picked == "/users/x/Label"
+}
+
+test "a missing folder can be replaced from its page" {
+    let s = label(1)
+    s.known = true
+    s.answer(.Missing)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    d.click(mut s, .ChangeFolder)
+    assert s.picking
+    s.answer(.Picked { picked: .Folder { path: "/data/label" } })
+    assert s.dialog is .None && s.jobs.len() == 1
+}
+
+test "the band page offers Suno only while nobody is signed in" {
+    let s = label(2)
+    s.page = .Band { folder: "/l/1" }
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    assert s.id_of(.ConnectSuno) is .Some(_)
+    d.click(mut s, .ConnectSuno)
+    assert s.page == .Settings && s.focus == .Suno
+    s.suno = .SignedIn { kept: .Keyring }
+    s.page = .Band { folder: "/l/1" }
+    d.turn(mut s)
+    assert s.id_of(.ConnectSuno) is .None
+}
+
+test "first start, settings and their dialogs fit every size, language, theme and mode" {
+    for size in [WINDOW, WINDOW_MIN] {
+        for language in [Language.English, .German] {
+            for t in theme.all() {
+                let d = desk(size)
+                let s = new_user(language)
+                s.settings.theme = t.id.clone()
+                s.use_settings(s.settings.clone())
+                s.language = language
+                s.signing = true
+                s.suno = .SigningIn { url: "https://suno.example/a-long-address-to-sign-in-with", opened: false }
+                d.turn(mut s)
+                for spot in [Spot.ChangeFolder, .Suno, .CopyAddress, .SkipSetup, .Finish] {
+                    let .Some(id) = s.id_of(spot) else { assert false; continue }
+                    let .Some(r) = d.w.rect_of(id) else { assert false; continue }
+                    assert r.x >= 0.0 && r.x + r.w <= size.w
+                }
+                let p = in_settings(language)
+                p.settings.theme = t.id.clone()
+                p.settings.language = if language is .German { "de" } else { "en" }
+                p.use_settings(p.settings.clone())
+                for dialog in [Dialog.Theme, .Writer, .FolderPath, .FolderAsk] {
+                    p.dialog = .Some(dialog)
+                    p.focus = .Nothing
+                    d.turn(mut p)
+                    for spot in [Spot.Cancel, .Done] {
+                        let .Some(id) = p.id_of(spot) else { assert false; continue }
+                        let .Some(r) = d.w.rect_of(id) else { assert false; continue }
+                        assert r.x >= DIALOG_ROOM && r.x + r.w <= size.w - DIALOG_ROOM && r.y >= DIALOG_ROOM && r.y + r.h <= size.h - DIALOG_ROOM
                     }
                 }
             }

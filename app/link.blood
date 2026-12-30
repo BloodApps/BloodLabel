@@ -56,11 +56,11 @@ priv fn App.focus_on(mut s: App, mut w: ui.Scene<Msg>, spot: Spot) -> bool {
 
 // Scrolls until all of a part can be seen. Says whether it had to.
 priv fn App.reveal(s: App, mut w: ui.Scene<Msg>, spot: Spot, id: ui.Id) -> bool {
-    let .Some(around) = s.id_of(spot.scroller()) else { return false }
+    let .Some(around) = s.id_of(s.scroller_of(spot)) else { return false }
     let .Some(p) = w.rect_of(id) else { return false }
     let .Some(r) = w.rect_of(around) else { return false }
     // The focus ring needs some room, too.
-    let more: f32 = if spot.scroller() is .PageScroll { 16.0 } else { 0.0 }
+    let more: f32 = if s.scroller_of(spot) is .PageScroll { 16.0 } else { 0.0 }
     let above = p.y - more - r.y
     let below = p.y + p.h + more - (r.y + r.h)
     let by = if above < 0.0 { above } else if below > 0.0 { std.f32.min(below, above) } else { 0.0 }
@@ -69,7 +69,7 @@ priv fn App.reveal(s: App, mut w: ui.Scene<Msg>, spot: Spot, id: ui.Id) -> bool 
 
 // Scrolls a list to a row that is not drawn. Says whether that is possible.
 priv fn App.uncover(mut s: App, mut w: ui.Scene<Msg>, spot: Spot) -> bool {
-    let .Some(id) = s.id_of(spot.scroller()) else { return false }
+    let .Some(id) = s.id_of(s.scroller_of(spot)) else { return false }
     let (y, at): (f32, f32) = match spot {
         .Band { ix } => (s.side_step() * ix.to_f32(), s.scrolls.side),
         .MenuBand { ix } => (s.look.d.control_height.to_f32() * ix.to_f32(), s.scrolls.menu),
@@ -115,6 +115,7 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
     let long = s.movement.now_ns >= s.hover_since_ns + TIP_AFTER_MS * 1_000_000
     let over = if !(s.press is .Nothing) { Spot.Nothing } else if long && !(s.hover is .Nothing) { s.hover } else if s.by_key && s.hover is .Nothing { s.focus } else { Spot.Nothing }
     let tip: Option<(str, ui.Rect)> = .None
+    if s.id_of(.LanguageMenu) is .Some(id) { if w.rect_of(id) is .Some(r) { if r != s.anchor { s.anchor = r; changed = true } } }
     let text = s.tip_of(over)
     if !text.is_empty() { if s.id_of(over) is .Some(id) { if w.rect_of(id) is .Some(r) { tip = .Some((text, r)) } } }
     if tip != s.tip { s.tip = move tip; changed = true }
