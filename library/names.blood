@@ -1,0 +1,81 @@
+namespace library
+
+priv const NAME_BYTES: u64 = 100
+
+/// A safe folder name for any text, see "Folder names" in docs/library.md.
+priv fn folder_name(name: str) -> str {
+    let safe = ""
+    for c in name.chars() {
+        std.text.push_char(mut safe, std.text.Char(if is_refused(c) { '_' } else { c }))
+    }
+    let whole = trim_ends(safe)
+    let cut = trim_ends(whole[0..whole.floor_char_boundary(NAME_BYTES)])
+    if cut.is_empty() { "Unnamed" } else { cut }
+}
+
+/// Characters that some system refuses in a file name. Everything else stays: a list of allowed
+/// characters would break the combining signs of many scripts.
+priv fn is_refused(c: u32) -> bool {
+    let control = c < 0x20 || (c >= 0x7f && c < 0xa0)
+    control || c == '/' || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|'
+}
+
+/// Without dots and spaces at both ends.
+priv fn trim_ends(name: str) -> str {
+    let from: u64 = 0
+    let to = name.len()
+    while from < to && is_loose(name.byte(from)) { from += 1 }
+    while to > from && is_loose(name.byte(to - 1)) { to -= 1 }
+    name[from..to].clone()
+}
+
+priv fn is_loose(b: u8) -> bool { b == '.' || b == ' ' }
+
+/// The name for try `n`: the name itself first, then `name (2)` and so on.
+priv fn numbered(name: str, n: u64) -> str {
+    if n <= 1 { name.clone() } else { "$name ($n)" }
+}
+
+/// An id becomes a file name, so only characters that are safe there.
+priv fn is_version_id(id: str) -> bool {
+    if id.is_empty() || id.len() > NAME_BYTES { return false }
+    for b in std.bytes.of_str(id) {
+        let letter = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+        if !letter && !(b >= '0' && b <= '9') && b != '-' && b != '_' { return false }
+    }
+    true
+}
+
+/// The folder for the library when the user chose none: `BloodLabel` in the music folder.
+/// `home` is the home folder, `user_dirs` the text of `user-dirs.dirs`, or "" without one.
+/// Nothing is read or created.
+pub fn default_folder(home: str, user_dirs: str) -> str {
+    let start = "XDG_MUSIC_DIR=\""
+    let music = "$home/Music"
+    for line in user_dirs.lines() {
+        let entry = line.trim()
+        if !entry.starts_with(start) || !entry.ends_with("\"") || entry.len() <= start.len() { continue }
+        let folder = unescape(entry[start.len()..entry.len() - 1])
+        if folder == "$$HOME" || folder.starts_with("$$HOME/") {
+            music = "$home${folder[5..]}"
+        } else if folder.starts_with("/") {
+            music = move folder
+        }
+    }
+    std.path.join(music, "BloodLabel")
+}
+
+/// Turns `\` and a character into the character.
+priv fn unescape(text: str) -> str {
+    let out = ""
+    let escaped = false
+    for c in text.chars() {
+        if c == '\\' && !escaped {
+            escaped = true
+            continue
+        }
+        escaped = false
+        std.text.push_char(mut out, std.text.Char(c))
+    }
+    out
+}
