@@ -1,0 +1,55 @@
+namespace app
+
+/// The parts in braces of a text, sorted.
+priv fn gaps(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let pieces = text.split("{")
+    for i in 1..pieces.len() { out.push(pieces[i].split("}")[0].clone()) }
+    out.sort()
+    out
+}
+
+test "every text is there in both languages, with the same gaps" {
+    for i in 0..TEXTS {
+        let t = Text.of(i)
+        let (en, de) = t.both()
+        assert !en.trim().is_empty() && !de.trim().is_empty()
+        assert en == en.trim() && de == de.trim()
+        assert gaps(en) == gaps(de)
+        // Swiss spelling, and no dashes in place of a sentence.
+        assert !de.contains("ß") && !en.contains("—") && !de.contains("—")
+    }
+}
+
+test "numbers are in the text, and one is one" {
+    assert Language.English.count(.BandOne, .BandMany, 1) == "1 band"
+    assert Language.English.count(.BandOne, .BandMany, 0) == "0 bands"
+    assert Language.German.count(.MembersOne, .MembersMany, 12) == "12 Mitglieder"
+}
+
+test "a German system gets German, any other English" {
+    assert system_language(Locale { lang: "de_CH.UTF-8" }) == .German
+    assert system_language(Locale { lang: "de" }) == .German
+    assert system_language(Locale { lang: "en_US.UTF-8", lc_messages: "de_DE.UTF-8" }) == .German
+    assert system_language(Locale { lang: "de_DE.UTF-8", lc_all: "fr_FR.UTF-8" }) == .English
+    assert system_language(Locale { lang: "en_GB.UTF-8", language: "de_AT:en" }) == .German
+    assert system_language(Locale { lang: "C", language: "de" }) == .English
+    assert system_language(Locale { lang: "C.UTF-8", language: "de" }) == .English
+    assert system_language(Locale { lang: "den_CA.UTF-8" }) == .English
+    assert system_language(Locale {}) == .English
+}
+
+test "times have two digits for the seconds" {
+    assert clock_text(0) == "0:00"
+    assert clock_text(9_999) == "0:09"
+    assert clock_text(189_000) == "3:09"
+    assert clock_text(3_600_000) == "60:00"
+}
+
+test "a folder in the home folder is short" {
+    assert short_folder("/users/x/Music", "/users/x") == "~/Music"
+    assert short_folder("/users/x", "/users/x") == "~"
+    assert short_folder("/users/xy/Music", "/users/x") == "/users/xy/Music"
+    assert short_folder("/Music", "/") == "/Music"
+    assert short_folder("/Music", "") == "/Music"
+}

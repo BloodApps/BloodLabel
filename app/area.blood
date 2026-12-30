@@ -1,0 +1,263 @@
+/// A field for text with several lines.
+///
+/// `ui` has one, but on Linux it gets no typing yet. This one keeps the text in `ui.doc.Document`,
+/// which has undo and redo, and breaks the lines itself. It knows nothing about the window: `lay_out`
+/// is told how wide a text is, so everything can be tested with invented widths.
+namespace app
+
+/// The text, what is selected, and where its lines break.
+pub struct Area {
+    priv doc: ui.doc.Document
+    /// The selected bytes. `caret` is where typing goes.
+    pub selection: ui.doc.Selection = ui.doc.Selection {}
+    /// Text that an input method is still working on. It stands at the caret.
+    pub composing: str = ""
+    /// The lines of the text as `lay_out` broke it.
+    pub lines: Vec<Line> = []
+    priv laid: Option<(u64, f32)> = .None
+    /// Where Up and Down aim, so that a short line on the way does not move the caret.
+    priv goal: Option<f32> = .None
+}
+
+/// One line on the screen.
+pub struct Line {
+    /// The bytes of the line, without the space or line end that it breaks at.
+    pub from: u64
+    pub to: u64
+    /// Every place the caret can stand at, from left to right, with its distance to the start.
+    pub stops: Vec<Stop>
+}
+
+/// A place for the caret.
+@derive(Copy, Eq, Show)
+pub struct Stop {
+    pub at: u64
+    pub x: f32
+}
+
+/// Where the caret goes.
+@derive(Copy, Eq, Show)
+pub enum Way {
+    Left,
+    Right,
+    WordLeft,
+    WordRight,
+    Up,
+    Down,
+    LineStart,
+    LineEnd,
+    TextStart,
+    TextEnd,
+}
+
+/// What somebody does with the text.
+@derive(Eq, Show)
+pub enum AreaEdit {
+    /// Types or pastes.
+    Put { text: str },
+    /// Deletes what is selected, otherwise everything from the caret that way.
+    Erase { way: Way },
+    /// Moves the caret. With `select` the other end stays.
+    Move { way: Way, select: bool },
+    /// Puts the caret at a byte, for example after a click.
+    Place { at: u64, select: bool },
+    SelectAll,
+    Undo,
+    Redo,
+    Compose { text: str },
+}
+
+/// An empty area.
+pub fn Area.new() -> Area { Area { doc: ui.doc.Document.new("", ui.doc.HistoryLimit { edits: 1000 }) } }
+
+/// The text.
+pub fn Area.text(a: Area) -> view str from { a } { a.doc.text() }
+
+/// Whether the lines fit the text, so that they can be drawn.
+pub fn Area.is_laid(a: Area) -> bool { a.laid is .Some((rev, _)) && rev == a.doc.rev() }
+
+/// The selected text.
+pub fn Area.selected(a: Area) -> str { a.text()[a.selection.start()..a.selection.end()].clone() }
+
+/// Does `edit`, and says whether the text changed.
+pub fn Area.edit(mut a: Area, move edit: AreaEdit) -> bool {
+    let before = a.doc.rev()
+    let goal: Option<f32> = .None
+    match move edit {
+        .Put { text } => {
+            a.composing = ""
+            let s = a.selection
+            a.replace(s, text.replace("\r\n", "\n").replace("\r", "\n"))
+        }
+        .Erase { way } => {
+            let s = if a.selection.is_empty() { ui.doc.Selection { anchor: a.target(way), caret: a.selection.caret } } else { a.selection }
+            if !s.is_empty() { a.replace(s, "") }
+        }
+        .Move { way, select } => {
+            if way is .Up || way is .Down { goal = .Some(a.goal ?? a.caret_x()); a.goal = goal }
+            let s = a.selection
+            // Without Shift, Left and Right first go to the end of what is selected.
+            let to = if !select && !s.is_empty() && way is .Left { s.start() }
+                else if !select && !s.is_empty() && way is .Right { s.end() }
+                else { a.target(way) }
+            a.selection = ui.doc.Selection { anchor: if select { s.anchor } else { to }, caret: to }
+        }
+        .Place { at, select } => {
+            let to = ui.doc.boundary(a.text(), at, .Before)
+            a.selection = ui.doc.Selection { anchor: if select { a.selection.anchor } else { to }, caret: to }
+        }
+        .SelectAll => a.selection = ui.doc.Selection { anchor: 0, caret: a.doc.len() }
+        .Undo => a.step_back(.Undo)
+        .Redo => a.step_back(.Redo)
+        .Compose { text } => a.composing = move text
+    }
+    a.goal = goal
+    a.doc.rev() != before
+}
+
+priv fn Area.replace(mut a: Area, selection: ui.doc.Selection, move text: str) {
+    if a.doc.apply(a.doc.rev(), .Replace { selection, text }) is .Some(done) { a.stand(done.at + done.inserted_len) }
+}
+
+priv fn Area.step_back(mut a: Area, move edit: ui.doc.Edit) {
+    if a.doc.apply(a.doc.rev(), edit) is .Some(done) { a.stand(done.at + done.inserted_len) }
+}
+
+priv fn Area.stand(mut a: Area, at: u64) {
+    let to = ui.doc.boundary(a.text(), at, .After)
+    a.selection = ui.doc.Selection { anchor: to, caret: to }
+}
+
+// Where the caret goes. The lines may be older than the text, so every answer is made to fit.
+priv fn Area.target(a: Area, way: Way) -> u64 {
+    let text = a.text()
+    let caret = a.selection.caret
+    match way {
+        .Left => if caret == 0 { 0 } else { ui.doc.boundary(text, caret - 1, .Before) },
+        .Right => if caret >= text.len() { text.len() } else { ui.doc.boundary(text, caret + 1, .After) },
+        .WordLeft => {
+            let i = caret
+            while i > 0 && is_gap(text.byte(i - 1)) { i -= 1 }
+            while i > 0 && !is_gap(text.byte(i - 1)) { i -= 1 }
+            i
+        }
+        .WordRight => {
+            let i = caret
+            while i < text.len() && !is_gap(text.byte(i)) { i += 1 }
+            while i < text.len() && is_gap(text.byte(i)) { i += 1 }
+            i
+        }
+        .TextStart => 0,
+        .TextEnd => text.len(),
+        .Up | .Down | .LineStart | .LineEnd => {
+            if !a.is_laid() || a.lines.is_empty() { return caret }
+            let row = a.row()
+            match way {
+                .LineStart => a.lines[row].from,
+                .LineEnd => a.lines[row].to,
+                .Up => if row == 0 { 0 } else { a.lines[row - 1].nearest(a.goal ?? 0.0) },
+                _ => if row + 1 >= a.lines.len() { text.len() } else { a.lines[row + 1].nearest(a.goal ?? 0.0) },
+            }
+        }
+    }
+}
+
+priv fn is_gap(b: u8) -> bool { b == ' ' || b == '\n' || b == '\t' }
+
+/// The line with the caret, counted from 0.
+pub fn Area.row(a: Area) -> u64 {
+    let row: u64 = 0
+    for i in 0..a.lines.len() { if a.lines[i].from <= a.selection.caret { row = i } }
+    row
+}
+
+/// How far the caret is from the start of its line.
+pub fn Area.caret_x(a: Area) -> f32 {
+    if a.lines.is_empty() { return 0.0 }
+    a.lines[a.row()].x_of(a.selection.caret)
+}
+
+/// How far the byte `at` is from the start of the line.
+pub fn Line.x_of(l: Line, at: u64) -> f32 {
+    let x: f32 = 0.0
+    for stop in l.stops { if stop.at <= at { x = stop.x } }
+    x
+}
+
+/// The place for the caret that is nearest to `x`.
+pub fn Line.nearest(l: Line, x: f32) -> u64 {
+    let best = l.from
+    let away = std.f32.MAX
+    for stop in l.stops {
+        let d = std.f32.abs(stop.x - x)
+        if d < away { away = d; best = stop.at }
+    }
+    best
+}
+
+/// Breaks the text into lines at most `width` wide, if the text or the width changed. `measure`
+/// says how wide a piece of text is.
+pub fn Area.lay_out(mut a: Area, width: f32, measure: |str| -> f32) {
+    if a.laid is .Some((rev, wide)) && rev == a.doc.rev() && wide == width { return }
+    a.lines = break_lines(a.text(), width, measure)
+    a.laid = .Some((a.doc.rev(), width))
+}
+
+/// The lines of `text`: it breaks at line ends, before a word that does not fit, and inside a word
+/// that is wider than a line. There is always at least one line.
+pub fn break_lines(text: str, width: f32, measure: |str| -> f32) -> Vec<Line> {
+    let out: Vec<Line> = []
+    let space = measure(" ")
+    let line = Line { from: 0, to: 0, stops: [Stop { at: 0, x: 0.0 }] }
+    let x: f32 = 0.0
+    let i: u64 = 0
+    while i < text.len() {
+        let b = text.byte(i)
+        if b == '\n' {
+            line.to = i
+            out.push(move line)
+            i += 1
+            line = Line { from: i, to: i, stops: [Stop { at: i, x: 0.0 }] }
+            x = 0.0
+            continue
+        }
+        if is_gap(b) {
+            // A space at the end of a full line takes no room.
+            x = std.f32.min(x + space, width)
+            i += 1
+            line.stops.push(Stop { at: i, x })
+            line.to = i
+            continue
+        }
+        let end = i
+        while end < text.len() && !is_gap(text.byte(end)) { end += 1 }
+        if x > 0.0 && x + measure(text[i..end].clone()) > width {
+            // The last stop is the start of this word, which now begins the next line.
+            let last = line.stops.len() - 1
+            if last > 0 { line.stops.truncate(last); line.to = line.stops[last - 1].at }
+            out.push(move line)
+            line = Line { from: i, to: i, stops: [Stop { at: i, x: 0.0 }] }
+            x = 0.0
+        }
+        let start = i
+        let begin = x
+        while i < end {
+            let next = ui.doc.boundary(text, i + 1, .After)
+            let to = begin + measure(text[start..next].clone())
+            if to > width && i > line.from {
+                line.to = i
+                out.push(move line)
+                line = Line { from: i, to: i, stops: [Stop { at: i, x: 0.0 }] }
+                start = i
+                begin = 0.0
+                to = measure(text[start..next].clone())
+            }
+            i = next
+            x = to
+            line.stops.push(Stop { at: i, x })
+            line.to = i
+        }
+    }
+    out.push(move line)
+    out
+}

@@ -1,5 +1,5 @@
 Workspace {
-    members: ["window", "sound", "scene", "scene/example", "library", "player",
+    members: ["app", "sound", "scene", "scene/example", "library", "player",
         "secrets", "suno", "suno/fake", "suno/try",
         // The window library with our patch. ui.sh puts it there.
         "build/deps/abi", "build/deps/color", "build/deps/gpu", "build/deps/motion", "build/deps/ui", "build/deps/ui/authority", "build/deps/ui/doc", "build/deps/ui/handoff", "build/deps/ui/render_plan", "build/deps/ui/tokens"]

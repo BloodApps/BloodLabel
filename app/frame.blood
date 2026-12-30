@@ -1,0 +1,310 @@
+/// The frame of the window: side bar or top bar, the page, the player bar, and what lies above them.
+namespace app
+
+/// Draws the whole window.
+pub fn draw(s: App, mut v: ui.View<Msg>) {
+    let l = s.look
+    v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.bg)) }) }) { mut v =>
+        if s.dialog is .None && !s.menu { shortcuts(mut v, s) }
+        v.col("frame", ui.Box { h: .Fill }) { mut v =>
+            if s.is_wide() {
+                v.row("over", ui.Box { h: .Fill }) { mut v =>
+                    side_bar(mut v, s)
+                    page(mut v, s, s.size.w - SIDE_WIDE)
+                }
+            } else {
+                top_bar(mut v, s)
+                page(mut v, s, s.size.w)
+            }
+            player_bar(mut v, s)
+        }
+        notes(mut v, s)
+        if s.menu { band_menu(mut v, s) }
+        if s.dialog is .Some(which) { dialog(mut v, s, which) }
+        if s.tip is .Some((text, at)) { tooltip(mut v, s, text, at) }
+    }
+}
+
+/// The keys that work everywhere. They have to be bound inside an open dialog again, because `ui`
+/// keeps keys from what lies behind it.
+pub fn shortcuts(mut v: ui.View<Msg>, s: App) {
+    let shift = ui.Mods { shift: true }
+    v.key(.Tab, ui.Mods {}, .Step { back: false })
+    v.key(.Tab, shift, .Step { back: true })
+    v.key(.Escape, ui.Mods {}, .Escape)
+    let place = s.focus.place()
+    if place is .Some(_) {
+        v.key(.Up, ui.Mods {}, .Rove { to: .Before })
+        v.key(.Down, ui.Mods {}, .Rove { to: .After })
+        v.key(.Home, ui.Mods {}, .Rove { to: .First })
+        v.key(.End, ui.Mods {}, .Rove { to: .Last })
+        if s.focus is .Genre { ix: _ } {
+            v.key(.Left, ui.Mods {}, .Rove { to: .Before })
+            v.key(.Right, ui.Mods {}, .Rove { to: .After })
+        }
+    }
+    if s.focus is .Progress {
+        v.key(.Left, ui.Mods {}, .SeekBy { ms: -5000 })
+        v.key(.Right, ui.Mods {}, .SeekBy { ms: 5000 })
+        v.key(.Home, ui.Mods {}, .Seek { ms: 0 })
+        v.key(.End, ui.Mods {}, .Seek { ms: s.deck.loaded_ms })
+    }
+    if s.dialog is .Some(_) || s.menu { return }
+    v.key(.F { n: 6 }, ui.Mods {}, .Zones { back: false })
+    v.key(.F { n: 6 }, shift, .Zones { back: true })
+    v.key(.PageUp, ui.Mods {}, .Turn { up: true })
+    v.key(.PageDown, ui.Mods {}, .Turn { up: false })
+    v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewBand)
+    v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .OpenSettings)
+    if s.focus is .Nothing && s.deck.can_play() { v.key(.Space, ui.Mods {}, .Press { spot: .Play }) }
+}
+
+/// "12 bands" for the side bar, or nothing while that is not known.
+priv fn count_line(s: App) -> str {
+    match s.label {
+        .Ready => if s.bands.is_empty() { s.say(.NoBands) } else { s.language.count(.BandOne, .BandMany, s.bands.len()) },
+        .Reading { since_ns: _ } => s.say(.Loading),
+        _ => "",
+    }
+}
+
+/// "Folk · 3 members" for a band.
+pub fn second_line(s: App, b: Band) -> str {
+    let more = if b.solo { s.say(.Solo) } else if b.members.is_empty() { s.say(.MembersNone) } else { s.language.count(.MembersOne, .MembersMany, b.members.len()) }
+    if b.genre.is_empty() { more } else { s.language.fill(.GenreAnd, "more", more).replace("{genre}", b.genre) }
+}
+
+// The shape of an item in the side bar or top bar.
+priv fn nav_shape(s: App, high: f32, on: bool) -> Shape {
+    let l = s.look
+    Shape {
+        h: high
+        fill: if on { .Some(l.p.raised) } else { .None }
+        hover: .Some(l.p.raised)
+        edge: if on { .Some(l.p.side_text) } else { .None }
+        edge_wide: l.d.line_width.to_f32()
+        radius: l.d.corners.medium.to_f32()
+        ring: l.p.side_text
+        pad: ui.Insets.all(l.d.space.s.to_f32())
+        justify: .Start
+        gap: 10.0
+    }
+}
+
+/// The name of the app. The dot is in the accent.
+priv fn brand(mut v: ui.View<Msg>, s: App) {
+    let l = s.look
+    let dot = if contrast(l.p.accent, l.p.side) < 2.0 { l.p.side_text } else { l.p.accent }
+    v.row("brand", ui.Box { w: .Hug }) { mut v =>
+        write(mut v, s, "name", title(), .Title, l.p.side_text)
+        write(mut v, s, "dot", ".", .Title, dot)
+    }
+}
+
+priv fn two_lines(mut v: ui.View<Msg>, s: App, first: str, second: str, width: f32) -> bool {
+    let l = s.look
+    let cut = false
+    v.col("lines", ui.Box { w: .Fixed(width) }) { mut v =>
+        cut = write_cut(mut v, "first", first, l.tight(.Label, first), l.p.side_text, width)
+        if !second.is_empty() { cut = write_cut(mut v, "second", second, l.tight(.Small, second), l.p.side_quiet, width) || cut }
+    }
+    cut
+}
+
+priv fn roster_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing, inner: f32) {
+    let on = s.page is .Roster
+    let count = count_line(s)
+    let b = Shape { w, ..nav_shape(s, TWO_LINES, on) }
+    press_box(mut v, s, .Roster, "roster", "${s.say(.LabelRoster)}, $count", "", b) { mut v =>
+        let _ = two_lines(mut v, s, s.say(.LabelRoster), count, inner)
+    }
+    if on { v.describe(ui.SELECTED, "") }
+}
+
+priv fn add_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing) {
+    let l = s.look
+    let off = !s.can_sign()
+    let b = Shape { w, off, justify: .Center, edge: .Some(if off { l.p.line } else { l.p.side_quiet }), pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0), ..nav_shape(s, l.d.control_height.to_f32(), false) }
+    press_box(mut v, s, .AddBand, "add", s.say(.SignNewBand), "", b) { mut v => write(mut v, s, "text", s.say(.AddBand), .Label, if off { l.p.side_quiet } else { l.p.side_text }) }
+}
+
+priv fn settings_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing) {
+    let on = s.page is .Settings
+    let l = s.look
+    let b = Shape { w, pad: ui.Insets.xy(if w is .Hug { l.d.space.m.to_f32() } else { l.d.space.s.to_f32() }, 0.0), ..nav_shape(s, l.d.control_height.to_f32(), on) }
+    press_box(mut v, s, .Settings, "settings", s.say(.Settings), "", b) { mut v => write(mut v, s, "text", s.say(.Settings), .Label, l.p.side_text) }
+    if on { v.describe(ui.SELECTED, "") }
+}
+
+/// How high one band in the side bar is, with the gap below it.
+pub fn App.side_step(s: App) -> f32 { TWO_LINES + s.look.d.space.s.to_f32() }
+
+/// How high the list of bands in the side bar is.
+pub fn App.side_list_high(s: App) -> f32 {
+    let u = s.look.d.space.s.to_f32()
+    let around = s.look.d.space.m.to_f32() * 2.0 + s.look.font(.Title, "").line_height + u * 2.0 + u + TWO_LINES + u
+        + s.look.font(.SmallLabel, "").line_height + u + u + s.look.d.control_height.to_f32() * 2.0 + u * 2.0 + RING_ROOM
+    std.f32.max(std.f32.min(s.side_step() * s.bands.len().to_f32(), s.size.h - PLAYER_HIGH - around), s.side_step())
+}
+
+priv fn side_bar(mut v: ui.View<Msg>, s: App) {
+    let l = s.look
+    let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
+    let line = l.d.line_width.to_f32()
+    let inner = SIDE_WIDE - line - m * 2.0
+    let side = ui.Insets.xy(m, 0.0)
+    v.row("side", ui.Box { w: .Fixed(SIDE_WIDE), h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
+        v.col("items", ui.Box { h: .Fill, gap: u, pad: ui.Insets.xy(0.0, m) }) { mut v =>
+            v.row("top", ui.Box { pad: ui.Insets.xy(m + u, u) }) { mut v => brand(mut v, s) }
+            v.row("first", ui.Box { pad: side }) { mut v => roster_item(mut v, s, .Fill, inner - u * 2.0) }
+            if !s.bands.is_empty() {
+                v.row("heading", ui.Box { pad: ui.Insets { left: m + u, top: u, right: m, bottom: 0.0 } }) { mut v => write(mut v, s, "text", s.say(.Bands), .SmallLabel, l.p.side_quiet) }
+                band_list(mut v, s, inner)
+            }
+            v.row("new", ui.Box { pad: side }) { mut v => add_item(mut v, s, .Fill) }
+            v.spacer("room", .Fill, .Fill)
+            v.row("last", ui.Box { pad: side }) { mut v => settings_item(mut v, s, .Fill) }
+        }
+        v.rect("line", ui.Box { w: .Fixed(line), h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.line)) }) })
+    }
+}
+
+/// Which of `count` rows, each `step` high, can be seen through a window of `view`, with some more on
+/// both sides. The others are not drawn, so a long list costs no more than a short one.
+pub fn seen_rows(count: u64, step: f32, view: f32, scroll: f32) -> (u64, u64) {
+    let more: f32 = 400.0
+    let first = std.f32.max(scroll - more, 0.0) / step
+    let last = (std.f32.max(scroll, 0.0) + view + more) / step
+    (std.num.min(first.to_u64(), count), std.num.min(last.to_u64() + 1, count))
+}
+
+priv fn band_list(mut v: ui.View<Msg>, s: App, inner: f32) {
+    let step = s.side_step()
+    let high = s.side_list_high()
+    let (from, to) = seen_rows(s.bands.len(), step, high, s.scrolls.side)
+    let open = s.open_band()
+    v.scroll("bands", ui.Box { h: .Fixed(high + RING_ROOM), pad: ui.Insets { left: s.look.d.space.m.to_f32(), top: RING_ROOM, right: s.look.d.space.m.to_f32(), bottom: 0.0 } }) { mut v =>
+        mark(mut v, v.scope_id(), .SideScroll, "")
+        v.rect("above", ui.Box { h: .Fixed(step * from.to_f32()) })
+        for ix in from..to {
+            v.col_ix(ix, ui.Box { h: .Fixed(step) }) { mut v => band_item(mut v, s, ix, open == .Some(ix), inner) }
+        }
+        v.rect("below", ui.Box { h: .Fixed(step * (s.bands.len() - to).to_f32()) })
+    }
+}
+
+priv fn band_item(mut v: ui.View<Msg>, s: App, ix: u64, on: bool, inner: f32) {
+    let b = s.bands[ix]
+    let width = inner - s.look.d.space.s.to_f32() * 2.0 - BADGE_SIDE - 10.0
+    let second = second_line(s, b)
+    let cut = v.measure_text(b.name, s.look.tight(.Label, b.name)) > width || v.measure_text(second, s.look.tight(.Small, second)) > width
+    press_box(mut v, s, .Band { ix }, "band", "${b.name}, $second", if cut { "${b.name}\n$second" } else { "" }, nav_shape(s, TWO_LINES, on)) { mut v =>
+        badge(mut v, s, "badge", b.name, b.colour, BADGE_SIDE)
+        let _ = two_lines(mut v, s, b.name, second, width)
+    }
+    if on { v.describe(ui.SELECTED, "") }
+}
+
+priv fn top_bar(mut v: ui.View<Msg>, s: App) {
+    let l = s.look
+    let u = l.d.space.s.to_f32()
+    let line = l.d.line_width.to_f32()
+    let shown = std.f32.max(v.measure_text(s.say(.LabelRoster), l.tight(.Label, "")), v.measure_text(count_line(s), l.tight(.Small, ""))) + 2.0
+    v.col("top", ui.Box { h: .Fixed(TOP_HIGH), style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
+        v.row("items", ui.Box { h: .Fill, gap: u, align: .Center, pad: ui.Insets.xy(l.d.space.l.to_f32(), 0.0) }) { mut v =>
+            brand(mut v, s)
+            v.spacer("gap", .Fixed(u), .Hug)
+            roster_item(mut v, s, .Hug, shown)
+            if !s.bands.is_empty() { menu_button(mut v, s) }
+            add_item(mut v, s, .Hug)
+            v.spacer("room", .Fill, .Hug)
+            settings_item(mut v, s, .Hug)
+        }
+        divider(mut v, "line", line, l.p.line)
+    }
+}
+
+priv fn menu_button(mut v: ui.View<Msg>, s: App) {
+    let l = s.look
+    let b = Shape { w: .Hug, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0), gap: 8.0, ..nav_shape(s, l.d.control_height.to_f32(), s.menu || s.open_band() is .Some(_)) }
+    press_box(mut v, s, .BandsMenu, "menu", s.say(.Bands), "", b) { mut v =>
+        write(mut v, s, "text", s.say(.Bands), .Label, l.p.side_text)
+        icon(mut v, "down", .Down, 16.0, ink(l.p.side_text))
+    }
+    v.describe(if s.menu { ui.EXPANDED } else { 0u8 }, "")
+}
+
+/// Padding of a menu.
+pub const MENU_PAD: f32 = 6.0
+
+/// How high the list in the menu is: up to 60% of the window.
+pub fn App.menu_list_high(s: App) -> f32 { std.f32.min(s.look.d.control_height.to_f32() * s.bands.len().to_f32(), std.f32.floor(s.size.h * 0.6) - MENU_PAD * 2.0) }
+
+/// The menu with the bands below its button in the top bar.
+priv fn band_menu(mut v: ui.View<Msg>, s: App) {
+    let l = s.look
+    let m = l.d.space.m.to_f32()
+    let u = l.d.space.s.to_f32()
+    let step = l.d.control_height.to_f32()
+    let high = s.menu_list_high()
+    let come = s.movement.at(.Menu, .Open, 1.0)
+    let rise = if s.less_motion { 0.0 } else { l.d.motion.open_distance.to_f32() * (1.0 - come) }
+    let name = v.measure_text(title(), l.font(.Title, "")) + v.measure_text(".", l.font(.Title, ""))
+    let roster = std.f32.max(v.measure_text(s.say(.LabelRoster), l.tight(.Label, "")), v.measure_text(count_line(s), l.tight(.Small, ""))) + 2.0
+    let left = l.d.space.l.to_f32() + name + u * 3.0 + roster + u * 2.0 + u
+    let (from, to) = seen_rows(s.bands.len(), step, high, s.scrolls.menu)
+    let open = s.open_band()
+    let shadow = l.shadows.window
+    v.stack("menu", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        shortcuts(mut v, s)
+        v.rect("behind", ui.Box { h: .Fill })
+        v.on_click(.Press { spot: .BandsMenu })
+        v.decorative()
+        v.col("place", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left, top: TOP_HIGH - u + rise, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("panel", ui.Box { w: .Fixed(MENU_WIDE), pad: ui.Insets.all(MENU_PAD), style: v.style(ui.Style {
+                overlay: true, opacity: come, group_opacity: true, fade_exit: true
+                bg: .Some(ink(l.p.panel)), border: .Some(ink(l.p.line)), border_w: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32()
+                shadow_blur: shadow.blur.to_f32(), shadow_dy: shadow.y.to_f32(), shadow_alpha: shadow.alpha.to_f32() / 100.0
+            }) }) { mut v =>
+                v.describe_label(s.say(.Bands))
+                v.scroll("list", ui.Box { h: .Fixed(high) }) { mut v =>
+                    mark(mut v, v.scope_id(), .MenuScroll, "")
+                    v.rect("above", ui.Box { h: .Fixed(step * from.to_f32()) })
+                    for ix in from..to {
+                        v.col_ix(ix, ui.Box { h: .Fixed(step) }) { mut v =>
+                            let on = open == .Some(ix)
+                            let b = Shape { h: step, hover: .Some(l.p.raised), fill: if s.focus == (Spot.MenuBand { ix }) { .Some(l.p.raised) } else { .None }, radius: l.d.corners.small.to_f32(), ring: l.p.accent_text, ring_away: -RING_WIDE, pad: ui.Insets.xy(m - MENU_PAD, 0.0), justify: .Start, gap: 8.0 }
+                            let width = MENU_WIDE - 2.0 - MENU_PAD * 2.0 - (m - MENU_PAD) * 2.0 - 24.0
+                            let cut = v.measure_text(s.bands[ix].name, l.font(.Label, s.bands[ix].name)) > width
+                            press_box(mut v, s, .MenuBand { ix }, "band", s.bands[ix].name, if cut { s.bands[ix].name } else { "" }, b) { mut v =>
+                                v.row("name", ui.Box { w: .Fixed(width) }) { mut v => let _ = write_cut(mut v, "text", s.bands[ix].name, l.font(.Label, s.bands[ix].name), l.p.text, width) }
+                                if on { icon(mut v, "check", .Check, 16.0, ink(l.p.text)) }
+                            }
+                            if on { v.describe(ui.SELECTED, "") }
+                        }
+                    }
+                    v.rect("below", ui.Box { h: .Fixed(step * (s.bands.len() - to).to_f32()) })
+                }
+            }
+        }
+    }
+}
+
+/// The full text of something that was cut, below it.
+priv fn tooltip(mut v: ui.View<Msg>, s: App, text: str, at: ui.Rect) {
+    let l = s.look
+    let font = l.font(.Small, text)
+    let wide: f32 = 0.0
+    for line in text.split("\n") { wide = std.f32.max(wide, v.measure_text(line, font)) }
+    let w = std.f32.min(wide + 26.0, 420.0)
+    let left = std.f32.max(std.f32.min(at.x, s.size.w - w - 8.0), 8.0)
+    let high = font.line_height * text.split("\n").len().to_f32() * (if wide + 26.0 > w { 2.0 } else { 1.0 }) + 10.0
+    let below = at.y + at.h + 6.0
+    let top = if below + high > s.size.h - 8.0 { std.f32.max(at.y - high - 6.0, 8.0) } else { below }
+    v.col("tip", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
+        v.row("box", ui.Box { w: .Fixed(w), pad: ui.Insets.xy(12.0, 5.0), style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ink(l.p.raised)), border: .Some(ink(l.p.quiet)), border_w: l.d.line_width.to_f32(), radius: l.d.corners.small.to_f32() }) }) { mut v =>
+            write(mut v, s, "text", text, .Small, l.p.text)
+        }
+    }
+    v.decorative()
+}

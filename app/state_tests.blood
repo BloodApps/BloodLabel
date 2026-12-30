@@ -1,0 +1,210 @@
+namespace app
+
+priv const SECOND: u64 = 1_000_000_000
+
+priv fn ready() -> App {
+    let s = App.new(.English, "/l", "", false, 0)
+    s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Ada" }, Band { folder: "/l/z", name: "Zoe" }], unreadable: 0 })
+    s
+}
+
+priv fn say(mut s: App, move msg: Msg) { let _ = on(mut s, move msg, ui.Cmds.new<Msg>()) }
+
+test "the title is the name of the app" { assert title() == "BloodLabel" }
+
+test "unknown options are refused" {
+    assert options([]) == .Some(Options {})
+    assert options(["--check"]) is .Some(_)
+    assert options(["--measure"]) is .Some(_)
+    assert options(["--folder", "/l"]) == .Some(Options { folder: "/l" })
+    assert options(["--folder"]) is .None && options(["--folder", ""]) is .None
+    assert options(["--nope"]) is .None && options(["--check", "--nope"]) is .None
+}
+
+test "it starts by reading the label" {
+    let s = App.new(.English, "/l", "", false, 0)
+    assert s.label is .Reading { since_ns: _ } && s.jobs.len() == 1 && !s.can_sign()
+    // A new user has no folder yet, which is a label without bands.
+    s.answer(.Missing)
+    assert s.label is .Ready && s.bands.is_empty() && s.can_sign()
+}
+
+test "a label that was there before is missed" {
+    let s = App.new(.English, "/l", "", true, 0)
+    s.answer(.Missing)
+    assert s.label is .Missing && s.has_lost_folder() && !s.can_sign()
+    say(mut s, .NewBand)
+    assert s.dialog is .None
+    s.jobs = []
+    say(mut s, .Press { spot: .TryAgain })
+    assert s.jobs.len() == 1 && s.label is .Reading { since_ns: _ }
+    s.answer(.Broken)
+    assert s.label is .Broken
+}
+
+test "folders that cannot be read are told" {
+    let s = App.new(.English, "/l", "", false, 0)
+    s.answer(.Bands { bands: [], unreadable: 2 })
+    assert s.notes.len() == 1 && s.notes[0].kind is .Warn && s.notes[0].text.contains("2")
+}
+
+test "a new band stands in its place in the alphabet" {
+    let s = ready()
+    s.answer(.Signed { band: Band { folder: "/l/m", name: "mira" } })
+    assert [b.name.clone() for b in s.bands] == ["Ada", "mira", "Zoe"] && s.open_band() == .Some(1)
+}
+
+test "a band that was not saved keeps its text" {
+    let s = ready()
+    say(mut s, .NewBand)
+    s.draft.name.set("Copper Lanterns")
+    say(mut s, .Press { spot: .Sign })
+    assert s.draft.saving
+    s.answer(.NotSigned)
+    assert s.dialog == .Some(.NewBand) && s.draft.failed && !s.draft.saving && s.draft.name.value == "Copper Lanterns"
+    say(mut s, .Press { spot: .Sign })
+    assert s.draft.saving && !s.draft.failed
+}
+
+test "a name of spaces is no name" {
+    let s = ready()
+    say(mut s, .NewBand)
+    s.draft.name.set("   ")
+    s.jobs = []
+    say(mut s, .Press { spot: .Sign })
+    assert s.draft.name_missing && s.jobs.is_empty()
+    // And nothing to ask about.
+    say(mut s, .Escape)
+    assert s.dialog is .None
+}
+
+test "good messages leave, bad ones stay, and there are three at most" {
+    let s = ready()
+    let ok = s.notify(.Ok, "Done.")
+    let _ = s.notify(.Bad, "Bad.")
+    let _ = s.tick(3 * SECOND)
+    assert s.notes.len() == 2
+    // While the mouse is on it, the time stands still.
+    s.hover = .Note { id: ok }
+    let _ = s.tick(60 * SECOND)
+    assert s.notes.len() == 2
+    s.hover = .Nothing
+    let _ = s.tick(62 * SECOND)
+    assert s.notes.len() == 1 && s.notes[0].text == "Bad."
+    for i in 0..4u64 { let _ = s.notify(.Warn, "$i") }
+    assert [n.text.clone() for n in s.notes] == ["1", "2", "3"]
+    s.focus = .Hide { id: s.notes[1].id }
+    say(mut s, .Press { spot: s.focus })
+    assert [n.text.clone() for n in s.notes] == ["1", "3"] && s.focus == .Hide { id: s.notes[1].id }
+}
+
+test "presses on what is gone do nothing" {
+    let s = ready()
+    for spot in [Spot.Band { ix: 9 }, .OpenBand { ix: 9 }, .MenuBand { ix: 0 }, .Hide { id: 77 }, .Sign, .Discard, .KeepWriting, .Cancel, .Play] { say(mut s, .Press { spot }) }
+    assert s.page == .Roster && s.dialog is .None && s.orders.is_empty()
+    say(mut s, .SeekBy { ms: 5000 })
+    assert s.orders.is_empty()
+}
+
+test "how many cards stand beside each other" {
+    assert columns(100.0).0 == 1 && columns(616.0) == (2, 300.0) && columns(615.0).0 == 1
+    // The windows named in docs/design.md: 1100, 1280 and very wide.
+    assert columns(1100.0 - SIDE_WIDE - 64.0).0 == 2
+    assert columns(1280.0 - SIDE_WIDE - 64.0).0 == 3
+    assert columns(CARDS_WIDE).0 == 5
+}
+
+test "only the rows in view are drawn" {
+    assert seen_rows(0, 64.0, 500.0, 0.0) == (0, 0)
+    assert seen_rows(3, 64.0, 500.0, 0.0) == (0, 3)
+    let (from, to) = seen_rows(200, 64.0, 500.0, 6400.0)
+    assert from > 90 && from <= 100 && to >= 108 && to < 120
+    assert seen_rows(200, 64.0, 500.0, -50.0).0 == 0 && seen_rows(200, 64.0, 500.0, 99_999.0) == (200, 200)
+}
+
+test "chips break into rows" {
+    assert rows_of([50.0, 50.0, 50.0], 1000.0, 8.0) == [0]
+    assert rows_of([50.0, 50.0, 50.0], 110.0, 8.0) == [0, 2]
+    assert rows_of([500.0, 50.0], 110.0, 8.0) == [0, 1]
+}
+
+test "dashes stay between the corners and are few enough for one canvas" {
+    for wide in [10.0f32, 280.0, 936.0, CARDS_WIDE] {
+        let all = dashes_of(12.0, 12.0 + wide)
+        let last: f32 = 12.0
+        for (a, b) in all { assert a > last && b > a; last = b }
+        assert last < 12.0 + wide && all.len() <= 256
+    }
+}
+
+test "every problem of the player has a text" {
+    assert problem_text(.NotASong) == .NotASong && problem_text(.Unreadable { detail: "x" }) == .FileUnreadable && problem_text(.Damaged) == .Damaged
+}
+
+priv fn little(mut to: Vec<u8>, n: u64, bytes: u64) { for i in 0..bytes { to.push(((n >> (8 * i)) & 0xff).to_u8()) } }
+
+/// A WAV without a sound in it.
+priv fn silence(frames: u64) -> Vec<u8> {
+    let out = std.bytes.of_str("RIFF")
+    little(mut out, 36 + frames * 4, 4)
+    out.push_bytes(std.bytes.of_str("WAVEfmt ").view_of())
+    for (n, bytes) in [(16u64, 4u64), (1, 2), (2, 2), (48_000, 4), (192_000, 4), (4, 2), (16, 2)] { little(mut out, n, bytes) }
+    out.push_bytes(std.bytes.of_str("data").view_of())
+    little(mut out, frames * 4, 4)
+    out.push_bytes(Vec.filled<u8>(frames * 4, 0).view_of())
+    out
+}
+
+priv fn pause() needs { std.tasks.Tasks } { std.tasks.sleep(std.time.millis(5)) ?? () }
+
+test "the player bar follows the player" {
+    provide { player.Decoder, sound.Native, std.tasks.PoolTasks } { provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("app-")?
+        let dir = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        std.sys.Fs.write("$dir/song.wav", silence(96_000))?
+        std.sys.Fs.write("$dir/words.wav", std.bytes.of_str("no music"))?
+        let p = player.Player.new("br_no_such_device")
+        let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+        let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+        let s = ready()
+        s.jobs = []
+        let playing: Option<player.Song> = .None
+        scope {
+            let running = fork { p.run() }
+            assert s.deck.state is .Idle
+            s.orders.push(.Play { path: "$dir/song.wav", title: "Paper Boats", band: "Ada" })
+            // There is no such speaker: the song waits, and one message says so.
+            for _i in 0..2000u64 {
+                let _ = exchange(mut s, jobs, answers, p, mut playing)
+                if s.deck.complete && s.notes.len() == 1 { break }
+                pause()
+            }
+            assert s.deck.title == "Paper Boats" && s.deck.loaded_ms == 2000 && s.deck.can_jump()
+            assert s.notes.len() == 1 && s.notes[0].text == s.say(.NoSpeaker)
+            say(mut s, .Seek { ms: 90_000 })
+            assert s.orders == [Order.Jump { ms: 2000 }]
+            s.orders = [Order.Jump { ms: 1500 }]
+            say(mut s, .Press { spot: .Play })
+            for _i in 0..2000u64 {
+                let _ = exchange(mut s, jobs, answers, p, mut playing)
+                if s.deck.state is .Paused && s.deck.position_ms == 1500 { break }
+                pause()
+            }
+            assert s.deck.state is .Paused && s.deck.position_ms == 1500 && s.notes.is_empty()
+            // Something else than a song gives the reason in place of the progress.
+            s.orders.push(.Play { path: "$dir/words.wav", title: "Words", band: "Ada" })
+            for _i in 0..2000u64 {
+                let _ = exchange(mut s, jobs, answers, p, mut playing)
+                if s.deck.state is .Failed { break }
+                pause()
+            }
+            assert s.deck.state is .Failed && s.deck.problem == .Some(.NotASong) && !s.deck.can_play()
+            p.quit()
+            std.tasks.Task.join_ok(move running)
+        }
+        p.close()
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move answers)
+    } }
+}

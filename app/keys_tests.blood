@@ -1,0 +1,360 @@
+/// The app as it is drawn and used, without a window: a keyboard and a mouse from the test, and a
+/// text system that gives every letter a width.
+namespace app
+
+struct Desk {
+    w: ui.Scene<Msg>
+    sh: ui.FakeShell
+    now: u64
+}
+
+priv fn desk(size: ui.Size) -> Desk { Desk { w: ui.Scene.open<Msg>(1024, size.w, size.h), sh: ui.FakeShell {}, now: 1_000_000_000 } }
+
+/// Some pictures, as the loop in main.blood draws them.
+priv fn Desk.turn(mut d: Desk, mut s: App) {
+    for _i in 0..5u64 {
+        d.now += 100_000_000
+        let _ = s.tick(d.now)
+        s.size = d.w.vp()
+        if s.dialog is .Some(.NewBand) { s.draft.about.lay_out(s.about_wide(), |text| text.len().to_f32() * 7.0) }
+        d.w.invalidate()
+        let _ = d.w.step_with(s, mut d.sh, ui.OutlineText {}, draw)
+        let _ = settle(mut s, mut d.w)
+    }
+}
+
+/// Like the loop, this settles before the next picture, too, when the old one is still there.
+priv fn Desk.send(mut d: Desk, mut s: App, move ev: ui.Input) {
+    d.w.input_with(mut s, ev, draw, on)
+    let _ = settle(mut s, mut d.w)
+    d.turn(mut s)
+}
+priv fn Desk.key(mut d: Desk, mut s: App, move key: ui.KeyIn) { d.send(mut s, .Key { key }) }
+priv fn Desk.shift(mut d: Desk, mut s: App, move key: ui.KeyIn) { d.send(mut s, .Key { key, mods: ui.Mods { shift: true } }) }
+priv fn Desk.ctrl(mut d: Desk, mut s: App, move key: ui.KeyIn) { d.send(mut s, .Key { key, mods: ui.Mods { cmd: true } }) }
+priv fn Desk.click(mut d: Desk, mut s: App, spot: Spot) {
+    let .Some(id) = s.id_of(spot) else { assert false; return }
+    let .Some(r) = d.w.rect_of(id) else { assert false; return }
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    d.send(mut s, .Move { x, y })
+    d.send(mut s, .Down { x, y })
+    d.send(mut s, .Up { x, y })
+}
+
+priv fn some_bands(n: u64) -> Vec<Band> {
+    let out: Vec<Band> = []
+    for i in 0..n { out.push(Band { folder: "/l/$i", name: "Band ${100 + i}", genre: "Folk", about: "Invented.", members: [library.Person { name: "Ada Example" }], songs: if i % 2 == 0 { ["Paper Boats"] } else { [] } }) }
+    out
+}
+
+priv fn label(n: u64) -> App {
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    s.jobs = []
+    s.answer(if n == 0 { .Missing } else { .Bands { bands: some_bands(n), unreadable: 0 } })
+    s
+}
+
+priv const SIZES: [ui.Size; 3] = [WINDOW, WINDOW_MIN, ui.Size { w: 2400.0, h: 1300.0 }]
+
+/// What a press of Tab reaches, from a window without a focus until it comes round.
+priv fn round(mut d: Desk, mut s: App, back: bool) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    for _i in 0..60u64 {
+        if back { d.shift(mut s, .Tab) } else { d.key(mut s, .Tab) }
+        // The part is on the screen, has the keyboard in `ui`, too, and lies inside the window.
+        let .Some(id) = s.id_of(s.focus) else { assert false; break }
+        assert d.w.focused() == id && s.want is .None
+        let .Some(r) = d.w.rect_of(id) else { assert false; break }
+        assert r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= s.size.w && r.y + r.h <= s.size.h
+        if !out.is_empty() && out[0] == s.focus { break }
+        out.push(s.focus)
+    }
+    out
+}
+
+test "Tab goes through the window in the order on the screen, and back" {
+    for size in SIZES {
+        let s = label(3)
+        s.deck = Deck { state: .Playing, title: "Paper Boats", loaded_ms: 9000 }
+        let d = desk(size)
+        d.turn(mut s)
+        let bands: Spot = if size.w >= SIDE_FROM { .Band { ix: 0 } } else { .BandsMenu }
+        let way = [Spot.Roster, bands, .AddBand, .Settings, .SignNew, .OpenBand { ix: 0 }, .OpenBand { ix: 1 }, .OpenBand { ix: 2 }, .AddCard, .Play, .Progress]
+        assert round(mut d, mut s, false) == way
+        let back: Vec<Spot> = [Spot.Progress]
+        for i in 1..way.len() { back.push(way[way.len() - 1 - i]) }
+        s.focus = .Nothing
+        assert round(mut d, mut s, true) == back
+    }
+}
+
+test "every page can be used with the keyboard, also without bands" {
+    for size in SIZES {
+        let s = label(0)
+        let d = desk(size)
+        d.turn(mut s)
+        assert round(mut d, mut s, false) == [Spot.Roster, .AddBand, .Settings, .SignNew]
+        // A label folder that is gone.
+        s.known = true
+        s.answer(.Missing)
+        s.focus = .Nothing
+        assert round(mut d, mut s, false) == [Spot.Roster, .Settings, .TryAgain]
+        d.key(mut s, .Enter)
+        assert s.label is .Reading { since_ns: _ } || s.focus is .Roster
+    }
+}
+
+test "F6 jumps between the areas" {
+    let s = label(2)
+    s.deck = Deck { state: .Paused, loaded_ms: 9000 }
+    let _ = s.notify(.Bad, "Something is wrong.")
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    let seen: Vec<Spot> = []
+    for _i in 0..6u64 { d.key(mut s, .F { n: 6 }); seen.push(s.focus) }
+    assert seen == [Spot.Roster, .SignNew, .OpenBand { ix: 0 }, .Hide { id: 1 }, .Play, .Roster]
+    d.shift(mut s, .F { n: 6 })
+    assert s.focus == .Play
+}
+
+test "the arrow keys go through 200 bands, which scroll along" {
+    let s = label(200)
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.key(mut s, .Tab)
+    d.key(mut s, .Tab)
+    assert s.focus == .Band { ix: 0 }
+    d.key(mut s, .Down)
+    d.key(mut s, .Down)
+    d.key(mut s, .Up)
+    assert s.focus == .Band { ix: 1 }
+    d.key(mut s, .End)
+    assert s.focus == .Band { ix: 199 } && s.scrolls.side > 10_000.0 && d.w.focused() == (s.id_of(.Band { ix: 199 }) ?? ui.Id.none())
+    d.key(mut s, .Enter)
+    assert s.page == .Band { folder: "/l/199" }
+    d.key(mut s, .Home)
+    assert s.focus == .Band { ix: 0 } && s.scrolls.side == 0.0
+    // Only what can be seen is drawn.
+    assert s.seen.len() < 60
+}
+
+test "a card far down the roster can be reached" {
+    let s = label(200)
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.shift(mut s, .Tab)
+    assert s.focus == .AddCard && d.w.focused() == (s.id_of(.AddCard) ?? ui.Id.none())
+    d.shift(mut s, .Tab)
+    assert s.focus == .OpenBand { ix: 199 }
+    d.key(mut s, .Enter)
+    assert s.page == .Band { folder: "/l/199" } && s.focus == .Band { ix: 199 }
+}
+
+test "the menu of the narrow window" {
+    let s = label(30)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    d.key(mut s, .Tab)
+    d.key(mut s, .Tab)
+    d.key(mut s, .Enter)
+    assert s.menu && s.focus == .MenuBand { ix: 0 }
+    d.key(mut s, .End)
+    d.key(mut s, .Tab)
+    assert s.focus == .MenuBand { ix: 29 }
+    d.key(mut s, .Escape)
+    assert !s.menu && s.focus == .BandsMenu && s.page == .Roster
+    d.key(mut s, .Space)
+    d.key(mut s, .Down)
+    d.key(mut s, .Enter)
+    assert !s.menu && s.page == .Band { folder: "/l/1" } && s.focus == .BandsMenu
+    // A click beside the menu closes it and does nothing else.
+    d.click(mut s, .BandsMenu)
+    assert s.menu
+    for (x, y) in [(900.0f32, 600.0f32)] { d.send(mut s, .Down { x, y }); d.send(mut s, .Up { x, y }) }
+    assert !s.menu && s.page == .Band { folder: "/l/1" }
+}
+
+test "a band is signed with the keyboard alone" {
+    let s = label(0)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    d.ctrl(mut s, .Char { ch: 'n' })
+    assert s.dialog == .Some(.NewBand) && s.focus == .Name && d.w.focused() == (s.id_of(.Name) ?? ui.Id.none())
+    // Without a name it does not go on.
+    d.key(mut s, .Enter)
+    assert s.draft.name_missing && s.jobs.is_empty() && s.focus == .Name
+    d.send(mut s, .Commit { text: "Copper Lanterns" })
+    assert s.draft.name.value == "Copper Lanterns" && !s.draft.name_missing
+    d.key(mut s, .Tab)
+    assert s.focus == .Genre { ix: 0 }
+    d.key(mut s, .Right)
+    d.key(mut s, .Right)
+    d.key(mut s, .Right)
+    assert s.draft.genre == .Some(3) && s.focus == .Genre { ix: 3 }
+    d.key(mut s, .Space)
+    assert s.draft.genre is .None
+    d.key(mut s, .Space)
+    d.key(mut s, .Tab)
+    assert s.focus == .About
+    d.send(mut s, .Commit { text: "Two voices" })
+    d.key(mut s, .Enter)
+    d.send(mut s, .Commit { text: "One fire" })
+    assert s.draft.about.text() == "Two voices\nOne fire"
+    d.key(mut s, .Tab)
+    assert s.focus == .Cancel
+    d.key(mut s, .Tab)
+    d.key(mut s, .Tab)
+    assert s.focus == .Name
+    d.key(mut s, .Enter)
+    let .Sign { folder, create, artist } = s.jobs.pop()? else { assert false; return }
+    assert folder == "/l" && create && artist.name == "Copper Lanterns" && artist.style == "Folk" && artist.bio == "Two voices\nOne fire" && artist.kind is .Band
+    // While it is saved nothing changes, and it is not saved twice.
+    assert s.draft.saving
+    d.key(mut s, .Enter)
+    d.key(mut s, .Escape)
+    d.send(mut s, .Commit { text: "x" })
+    assert s.jobs.is_empty() && s.dialog == .Some(.NewBand) && s.draft.name.value == "Copper Lanterns"
+    s.answer(.Signed { band: Band { folder: "/l/Copper Lanterns", name: "Copper Lanterns" } })
+    d.turn(mut s)
+    assert s.dialog is .None && s.page == .Band { folder: "/l/Copper Lanterns" } && s.notes.len() == 1 && s.notes[0].text == "Copper Lanterns is signed."
+    assert !(s.focus is .Nothing) && d.w.focused() == (s.id_of(s.focus) ?? ui.Id.none())
+}
+
+test "Ctrl and Enter sign from the long field" {
+    let s = label(0)
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.ctrl(mut s, .Char { ch: 'n' })
+    d.send(mut s, .Commit { text: "A" })
+    d.key(mut s, .Tab)
+    d.key(mut s, .Tab)
+    d.ctrl(mut s, .Enter)
+    assert s.draft.saving && s.draft.about.text().is_empty()
+}
+
+test "Escape asks before text is lost, and the focus goes back" {
+    let s = label(2)
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.click(mut s, .SignNew)
+    assert s.dialog == .Some(.NewBand)
+    // Nothing is written yet, so it just closes.
+    d.key(mut s, .Escape)
+    assert s.dialog is .None && s.focus == .SignNew
+    d.key(mut s, .Enter)
+    d.send(mut s, .Commit { text: "A" })
+    d.key(mut s, .Tab)
+    d.key(mut s, .Escape)
+    assert s.dialog == .Some(.Discard) && s.focus == .KeepWriting
+    // Escape, like "Keep writing", goes back to where the focus was.
+    d.key(mut s, .Escape)
+    assert s.dialog == .Some(.NewBand) && s.focus == .Genre { ix: 0 } && s.draft.name.value == "A"
+    d.click(mut s, .Cancel)
+    d.key(mut s, .Tab)
+    d.key(mut s, .Enter)
+    assert s.dialog is .None && s.focus == .SignNew && s.jobs.is_empty()
+    // Ctrl+N starts empty again.
+    d.ctrl(mut s, .Char { ch: 'n' })
+    assert s.draft.name.value.is_empty()
+}
+
+test "a dialog keeps the keyboard and the mouse from the page" {
+    let s = label(2)
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.ctrl(mut s, .Char { ch: 'n' })
+    for spot in [Spot.Roster, .Settings, .Band { ix: 1 }] { d.click(mut s, spot) }
+    d.key(mut s, .F { n: 6 })
+    d.ctrl(mut s, .Char { ch: ',' })
+    assert s.dialog == .Some(.NewBand) && s.page == .Roster
+    let inside = round(mut d, mut s, false)
+    for spot in inside { assert spot is .Name || spot is .Genre { ix: _ } || spot is .About || spot is .Cancel || spot is .Sign }
+    assert inside.len() == 5
+}
+
+test "the dialog fits the smallest window in both languages, with every message" {
+    for language in [Language.English, .German] {
+        let s = label(0)
+        s.language = language
+        let d = desk(WINDOW_MIN)
+        d.turn(mut s)
+        d.ctrl(mut s, .Char { ch: 'n' })
+        s.draft.failed = true
+        s.draft.name_missing = true
+        d.turn(mut s)
+        for spot in [Spot.Name, .Genre { ix: 5 }, .About, .Cancel, .Sign] {
+            let .Some(id) = s.id_of(spot) else { assert false; continue }
+            let .Some(r) = d.w.rect_of(id) else { assert false; continue }
+            assert r.y >= DIALOG_ROOM && r.y + r.h <= s.size.h - DIALOG_ROOM && r.x >= 150.0 && r.x + r.w <= 850.0
+        }
+    }
+}
+
+test "Space plays when nothing has the keyboard, and the arrows jump" {
+    let s = label(1)
+    s.deck = Deck { state: .Playing, loaded_ms: 60_000, position_ms: 3_000 }
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.key(mut s, .Space)
+    assert s.orders == [Order.Pause]
+    s.orders = []
+    d.shift(mut s, .Tab)
+    assert s.focus == .Progress
+    for key in [ui.KeyIn.Right, .Left, .Home, .End] { d.key(mut s, key) }
+    assert s.orders == [Order.Jump { ms: 8_000 }, .Jump { ms: 0 }, .Jump { ms: 0 }, .Jump { ms: 60_000 }]
+    s.orders = []
+    d.click(mut s, .Progress)
+    let .Jump { ms } = s.orders.pop()? else { assert false; return }
+    assert ms > 29_000 && ms < 31_000
+    // On a button, Space presses that button.
+    s.go_to(.Roster)
+    d.turn(mut s)
+    d.key(mut s, .Space)
+    assert s.orders.is_empty()
+}
+
+test "the mouse shows no ring, and the keyboard does" {
+    let s = label(1)
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.click(mut s, .Settings)
+    assert s.page == .Settings && !s.by_key && s.focus == .Settings
+    d.key(mut s, .Tab)
+    assert s.by_key
+}
+
+test "Page down scrolls the page" {
+    let s = label(60)
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.key(mut s, .PageDown)
+    assert s.scrolls.page > 300.0
+    d.key(mut s, .PageUp)
+    assert s.scrolls.page == 0.0
+}
+
+test "every page and state can be drawn in every size, language and mode" {
+    for size in SIZES {
+        for language in [Language.English, .German] {
+            let s = label(5)
+            s.language = language
+            s.look = Look.of("vein", language is .German)
+            let d = desk(size)
+            for page in [Page.Roster, .Settings, .Band { folder: "/l/0" }, .Band { folder: "/l/1" }, .Band { folder: "/nowhere" }] {
+                s.page = page.clone()
+                for state in [LabelState.Ready, .Missing, .Broken, .Reading { since_ns: 0 }] {
+                    s.label = state
+                    for play in [player.State.Idle, .Playing, .Paused, .Waiting, .Ended, .Failed] {
+                        s.deck.state = play
+                        s.deck.loaded_ms = 1000
+                        d.turn(mut s)
+                        assert s.id_of(.Roster) is .Some(_) && s.id_of(.PageScroll) is .Some(_)
+                        assert (s.id_of(.Play) is .Some(_)) == s.deck.can_play()
+                        // What the keyboard goes to is there, or can be scrolled to.
+                        for stop in s.stops() { assert s.id_of(stop.spot) is .Some(_) || stop.spot.scroller() is .PageScroll }
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,314 @@
+/// The pages: roster, band, settings, and what is shown when the label folder is missing.
+namespace app
+
+/// Draws the open page into a place `wide` points wide.
+pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let pad = l.d.space.xl.to_f32()
+    let inner = std.f32.max(wide - pad * 2.0, 1.0)
+    let key = match s.page { .Roster => "roster", .Settings => "settings", .Band { folder } => "band $folder" }
+    v.scroll(key, ui.Box { h: .Fill }) { mut v =>
+        mark(mut v, v.scope_id(), .PageScroll, "")
+        v.col("page", ui.Box { pad: ui.Insets.all(pad), gap: l.d.space.l.to_f32() }) { mut v =>
+            match s.page {
+                .Settings => settings(mut v, s, std.f32.min(inner, FORM_WIDE)),
+                _ => match s.label {
+                    .Reading { since_ns } => reading(mut v, s, since_ns),
+                    .Missing | .Broken => lost_folder(mut v, s, std.f32.min(inner, FORM_WIDE)),
+                    .Ready => match s.open_band() {
+                        .Some(ix) => band_page(mut v, s, s.bands[ix], std.f32.min(inner, CARDS_WIDE)),
+                        .None => roster(mut v, s, std.f32.min(inner, CARDS_WIDE)),
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// The header of a page: tag, title, one line, and a button on the right, or below if there is no
+/// room beside the text. Then a line.
+priv fn header(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str, line: str, action: Option<Text>) {
+    let l = s.look
+    let (u, m, gap) = (l.d.space.s.to_f32(), l.d.space.m.to_f32(), l.d.space.l.to_f32())
+    let reach = if action is .Some(t) { v.measure_text(s.say(t), l.font(.Label, "")) + m * 2.0 + 2.0 } else { 0.0 }
+    let beside = reach > 0.0 && wide - reach - gap >= 480.0
+    let text = std.f32.min(if beside { wide - reach - gap } else { wide }, TEXT_WIDE)
+    v.col("header", ui.Box { w: .Fixed(wide), gap: m }) { mut v =>
+        v.row("row", ui.Box { align: .End, gap }) { mut v =>
+            v.col("words", ui.Box { w: .Fixed(text), gap: u }) { mut v =>
+                if !label.is_empty() { tag(mut v, s, "tag", label, text) }
+                let _ = write_lines(mut v, "title", name, l.font(.PageTitle, name), l.p.text, text, 3)
+                v.describe_heading()
+                if !line.is_empty() { write(mut v, s, "line", line, .Text, l.p.quiet) }
+            }
+            v.spacer("room", .Fill, .Hug)
+            if beside { if action is .Some(t) { button(mut v, s, .SignNew, "action", s.say(t), true) } }
+        }
+        if !beside { if action is .Some(t) { button(mut v, s, .SignNew, "action", s.say(t), true) } }
+        divider(mut v, "divider", l.d.line_width.to_f32(), l.p.text)
+    }
+}
+
+/// How many cards stand beside each other on a page `wide` points wide, and how wide each is.
+pub fn columns(wide: f32) -> (u64, f32) {
+    let n = std.f32.max(std.f32.min(std.f32.floor((wide + 16.0) / CARD_STEP), 5.0), 1.0)
+    (n.to_u64(), std.f32.floor((wide - 16.0 * (n - 1.0)) / n))
+}
+
+/// How high a card is. The roster needs it to draw only the cards that can be seen.
+pub fn App.card_high(s: App) -> f32 {
+    let l = s.look
+    l.d.space.m.to_f32() * 2.0 + BADGE_CARD + l.font(.Text, "").line_height * 3.0 + l.font(.SmallLabel, "").line_height
+        + l.d.control_height.to_f32() + l.d.space.s.to_f32() * 3.0 + l.d.line_width.to_f32() * 2.0
+}
+
+priv fn roster(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let empty = s.bands.is_empty()
+    header(mut v, s, wide, s.say(.LabelRoster), s.say(.RosterTitle), s.say(if empty { .RosterEmptyLine } else { .RosterLine }), if empty { .None } else { .Some(.SignNewBand) })
+    if empty { empty_roster(mut v, s, wide); return }
+    let people: u64 = 0
+    let songs: u64 = 0
+    for b in s.bands { people += if b.solo { 1 } else { b.members.len() }; songs += b.songs.len() }
+    v.row("numbers", ui.Box { gap: 40.0 }) { mut v =>
+        number(mut v, s, 0, s.bands.len(), .StatBand, .StatBands)
+        number(mut v, s, 1, people, .StatArtist, .StatArtists)
+        number(mut v, s, 2, songs, .StatSong, .StatSongs)
+    }
+    write(mut v, s, "heading", s.say(.Roster), .Title, l.p.text)
+    v.describe_heading()
+    // One more card, which adds a band.
+    let (across, card) = columns(wide)
+    let high = s.card_high()
+    let cells = s.bands.len() + 1
+    let rows = (cells + across - 1) / across
+    let step = high + 16.0
+    // The cards begin about 400 points down the page, and `seen_rows` draws that much more.
+    let (from, to) = seen_rows(rows, step, s.size.h, s.scrolls.page - 400.0)
+    let sliding = s.movement.now_ns < s.room_until_ns
+    v.col("cards", ui.Box { w: .Fixed(wide) }) { mut v =>
+        v.rect("above", ui.Box { h: .Fixed(step * from.to_f32()) })
+        for row in from..to {
+            v.row_ix(row, ui.Box { h: .Fixed(step), gap: 16.0 }) { mut v =>
+                for column in 0..across {
+                    let ix = row * across + column
+                    if ix < s.bands.len() { band_card(mut v, s, ix, card, high, sliding) }
+                    else if ix == s.bands.len() { add_card(mut v, s, card, high) }
+                }
+            }
+        }
+        v.rect("below", ui.Box { h: .Fixed(step * (rows - to).to_f32()) })
+    }
+}
+
+priv fn number(mut v: ui.View<Msg>, s: App, ix: u64, n: u64, one: Text, many: Text) {
+    v.col_at("number", ix, ui.Box { w: .Hug }) { mut v =>
+        write(mut v, s, "number", "$n", .PageTitle, s.look.p.accent_text)
+        write(mut v, s, "label", s.say(if n == 1 { one } else { many }), .Label, s.look.p.text)
+    }
+}
+
+priv fn card_style(s: App) -> ui.Style {
+    let l = s.look
+    let shadow = l.shadows.card
+    ui.Style {
+        bg: .Some(ink(l.p.panel))
+        border: .Some(if l.d.card_line { ink(l.p.line) } else { ui.Color.clear() })
+        border_w: l.d.line_width.to_f32()
+        radius: l.d.corners.medium.to_f32()
+        shadow_blur: shadow.blur.to_f32(), shadow_dy: shadow.y.to_f32(), shadow_alpha: shadow.alpha.to_f32() / 100.0
+    }
+}
+
+priv fn band_card(mut v: ui.View<Msg>, s: App, ix: u64, wide: f32, high: f32, sliding: bool) {
+    let l = s.look
+    let b = s.bands[ix]
+    let u = l.d.space.s.to_f32()
+    let inner = wide - l.d.space.m.to_f32() * 2.0 - 2.0
+    let beside = inner - BADGE_CARD - 12.0
+    // A card keeps its name when its place changes, so that it can slide there.
+    v.col("card ${b.folder}", ui.Box { w: .Fixed(wide), h: .Fixed(high), gap: u, pad: ui.Insets.all(l.d.space.m.to_f32() + 1.0), style: v.style(ui.Style { animate: sliding, transition: if sliding { slide(s) } else { .Inherit }, ..card_style(s) }) }) { mut v =>
+        v.row("head", ui.Box { h: .Fixed(BADGE_CARD), gap: 12.0, align: .Center }) { mut v =>
+            badge(mut v, s, "badge", b.name, b.colour, BADGE_CARD)
+            v.col("name", ui.Box { w: .Fixed(beside), gap: 4.0 }) { mut v =>
+                let _ = write_cut(mut v, "text", b.name, l.font(.SmallTitle, b.name), l.p.text, beside)
+                v.describe_heading()
+                if !b.genre.is_empty() { tag(mut v, s, "tag", b.genre, beside) }
+            }
+        }
+        v.col("about", ui.Box { h: .Fill }) { mut v => if !b.about.is_empty() { let _ = write_lines(mut v, "text", b.about, l.font(.Text, b.about), l.p.quiet, inner, 3) } }
+        let people = if b.solo { s.say(.Solo) } else if b.members.is_empty() { s.say(.MembersNone) } else { b.people() }
+        let _ = write_cut(mut v, "people", people, l.font(.SmallLabel, people), l.p.text, inner)
+        let open = Shape { h: l.d.control_height.to_f32(), fill: .Some(l.p.panel), hover: .Some(l.p.raised), edge: .Some(l.p.quiet), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text }
+        let long = v.measure_text(b.name, l.font(.SmallTitle, b.name)) > beside
+        press_box(mut v, s, .OpenBand { ix }, "open", s.language.fill(.OpenThisBand, "band", b.name), if long { b.name } else { "" }, open) { mut v => write(mut v, s, "text", s.say(.OpenBand), .Label, l.p.text) }
+    }
+}
+
+/// How cards and messages slide to a new place. `ui` moves places only with springs.
+pub fn slide(s: App) -> ui.Transition { .Curve(motion.Spring { duration: s.move_ms().to_f32() / 1000.0, bounce: 0.0 }) }
+
+priv fn add_card(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
+    let l = s.look
+    let b = Shape { w: .Fixed(wide), h: high, hover: .Some(l.p.panel), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text }
+    v.stack("add card", ui.Box { w: .Fixed(wide), h: .Fixed(high) }) { mut v =>
+        press_box(mut v, s, .AddCard, "add", s.say(.SignNewBand), "", b) { mut v => write(mut v, s, "text", s.say(.AddBand), .Label, l.p.quiet) }
+        dashes(mut v, s, wide, high)
+    }
+}
+
+/// The dashed edge of an area that something can be added to. One canvas holds only so many strokes,
+/// so the top, the bottom, and the sides with the corners have one each.
+priv fn dashes(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
+    let l = s.look
+    let w = l.d.line_width.to_f32()
+    let r = l.d.corners.medium.to_f32()
+    let half = w / 2.0
+    let pen = ui.canvas.StrokeStyle { width: w, ink: ink(l.p.quiet) }
+    let none = ui.Size { w: 0.0, h: 0.0 }
+    for (key, y) in [("top", half), ("bottom", high - half)] {
+        v.canvas_static(key, none) { mut c => for (a, b) in dashes_of(r, wide - r) { c.line(ui.canvas.Pt.new(a, y), ui.canvas.Pt.new(b, y), pen) } }
+        v.decorative()
+    }
+    v.canvas_static("sides", none) { mut c =>
+        for x in [half, wide - half] { for (a, b) in dashes_of(r, high - r) { c.line(ui.canvas.Pt.new(x, a), ui.canvas.Pt.new(x, b), pen) } }
+        let turn = std.f32.PI / 2.0
+        for (x, y, start) in [(r, r, turn * 2.0), (wide - r, r, turn * 3.0), (wide - r, high - r, 0.0), (r, high - r, turn)] {
+            for i in 0..2u64 {
+                let from = start + turn * (0.12 + 0.5 * i.to_f32())
+                c.arc(ui.canvas.Pt.new(x, y), r - half, from, from + turn * 0.26, pen)
+            }
+        }
+    }
+    v.decorative()
+}
+
+/// Where the dashes from `from` to `to` begin and end: about 6 points each with gaps of about 5, so
+/// that they come out even.
+pub fn dashes_of(from: f32, to: f32) -> Vec<(f32, f32)> {
+    let n = std.f32.max(std.f32.round((to - from) / 11.0), 1.0)
+    let step = (to - from) / n
+    let out: Vec<(f32, f32)> = []
+    for i in 0..n.to_u64() {
+        let at = from + step * (i.to_f32() + 0.225)
+        out.push((at, at + step * 0.55))
+    }
+    out
+}
+
+priv fn empty_roster(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    v.stack("empty", ui.Box { w: .Fixed(wide), h: .Fixed(EMPTY_HIGH) }) { mut v =>
+        dashes(mut v, s, wide, EMPTY_HIGH)
+        v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets.all(l.d.space.m.to_f32()) }) { mut v =>
+            write(mut v, s, "title", s.say(.EmptyTitle), .Title, l.p.text)
+            v.describe_heading()
+            write(mut v, s, "line", s.say(.EmptyLine), .Text, l.p.quiet)
+            button(mut v, s, .SignNew, "action", s.say(.SignNewBand), true)
+        }
+    }
+}
+
+priv fn band_page(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
+    let l = s.look
+    header(mut v, s, wide, b.genre, b.name, b.about, .None)
+    if !b.solo {
+        write(mut v, s, "line-up", s.say(.LineUp), .Title, l.p.text)
+        v.describe_heading()
+        // #9 adds the button for a new member here, and cards in place of the plain rows.
+        if b.members.is_empty() { write(mut v, s, "nobody", s.say(.NoMembers), .Text, l.p.quiet) }
+        else {
+            v.col("members", ui.Box { gap: l.d.space.s.to_f32() }) { mut v =>
+                for i in 0..b.members.len() { member_row(mut v, s, i, b.members[i], wide) }
+            }
+        }
+    }
+    write(mut v, s, "songs", s.say(.Songs), .Title, l.p.text)
+    v.describe_heading()
+    // #10 adds "Create music" here, and a card per song.
+    if b.songs.is_empty() {
+        v.col("no songs", ui.Box { gap: l.d.space.m.to_f32() }) { mut v =>
+            write(mut v, s, "line", s.say(.ConnectSunoLine), .Text, l.p.quiet)
+            button(mut v, s, .ConnectSuno, "connect", s.say(.ConnectSuno), true)
+        }
+    } else {
+        v.col("titles", ui.Box { gap: l.d.space.s.to_f32() }) { mut v =>
+            for i in 0..b.songs.len() {
+                v.col_ix(i, ui.Box { w: .Fixed(wide), pad: ui.Insets.xy(l.d.space.m.to_f32(), 10.0), style: v.style(card_style(s)) }) { mut v =>
+                    let title = if b.songs[i].trim().is_empty() { s.say(.Untitled) } else { b.songs[i].clone() }
+                    let _ = write_cut(mut v, "title", title, l.font(.Label, title), l.p.text, wide - 40.0)
+                }
+            }
+        }
+    }
+}
+
+priv fn member_row(mut v: ui.View<Msg>, s: App, i: u64, p: library.Person, wide: f32) {
+    let l = s.look
+    let width = wide - BADGE_MEMBER - 12.0
+    v.row_ix(i, ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+        badge(mut v, s, "badge", p.name, .None, BADGE_MEMBER)
+        v.col("name", ui.Box { w: .Fixed(width) }) { mut v =>
+            let _ = write_cut(mut v, "name", p.name, l.font(.Label, p.name), l.p.text, width)
+            if !p.role.is_empty() { let _ = write_cut(mut v, "role", p.role, l.font(.Small, p.role), l.p.quiet, width) }
+        }
+    }
+}
+
+/// The page for the settings. #48 fills it.
+priv fn settings(mut v: ui.View<Msg>, s: App, wide: f32) {
+    header(mut v, s, wide, "", s.say(.Settings), s.say(.SettingsLine), .None)
+    write(mut v, s, "none", s.say(.SettingsNone), .Text, s.look.p.quiet)
+}
+
+/// The label folder is not there, for example because a drive is not connected.
+priv fn lost_folder(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let folder = short_folder(s.folder, s.home)
+    let line = s.language.fill(if s.label is .Broken { .FolderUnreadable } else { .FolderLine }, "folder", folder)
+    header(mut v, s, wide, "", s.say(.FolderTitle), line, .None)
+    // #48 adds "Change folder" beside it.
+    button(mut v, s, .TryAgain, "again", s.say(.TryAgain), true)
+}
+
+/// Shows nothing at first, because reading is mostly over at once, then the glass.
+priv fn reading(mut v: ui.View<Msg>, s: App, since_ns: u64) {
+    if s.movement.now_ns < since_ns + GLASS_AFTER_MS * 1_000_000 { return }
+    let l = s.look
+    v.col("reading", ui.Box { align: .Center, gap: l.d.space.m.to_f32(), pad: ui.Insets.xy(0.0, 96.0) }) { mut v =>
+        glass(mut v, s, "glass")
+        write(mut v, s, "text", s.say(.Loading), .Text, l.p.quiet)
+        v.describe_live_polite()
+    }
+}
+
+/// The round glass with liquid that sways, which shows that something takes time.
+pub fn glass(mut v: ui.View<Msg>, s: App, key: str) {
+    let l = s.look
+    let line: f32 = 2.5
+    let r = GLASS / 2.0
+    let t = (s.movement.now_ns % 3_600_000_000_000).to_f64() / 1_000_000_000.0
+    let lean = if s.less_motion { 0.0 } else { std.f32.sin((t * 1.6 % (std.f64.PI * 2.0)).to_f32()) * 0.18 }
+    v.canvas(key, ui.Size { w: GLASS, h: GLASS }) { mut c, _t =>
+        let inside = r - line - 2.0
+        let n: u64 = 40
+        for i in 0..n {
+            // Upright strips from the surface, which leans, to the bottom of the glass.
+            let x0 = -inside + inside * 2.0 * i.to_f32() / n.to_f32()
+            let x1 = -inside + inside * 2.0 * (i + 1).to_f32() / n.to_f32()
+            let (b0, b1) = (std.f32.sqrt(std.f32.max(inside * inside - x0 * x0, 0.0)), std.f32.sqrt(std.f32.max(inside * inside - x1 * x1, 0.0)))
+            let (y0, y1) = (std.f32.max(std.f32.min(x0 * lean + 3.0, b0), -b0), std.f32.max(std.f32.min(x1 * lean + 3.0, b1), -b1))
+            let accent = ink(l.p.accent)
+            c.tri_solid(ui.canvas.Pt.new(r + x0, r + y0), ui.canvas.Pt.new(r + x1, r + y1), ui.canvas.Pt.new(r + x1, r + b1), accent, 0u32)
+            c.tri_solid(ui.canvas.Pt.new(r + x0, r + y0), ui.canvas.Pt.new(r + x1, r + b1), ui.canvas.Pt.new(r + x0, r + b0), accent, 0u32)
+        }
+        c.arc(ui.canvas.Pt.new(r, r), r - line / 2.0, 0.0, std.f32.PI * 2.0, ui.canvas.StrokeStyle { width: line, ink: ink(l.p.quiet) })
+    }
+    v.decorative()
+}
+
+/// About where the card at `ix` begins on the roster.
+pub fn App.card_top(s: App, ix: u64) -> f32 {
+    let wide = std.f32.min(s.size.w - (if s.is_wide() { SIDE_WIDE } else { 0.0 }) - s.look.d.space.xl.to_f32() * 2.0, CARDS_WIDE)
+    let (across, _) = columns(wide)
+    300.0 + (s.card_high() + 16.0) * (ix / across).to_f32()
+}

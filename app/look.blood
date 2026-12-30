@@ -1,0 +1,223 @@
+/// The look of the app: the chosen theme as colours, fonts and sizes of `ui`.
+///
+/// Values that the package `theme` does not have, marked **[app]** in docs/design.md, are the
+/// constants in this file and nowhere else.
+namespace app
+
+/// Height of a player bar.
+pub const PLAYER_HIGH: f32 = 72.0
+/// Width of the side bar.
+pub const SIDE_WIDE: f32 = 280.0
+/// Height of the top bar, which replaces the side bar in a narrow window.
+pub const TOP_HIGH: f32 = 64.0
+/// The window width from which there is a side bar.
+pub const SIDE_FROM: f32 = 1100.0
+/// The size of a new window.
+pub const WINDOW: ui.Size = ui.Size { w: 1280.0, h: 800.0 }
+/// The smallest window.
+pub const WINDOW_MIN: ui.Size = ui.Size { w: 1000.0, h: 700.0 }
+/// The widest form.
+pub const FORM_WIDE: f32 = 936.0
+/// The widest page with cards.
+pub const CARDS_WIDE: f32 = 1568.0
+/// The widest block of text.
+pub const TEXT_WIDE: f32 = 620.0
+/// The narrowest card and the gap beside it, which decide how many fit into a row.
+pub const CARD_STEP: f32 = 316.0
+/// Width of a dialog with a form.
+pub const DIALOG_WIDE: f32 = 700.0
+/// Width of a dialog that asks a question.
+pub const QUESTION_WIDE: f32 = 440.0
+/// The least room between a dialog and the window.
+pub const DIALOG_ROOM: f32 = 24.0
+/// Width of a message, and its distance to the window and the player bar.
+pub const NOTE_WIDE: f32 = 340.0
+/// The distance of the messages to the edge of the window and to the player bar.
+pub const NOTE_ROOM: f32 = 16.0
+/// Width of the menu with the bands.
+pub const MENU_WIDE: f32 = 320.0
+/// Height of a navigation item with two lines.
+pub const TWO_LINES: f32 = 56.0
+/// Width of the title in the player bar.
+pub const TITLE_WIDE: f32 = 220.0
+/// Height of a progress bar.
+pub const TRACK_HIGH: f32 = 16.0
+/// Height of the waves at the front of the progress, and how fast they move in radians a second.
+pub const WAVE_HIGH: f32 = 5.0
+/// How fast the wave turns, in radians for each second of the song.
+pub const WAVE_SPEED: f32 = 1.6
+/// Size of the glass that shows waiting, and how long nothing is shown before it.
+pub const GLASS: f32 = 72.0
+/// How long reading takes before the glass shows.
+pub const GLASS_AFTER_MS: u64 = 300
+/// Height of the area that an empty page shows.
+pub const EMPTY_HIGH: f32 = 260.0
+/// Width of the focus ring, and its distance to the part.
+pub const RING_WIDE: f32 = 2.0
+/// The distance of the ring to its part.
+pub const RING_AWAY: f32 = 2.0
+/// Room above the first item of a list, so that its ring is not cut off.
+pub const RING_ROOM: f32 = 4.0
+/// Sizes of the badges in the side bar, for a member and on the card of a band.
+pub const BADGE_SIDE: f32 = 40.0
+/// The badge of a person on the page of a band.
+pub const BADGE_MEMBER: f32 = 44.0
+/// The badge on a card.
+pub const BADGE_CARD: f32 = 56.0
+/// How dark the window is behind a dialog.
+pub const SCRIM: f32 = 0.55
+/// How long a message stays that only says that something worked.
+pub const NOTE_MS: u64 = 4000
+/// How long the mouse rests on a part before its tooltip comes.
+pub const TIP_AFTER_MS: u64 = 500
+/// Line heights in percent: headings, and the two lines of a navigation item.
+priv const HEADING_LINE: f32 = 1.15
+priv const TIGHT_LINE: f32 = 1.3
+
+/// The slots that `load_fonts` fills.
+priv const FACE_TEXT: u8 = 16
+priv const FACE_CODE: u8 = 17
+priv const FACE_HEADING: u8 = 18
+priv const FACE_SMALL_HEADING: u8 = 19
+priv const FACE_SPARE: u8 = 20
+
+/// A theme in one mode.
+pub struct Look {
+    /// The palette of the mode.
+    pub p: theme.Palette
+    /// Sizes, corners, fonts and movement.
+    pub d: theme.Design
+    pub shadows: theme.Shadows
+    pub light: bool
+}
+
+/// The look of the theme `id`. An unknown id gives Vein.
+pub fn Look.of(id: str, light: bool) -> Look {
+    let t = theme.find(id)
+    Look {
+        p: if light { t.light } else { t.dark }
+        shadows: if light { t.light_shadows } else { t.dark_shadows }
+        d: move t.design
+        light
+    }
+}
+
+/// `rgb` (`0xRRGGBB`) as a colour of `ui`.
+pub fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
+
+/// The styles of text in docs/design.md.
+@derive(Copy, Eq, Show)
+pub enum Kind {
+    PageTitle,
+    Title,
+    SmallTitle,
+    Text,
+    Label,
+    Small,
+    /// Small text in the weight of a label.
+    SmallLabel,
+    Tag,
+    Time,
+}
+
+/// The font for `text` in the style `kind`. A heading font without some of its letters is replaced
+/// as a whole.
+pub fn Look.font(l: Look, kind: Kind, text: str) -> ui.Font {
+    let z = l.d.text_size
+    let size = match kind {
+        .PageTitle => z.h1,
+        .Title => z.h2,
+        .SmallTitle => z.h3,
+        .Text | .Label => z.body,
+        .Small | .SmallLabel | .Tag | .Time => z.small,
+    }.to_f32()
+    let face = match kind {
+        .PageTitle | .Title => if theme.heading_font(l.d.fonts, text) == l.d.fonts.heading { FACE_HEADING } else { FACE_SPARE },
+        .Text | .Small => FACE_TEXT,
+        .Time => FACE_CODE,
+        .SmallTitle | .Label | .SmallLabel | .Tag => if theme.small_heading_font(l.d.fonts, text) == l.d.fonts.small_heading { FACE_SMALL_HEADING } else { FACE_SPARE },
+    }
+    let line = match kind {
+        .PageTitle | .Title | .SmallTitle => HEADING_LINE,
+        _ => l.d.line_height.to_f32() / 100.0,
+    }
+    ui.Font { size_pt: size, face, explicit_face: true, line_height: std.f32.round(size * line), trim_line_height: false }
+}
+
+/// Like `Look.font`, with the closer lines of the side bar and the player bar.
+pub fn Look.tight(l: Look, kind: Kind, text: str) -> ui.Font {
+    let f = l.font(kind, text)
+    ui.Font { line_height: std.f32.round(f.size_pt * TIGHT_LINE), ..f }
+}
+
+/// Loads the fonts of the theme into the window. `folder` holds the files. A file that cannot be
+/// loaded is replaced by the font of the system.
+pub fn Look.load_fonts(l: Look, mut sh: ui.Window, folder: str) needs { ui.WindowHost } {
+    let fonts = l.d.fonts
+    load_font(mut sh, FACE_TEXT, folder, fonts.text)
+    load_font(mut sh, FACE_CODE, folder, fonts.code)
+    load_font(mut sh, FACE_HEADING, folder, fonts.heading)
+    load_font(mut sh, FACE_SMALL_HEADING, folder, fonts.small_heading)
+    if fonts.spare is .Some(spare) { load_font(mut sh, FACE_SPARE, folder, spare) }
+}
+
+priv fn load_font(mut sh: ui.Window, face: u8, folder: str, font: theme.Font) needs { ui.WindowHost } {
+    // The file holds one weight, so the weight asked for here is always the regular one.
+    if !sh.font(face, "$folder/${font.file}", ui.FACE_REGULAR) { let _ = sh.font(face, font.system, ui.FACE_REGULAR) }
+}
+
+/// The colours that `ui` uses for what the app does not draw itself, such as selected text in a field.
+pub fn Look.window_theme(l: Look) -> ui.tokens.Theme { if l.light { .Light } else { .Dark } }
+
+/// The main button when it is hovered, or pressed.
+pub fn Look.accent_moved(l: Look, pressed: bool) -> u32 {
+    let far: u32 = if contrast(l.p.on_accent, 0xffffff) > contrast(l.p.on_accent, 0) { 0xffffff } else { 0 }
+    let to = if contrast(l.p.accent, far) < 1.9 { l.p.on_accent } else { far }
+    mix(l.p.accent, to, if pressed { 0.24 } else { 0.12 })
+}
+
+/// The fill and the text of a badge. `colour` is the first colour of a band.
+pub fn Look.badge(l: Look, colour: Option<u32>) -> (u32, u32) {
+    match colour {
+        .None => (l.p.raised, l.p.text),
+        .Some(c) => (c, if contrast(c, 0xffffff) > contrast(c, 0) { 0xffffff } else { 0 }),
+    }
+}
+
+/// `a` moved towards `b` by `part`, from 0 to 1, as CSS mixes colours.
+pub fn mix(a: u32, b: u32, part: f32) -> u32 {
+    let out: u32 = 0
+    for shift in [16u32, 8u32, 0u32] {
+        let x = ((a >> shift) & 0xff).to_f32()
+        let y = ((b >> shift) & 0xff).to_f32()
+        out = out | (std.f32.round(x + (y - x) * part).to_u32() << shift)
+    }
+    out
+}
+
+/// How well two colours can be told apart, from 1 to 21, as WCAG 2 defines it.
+pub fn contrast(a: u32, b: u32) -> f32 {
+    let (x, y) = (luminance(a), luminance(b))
+    (std.f32.max(x, y) + 0.05) / (std.f32.min(x, y) + 0.05)
+}
+
+priv fn luminance(rgb: u32) -> f32 {
+    let sum: f32 = 0.0
+    for (shift, part) in [(16u32, 0.2126f32), (8u32, 0.7152f32), (0u32, 0.0722f32)] {
+        let c = ((rgb >> shift) & 0xff).to_f32() / 255.0
+        sum += part * (if c <= 0.03928 { c / 12.92 } else { std.f32.pow((c + 0.055) / 1.055, 2.4) })
+    }
+    sum
+}
+
+/// Reads a colour such as "#e0483e". Anything else is `None`.
+pub fn colour(text: str) -> Option<u32> {
+    if text.len() != 7 || !text.starts_with("#") { return .None }
+    let out: u32 = 0
+    for i in 1..7 {
+        let b = text.byte(i)
+        let digit: u8 = if b >= '0' && b <= '9' { b - '0' } else if b >= 'a' && b <= 'f' { b - 'a' + 10 } else if b >= 'A' && b <= 'F' { b - 'A' + 10 } else { return .None }
+        out = out * 16 + digit.to_u32()
+    }
+    .Some(out)
+}

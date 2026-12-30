@@ -138,7 +138,7 @@ for program in $programs; do
   out="build/bin/$program$exe"
   blood build "$program.main" -o "$out"
   case "$program" in
-    window) ;;
+    app) ;;
     # scene/ has no renderer outside Linux yet, so there it is only built.
     scene.example) [ "$(uname -s)" = Linux ] || continue ;;
     *) limited "$out" </dev/null; continue ;;

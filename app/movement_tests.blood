@@ -1,0 +1,43 @@
+namespace app
+
+priv const MS: u64 = 1_000_000
+
+test "a movement starts, arrives and is forgotten" {
+    let m = Movement {}
+    assert m.at(.Roster, .Hover, 0.0) == 0.0 && !m.is_moving()
+    m.go(.Roster, .Hover, 0.0, 1.0, 100)
+    assert m.is_moving() && m.at(.Roster, .Hover, 0.0) == 0.0
+    m.tick(50 * MS)
+    let half = m.at(.Roster, .Hover, 0.0)
+    assert half > 0.3 && half < 0.7
+    // Another part and another lane are not touched.
+    assert m.at(.Settings, .Hover, 0.0) == 0.0 && m.at(.Roster, .Press, 0.0) == 0.0
+    // Turned around, it starts from where it is.
+    m.go(.Roster, .Hover, 0.0, 0.0, 100)
+    assert std.f32.abs(m.at(.Roster, .Hover, 0.0) - half) < 0.001
+    m.tick(150 * MS)
+    assert !m.is_moving() && m.at(.Roster, .Hover, 0.0) == 0.0
+}
+
+test "what is hovered stays so" {
+    let m = Movement {}
+    m.go(.Play, .Hover, 0.0, 1.0, 100)
+    m.tick(5000 * MS)
+    assert m.at(.Play, .Hover, 0.0) == 1.0 && !m.is_moving()
+}
+
+test "a movement without time is there at once" {
+    let m = Movement {}
+    m.go(.Dialog, .Open, 0.0, 1.0, 0)
+    assert m.at(.Dialog, .Open, 0.0) == 1.0
+}
+
+test "every curve begins at 0 and ends at 1" {
+    let curves: Vec<theme.Curve> = [theme.Curve.Linear, theme.Curve.Steps { count: 4 }]
+    for t in theme.all() { curves.push(t.design.motion.curve) }
+    for curve in curves {
+        assert eased(curve, 10 * MS, 10 * MS, 100) == 0.0
+        assert std.f32.abs(eased(curve, 110 * MS, 10 * MS, 100) - 1.0) < 0.001
+    }
+    assert eased(.Steps { count: 4 }, 60 * MS, 10 * MS, 100) == 0.5
+}

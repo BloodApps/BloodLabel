@@ -1,0 +1,533 @@
+/// The state of the app and how it answers what the user does.
+///
+/// `on` changes only the state. What needs the window, the disk or the speaker is written down in
+/// `App.jobs`, `App.orders`, `App.want` and `App.clip`, and the loop in main.blood does it.
+namespace app
+
+/// The name of the app.
+pub fn title() -> str { "BloodLabel" }
+
+/// The genres that the dialog for a new band offers. They are not translated.
+pub const GENRES: [str; 6] = ["Pop", "Rock", "Electronic", "Folk", "Jazz", "Synthwave"]
+
+/// The pages. `Settings` is where #48 builds the settings; the first start of #48 takes the place of
+/// `Roster` until it is done.
+@derive(Eq, Show)
+pub enum Page {
+    Roster,
+    Band { folder: str },
+    Settings,
+}
+
+/// What lies above the page and keeps the keyboard.
+@derive(Copy, Eq, Show)
+pub enum Dialog {
+    NewBand,
+    /// Asks before text is lost.
+    Discard,
+}
+
+/// Whether the bands were read.
+@derive(Copy, Eq, Show)
+pub enum LabelState {
+    /// Reading since this time.
+    Reading { since_ns: u64 },
+    Ready,
+    /// The folder is not there.
+    Missing,
+    /// The folder cannot be read.
+    Broken,
+}
+
+/// The new band as far as it is written.
+pub struct Draft {
+    pub name: ui.TextField = ui.TextField {}
+    /// The place in `GENRES`.
+    pub genre: Option<u64> = .None
+    pub about: Area
+    /// The band has no name, and somebody tried to sign it.
+    pub name_missing: bool = false
+    /// It is on its way to the disk.
+    pub saving: bool = false
+    /// It did not get there.
+    pub failed: bool = false
+}
+
+/// What a message is about.
+@derive(Copy, Eq, Show)
+pub enum NoteKind {
+    /// Something worked. Leaves by itself.
+    Ok,
+    Warn,
+    Bad,
+}
+
+/// A message in the corner.
+@derive(Eq, Show)
+pub struct Note {
+    pub id: u64
+    pub kind: NoteKind
+    pub text: str
+    /// How long it still stays. It counts only while the mouse is not on it.
+    pub left_ns: u64 = 0
+}
+
+/// Whether the message stays until somebody closes it.
+pub fn Note.stays(n: Note) -> bool { !(n.kind is .Ok) }
+
+/// The song in the player bar.
+pub struct Deck {
+    pub state: player.State = .Idle
+    pub title: str = ""
+    pub band: str = ""
+    pub position_ms: u64 = 0
+    /// How much is loaded, and whether that is all.
+    pub loaded_ms: u64 = 0
+    pub complete: bool = false
+    pub problem: Option<player.Problem> = .None
+}
+
+/// Whether the button for play and pause works.
+pub fn Deck.can_play(d: Deck) -> bool { d.state is .Playing || d.state is .Paused || d.state is .Waiting || d.state is .Ended }
+
+/// Whether the position can be changed.
+pub fn Deck.can_jump(d: Deck) -> bool { d.can_play() && d.loaded_ms > 0 }
+
+/// The position to show. A song that ended is back at the start.
+pub fn Deck.shown_ms(d: Deck) -> u64 { if d.state is .Ended { 0 } else { std.num.min(d.position_ms, d.loaded_ms) } }
+
+/// What the player has to do.
+@derive(Eq, Show)
+pub enum Order {
+    /// Loads and plays a song from a file. No page does this yet.
+    Play { path: str, title: str, band: str },
+    Pause,
+    Resume,
+    Jump { ms: u64 },
+}
+
+/// What the clipboard has to do.
+@derive(Eq, Show)
+pub enum Clip {
+    Copy { text: str },
+    Paste,
+}
+
+/// Everything the user can do.
+pub enum Msg {
+    /// A part was pressed, with the mouse or the keyboard.
+    Press { spot: Spot },
+    /// Tab.
+    Step { back: bool },
+    /// F6.
+    Zones { back: bool },
+    Rove { to: Rove },
+    Escape,
+    /// Ctrl+N and Ctrl+,.
+    NewBand,
+    OpenSettings,
+    /// Page up and Page down.
+    Turn { up: bool },
+    Typed { change: ui.FieldChange },
+    Edit { edit: AreaEdit },
+    /// The mouse puts the caret at a byte of the text, and goes on selecting while it is held.
+    Grab { at: u64, select: bool },
+    LetGo,
+    Clip { clip: Clip, cut: bool },
+    /// Jumps to a place in the song, or by some seconds.
+    Seek { ms: u64 },
+    SeekBy { ms: i64 },
+    /// Never sent. It says which part of the picture is which, see `mark`.
+    Here { part: Seen },
+}
+
+/// A part that is on the screen, with its name in `ui`.
+@derive(Eq)
+pub struct Seen {
+    pub id: ui.Id
+    pub spot: Spot
+    /// The text of its tooltip, if it needs one.
+    pub tip: str
+}
+
+/// Where the lists and pages are scrolled to.
+@derive(Copy, Eq, Show)
+pub struct Scrolls {
+    pub page: f32 = 0.0
+    pub side: f32 = 0.0
+    pub menu: f32 = 0.0
+}
+
+/// The whole state.
+pub struct App {
+    pub language: Language = .English
+    pub look: Look
+    /// Only colours and fades move.
+    pub less_motion: bool = false
+    pub movement: Movement
+    /// The size of the window in points.
+    pub size: ui.Size = WINDOW
+
+    /// The folder of the label, and the home folder, to shorten it.
+    pub folder: str
+    pub home: str = ""
+    /// The folder was there before, so a missing one is a problem and not a new label.
+    pub known: bool = false
+    pub label: LabelState = .Reading { since_ns: 0 }
+    pub bands: Vec<Band> = []
+    /// The place of the band that was opened last.
+    pub last_band: u64 = 0
+
+    pub page: Page = .Roster
+    pub dialog: Option<Dialog> = .None
+    /// The menu with the bands is open.
+    pub menu: bool = false
+    pub draft: Draft
+    pub notes: Vec<Note> = []
+    priv next_note: u64 = 1
+    pub deck: Deck = Deck {}
+    priv speaker_note: Option<u64> = .None
+    /// Until when cards and messages slide to their new places.
+    pub room_until_ns: u64 = 0
+
+    /// The part with the keyboard, and whether the keyboard brought it there.
+    pub focus: Spot = .Nothing
+    pub by_key: bool = false
+    /// Where the focus was when the dialog or menu opened.
+    priv back: Spot = .Nothing
+    /// Where the focus was in the form when the question came.
+    priv inside: Spot = .Name
+    /// The part under the mouse and since when, and the part that is pressed.
+    pub hover: Spot = .Nothing
+    pub hover_since_ns: u64 = 0
+    pub press: Spot = .Nothing
+    /// The mouse is selecting text.
+    pub dragging: bool = false
+    /// The tooltip and the part it belongs to.
+    pub tip: Option<(str, ui.Rect)> = .None
+    /// The size of the part with the focus, for the ring.
+    pub focus_size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
+    pub scrolls: Scrolls = Scrolls {}
+
+    /// The focus should go here. The loop does it once the part is on the screen.
+    pub want: Option<Spot> = .None
+    /// Since when.
+    pub want_since_ns: u64 = 0
+    /// Scroll the page by this much.
+    pub turn_by: f32 = 0.0
+    pub jobs: Vec<Job> = []
+    pub orders: Vec<Order> = []
+    pub clip: Option<Clip> = .None
+    /// The parts in the last picture.
+    pub seen: Vec<Seen> = []
+}
+
+/// A new app that starts to read the label in `folder`. `known` says that the folder must be there;
+/// otherwise a missing one is a label without bands, and the first band creates it.
+pub fn App.new(language: Language, move folder: str, move home: str, known: bool, now_ns: u64) -> App {
+    let look = Look.of("vein", false)
+    App {
+        language
+        movement: Movement { now_ns, curve: look.d.motion.curve }
+        look
+        jobs: [Job.Read { folder: folder.clone() }]
+        folder, home, known
+        label: .Reading { since_ns: now_ns }
+        draft: Draft { about: Area.new() }
+    }
+}
+
+/// The text `t` in the language of the app.
+pub fn App.say(s: App, t: Text) -> str { s.language.say(t) }
+
+/// Whether the window has a side bar and not a top bar.
+pub fn App.is_wide(s: App) -> bool { s.size.w >= SIDE_FROM }
+
+/// The place of the band whose page is open.
+pub fn App.open_band(s: App) -> Option<u64> {
+    let .Band { folder } = s.page else { return .None }
+    for i in 0..s.bands.len() { if s.bands[i].folder == folder { return .Some(i) } }
+    .None
+}
+
+/// Whether a new band can be signed: the label must be there.
+pub fn App.can_sign(s: App) -> bool { s.label is .Ready }
+
+/// Whether the page says that the folder is missing or cannot be read.
+pub fn App.has_lost_folder(s: App) -> bool { (s.label is .Missing || s.label is .Broken) && !(s.page is .Settings) }
+
+/// How long a movement of the theme takes. With less motion nothing changes its place.
+pub fn App.move_ms(s: App) -> u32 { if s.less_motion { 0 } else { s.look.d.motion.move_ms } }
+
+/// Moves the time on: messages leave, and movements go on. Says whether the window has to be drawn.
+pub fn App.tick(mut s: App, now_ns: u64) -> bool {
+    let passed = now_ns - std.num.min(s.movement.now_ns, now_ns)
+    let moved = s.movement.is_moving()
+    s.movement.tick(now_ns)
+    let before = s.notes.len()
+    for i in 0..s.notes.len() {
+        if !s.notes[i].stays() && !(s.hover == Spot.Note { id: s.notes[i].id }) { s.notes[i].left_ns -= std.num.min(passed, s.notes[i].left_ns) }
+    }
+    s.notes.retain(|n| n.stays() || n.left_ns > 0)
+    if s.notes.len() != before { s.make_room() }
+    moved || s.notes.len() != before || now_ns < s.room_until_ns || s.is_flowing()
+}
+
+/// Whether something on the screen moves without an end: the progress of a song or the glass.
+pub fn App.is_flowing(s: App) -> bool {
+    s.deck.state is .Playing || s.deck.state is .Waiting || (s.label is .Reading { since_ns: _ })
+}
+
+priv fn App.make_room(mut s: App) { s.room_until_ns = s.movement.now_ns + s.move_ms().to_u64() * 1_000_000 }
+
+/// Shows a message. At most three are there, and the oldest gives way.
+pub fn App.notify(mut s: App, kind: NoteKind, move text: str) -> u64 {
+    let id = s.next_note
+    s.next_note += 1
+    if s.notes.len() >= 3 { let oldest = s.notes[0].id; s.notes.retain(|n| n.id != oldest) }
+    s.notes.push(Note { id, kind, text, left_ns: NOTE_MS * 1_000_000 })
+    s.movement.go(.Note { id }, .Open, 0.0, 1.0, s.look.d.motion.open_ms)
+    s.make_room()
+    id
+}
+
+priv fn App.hide_note(mut s: App, id: u64) {
+    let at = s.notes.len()
+    for i in 0..s.notes.len() { if s.notes[i].id == id { at = i } }
+    if at == s.notes.len() { return }
+    let had = s.focus == Spot.Hide { id }
+    s.notes.retain(|n| n.id != id)
+    s.make_room()
+    if !had { return }
+    // The next message that can be closed, else the one before, else the page.
+    let next: Spot = .Nothing
+    for i in 0..s.notes.len() { if s.notes[i].stays() && (i <= at || next is .Nothing) { next = .Hide { id: s.notes[i].id } } }
+    s.go_to(if next is .Nothing { .Roster } else { next })
+}
+
+/// Sends the focus to `spot`.
+pub fn App.go_to(mut s: App, spot: Spot) {
+    s.focus = spot
+    s.want = .Some(spot)
+    s.want_since_ns = s.movement.now_ns
+}
+
+/// Sends the focus to `spot` if it is a stop now, otherwise to the button that adds a band.
+priv fn App.go_back(mut s: App) {
+    for stop in s.stops() { if stop.spot.same_stop(s.back) { s.go_to(s.back); return } }
+    s.go_to(if s.can_sign() { .AddBand } else { .Roster })
+}
+
+priv fn App.show(mut s: App, move page: Page) {
+    s.menu = false
+    s.page = move page
+    if s.open_band() is .Some(ix) { s.last_band = ix }
+}
+
+/// Opens the dialog for a new band.
+priv fn App.open_new_band(mut s: App) {
+    if !s.can_sign() || s.dialog is .Some(_) { return }
+    s.back = if s.menu { .BandsMenu } else { s.focus }
+    s.menu = false
+    s.draft = Draft { about: Area.new() }
+    s.open_dialog(.NewBand)
+    s.go_to(.Name)
+}
+
+priv fn App.open_dialog(mut s: App, dialog: Dialog) {
+    s.dialog = .Some(dialog)
+    s.movement.go(.Dialog, .Open, 0.0, 0.0, 0)
+    s.movement.go(.Dialog, .Open, 0.0, 1.0, s.look.d.motion.open_ms)
+}
+
+priv fn App.close_dialog(mut s: App) {
+    s.dialog = .None
+    s.go_back()
+}
+
+/// Cancel and Escape: asks first if text would be lost.
+priv fn App.leave_new_band(mut s: App) {
+    if s.draft.saving { return }
+    if s.draft.name.value.trim().is_empty() && s.draft.about.text().trim().is_empty() { s.close_dialog(); return }
+    s.inside = s.focus
+    s.open_dialog(.Discard)
+    s.go_to(.KeepWriting)
+}
+
+priv fn App.sign(mut s: App) {
+    if s.draft.saving { return }
+    let name = s.draft.name.value.trim().clone()
+    if name.is_empty() {
+        s.draft.name_missing = true
+        s.go_to(.Name)
+        return
+    }
+    s.draft.saving = true
+    s.draft.failed = false
+    s.jobs.push(.Sign { folder: s.folder.clone(), create: !s.known, artist: library.Artist {
+        name
+        kind: .Band
+        style: if s.draft.genre is .Some(ix) { GENRES[ix].clone() } else { "" }
+        bio: s.draft.about.text().trim().clone()
+    } })
+}
+
+/// Reads the label again.
+priv fn App.read(mut s: App) {
+    s.label = .Reading { since_ns: s.movement.now_ns }
+    s.jobs.push(.Read { folder: s.folder.clone() })
+}
+
+/// Takes what came back from the disk.
+pub fn App.answer(mut s: App, move a: Answer) {
+    match move a {
+        .Bands { bands, unreadable } => {
+            s.bands = move bands
+            s.label = .Ready
+            s.known = true
+            if unreadable > 0 { let _ = s.notify(.Warn, s.language.count(.UnreadableOne, .UnreadableMany, unreadable)) }
+        }
+        .Missing => {
+            s.bands = []
+            s.label = if s.known { .Missing } else { .Ready }
+        }
+        .Broken => { s.bands = []; s.label = .Broken }
+        .Signed { band } => {
+            let text = s.language.fill(.Signed, "band", band.name)
+            let folder = band.folder.clone()
+            s.bands.push(move band)
+            s.bands.sort_by_key(|b| std.text.lower(b.name))
+            s.known = true
+            s.draft.saving = false
+            s.show(.Band { folder })
+            if s.dialog is .Some(_) { s.close_dialog() }
+            let _ = s.notify(.Ok, move text)
+        }
+        .NotSigned => {
+            s.draft.saving = false
+            s.draft.failed = true
+            // The question may have come up meanwhile. The form has the reason.
+            if s.dialog is .Some(.Discard) { s.dialog = .Some(.NewBand); s.go_to(.Sign) }
+        }
+    }
+}
+
+/// Takes over what the player does. Says whether the player bar looks different.
+pub fn App.follow(mut s: App, m: player.Moment, info: Option<player.SongInfo>) -> bool {
+    let d = s.deck
+    let loaded: u64 = 0
+    let complete = false
+    let problem: Option<player.Problem> = .None
+    if info is .Some(i) { loaded = i.loaded_ms; complete = i.complete; problem = i.problem.clone() }
+    let same = m.state == d.state && loaded == d.loaded_ms && complete == d.complete && problem == d.problem && m.position_ms == d.position_ms
+    let silent = m.speaker is .Some(_) && (m.state is .Playing || m.state is .Waiting)
+    let told = s.speaker_note is .Some(_)
+    if silent && !told { s.speaker_note = .Some(s.notify(.Warn, s.say(.NoSpeaker))) }
+    if !silent && told {
+        if s.speaker_note is .Some(id) { s.hide_note(id) }
+        s.speaker_note = .None
+    }
+    s.deck.state = m.state
+    s.deck.position_ms = m.position_ms
+    s.deck.loaded_ms = loaded
+    s.deck.complete = complete
+    s.deck.problem = move problem
+    !same || silent != told
+}
+
+/// Play, pause or play again.
+priv fn App.play_or_pause(mut s: App) {
+    match s.deck.state {
+        .Playing | .Waiting => s.orders.push(.Pause),
+        .Paused | .Ended => s.orders.push(.Resume),
+        .Idle | .Failed => (),
+    }
+}
+
+priv fn App.seek(mut s: App, ms: u64) {
+    if s.deck.can_jump() { s.orders.push(.Jump { ms: std.num.min(ms, s.deck.loaded_ms) }) }
+}
+
+/// What a press on `spot` does. A part that is not there any more does nothing.
+priv fn App.act(mut s: App, spot: Spot) {
+    match spot {
+        .Roster => s.show(.Roster),
+        .Settings => s.show(.Settings),
+        .Band { ix } | .OpenBand { ix } => if ix < s.bands.len() {
+            s.show(.Band { folder: s.bands[ix].folder.clone() })
+            // The button is gone with the page, so its band in the side bar gets the focus.
+            if spot is .OpenBand { ix: _ } { s.go_to(if s.is_wide() { .Band { ix } } else { .BandsMenu }) }
+        },
+        .MenuBand { ix } => if s.menu && ix < s.bands.len() {
+            s.show(.Band { folder: s.bands[ix].folder.clone() })
+            s.go_to(.BandsMenu)
+        },
+        .BandsMenu => if s.menu { s.menu = false; s.go_to(.BandsMenu) } else if !s.bands.is_empty() {
+            s.menu = true
+            s.movement.go(.Menu, .Open, 0.0, 0.0, 0)
+            s.movement.go(.Menu, .Open, 0.0, 1.0, s.look.d.motion.open_ms)
+            s.go_to(.MenuBand { ix: s.open_band() ?? 0 })
+        },
+        .AddBand | .SignNew | .AddCard => { s.focus = spot; s.open_new_band() }
+        .ConnectSuno => { s.show(.Settings); s.go_to(.Settings) }
+        .TryAgain => s.read(),
+        .Hide { id } => s.hide_note(id),
+        .Play => s.play_or_pause(),
+        .Genre { ix } => if ix < GENRES.len() && !s.draft.saving {
+            let was = s.draft.genre
+            let ms = s.look.d.motion.switch_ms
+            if was is .Some(old) { s.movement.go(.Genre { ix: old }, .On, 1.0, 0.0, ms) }
+            s.draft.genre = if was == .Some(ix) { .None } else { s.movement.go(spot, .On, 0.0, 1.0, ms); .Some(ix) }
+        },
+        .Cancel => if s.dialog is .Some(.NewBand) { s.leave_new_band() },
+        .Sign => if s.dialog is .Some(.NewBand) { s.sign() },
+        .KeepWriting => if s.dialog is .Some(.Discard) { s.open_dialog(.NewBand); s.go_to(s.inside) },
+        .Discard => if s.dialog is .Some(.Discard) { s.close_dialog() },
+        _ => (),
+    }
+}
+
+/// Answers one message.
+pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match move msg {
+        .Press { spot } => s.act(spot),
+        .Step { back } => { s.by_key = true; s.go_to(s.next_stop(back)) }
+        .Zones { back } => if s.dialog is .None && !s.menu { s.by_key = true; s.go_to(s.next_zone(back)) },
+        .Rove { to } => {
+            s.by_key = true
+            let next = s.roved(to)
+            // In a row of chips the arrow keys choose, as with radio buttons.
+            if next is .Genre { ix } && s.draft.genre != .Some(ix) { s.act(next) }
+            s.go_to(next)
+        }
+        .Escape => {
+            s.by_key = true
+            match s.dialog {
+                .Some(.NewBand) => s.leave_new_band(),
+                .Some(.Discard) => s.act(.KeepWriting),
+                .None => if s.menu { s.menu = false; s.go_to(.BandsMenu) },
+            }
+        }
+        .NewBand => { s.by_key = true; s.open_new_band() }
+        .OpenSettings => if s.dialog is .None { s.by_key = true; s.show(.Settings); s.go_to(.Settings) },
+        .Turn { up } => s.turn_by += (s.size.h - PLAYER_HIGH) * 0.8 * (if up { -1.0 } else { 1.0 }),
+        .Typed { change } => if !s.draft.saving {
+            let _ = s.draft.name.apply_change(change)
+            if !s.draft.name.value.trim().is_empty() { s.draft.name_missing = false }
+        },
+        .Edit { edit } => if !s.draft.saving { let _ = s.draft.about.edit(move edit) },
+        .Grab { at, select } => { s.dragging = true; let _ = s.draft.about.edit(.Place { at, select }) }
+        .LetGo => s.dragging = false,
+        .Clip { clip, cut } => {
+            s.clip = .Some(move clip)
+            if cut && !s.draft.saving { let _ = s.draft.about.edit(.Erase { way: .Left }) }
+        }
+        .Seek { ms } => s.seek(ms),
+        .SeekBy { ms } => {
+            let at = s.deck.shown_ms().to_i64() + ms
+            s.seek(if at < 0 { 0 } else { at.to_u64() })
+        }
+        .Here { part: _ } => (),
+    }
+    move cmds
+}

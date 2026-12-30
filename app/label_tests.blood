@@ -1,0 +1,48 @@
+namespace app
+
+priv fn close(move dir: std.r#test.TempDir) needs { std.sys.Fs } { std.r#test.TempDir.close_quiet(move dir) }
+
+test "a label is created with its first band and read again" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("app-")?
+        let folder = "${temp.path()}/My label"
+        defer close(move temp)
+        assert perform(.Read { folder: folder.clone() }) == .Missing
+        // Without `create` nothing appears in a place that is not there, such as a lost drive.
+        let artist = library.Artist { name: "Copper Lanterns", kind: .Band, style: "Folk", bio: "Two voices.", colours: ["#5fbf8a"], members: [library.Person { name: "Ada Example", role: "Fiddle" }, library.Person { name: "Theo Sample" }] }
+        assert perform(.Sign { folder: folder.clone(), create: false, artist: artist.clone() }) == .NotSigned
+        assert !std.sys.Fs.exists(folder)?
+        let .Signed { band } = perform(.Sign { folder: folder.clone(), create: true, artist: artist.clone() }) else { assert false; return }
+        assert band.name == "Copper Lanterns" && band.genre == "Folk" && band.about == "Two voices." && band.colour == .Some(0x5fbf8a) && !band.solo
+        assert band.people() == "Ada Example, Theo Sample"
+        assert perform(.Read { folder: folder.clone() }) == .Bands { bands: [band.clone()], unreadable: 0 }
+        // The title of a song belongs to it, and a broken folder is counted.
+        let lib = library.Library.open(folder)?
+        let found = lib.artists()?
+        let _ = lib.create_song(found.entries[0], library.Song { title: "Paper Boats" })?
+        let other = lib.create_artist(library.Artist { name: "Broken", kind: .Solo })?
+        std.sys.Fs.write("${other.folder()}/artist.json", std.bytes.of_str("{"))?
+        let .Bands { bands, unreadable } = perform(.Read { folder }) else { assert false; return }
+        assert unreadable == 1 && bands.len() == 1 && bands[0].songs == ["Paper Boats"]
+    }
+}
+
+test "a file in place of the label is an error" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("app-")?
+        let file = "${temp.path()}/file"
+        defer close(move temp)
+        std.sys.Fs.write(file, std.bytes.of_str(""))?
+        assert perform(.Read { folder: file.clone() }) == .Broken
+        assert perform(.Sign { folder: file, create: true, artist: library.Artist { name: "A" } }) == .NotSigned
+    }
+}
+
+test "initials of a name" {
+    assert initials("Copper Lanterns") == "CL"
+    assert initials("The Very Long Name") == "TN"
+    assert initials("mira") == "M"
+    assert initials("  zwölf   uhr ") == "ZU"
+    assert initials("ähre") == "Ä"
+    assert initials("  ") == "?" && initials("") == "?"
+}

@@ -1,0 +1,202 @@
+/// The parts of the window that can be pressed or have the keyboard, and the order in which the
+/// keyboard goes through them.
+///
+/// `ui` would go through every button in the order it is drawn. The app wants one stop for a whole
+/// list and jumps between areas, so it decides itself where the focus goes: `App.stops` lists the
+/// stops of the current page or dialog.
+namespace app
+
+/// A part of the window.
+@derive(Copy, Eq, Show)
+pub enum Spot {
+    Nothing,
+    // Side bar or top bar.
+    Roster,
+    BandsMenu,
+    Band { ix: u64 },
+    AddBand,
+    Settings,
+    // Pages.
+    SignNew,
+    OpenBand { ix: u64 },
+    AddCard,
+    ConnectSuno,
+    TryAgain,
+    // Messages.
+    Hide { id: u64 },
+    // Player bar.
+    Play,
+    Progress,
+    // The open menu.
+    MenuBand { ix: u64 },
+    // Dialogs.
+    Name,
+    Genre { ix: u64 },
+    About,
+    Cancel,
+    Sign,
+    KeepWriting,
+    Discard,
+    // Parts that only move or scroll.
+    Dialog,
+    Menu,
+    Note { id: u64 },
+    PageScroll,
+    SideScroll,
+    MenuScroll,
+    DialogScroll,
+}
+
+/// The areas that F6 goes through.
+@derive(Copy, Eq, Show)
+pub enum Zone {
+    Side,
+    Header,
+    Page,
+    Notes,
+    Player,
+    /// An open dialog or menu, which keeps the keyboard inside.
+    Above,
+}
+
+/// A stop of the Tab key.
+@derive(Copy, Eq, Show)
+pub struct Halt {
+    pub zone: Zone
+    pub spot: Spot
+}
+
+/// Where the arrow keys go inside a list.
+@derive(Copy, Eq, Show)
+pub enum Rove {
+    Before,
+    After,
+    First,
+    Last,
+}
+
+/// A list that is one stop, and the place of `spot` in it: the bands, the menu, the genres.
+/// `None` for a part that stands alone.
+pub fn Spot.place(spot: Spot) -> Option<u64> {
+    match spot {
+        .Band { ix } => .Some(ix),
+        .MenuBand { ix } => .Some(ix),
+        .Genre { ix } => .Some(ix),
+        _ => .None,
+    }
+}
+
+/// Another part of the same list.
+priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
+    match spot {
+        .Band { ix: _ } => .Band { ix },
+        .MenuBand { ix: _ } => .MenuBand { ix },
+        .Genre { ix: _ } => .Genre { ix },
+        other => other,
+    }
+}
+
+/// Whether both are the same stop of the Tab key.
+pub fn Spot.same_stop(a: Spot, b: Spot) -> bool { a.neighbour(0) == b.neighbour(0) }
+
+/// Whether the part is a field for typing, which always shows its focus.
+pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .About }
+
+/// The part that scrolls `spot`, if any.
+pub fn Spot.scroller(spot: Spot) -> Spot {
+    match spot {
+        .Band { ix: _ } => .SideScroll,
+        .MenuBand { ix: _ } => .MenuScroll,
+        .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain => .PageScroll,
+        .Name | .Genre { ix: _ } | .About => .DialogScroll,
+        _ => .Nothing,
+    }
+}
+
+/// The stops of the Tab key from first to last.
+pub fn App.stops(s: App) -> Vec<Halt> {
+    let out: Vec<Halt> = []
+    match s.dialog {
+        .Some(.NewBand) => {
+            let genre = if s.focus is .Genre { ix } { ix } else { s.draft.genre ?? 0 }
+            for spot in [Spot.Name, Spot.Genre { ix: genre }, Spot.About, Spot.Cancel, Spot.Sign] { out.push(Halt { zone: .Above, spot }) }
+            return out
+        }
+        .Some(.Discard) => {
+            for spot in [Spot.KeepWriting, Spot.Discard] { out.push(Halt { zone: .Above, spot }) }
+            return out
+        }
+        .None => (),
+    }
+    if s.menu {
+        let ix = if s.focus is .MenuBand { ix } { ix } else { s.open_band() ?? 0 }
+        out.push(Halt { zone: .Above, spot: .MenuBand { ix } })
+        return out
+    }
+    out.push(Halt { zone: .Side, spot: .Roster })
+    if s.bands.len() > 0 {
+        let ix = if s.focus is .Band { ix } { ix } else { std.num.min(s.open_band() ?? s.last_band, s.bands.len() - 1) }
+        out.push(Halt { zone: .Side, spot: if s.is_wide() { .Band { ix } } else { .BandsMenu } })
+    }
+    if s.can_sign() { out.push(Halt { zone: .Side, spot: .AddBand }) }
+    out.push(Halt { zone: .Side, spot: .Settings })
+    match s.page {
+        .Roster => {
+            if s.label is .Ready && !s.bands.is_empty() {
+                out.push(Halt { zone: .Header, spot: .SignNew })
+                for ix in 0..s.bands.len() { out.push(Halt { zone: .Page, spot: .OpenBand { ix } }) }
+                out.push(Halt { zone: .Page, spot: .AddCard })
+            } else if s.label is .Ready { out.push(Halt { zone: .Page, spot: .SignNew }) }
+        }
+        .Band { folder: _ } => {
+            let empty = if s.open_band() is .Some(ix) { s.bands[ix].songs.is_empty() } else { false }
+            if s.label is .Ready && empty { out.push(Halt { zone: .Page, spot: .ConnectSuno }) }
+        }
+        .Settings => (),
+    }
+    if s.has_lost_folder() { out.push(Halt { zone: .Page, spot: .TryAgain }) }
+    for note in s.notes { if note.stays() { out.push(Halt { zone: .Notes, spot: .Hide { id: note.id } }) } }
+    if s.deck.can_play() { out.push(Halt { zone: .Player, spot: .Play }) }
+    if s.deck.can_jump() { out.push(Halt { zone: .Player, spot: .Progress }) }
+    out
+}
+
+/// Where Tab leads from the focus, or Shift+Tab with `back`. After the last stop comes the first.
+pub fn App.next_stop(s: App, back: bool) -> Spot {
+    let stops = s.stops()
+    if stops.is_empty() { return .Nothing }
+    let n = stops.len()
+    for i in 0..n {
+        if stops[i].spot.same_stop(s.focus) { return stops[if back { (i + n - 1) % n } else { (i + 1) % n }].spot }
+    }
+    stops[if back { n - 1 } else { 0 }].spot
+}
+
+/// Where F6 leads from the focus, or Shift+F6 with `back`: the first stop of the next area.
+pub fn App.next_zone(s: App, back: bool) -> Spot {
+    let firsts: Vec<Halt> = []
+    let here: Option<Zone> = .None
+    for stop in s.stops() {
+        if firsts.is_empty() || firsts[firsts.len() - 1].zone != stop.zone { firsts.push(stop) }
+        if stop.spot.same_stop(s.focus) { here = .Some(stop.zone) }
+    }
+    let n = firsts.len()
+    if n == 0 { return .Nothing }
+    for i in 0..n {
+        if here == .Some(firsts[i].zone) { return firsts[if back { (i + n - 1) % n } else { (i + 1) % n }].spot }
+    }
+    firsts[if back { n - 1 } else { 0 }].spot
+}
+
+/// Where an arrow key, Home or End leads inside the list that has the focus.
+pub fn App.roved(s: App, to: Rove) -> Spot {
+    let .Some(ix) = s.focus.place() else { return s.focus }
+    let n = if s.focus is .Genre { ix: _ } { GENRES.len() } else { s.bands.len() }
+    if n == 0 { return .Nothing }
+    s.focus.neighbour(match to {
+        .Before => if ix == 0 { 0 } else { std.num.min(ix - 1, n - 1) },
+        .After => std.num.min(ix + 1, n - 1),
+        .First => 0,
+        .Last => n - 1,
+    })
+}
