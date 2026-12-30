@@ -251,7 +251,7 @@ test "delete and undo an artist" {
         assert std.sys.Fs.read_text("/l/Mira Muster/extra.txt")? == "mine"
         assert again.deleted_artists()?.is_empty()
         assert std.sys.Fs.list("/l/.trash")?.is_empty()
-        assert (try again.undo(trash[0])) is .Err(std.sys.IoError { .. })
+        assert try { again.undo(trash[0])?; false } catch { std.sys.IoError { .. } => true, _ => ? }
         assert artist_names(again)? == ["Mira Muster"]
     }
 }

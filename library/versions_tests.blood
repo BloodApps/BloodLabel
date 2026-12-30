@@ -1,0 +1,129 @@
+namespace library
+
+priv fn quiet() -> Version { Version { suno_id: ID, made_at: "2026-01-31T18:00:00Z" } }
+
+priv fn version_ids(lib: Library, song: Entry<Song>) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    [entry.value.suno_id.clone() for entry in lib.versions(song)?.entries]
+}
+
+test "versions" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        assert lib.versions(song)?.entries.is_empty()
+        let version = lib.create_version(song, quiet())?
+        assert std.sys.Fs.exists("/l/A/songs/S/versions/$ID.json")?
+        assert version.folder() == "/l/A/songs/S/versions"
+        let _ = lib.create_version(song, Version { suno_id: "z", made_at: "2026-01-30T18:00:00Z" })?
+        let _ = lib.create_version(song, Version { suno_id: "b", made_at: "2026-01-31T18:00:00Z" })?
+        let _ = lib.create_version(song, Version { suno_id: "a", made_at: "2026-02-01T18:00:00Z" })?
+        assert version_ids(lib, song)? == ["z", ID, "b", "a"]
+
+        version.value.rating = .Some(4)
+        version.value.name = "The quiet one"
+        lib.save(mut version)?
+        let listed = lib.versions(song)?
+        assert listed.problems.is_empty()
+        assert listed.entries[1].value == version.value
+        assert is_tidy()?
+    }
+}
+
+test "versions that cannot be created" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        for bad in ["../x", "", ".trash", "a/b"] {
+            assert try {
+                let _ = lib.create_version(song, Version { suno_id: bad.clone() })?
+                false
+            } catch { Error.BadVersionId => true, _ => ? }
+        }
+        let _ = lib.create_version(song, Version { suno_id: ID, rating: .Some(5) })?
+        assert try {
+            let _ = lib.create_version(song, quiet())?
+            false
+        } catch { Error.Exists { path } => path == "/l/A/songs/S/versions/$ID.json", _ => ? }
+        assert lib.versions(song)?.entries[0].value.rating == .Some(5)
+        assert try {
+            let _ = lib.create_version(song, Version { suno_id: "a", rating: .Some(9) })?
+            false
+        } catch { Error.Damaged { .. } => true, _ => ? }
+        assert version_ids(lib, song)? == [ID]
+    }
+}
+
+test "a rating that the file may not hold is not saved" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        let version = lib.create_version(song, quiet())?
+        version.value.rating = .Some(9)
+        assert try { lib.save(mut version)?; false } catch { Error.Damaged { .. } => true, _ => ? }
+        assert lib.versions(song)?.entries[0].value == quiet()
+    }
+}
+
+test "deleted versions" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        song.value.chosen_version = .Some(ID)
+        lib.save(mut song)?
+        let deleted = lib.delete_version(lib.create_version(song, quiet())?)?
+        assert deleted.name == "$ID.json"
+        assert version_ids(lib, song)?.is_empty()
+        assert first_song()?.value.chosen_version == .Some(ID)
+        lib.undo(lib.deleted_versions(song)?[0])?
+        assert version_ids(lib, song)? == [ID]
+        assert lib.deleted_versions(song)?.is_empty()
+
+        // The same id again: both stay where they are.
+        let _ = lib.delete_version(lib.versions(song)?.entries[0])?
+        let _ = lib.create_version(song, Version { suno_id: ID, rating: .Some(2) })?
+        let trash = lib.deleted_versions(song)?
+        assert try { lib.undo(trash[0])?; false } catch { Error.Exists { .. } => true, _ => ? }
+        assert lib.versions(song)?.entries[0].value.rating == .Some(2)
+        assert lib.deleted_versions(song)?.len() == 1
+    }
+}
+
+test "other files in versions" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        let _ = lib.create_version(song, quiet())?
+        let versions = "/l/A/songs/S/versions"
+        by_hand("$versions/notes.txt", "mine")?
+        by_hand("$versions/.hidden.json", "{")?
+        by_hand("$versions/a.json", "{")?
+        std.sys.Fs.symlink("/nowhere", "$versions/b.json")?
+        std.sys.Fs.make_dir_all("$versions/c.json")?
+        let listed = lib.versions(song)?
+        assert listed.entries.len() == 1
+        assert listed.problems.len() == 3
+        assert listed.problems[0] is Error.Damaged { path, .. } && path == "$versions/a.json"
+        assert listed.problems[1] == Error.Link { path: "$versions/b.json" }
+        assert listed.problems[2] is Error.Damaged { path, .. } && path == "$versions/c.json"
+        assert std.sys.Fs.read_text("$versions/a.json")? == "{"
+    }
+}
+
+test "a song without a versions folder" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        std.sys.Fs.remove("/l/A/songs/S/versions")?
+        assert version_ids(lib, song)?.is_empty()
+        std.sys.Fs.symlink("/elsewhere", "/l/A/songs/S/versions")?
+        assert lib.versions(song)?.problems == [Error.Link { path: "/l/A/songs/S/versions" }]
+        assert try { let _ = lib.create_version(song, quiet())?; false } catch { Error.Link { .. } => true, _ => ? }
+        std.sys.Fs.remove("/l/A/songs/S/versions")?
+        let _ = lib.create_version(song, quiet())?
+        assert version_ids(lib, song)? == [ID]
+        // The song is gone while its page is open.
+        std.sys.Fs.remove_tree(song.folder())?
+        assert try { let _ = lib.create_version(song, quiet())?; false } catch { std.sys.IoError { .. } => true, _ => ? }
+        assert !std.sys.Fs.exists(song.folder())?
+    }
+}

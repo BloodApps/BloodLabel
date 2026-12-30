@@ -123,7 +123,7 @@ test "undo a song after its artist was deleted" {
         let artist = lib.create_artist(mira())?
         let song = lib.delete_song(lib.create_song(artist, boats())?)?
         let deleted = lib.delete_artist(artist)?
-        assert (try lib.undo(song)) is .Err(std.sys.IoError { .. })
+        assert try { lib.undo(song)?; false } catch { std.sys.IoError { .. } => true, _ => ? }
         lib.undo(deleted)?
         lib.undo(lib.deleted_songs(first_artist()?)?[0])?
         assert song_titles(lib, first_artist()?)? == ["Paper Boats"]

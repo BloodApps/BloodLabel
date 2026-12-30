@@ -191,7 +191,10 @@ priv fn remove_slot(slot: str) needs { std.sys.Fs } {
 
 /// What `dir` holds, sorted by name. A missing folder holds nothing.
 priv fn list_or_empty(dir: str) -> Vec<std.sys.DirEntry> needs { std.sys.Fs } fails { std.sys.IoError } {
-    try { std.sys.Fs.list(dir)? } catch {
+    let items = try { std.sys.Fs.list(dir)? } catch {
         error => if error.kind == std.sys.IoKind.NotFound { [] } else { fail error },
     }
+    // Not every layer of `Fs` sorts.
+    items.sort_by { a, b => a.name.cmp(b.name) }
+    move items
 }

@@ -17,6 +17,10 @@ pub enum Error {
     Unreadable { path: str, kind: std.sys.IoKind },
     /// Somebody else changed or deleted the file since it was read. Read it again.
     ChangedOnDisk { path: str },
+    /// The song has a version with this id already.
+    Exists { path: str },
+    /// A version id needs 1 to 100 characters: letters without accents, digits, `-` or `_`.
+    BadVersionId,
 }
 
 /// Something read from the library. Change `value`, then save it.
@@ -142,11 +146,56 @@ pub fn Library.deleted_songs(_lib: Library, artist: Entry<Artist>) -> Vec<Delete
     deleted_in(songs_folder(artist))?
 }
 
+/// All versions of `song`, sorted by `made_at`, then by id.
+pub fn Library.versions(_lib: Library, song: Entry<Song>) -> Listing<Version> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let listing = read_all<Version>(versions_folder(song), "", true)?
+    listing.entries.sort_by { a, b => a.value.suno_id.cmp(b.value.suno_id) }
+    // Sorting keeps the order of equal items.
+    listing.entries.sort_by { a, b => a.value.made_at.cmp(b.value.made_at) }
+    move listing
+}
+
+/// Creates a new version. Fails with `BadVersionId`, with `Exists` if the song has a version with
+/// this id, with `Damaged` for a rating that is not 1 to 5, and with `NotFound` if the folder of
+/// `song` is gone.
+pub fn Library.create_version(lib: Library, song: Entry<Song>, move version: Version) -> Entry<Version> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    if !is_version_id(version.suno_id) { fail .BadVersionId }
+    let versions = versions_folder(song)
+    let file = "$versions/${version.suno_id}.json"
+    let bytes = std.bytes.of_str(to_text(file, version, std.json.Value.Null)?)
+    ensure_dir(versions)?
+    if is_link(versions)? { fail .Link { path: move versions } }
+    if std.sys.Fs.exists(file)? { fail .Exists { path: move file } }
+    // `seen` is empty, so a file that appears right now is not replaced either.
+    replace(lib, file, .Some([]), bytes.view_of())?
+    Entry { value: move version, file: move file, seen: move bytes }
+}
+
+/// Moves the version into the trash of its song. `Song.chosen_version` stays as it is, also when
+/// it names this version.
+pub fn Library.delete_version(_lib: Library, version: Entry<Version>) -> Deleted needs { std.sys.Fs } fails { std.sys.IoError } {
+    to_trash(version.file)?
+}
+
+/// The deleted versions of `song`, the last deleted one first.
+pub fn Library.deleted_versions(_lib: Library, song: Entry<Song>) -> Vec<Deleted> needs { std.sys.Fs } fails { std.sys.IoError } {
+    deleted_in(versions_folder(song))?
+}
+
 /// Moves something back from the trash. If the name is taken by now, an artist or song gets a
-/// folder such as `name (2)`. Fails with `NotFound` if it is not in the trash any more.
-pub fn Library.undo(_lib: Library, deleted: Deleted) needs { std.sys.Fs } fails { std.sys.IoError } {
+/// folder such as `name (2)`, and a version stays in the trash and fails with `Exists`. Fails with
+/// `NotFound` if it is not in the trash any more.
+pub fn Library.undo(_lib: Library, deleted: Deleted) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
     let slot = parent(deleted.path)
-    let _ = place_folder(deleted.path, parent(parent(slot)), deleted.name)?
+    let home = parent(parent(slot))
+    if std.sys.Fs.stat(deleted.path)?.kind is .Dir {
+        let _ = place_folder(deleted.path, home, deleted.name)?
+    } else {
+        let file = "$home/${deleted.name}"
+        if std.sys.Fs.exists(file)? { fail .Exists { path: move file } }
+        std.sys.Fs.rename(deleted.path, file)?
+        sync_dir(home)?
+    }
     remove_slot(slot)
 }
 
@@ -158,7 +207,10 @@ priv struct Shape {
 
 priv fn songs_folder(artist: Entry<Artist>) -> str { "${artist.folder()}/songs" }
 
-/// Reads `"$dir/<name>/$file"` for every folder in `dir`. A missing `dir` holds nothing.
+priv fn versions_folder(song: Entry<Song>) -> str { "${song.folder()}/versions" }
+
+/// Reads `"$dir/<name>/$file"` for every folder in `dir`, or every `*.json` in `dir` if `file` is
+/// empty. A missing `dir` holds nothing.
 /// `strict` says that everything in `dir` should be an entry, so a folder without the file is a
 /// problem. Otherwise it is one only if it holds `songs`.
 priv fn read_all<T: std.Json>(dir: str, file: str, strict: bool) -> Listing<T> needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -166,14 +218,18 @@ priv fn read_all<T: std.Json>(dir: str, file: str, strict: bool) -> Listing<T> n
     let problems: Vec<Error> = []
     if is_link(dir)? { return Listing { entries: [], problems: [.Link { path: dir.clone() }] } }
     for item in list_or_empty(dir)? {
-        let folder = "$dir/${item.name}"
-        let path = "$folder/$file"
         if item.name.starts_with(".") { continue }
-        if item.kind is .Symlink {
+        let folder = "$dir/${item.name}"
+        let path = if file.is_empty() { folder.clone() } else { "$folder/$file" }
+        if file.is_empty() {
+            // Reading it reports links and folders with such a name.
+            if !item.name.ends_with(".json") { continue }
+        } else if item.kind is .Symlink {
             if strict || (std.sys.Fs.exists(path) ?? false) { problems.push(.Link { path: folder.clone() }) }
             continue
+        } else if !(item.kind is .Dir) {
+            continue
         }
-        if !(item.kind is .Dir) { continue }
         try { entries.push(read_entry<T>(path)?) } catch {
             std.sys.IoError { kind, .. } => problems.push(.Unreadable { path: path.clone(), kind }),
             Error.Missing { .. } => {
