@@ -15,7 +15,7 @@ The caps of planned packages are a first proposal. The task that creates a packa
 | `suno` | planned | #3 | Talks to Suno's MCP server, signs in through the system browser | `[.Net, .Process, .Clock, .Random]` |
 | `secrets` | planned | #3 | Keeps tokens and keys in the system keyring | `[]`, reaches the keyring through C |
 | `scene` | planned | #4 | Draws 3D scenes in the window | `[]` |
-| `library` | planned | #5 | Stores artists, songs and versions in the user's data folder | `[.Fs, .Random]` |
+| `library` | exists | #5 | Stores artists, songs and versions in the user's data folder, see [library.md](library.md) | `[.Fs]`, tests also `[.Env]` |
 | `player` | planned | #6 | Plays songs, gives loudness and spectrum | `[.Fs, .Scheduler]` |
 | `writer` | planned | #7 | Suggests artists, lyrics and style prompts, through Claude or a local model | `[.Net, .Clock]` |
 | `app` | planned | #8 | The app itself: frame, pages and settings. Connects the other packages | everything its packages need |

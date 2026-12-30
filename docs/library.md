@@ -29,7 +29,8 @@ The library folder is never inside the source code repository.
         song.wav or song.mp3      optional, the sound of the chosen version
         versions/
           <Suno id>.json          one small file per version, no sound
-        .trash/                   see "Trash"
+          .trash/                 see "Trash"
+        .trash/                   the old sound while the app changes it
       .trash/
   .trash/
   .bloodlabel-tmp/                unfinished writes, only the app uses it
@@ -182,10 +183,12 @@ These are reported with the path and the reason, and never changed. Everything e
 | Problem | Meaning |
 |---|---|
 | Missing | an artist or song folder without its `.json` file |
-| Damaged | not valid JSON or UTF-8, a required key is missing, or a value is wrong. The report says where |
+| Damaged | not valid JSON or UTF-8, a required key is missing, a key is there twice, or a value is wrong. The report says where |
 | Newer | `format` is higher than this app knows |
 | Link | the file or folder is a symbolic link. Only the library folder itself may be one |
 | Unreadable | the system refused to read it, for example missing rights |
+
+A picture or sound that is a link or a folder counts as not there. The app refuses to replace it.
 
 ## Trash
 
@@ -204,7 +207,7 @@ To undo by hand, move the folder back. Nothing empties the trash by itself. To f
 - Everything new is first written completely into `.bloodlabel-tmp`, forced to the disk, and then moved to its place in one step. So a file holds either the old or the new content, and a new artist or song is there completely or not at all. A full disk is noticed before anything changes.
 - After a crash, `.bloodlabel-tmp` can hold leftovers. The app deletes this folder when it opens the library.
 - Renaming takes two steps. After a crash in between, the new name is saved and the folder still has the old one.
-- Choosing a version with a new sound first moves the old sound to `<song>/.trash/<number>/`, and removes it from there once everything is done. After a crash in between, the song may have no sound, but never the sound of another version. The old sound is then still in that folder.
+- Choosing another version first moves the old sound to `<song>/.trash/<number>/`, and removes it from there once everything is done. After a crash in between, the song may have no sound, but never the sound of another version. The old sound is then still in that folder.
 - If the app runs twice, the second start can make a save in the first one fail with an error. Nothing saved is lost.
 
 Files are readable for all users of the computer (mode 0644), unless the folders above forbid it.
