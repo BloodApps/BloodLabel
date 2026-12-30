@@ -131,7 +131,8 @@ priv fn intake_cut_off(mut i: Intake) {
 priv fn intake_step(mut i: Intake, mut pages: Vec<Vec<i16>>) -> Step needs { Decoder } {
     if i.done { return .Done }
     let ended = if i.wav is .Some(_) { step_wav(mut i, mut pages) } else { step_mp3(mut i, mut pages) }
-    if ended is .Hungry { return .Hungry }
+    // The limit counts while a stream still waits for its next piece, too.
+    if ended is .Hungry && i.frames < i.max_frames { return .Hungry }
     if i.frames >= i.max_frames {
         i.problem = .Some(.TooLong)
     } else if ended is .Again {

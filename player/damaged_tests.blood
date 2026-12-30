@@ -227,12 +227,22 @@ test "the calls for a stream do nothing to a file" {
 
 test "a stream that goes over a limit plays up to there" {
     provide { Decoder } {
-        let long = intake_stream(10000)
-        intake_feed(mut long, stereo_44100().view_of())
-        let t = drain(mut long)
-        assert t.problem == .Some(.TooLong) && t.samples.len() == 2 * 10000
-        let large = Intake { mp3: mp3_new(3000), page: [], max_frames: MAX_FRAMES }
         let data = stereo_44100()
+        // All at once, and in the small pieces of a download, each decoded before the next comes.
+        for piece in [data.len(), 1000, 100, 1] {
+            let long = intake_stream(10000)
+            let heard: Vec<Vec<i16>> = []
+            let at: u64 = 0
+            while at < data.len() && !long.done {
+                let end = std.num.min(data.len(), at + piece)
+                intake_feed(mut long, data.view_of()[at..end])
+                at = end
+                while intake_step(mut long, mut heard) is .Again {}
+            }
+            // Noticed while the stream is still open.
+            assert long.done && long.problem == .Some(.TooLong) && long.frames == 10000
+        }
+        let large = Intake { mp3: mp3_new(3000), page: [], max_frames: MAX_FRAMES }
         let pages: Vec<Vec<i16>> = []
         intake_feed(mut large, data.view_of()[0..2500])
         while intake_step(mut large, mut pages) is .Again {}
