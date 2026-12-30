@@ -242,7 +242,7 @@ priv fn band_page(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
         v.col("titles", ui.Box { gap: l.d.space.s.to_f32() }) { mut v =>
             for i in 0..b.songs.len() {
                 v.col_ix(i, ui.Box { w: .Fixed(wide), pad: ui.Insets.xy(l.d.space.m.to_f32(), 10.0), style: v.style(card_style(s)) }) { mut v =>
-                    let title = if b.songs[i].trim().is_empty() { s.say(.Untitled) } else { b.songs[i].clone() }
+                    let title = if b.songs[i].title.trim().is_empty() { s.say(.Untitled) } else { b.songs[i].title.clone() }
                     let _ = write_cut(mut v, "title", title, l.font(.Label, title), l.p.text, wide - 40.0)
                 }
             }
