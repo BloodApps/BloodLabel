@@ -1,16 +1,27 @@
 Package {
     name: "app"
-    // `.Env` for the arguments, the home folder and the language, `.Fs` for the library and songs,
-    // `.Scheduler` for the tasks that play songs and read the library.
-    caps: [.Env, .Fs, .Scheduler, .Stdio]
+    // `.Env` for the arguments, the home folder and the language, `.Fs` for the library, songs and
+    // settings, `.Scheduler` for the tasks that play songs, read the library and talk to Suno.
+    // `.Clock`, `.Net`, `.Process` and `.Random` are for the sign-in at Suno, see `suno`.
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    // The tests sign in at the fake Suno, which needs `openssl`, too.
+    test_deps: [Dep { name: "suno_fake", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
     deps: [
         Dep { name: "library", caps: [.Fs] }
         Dep { name: "motion", caps: [] }
         Dep { name: "player", allow_ffi: true, caps: [] }
+        Dep { name: "secrets", allow_ffi: true, caps: [] }
+        Dep { name: "suno", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }
         Dep { name: "sound", allow_ffi: true, caps: [] }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.doc", caps: [] }
         Dep { name: "ui.tokens", caps: [] }
         Dep { name: "theme", source: .Git { url: "https://github.com/BloodApps/BloodTheme.git", rev: "9bdf56ef089fc6ec73a9bda39642d6d4a2f6ae71", path: "theme" } }
     ]
+    // portal.c asks the desktop portal for a folder. It loads libdbus at run time.
+    ffi: Ffi {
+        symbols: ["bl_portal_*"]
+        common: Link { c_sources: ["portal.c"] }
+        linux: Link { libs: ["dl", "pthread"] }
+    }
 }

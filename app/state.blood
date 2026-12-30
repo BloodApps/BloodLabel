@@ -10,8 +10,7 @@ pub fn title() -> str { "BloodLabel" }
 /// The genres that the dialog for a new band offers. They are not translated.
 pub const GENRES: [str; 6] = ["Pop", "Rock", "Electronic", "Folk", "Jazz", "Synthwave"]
 
-/// The pages. `Settings` is where #48 builds the settings; the first start of #48 takes the place of
-/// `Roster` until it is done.
+/// The pages. Until the first start is done, it takes the place of `Roster`, see `App.setup`.
 @derive(Eq, Show)
 pub enum Page {
     Roster,
@@ -25,6 +24,16 @@ pub enum Dialog {
     NewBand,
     /// Asks before text is lost.
     Discard,
+    /// Choosing the theme, which is shown at once.
+    Theme,
+    /// Who writes the lyrics.
+    Writer,
+    /// The path of a folder, where there is no dialog of the system.
+    FolderPath,
+    /// Asks before another folder is opened.
+    FolderAsk,
+    /// Asks before an empty label is created where the missing one was.
+    FolderCreate,
 }
 
 /// Whether the bands were read.
@@ -137,6 +146,7 @@ pub enum Msg {
     /// Jumps to a place in the song, or by some seconds.
     Seek { ms: u64 },
     SeekBy { ms: i64 },
+    PathTyped { change: ui.FieldChange },
     /// Never sent. It says which part of the picture is which, see `mark`.
     Here { part: Seen },
 }
@@ -183,7 +193,55 @@ pub struct App {
     /// The menu with the bands is open.
     pub menu: bool = false
     pub draft: Draft
+
+    /// The choices of the user.
+    pub settings: Settings = Settings {}
+    /// The file that keeps them, or "" when nothing is saved.
+    pub config: str = ""
+    /// The first start is not done yet.
+    pub setup: bool = false
+    /// The folder of the first start is being created.
+    pub finishing: bool = false
+    /// A writer was picked at the first start.
+    pub chose_writer: bool = false
+    /// What Suno last said.
+    pub suno: suno.State = .SignedOut { keyring: .None }
+    /// A sign-in was asked for and has not ended.
+    pub signing: bool = false
+    /// The dialog of the system for a folder is open.
+    pub picking: bool = false
+    /// The folder that the question before opening it is about.
+    pub picked: str = ""
+    /// What the dialog of the system answered while a dialog of the app was open. Its turn comes
+    /// when that one closes.
+    priv later: Option<Picked> = .None
+    /// How many other folders are being opened, and whether a choice waits to be saved until then.
+    priv switching: u64 = 0
+    priv keep_later: bool = false
+    /// The user closed the window while a new band was not saved.
+    priv closing: bool = false
+    /// The window may close now.
+    pub gone: bool = false
+    /// The path as far as it is typed, and whether it is not a whole one.
+    pub path: ui.TextField = ui.TextField {}
+    pub path_wrong: bool = false
+    /// The menu with the languages is open.
+    pub tongues: bool = false
+    /// Where the button of that menu is.
+    pub anchor: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    /// The theme and mode from before the dialog, for Cancel.
+    priv old_theme: str = ""
+    priv old_mode: str = ""
+    /// The theme or mode changed, and the window has to take over its fonts.
+    pub restyle: bool = false
+    /// What `ui` was last told about motion.
+    pub told_less: bool = false
+    pub suno_jobs: Vec<SunoJob> = []
+    pub folder_jobs: Vec<FolderJob> = []
+
     pub notes: Vec<Note> = []
+    /// The message under the mouse.
+    pub on_note: Option<u64> = .None
     priv next_note: u64 = 1
     pub deck: Deck = Deck {}
     priv speaker_note: Option<u64> = .None
@@ -208,6 +266,8 @@ pub struct App {
     /// The size of the part with the focus, for the ring.
     pub focus_size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
     pub scrolls: Scrolls = Scrolls {}
+    /// How high the part of the page that scrolls was in the last picture.
+    pub page_high: f32 = 0.0
 
     /// The focus should go here. The loop does it once the part is on the screen.
     pub want: Option<Spot> = .None
@@ -228,6 +288,7 @@ pub fn App.new(language: Language, move folder: str, move home: str, known: bool
     let look = Look.of("vein", false)
     App {
         language
+        settings: Settings { folder: folder.clone(), language: if language is .German { "de" } else { "en" } }
         movement: Movement { now_ns, curve: look.d.motion.curve }
         look
         jobs: [Job.Read { folder: folder.clone() }]
@@ -235,6 +296,35 @@ pub fn App.new(language: Language, move folder: str, move home: str, known: bool
         label: .Reading { since_ns: now_ns }
         draft: Draft { about: Area.new() }
     }
+}
+
+/// Takes over the choices of the user. The folder of the label stays as it is.
+pub fn App.use_settings(mut s: App, move settings: Settings) {
+    s.language = settings.tongue()
+    s.less_motion = settings.less_motion
+    s.settings = move settings
+    s.apply_look()
+}
+
+/// Shows the first start instead of the roster. Nothing is read or created before it is done.
+pub fn App.start_setup(mut s: App) {
+    s.setup = true
+    s.jobs = []
+    s.label = .Ready
+}
+
+/// The address to show because no browser started.
+pub fn App.address(s: App) -> Option<str> {
+    if !s.signing { return .None }
+    let .SigningIn { url, opened } = s.suno else { return .None }
+    if opened { .None } else { .Some(url.clone()) }
+}
+
+/// The place of the chosen theme among all themes.
+pub fn App.theme_place(s: App) -> u64 {
+    let all = theme.all()
+    for i in 0..all.len() { if all[i].id == s.settings.theme { return i } }
+    0
 }
 
 /// The text `t` in the language of the app.
@@ -251,7 +341,7 @@ pub fn App.open_band(s: App) -> Option<u64> {
 }
 
 /// Whether a new band can be signed: the label must be there.
-pub fn App.can_sign(s: App) -> bool { s.label is .Ready }
+pub fn App.can_sign(s: App) -> bool { s.label is .Ready && !s.setup }
 
 /// Whether the page says that the folder is missing or cannot be read.
 pub fn App.has_lost_folder(s: App) -> bool { (s.label is .Missing || s.label is .Broken) && !(s.page is .Settings) }
@@ -266,7 +356,7 @@ pub fn App.tick(mut s: App, now_ns: u64) -> bool {
     s.movement.tick(now_ns)
     let before = s.notes.len()
     for i in 0..s.notes.len() {
-        if !s.notes[i].stays() && !(s.hover == Spot.Note { id: s.notes[i].id }) { s.notes[i].left_ns -= std.num.min(passed, s.notes[i].left_ns) }
+        if !s.notes[i].stays() && s.on_note != .Some(s.notes[i].id) { s.notes[i].left_ns -= std.num.min(passed, s.notes[i].left_ns) }
     }
     s.notes.retain(|n| n.stays() || n.left_ns > 0)
     if s.notes.len() != before { s.make_room() }
@@ -280,8 +370,17 @@ pub fn App.is_flowing(s: App) -> bool {
 
 priv fn App.make_room(mut s: App) { s.room_until_ns = s.movement.now_ns + s.move_ms().to_u64() * 1_000_000 }
 
-/// Shows a message. At most three are there, and the oldest gives way.
+/// Shows a message. At most three are there, and the oldest gives way. A message that is still there
+/// is not shown twice: it fades in again.
 pub fn App.notify(mut s: App, kind: NoteKind, move text: str) -> u64 {
+    for i in 0..s.notes.len() {
+        if s.notes[i].kind != kind || s.notes[i].text != text { continue }
+        let id = s.notes[i].id
+        s.notes[i].left_ns = NOTE_MS * 1_000_000
+        s.movement.go(.Note { id }, .Open, 0.0, 0.0, 0)
+        s.movement.go(.Note { id }, .Open, 0.0, 1.0, s.look.d.motion.open_ms)
+        return id
+    }
     let id = s.next_note
     s.next_note += 1
     if s.notes.len() >= 3 { let oldest = s.notes[0].id; s.notes.retain(|n| n.id != oldest) }
@@ -302,7 +401,7 @@ priv fn App.hide_note(mut s: App, id: u64) {
     // The next message that can be closed, else the one before, else the page.
     let next: Spot = .Nothing
     for i in 0..s.notes.len() { if s.notes[i].stays() && (i <= at || next is .Nothing) { next = .Hide { id: s.notes[i].id } } }
-    s.go_to(if next is .Nothing { .Roster } else { next })
+    s.go_to(if !(next is .Nothing) { next } else if s.setup { .ChangeFolder } else { .Roster })
 }
 
 /// Sends the focus to `spot`.
@@ -315,18 +414,20 @@ pub fn App.go_to(mut s: App, spot: Spot) {
 /// Sends the focus to `spot` if it is a stop now, otherwise to the button that adds a band.
 priv fn App.go_back(mut s: App) {
     for stop in s.stops() { if stop.spot.same_stop(s.back) { s.go_to(s.back); return } }
-    s.go_to(if s.can_sign() { .AddBand } else { .Roster })
+    s.go_to(if s.setup { .ChangeFolder } else if s.can_sign() { .AddBand } else { .Roster })
 }
 
 priv fn App.show(mut s: App, move page: Page) {
     s.menu = false
+    s.tongues = false
     s.page = move page
     if s.open_band() is .Some(ix) { s.last_band = ix }
 }
 
 /// Opens the dialog for a new band.
 priv fn App.open_new_band(mut s: App) {
-    if !s.can_sign() || s.dialog is .Some(_) { return }
+    // While another folder opens, the band would land in the old one.
+    if !s.can_sign() || s.dialog is .Some(_) || s.switching > 0 { return }
     s.back = if s.menu { .BandsMenu } else { s.focus }
     s.menu = false
     s.draft = Draft { about: Area.new() }
@@ -343,12 +444,27 @@ priv fn App.open_dialog(mut s: App, dialog: Dialog) {
 priv fn App.close_dialog(mut s: App) {
     s.dialog = .None
     s.go_back()
+    if std.mem.replace(mut s.later, .None) is .Some(picked) { s.take_picked(move picked) }
 }
+
+/// The user closes the window. Answers whether it may close now. If a new band would be lost, the
+/// question comes first, and `App.gone` says when the window may go.
+pub fn App.may_close(mut s: App) -> bool {
+    let writing = s.dialog == .Some(.NewBand)
+    if !writing && s.dialog != .Some(.Discard) { return true }
+    if !s.draft.saving && s.draft.is_empty() { return true }
+    s.closing = true
+    if writing { s.leave_new_band() }
+    false
+}
+
+/// Whether nothing is written that could be lost.
+pub fn Draft.is_empty(d: Draft) -> bool { d.name.value.trim().is_empty() && d.about.text().trim().is_empty() }
 
 /// Cancel and Escape: asks first if text would be lost.
 priv fn App.leave_new_band(mut s: App) {
     if s.draft.saving { return }
-    if s.draft.name.value.trim().is_empty() && s.draft.about.text().trim().is_empty() { s.close_dialog(); return }
+    if s.draft.is_empty() { s.close_dialog(); return }
     s.inside = s.focus
     s.open_dialog(.Discard)
     s.go_to(.KeepWriting)
@@ -381,11 +497,12 @@ priv fn App.read(mut s: App) {
 /// Takes what came back from the disk.
 pub fn App.answer(mut s: App, move a: Answer) {
     match move a {
-        .Bands { bands, unreadable } => {
+        .Bands { bands, unreadable, songs } => {
             s.bands = move bands
             s.label = .Ready
             s.known = true
             if unreadable > 0 { let _ = s.notify(.Warn, s.language.count(.UnreadableOne, .UnreadableMany, unreadable)) }
+            if songs > 0 { let _ = s.notify(.Warn, s.language.count(.UnreadableSongOne, .UnreadableSongMany, songs)) }
         }
         .Missing => {
             s.bands = []
@@ -402,14 +519,82 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.show(.Band { folder })
             if s.dialog is .Some(_) { s.close_dialog() }
             let _ = s.notify(.Ok, move text)
+            if s.closing { s.gone = true }
         }
+        .Suno { state } => {
+            if state is .SignedOut { keyring: .Some(.Locked) } { let _ = s.notify(.Warn, s.say(.KeyringLocked)) }
+            s.take_suno(move state)
+        }
+        .SignInEnded { state, problem } => {
+            s.signing = false
+            if problem is .Some(p) {
+                let text: Text = match p {
+                    .Offline => .SunoOffline,
+                    .TooLong => .SignInTooLong,
+                    .Refused => .SignInRefused,
+                    .NoLibrary => .NoSunoLibrary,
+                    .Other => .SignInFailed,
+                }
+                let _ = s.notify(.Bad, s.say(text))
+            }
+            if state is .SignedIn { kept: .Memory { why: _ } } { let _ = s.notify(.Warn, s.say(.KeyringMemory)) }
+            if state is .SignedOut { keyring: .Some(.Locked) } { let _ = s.notify(.Warn, s.say(.KeyringLocked)) }
+            s.take_suno(move state)
+        }
+        .SignedOut { state, stuck, unconfirmed } => {
+            if unconfirmed { let _ = s.notify(.Warn, s.say(.SignOutUnconfirmed)) }
+            if stuck { let _ = s.notify(.Warn, s.say(.KeyringStuck)) }
+            s.take_suno(move state)
+        }
+        .Picked { picked } => {
+            s.picking = false
+            if s.dialog is .Some(_) || s.finishing { s.later = .Some(picked) } else { s.take_picked(move picked) }
+        }
+        .SetUp { made, saved } => {
+            s.finishing = false
+            let later = std.mem.replace(mut s.later, .None)
+            if made {
+                if !saved { let _ = s.notify(.Warn, s.say(.SettingsNotSaved)) }
+                s.setup = false
+                s.known = true
+                s.show(.Roster)
+                s.read()
+                s.go_to(.Roster)
+            } else { let _ = s.notify(.Bad, s.say(.FolderNotMade)) }
+            if later is .Some(picked) { s.take_picked(move picked) }
+        }
+        .Switched { folder, made, saved } => {
+            s.switching -= std.num.min(s.switching, 1)
+            if made { s.settings.folder = folder.clone() }
+            if s.keep_later && s.switching == 0 { s.keep_later = false; s.keep() }
+            if !made { let _ = s.notify(.Bad, s.say(.FolderNotMade)); return }
+            if !saved { let _ = s.notify(.Warn, s.say(.SettingsNotSaved)) }
+            s.folder = move folder
+            s.known = true
+            s.bands = []
+            s.last_band = 0
+            if s.page is .Band { folder: _ } { s.show(.Roster) }
+            // The buttons of the page for a missing folder are gone with it.
+            if s.has_lost_folder() { s.go_to(.Roster) }
+            s.read()
+        }
+        .Saved => (),
+        .SaveFailed => { let _ = s.notify(.Warn, s.say(.SettingsNotSaved)) }
         .NotSigned => {
             s.draft.saving = false
             s.draft.failed = true
+            s.closing = false
             // The question may have come up meanwhile. The form has the reason.
             if s.dialog is .Some(.Discard) { s.dialog = .Some(.NewBand); s.go_to(.Sign) }
         }
     }
+}
+
+// A button that goes away with the new state passes the keyboard on.
+priv fn App.take_suno(mut s: App, move state: suno.State) {
+    s.suno = move state
+    if s.focus == .CopyAddress && s.address() is .None { s.go_to(.Suno) }
+    if s.setup && s.focus == .Suno && s.suno is .SignedIn { kept: _ } { s.go_to(.Choice { ix: 0 }) }
 }
 
 /// Takes over what the player does. Says whether the player bar looks different.
@@ -448,11 +633,144 @@ priv fn App.seek(mut s: App, ms: u64) {
     if s.deck.can_jump() { s.orders.push(.Jump { ms: std.num.min(ms, s.deck.loaded_ms) }) }
 }
 
+// Writes the settings file. Before the first start is done there is none.
+priv fn App.keep(mut s: App) {
+    if s.setup || s.config.is_empty() { return }
+    // The file must not get the old folder back.
+    if s.switching > 0 { s.keep_later = true; return }
+    s.jobs.push(.Save { path: s.config.clone(), text: s.settings.to_text() })
+}
+
+priv fn App.apply_look(mut s: App) {
+    s.look = Look.of(s.settings.theme, s.settings.is_light())
+    s.movement.curve = s.look.d.motion.curve
+    s.restyle = true
+}
+
+// Connect, Cancel or Sign out, as the button reads just now.
+priv fn App.press_suno(mut s: App) {
+    if s.signing { s.suno_jobs.push(.Cancel); return }
+    if s.suno is .SignedIn { kept: _ } {
+        if !s.setup { s.suno_jobs.push(.SignOut) }
+        return
+    }
+    s.signing = true
+    s.suno_jobs.push(.SignIn)
+}
+
+priv fn App.open_form(mut s: App, dialog: Dialog, first: Spot) {
+    if s.dialog is .Some(_) { return }
+    s.back = if s.menu { .BandsMenu } else if s.tongues { .LanguageMenu } else { s.focus }
+    s.menu = false
+    s.tongues = false
+    s.open_dialog(dialog)
+    s.go_to(first)
+}
+
+priv fn App.switch_on(mut s: App, spot: Spot, was: bool) {
+    s.movement.go(spot, .On, if was { 1.0 } else { 0.0 }, if was { 0.0 } else { 1.0 }, s.look.d.motion.switch_ms)
+    s.keep()
+}
+
+// Shows a theme or mode in the dialog, without saving it.
+priv fn App.preview(mut s: App, spot: Spot) {
+    match spot {
+        .ThemeCard { ix } => {
+            let all = theme.all()
+            if ix >= all.len() { return }
+            s.settings.theme = all[ix].id.clone()
+        }
+        .Mode { ix } => s.settings.mode = if ix == 1 { "light" } else { "dark" },
+        _ => return,
+    }
+    s.apply_look()
+}
+
+// What the dialog of the system answered. No dialog of the app is open.
+priv fn App.take_picked(mut s: App, move picked: Picked) {
+    match move picked {
+        .Folder { path } => s.take_folder(move path),
+        .Nothing => (),
+        .Unavailable => {
+            s.path = ui.TextField {}
+            // A missing folder is not offered again, because Enter would then create it.
+            if !s.is_lost() { s.path.set(short_folder(s.folder, s.home)) }
+            s.path_wrong = false
+            s.open_form(.FolderPath, .Path)
+        }
+    }
+}
+
+priv fn App.is_lost(s: App) -> bool { s.label is .Missing || s.label is .Broken }
+
+// Opens the folder that was chosen, after a question if a working label is left behind.
+priv fn App.take_folder(mut s: App, move folder: str) {
+    if s.setup {
+        s.settings.folder = folder.clone()
+        s.folder = move folder
+        return
+    }
+    if std.path.normalize(folder) == std.path.normalize(s.folder) {
+        if s.label is .Missing { s.picked = move folder; s.open_form(.FolderCreate, .Cancel) }
+        else if s.label is .Broken { s.read() }
+        return
+    }
+    if s.is_lost() { s.open_folder(move folder); return }
+    s.picked = move folder
+    s.open_form(.FolderAsk, .Cancel)
+}
+
+priv fn App.open_folder(mut s: App, move folder: str) {
+    let settings = s.settings.clone()
+    settings.folder = folder.clone()
+    s.switching += 1
+    s.jobs.push(.Switch { folder, path: s.config.clone(), text: settings.to_text() })
+}
+
+// The first start is over, with Skip or Finish.
+priv fn App.finish_setup(mut s: App) {
+    if !s.setup || s.finishing { return }
+    s.finishing = true
+    s.jobs.push(.SetUp { folder: s.folder.clone(), path: s.config.clone(), text: s.settings.to_text() })
+}
+
+// Done, or the button on the right of a dialog.
+priv fn App.done(mut s: App) {
+    match s.dialog {
+        .Some(.Theme) => { s.keep(); s.close_dialog() }
+        .Some(.Writer) => s.close_dialog(),
+        .Some(.FolderPath) => match typed_folder(s.path.value, s.home) {
+            .Some(folder) => { s.close_dialog(); s.take_folder(folder) }
+            .None => { s.path_wrong = true; s.go_to(.Path) }
+        },
+        .Some(.FolderAsk) | .Some(.FolderCreate) => {
+            let folder = std.mem.replace(mut s.picked, "")
+            s.close_dialog()
+            s.open_folder(move folder)
+        }
+        _ => (),
+    }
+}
+
+priv fn App.cancel(mut s: App) {
+    match s.dialog {
+        .Some(.NewBand) => s.leave_new_band(),
+        .Some(.Theme) => {
+            s.settings.theme = s.old_theme.clone()
+            s.settings.mode = s.old_mode.clone()
+            s.apply_look()
+            s.close_dialog()
+        }
+        .Some(.Writer) | .Some(.FolderPath) | .Some(.FolderAsk) | .Some(.FolderCreate) => s.close_dialog(),
+        _ => (),
+    }
+}
+
 /// What a press on `spot` does. A part that is not there any more does nothing.
 priv fn App.act(mut s: App, spot: Spot) {
     match spot {
-        .Roster => s.show(.Roster),
-        .Settings => s.show(.Settings),
+        .Roster => if !s.setup { s.show(.Roster) },
+        .Settings => if !s.setup { s.show(.Settings) },
         .Band { ix } | .OpenBand { ix } => if ix < s.bands.len() {
             s.show(.Band { folder: s.bands[ix].folder.clone() })
             // The button is gone with the page, so its band in the side bar gets the focus.
@@ -469,7 +787,47 @@ priv fn App.act(mut s: App, spot: Spot) {
             s.go_to(.MenuBand { ix: s.open_band() ?? 0 })
         },
         .AddBand | .SignNew | .AddCard => { s.focus = spot; s.open_new_band() }
-        .ConnectSuno => { s.show(.Settings); s.go_to(.Settings) }
+        .ConnectSuno => { s.show(.Settings); s.go_to(.Suno) }
+        .Suno => if s.dialog is .None { s.press_suno() },
+        .CopyAddress => if s.address() is .Some(url) { s.clip = .Some(.Copy { text: url }) },
+        .ChangeFolder => if s.dialog is .None && !s.picking {
+            s.picking = true
+            s.folder_jobs.push(.Pick { title: s.say(.PickFolder) })
+        },
+        .SkipSetup | .Finish => s.finish_setup(),
+        .Choice { ix } => if ix == 0 { s.chose_writer = true },
+        .Writer => s.open_form(.Writer, .Choice { ix: 0 }),
+        .ThemeChange => {
+            s.old_theme = s.settings.theme.clone()
+            s.old_mode = s.settings.mode.clone()
+            s.open_form(.Theme, .ThemeCard { ix: s.theme_place() })
+        }
+        .ThemeCard { ix: _ } | .Mode { ix: _ } => if s.dialog is .Some(.Theme) { s.preview(spot) },
+        .Landr => {
+            let was = s.settings.landr
+            s.settings.landr = !was
+            s.switch_on(spot, was)
+        }
+        .LessMotion => {
+            let was = s.settings.less_motion
+            s.settings.less_motion = !was
+            s.less_motion = !was
+            s.switch_on(spot, was)
+        }
+        .LanguageMenu => if s.tongues { s.tongues = false; s.go_to(.LanguageMenu) } else if s.dialog is .None && s.page is .Settings {
+            s.tongues = true
+            s.movement.go(.Menu, .Open, 0.0, 0.0, 0)
+            s.movement.go(.Menu, .Open, 0.0, 1.0, s.look.d.motion.open_ms)
+            s.go_to(.LanguageItem { ix: if s.language is .German { 1 } else { 0 } })
+        },
+        .LanguageItem { ix } => if s.tongues && ix < 2 {
+            s.tongues = false
+            s.language = if ix == 1 { .German } else { .English }
+            s.settings.language = if ix == 1 { "de" } else { "en" }
+            s.keep()
+            s.go_to(.LanguageMenu)
+        },
+        .Done => s.done(),
         .TryAgain => s.read(),
         .Hide { id } => s.hide_note(id),
         .Play => s.play_or_pause(),
@@ -479,10 +837,10 @@ priv fn App.act(mut s: App, spot: Spot) {
             if was is .Some(old) { s.movement.go(.Genre { ix: old }, .On, 1.0, 0.0, ms) }
             s.draft.genre = if was == .Some(ix) { .None } else { s.movement.go(spot, .On, 0.0, 1.0, ms); .Some(ix) }
         },
-        .Cancel => if s.dialog is .Some(.NewBand) { s.leave_new_band() },
+        .Cancel => s.cancel(),
         .Sign => if s.dialog is .Some(.NewBand) { s.sign() },
-        .KeepWriting => if s.dialog is .Some(.Discard) { s.open_dialog(.NewBand); s.go_to(s.inside) },
-        .Discard => if s.dialog is .Some(.Discard) { s.close_dialog() },
+        .KeepWriting => if s.dialog is .Some(.Discard) { s.closing = false; s.open_dialog(.NewBand); s.go_to(s.inside) },
+        .Discard => if s.dialog is .Some(.Discard) { s.close_dialog(); if s.closing { s.gone = true } },
         _ => (),
     }
 }
@@ -492,25 +850,30 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
         .Press { spot } => s.act(spot),
         .Step { back } => { s.by_key = true; s.go_to(s.next_stop(back)) }
-        .Zones { back } => if s.dialog is .None && !s.menu { s.by_key = true; s.go_to(s.next_zone(back)) },
+        .Zones { back } => if s.dialog is .None && !s.menu && !s.tongues { s.by_key = true; s.go_to(s.next_zone(back)) },
         .Rove { to } => {
             s.by_key = true
             let next = s.roved(to)
-            // In a row of chips the arrow keys choose, as with radio buttons.
+            // In a row of chips or cards the arrow keys choose, as with radio buttons.
             if next is .Genre { ix } && s.draft.genre != .Some(ix) { s.act(next) }
+            if next is .ThemeCard { ix: _ } || next is .Mode { ix: _ } { s.act(next) }
             s.go_to(next)
         }
         .Escape => {
             s.by_key = true
             match s.dialog {
-                .Some(.NewBand) => s.leave_new_band(),
                 .Some(.Discard) => s.act(.KeepWriting),
-                .None => if s.menu { s.menu = false; s.go_to(.BandsMenu) },
+                .Some(_) => s.cancel(),
+                .None => if s.menu { s.menu = false; s.go_to(.BandsMenu) } else if s.tongues { s.tongues = false; s.go_to(.LanguageMenu) },
             }
         }
         .NewBand => { s.by_key = true; s.open_new_band() }
-        .OpenSettings => if s.dialog is .None { s.by_key = true; s.show(.Settings); s.go_to(.Settings) },
+        .OpenSettings => if s.dialog is .None && !s.setup { s.by_key = true; s.show(.Settings); s.go_to(.Settings) },
         .Turn { up } => s.turn_by += (s.size.h - PLAYER_HIGH) * 0.8 * (if up { -1.0 } else { 1.0 }),
+        .PathTyped { change } => {
+            let _ = s.path.apply_change(change)
+            s.path_wrong = false
+        }
         .Typed { change } => if !s.draft.saving {
             let _ = s.draft.name.apply_change(change)
             if !s.draft.name.value.trim().is_empty() { s.draft.name_missing = false }

@@ -35,7 +35,7 @@ pub fn options(args: Vec<str>) -> Option<Options> {
 }
 
 /// Reads the command line and runs.
-pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net, std.sys.Process, std.sys.Random, std.sys.Stdio } {
     let args: Vec<str> = []
     let i: u64 = 0
     while std.sys.Env.arg(i) is .Some(a) { args.push(a); i += 1 }
@@ -44,7 +44,12 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
         return 2
     }
     let fonts = font_folder()
-    provide { ui.WindowHost, player.Decoder, sound.Native, std.tasks.PoolTasks } {
+    provide {
+        ui.WindowHost, player.Decoder, sound.Native, std.tasks.PoolTasks
+        // Suno is asked for nothing until the user wants it, and a measured window never does.
+        suno.Curl, secrets.Host, suno.Browser.System, suno.Suno.Live(suno.Site.suno())
+        PortalNative, Folders.Portal
+    } {
         if o.check && text_fault() is .Some(fault) { std.sys.Stdio.eprintln("FAIL: ${fault}"); return 1 }
         run(start(o), o, fonts)
     }
@@ -52,19 +57,42 @@ pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
 
 priv fn env(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
 
-/// The app for the user of this computer.
+/// The app for the user of this computer: with the settings from the last start, or with the first
+/// start if there are none. `--folder` opens another label without changing the settings.
 priv fn start(o: Options) -> App needs { std.sys.Env, std.sys.Fs } {
     let home = env("HOME")
     let config = env("XDG_CONFIG_HOME")
-    if config.is_empty() { config = "$home/.config" }
+    if !config.starts_with("/") { config = "$home/.config" }
     let dirs: Option<str> = try std.sys.Fs.read_text("$config/user-dirs.dirs")
-    let folder = if o.folder.is_empty() { library.default_folder(home, dirs ?? "") } else { o.folder.clone() }
+    let usual = library.default_folder(home, dirs ?? "")
     let language = system_language(Locale { language: env("LANGUAGE"), lc_all: env("LC_ALL"), lc_messages: env("LC_MESSAGES"), lang: env("LANG") })
-    let app = App.new(language, move folder, home, !o.folder.is_empty(), std.perf.now_ns())
+    // A measured window does not touch the label or the settings of the user.
+    let path = if o.frames > 0 { "" } else { settings_file(env("XDG_CONFIG_HOME"), home) }
+    let there: Option<bool> = if path.is_empty() { .Some(false) } else { try std.sys.Fs.exists(path) }
+    let found = there ?? true
+    let base = Settings { folder: usual, language: if language is .German { "de" } else { "en" } }
+    let read: Option<Settings> = .None
+    if found {
+        let text: Option<str> = try std.sys.Fs.read_text(path)
+        if text is .Some(t) { read = read_settings(t, base) }
+    }
+    let settings = read.clone() ?? move base
+    let folder = if o.folder.is_empty() { settings.folder.clone() } else { o.folder.clone() }
+    let known = read.is_some() || !o.folder.is_empty()
+    let app = App.new(language, move folder, home, known, std.perf.now_ns())
+    app.config = move path
+    let first = read.is_none() && o.frames == 0
+    app.use_settings(move settings)
+    if first {
+        app.settings.folder = app.folder.clone()
+        app.start_setup()
+    }
+    if found && read.is_none() { let _ = app.notify(.Warn, app.say(.SettingsUnreadable)) }
     if o.frames > 0 {
-        // A measured window does not touch the label of the user.
         app.jobs = []
         app.label = .Ready
+    } else {
+        app.suno_jobs.push(.Check)
     }
     app
 }
@@ -79,7 +107,7 @@ priv fn font_folder() -> str needs { std.sys.Fs } {
 }
 
 /// Opens the window and starts the tasks behind it. Answers the exit code.
-pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, player.Decoder, sound.Native, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, player.Decoder, sound.Native, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, suno.Suno, Folders } {
     let sh = ui.Window.open(WINDOW.w, WINDOW.h, title(), app.look.window_theme(), .Standard { min_w_pt: WINDOW_MIN.w, min_h_pt: WINDOW_MIN.h })
     if !sh.is_open() {
         std.sys.Stdio.eprintln("Cannot open a window. On Linux this needs Vulkan and Wayland or X11.")
@@ -90,20 +118,43 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
     let p = player.Player.new("")
     let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded()
     let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+    let suno_jobs: std.sync.Channel<SunoJob> = std.sync.Channel.unbounded()
+    let folder_jobs: std.sync.Channel<FolderJob> = std.sync.Channel.unbounded()
     let code: u8 = 0
     scope {
         let playing = fork { p.run() }
         let working = fork { work(jobs, answers) }
-        code = window(mut sh, mut app, jobs, answers, p, o)
+        let connecting = fork { suno_work(suno_jobs, answers) }
+        let choosing = fork { folder_work(folder_jobs, answers) }
+        code = window(mut sh, mut app, jobs, answers, suno_jobs, folder_jobs, p, o, fonts)
+        // What was chosen last is still written.
+        for job in move std.mem.replace(mut app.jobs, []) { let _ = jobs.try_send(move job) }
         let _ = jobs.try_send(.Quit)
+        let _ = suno_jobs.try_send(.Quit)
+        let _ = folder_jobs.try_send(.Quit)
+        // Ends what still waits for Suno or for the dialog of the system.
+        suno.Suno.stop()
+        Folders.stop()
         p.quit()
+        std.tasks.Task.join_ok(move connecting)
+        std.tasks.Task.join_ok(move choosing)
         std.tasks.Task.join_ok(move working)
         std.tasks.Task.join_ok(move playing)
     }
     p.close()
+    finish_saving(mut app, answers)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move answers)
+    std.sync.Channel.release(move suno_jobs)
+    std.sync.Channel.release(move folder_jobs)
     code
+}
+
+/// Writes what could not be written before the last answers were there. For the end of the app, when
+/// no task runs any more.
+pub fn finish_saving(mut s: App, answers: std.sync.Channel<Answer>) needs { std.sys.Fs } {
+    while answers.try_recv() is .Ok(answer) { s.answer(move answer) }
+    for job in move std.mem.replace(mut s.jobs, []) { if job is .Save { path, text } { let _ = write_settings(path, text) } }
 }
 
 /// Does what `on` wrote down, and takes over what the tasks answered. Says whether the window has to
@@ -130,6 +181,12 @@ pub fn exchange(mut s: App, jobs: std.sync.Channel<Job>, answers: std.sync.Chann
     s.follow(p.moment(), info) || changed
 }
 
+/// Passes on what `on` wrote down for Suno and for the dialog of the system.
+pub fn send_out(mut s: App, suno_jobs: std.sync.Channel<SunoJob>, folder_jobs: std.sync.Channel<FolderJob>) {
+    for job in move std.mem.replace(mut s.suno_jobs, []) { let _ = suno_jobs.try_send(job) }
+    for job in move std.mem.replace(mut s.folder_jobs, []) { let _ = folder_jobs.try_send(move job) }
+}
+
 /// Copies and pastes for the field with several lines.
 priv fn use_clipboard(mut s: App, sh: ui.Window) -> bool needs { ui.WindowHost } {
     let .Some(clip) = std.mem.replace(mut s.clip, .None) else { return false }
@@ -140,19 +197,34 @@ priv fn use_clipboard(mut s: App, sh: ui.Window) -> bool needs { ui.WindowHost }
     true
 }
 
-/// One turn before a picture: the time, the tasks, the clipboard, and the lines of the long field.
-pub fn prepare(mut s: App, mut w: ui.Scene<Msg>, sh: ui.Window) needs { ui.WindowHost } {
-    if use_clipboard(mut s, sh) { w.invalidate() }
-    if s.size != w.vp() { s.size = w.vp(); w.invalidate() }
-    if s.dialog is .Some(.NewBand) {
-        let font = s.look.font(.Text, "")
-        s.draft.about.lay_out(s.about_wide()) { text => sh.measure_text(text, font.size_pt, font.face, "") }
+/// One turn before a picture: the clipboard, the theme and motion that were chosen, and the lines
+/// of the long field. `fonts` is the folder with the font files.
+pub fn prepare(mut s: App, mut w: ui.Scene<Msg>, mut sh: ui.Window, fonts: str) needs { ui.WindowHost } {
+    if s.restyle {
+        s.restyle = false
+        let _ = sh.set_theme(s.look.window_theme())
+        s.look.load_fonts(mut sh, fonts)
+        w.invalidate()
     }
+    if s.less_motion != s.told_less {
+        s.told_less = s.less_motion
+        w.prefer(if s.less_motion { .Reduced } else { .Full })
+        w.invalidate()
+    }
+    if use_clipboard(mut s, sh) { w.invalidate() }
+    let font = s.look.font(.Text, "")
+    fit(mut s, mut w) { text => sh.measure_text(text, font.size_pt, font.face, "") }
 }
 
-priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, p: player.Player, o: Options) -> u8 needs { ui.WindowHost, std.sys.Stdio } {
+/// Takes over the size of the window, and breaks the lines of the long field. New lines need a new
+/// picture. `measure` says how wide a piece of normal text is.
+pub fn fit(mut s: App, mut w: ui.Scene<Msg>, measure: |str| -> f32) {
+    if s.size != w.vp() { s.size = w.vp(); w.invalidate() }
+    if s.dialog is .Some(.NewBand) && s.draft.about.lay_out(s.about_wide(), measure) { w.invalidate() }
+}
+
+priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, suno_jobs: std.sync.Channel<SunoJob>, folder_jobs: std.sync.Channel<FolderJob>, p: player.Player, o: Options, fonts: str) -> u8 needs { ui.WindowHost, std.sys.Stdio } {
     let w = ui.Scene.open<Msg>(1024, WINDOW.w, WINDOW.h)
-    if app.less_motion { w.prefer(.Reduced) }
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let playing: Option<player.Song> = .None
     let work: Vec<u64> = []
@@ -164,7 +236,8 @@ priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, ans
         let began = std.perf.now_ns()
         let moving = app.tick(began)
         let news = exchange(mut app, jobs, answers, p, mut playing)
-        prepare(mut app, mut w, sh)
+        send_out(mut app, suno_jobs, folder_jobs)
+        prepare(mut app, mut w, mut sh, fonts)
         if moving || news || o.frames > 0 { w.invalidate() }
         let kind = w.step_host_with(app, mut sh, draw)
         if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() { if sh.present(mut w, kind, w.wants_frame()) != 0 { shown += 1 } }
@@ -187,6 +260,10 @@ priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, ans
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 32u64)
             sh.poll_inputs_with(wait, mut into, mut w, mut app, ui.OutlineText {}, draw, on)
         }
+        // Closing asks first if a new band would be lost. A window whose desktop is gone takes no
+        // title any more, and nobody could answer there.
+        if !open && o.frames == 0 && sh.set_title(title()) { open = !app.may_close(); w.invalidate() }
+        if app.gone { open = false }
         if settle(mut app, mut w) { w.invalidate() }
     }
     // Closed before all frames were drawn.

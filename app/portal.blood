@@ -1,0 +1,91 @@
+/// Asks the system for a folder. `ui` has no file dialog on Linux, so this goes to the desktop
+/// portal; where there is none, the app shows a field for the path instead.
+namespace app
+
+/// The C side, in portal.c. `pick` waits until the dialog is closed.
+pub shareable extern service PortalNative {
+    /// The length of the address written into `out`, -1 when the user chose none, -2 without a portal.
+    fn pick(title: [u8], mut out: [u8]) -> i64 = "bl_portal_pick"
+    /// Ends an open dialog, and every later one at once.
+    fn stop() = "bl_portal_stop"
+}
+
+/// How a request for a folder ended.
+@derive(Eq, Show)
+pub enum Picked {
+    Folder { path: str },
+    /// The user closed the dialog.
+    Nothing,
+    /// There is no portal.
+    Unavailable,
+}
+
+/// The dialog of the system for choosing a folder.
+pub shareable service Folders {
+    /// Waits until the user chose, so call it from a task of its own.
+    fn pick(title: str) -> Picked
+    /// Ends a dialog that is open, and every later one at once. For closing the app.
+    fn stop()
+}
+
+/// Uses the desktop portal of Linux.
+pub layer Folders.Portal: Folders needs { PortalNative } {
+    fn pick(title: str) -> Picked {
+        let out = Vec.filled<u8>(8192, 0)
+        let length = PortalNative.pick(std.bytes.of_str(title).view_of(), mut out.items.slice_mut(0, out.len()))
+        if length == -1 { return .Nothing }
+        if length < 0 || length.to_u64() > out.len() { return .Unavailable }
+        let uri: Option<str> = try std.text.from_utf8_slice(out.view_of()[0..length.to_u64()])
+        if folder_of(uri ?? "") is .Some(path) { .Folder { path } } else { .Unavailable }
+    }
+
+    fn stop() { PortalNative.stop() }
+}
+
+/// The path of a `file://` address, or `None` for any other address.
+pub fn folder_of(uri: str) -> Option<str> {
+    if !uri.starts_with("file:///") { return .None }
+    let out = std.bytes.Bytes.new()
+    let i: u64 = 7
+    while i < uri.len() {
+        let b = uri.byte(i)
+        if b == '%' {
+            if i + 2 >= uri.len() { return .None }
+            let (.Some(high), .Some(low)) = (hex(uri.byte(i + 1)), hex(uri.byte(i + 2))) else { return .None }
+            let c = high * 16 + low
+            if c == 0 { return .None }
+            out.push_byte(c)
+            i += 3
+        } else {
+            out.push_byte(b)
+            i += 1
+        }
+    }
+    let path: Option<str> = try out.to_str()
+    path
+}
+
+priv fn hex(b: u8) -> Option<u8> {
+    if b >= '0' && b <= '9' { .Some(b - '0') }
+    else if b >= 'a' && b <= 'f' { .Some(b - 'a' + 10) }
+    else if b >= 'A' && b <= 'F' { .Some(b - 'A' + 10) }
+    else { .None }
+}
+
+/// What the task for the dialog has to do.
+@derive(Eq, Show)
+pub enum FolderJob {
+    Pick { title: str },
+    Quit,
+}
+
+/// Opens one dialog after another until `FolderJob.Quit`.
+pub fn folder_work(jobs: std.sync.Channel<FolderJob>, answers: std.sync.Channel<Answer>) needs { Folders } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { return }
+        match move job {
+            .Pick { title } => { let _ = answers.try_send(.Picked { picked: Folders.pick(title) }) }
+            .Quit => return,
+        }
+    }
+}

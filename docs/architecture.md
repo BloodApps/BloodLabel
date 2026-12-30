@@ -19,7 +19,7 @@ The caps of planned packages are a first proposal. The task that creates a packa
 | `library` | exists | #5 | Stores artists, songs and versions in the user's data folder, see [library.md](library.md) | `[.Fs]`, tests also `[.Env]` |
 | `player` | exists | #6 | Plays songs, gives loudness and spectrum, decodes MP3 through C | `[]`, tests also `[.Fs, .Env, .Process, .Scheduler]` |
 | `writer` | planned | #7 | Suggests artists, lyrics and style prompts, through Claude or a local model | `[.Net, .Clock]` |
-| `app` | exists | #8 | The app itself: frame, pages, texts and later settings, see [design.md](design.md). Connects the other packages | `[.Env, .Fs, .Scheduler, .Stdio]` |
+| `app` | exists | #8 | The app itself: frame, pages, texts, first start and settings, see [design.md](design.md). Connects the other packages | `[.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]`, `.Net`, `.Process` and `.Random` for Suno; reaches the desktop portal through C |
 | `landr` | only if built | #13 | Mastering through LANDR's API | `[.Net]` |
 
 The other tasks add no package:

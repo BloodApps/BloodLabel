@@ -4,7 +4,7 @@ priv const SECOND: u64 = 1_000_000_000
 
 priv fn ready() -> App {
     let s = App.new(.English, "/l", "", false, 0)
-    s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Ada" }, Band { folder: "/l/z", name: "Zoe" }], unreadable: 0 })
+    s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Ada" }, Band { folder: "/l/z", name: "Zoe" }], unreadable: 0, songs: 0 })
     s
 }
 
@@ -44,7 +44,7 @@ test "a label that was there before is missed" {
 
 test "folders that cannot be read are told" {
     let s = App.new(.English, "/l", "", false, 0)
-    s.answer(.Bands { bands: [], unreadable: 2 })
+    s.answer(.Bands { bands: [], unreadable: 2, songs: 0 })
     assert s.notes.len() == 1 && s.notes[0].kind is .Warn && s.notes[0].text.contains("2")
 }
 
@@ -85,10 +85,10 @@ test "good messages leave, bad ones stay, and there are three at most" {
     let _ = s.tick(3 * SECOND)
     assert s.notes.len() == 2
     // While the mouse is on it, the time stands still.
-    s.hover = .Note { id: ok }
+    s.on_note = .Some(ok)
     let _ = s.tick(60 * SECOND)
     assert s.notes.len() == 2
-    s.hover = .Nothing
+    s.on_note = .None
     let _ = s.tick(62 * SECOND)
     assert s.notes.len() == 1 && s.notes[0].text == "Bad."
     for i in 0..4u64 { let _ = s.notify(.Warn, "$i") }
@@ -207,4 +207,18 @@ test "the player bar follows the player" {
         std.sync.Channel.release(move jobs)
         std.sync.Channel.release(move answers)
     } }
+}
+
+test "songs that cannot be read are told" {
+    for songs in [1u64, 3u64] {
+        let s = App.new(.English, "/l", "", false, 0)
+        s.answer(.Bands { bands: [], unreadable: 0, songs })
+        assert s.notes.len() == 1 && s.notes[0].kind is .Warn && s.notes[0].text.contains(if songs == 1 { "One song" } else { "3 songs" })
+    }
+}
+
+test "a sign-out that Suno did not confirm is told" {
+    let s = App.new(.English, "/l", "", false, 0)
+    s.answer(.SignedOut { state: .SignedOut { keyring: .None }, stuck: false, unconfirmed: true })
+    assert s.notes.len() == 1 && s.notes[0].kind is .Warn && s.notes[0].text.contains("Suno did not confirm")
 }
