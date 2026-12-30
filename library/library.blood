@@ -1,0 +1,13 @@
+namespace library
+
+/// Why the library could not do something. Problems of the disk itself, such as a full one, are
+/// `std.sys.IoError` instead.
+@derive(Eq, Show)
+pub enum Error {
+    /// The file is not there, for example an artist folder without `artist.json`.
+    Missing { path: str },
+    /// The file cannot be used. `detail` says what is wrong and where, in English.
+    Damaged { path: str, detail: str },
+    /// A newer version of the app wrote the file, in the file format `format`.
+    Newer { path: str, format: u64 },
+}
