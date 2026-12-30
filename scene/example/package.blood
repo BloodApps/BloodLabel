@@ -1,6 +1,0 @@
-/// `scene.example`: a record and its sleeve next to text and a button, to show what `scene` can do.
-Package {
-    name: "scene.example"
-    caps: [.Env, .Stdio]
-    deps: [Dep { name: "scene", allow_ffi: true }, Dep { name: "ui", allow_ffi: true }]
-}

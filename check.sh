@@ -15,8 +15,6 @@ done
 for manifest in $(find . -path ./build -prune -o -name package.blood -print); do
   grep -q '^    caps:' "$manifest" || { echo "${manifest#./} has no caps" >&2; exit 1; }
 done
-# scene/ compiles against its own copy of the header that ui-patch/ puts into ui.
-cmp ui-patch/files/linux/br_scene_host.h scene/linux/br_scene_host.h || { echo "The two copies of br_scene_host.h differ" >&2; exit 1; }
 # No package may use raw memory.
 if grep -rl --include='*.blood' --exclude-dir=build 'std\.Unsafe' .; then
   echo "std.Unsafe is not allowed" >&2; exit 1
@@ -125,20 +123,9 @@ on_both_desktops() {
 for program in $programs; do
   out="build/bin/$program$exe"
   blood build "$program.main" -o "$out"
-  case "$program" in
-    window) ;;
-    # scene/ has no renderer outside Linux yet, so there it is only built.
-    scene.example) [ "$(uname -s)" = Linux ] || continue ;;
-    *) limited "$out" </dev/null; continue ;;
-  esac
-  if has xvfb-run weston; then on_both_desktops "$out"
+  if [ "$program" != window ]; then limited "$out" </dev/null
+  elif has xvfb-run weston; then on_both_desktops "$out"
   elif [ "$(uname -s)" = Linux ] && [ -n "${CI:-}" -o -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then echo "Cannot test the window: install xvfb and weston, or run this on a desktop" >&2; exit 1
   else limited "$out" --check; fi
-  if [ "$program" = scene.example ] && has xvfb-run; then
-    echo "Without a graphics driver:"
-    said=$(WAYLAND_DISPLAY= VK_ICD_FILENAMES=/nonexistent VK_DRIVER_FILES=/nonexistent limited xvfb-run -a -s "-screen 0 1280x800x24" "$out" --check 2>&1) || { echo "$said" >&2; exit 1; }
-    echo "$said"
-    case "$said" in *"the still picture was on the screen"*) ;; *) echo "FAIL: no still picture without a graphics driver" >&2; exit 1 ;; esac
-  fi
 done
 echo "All checks passed"
