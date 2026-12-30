@@ -175,7 +175,7 @@ priv fn mp3_new(max_bytes: u64) -> Mp3 {
 }
 
 priv fn mp3_feed(mut m: Mp3, bytes: [u8]) fails { Problem } {
-    if m.ended { return }
+    if m.ended || m.finished { return }
     if bytes.len() > m.max_bytes - m.fed {
         m.ended = true
         fail .TooLarge

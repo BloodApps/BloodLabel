@@ -151,6 +151,47 @@ test "a free format frame in the middle is damage" {
     }
 }
 
+test "bytes that come after the end of a stream was told are dropped" {
+    provide { Decoder } {
+        let data = stereo_44100()
+        for broke in [false, true] {
+            let i = intake_stream(MAX_FRAMES)
+            intake_feed(mut i, data.view_of()[0..3000])
+            if broke { intake_cut_off(mut i) } else { intake_finish(mut i) }
+            intake_feed(mut i, data.view_of()[3000..])
+            intake_finish(mut i)
+            let t = drain(mut i)
+            assert t.problem == .Some(.CutOff)
+            assert t.samples.len() > 2 * 12000 && t.samples.len() < 2 * 20000
+            intake_feed(mut i, data.view_of())
+            assert drain(mut i).samples.len() == 0
+        }
+    }
+}
+
+test "a stream that was finished cannot break off any more" {
+    provide { Decoder } {
+        let i = intake_stream(MAX_FRAMES)
+        intake_feed(mut i, stereo_44100().view_of())
+        intake_finish(mut i)
+        intake_cut_off(mut i)
+        assert drain(mut i).problem is .None
+    }
+}
+
+test "the calls for a stream do nothing to a file" {
+    provide { Decoder } {
+        for data in [stereo_44100(), tone_wav(24000, RATE)] {
+            let i = intake_file(data.clone(), MAX_FRAMES)
+            intake_feed(mut i, stereo_44100().view_of())
+            intake_finish(mut i)
+            intake_cut_off(mut i)
+            let t = drain(mut i)
+            assert t.problem is .None && t.samples == taken(data.clone()).samples
+        }
+    }
+}
+
 test "a stream that goes over a limit plays up to there" {
     provide { Decoder } {
         let long = intake_stream(10000)
@@ -167,6 +208,36 @@ test "a stream that goes over a limit plays up to there" {
         assert cut.problem == .Some(.TooLarge)
         assert pages.len() > 0 || cut.samples.len() > 0
     }
+}
+
+test "one byte at a time and feeding after the end work through the player" {
+    provide { Decoder, sound.Native, std.tasks.PoolTasks } { provide { std.sys.Host } {
+        let p = Player.new("br_no_such_device")
+        let data = stereo_44100()
+        scope {
+            let running = fork { p.run() }
+            let song = p.open_stream()
+            for i in 0..data.len() { p.feed(song, data.slice(i, i + 1)) }
+            p.finish(song)
+            p.feed(song, data.slice(0, data.len()))
+            p.cut_off(song)
+            let info = wait_for(p, song)
+            assert info.problem is .None && info.loaded_ms == 500
+            // Nothing changes what is complete.
+            p.feed(song, data.slice(0, data.len()))
+            p.finish(song)
+            p.cut_off(song)
+            let empty = p.open_stream()
+            p.finish(empty)
+            assert wait_for(p, empty).problem == .Some(.NotASong)
+            sleep_ms(20)
+            let later = p.song_info(song) ?? empty_info()
+            assert later.problem is .None && later.loaded_ms == 500
+            p.quit()
+            std.tasks.Task.join_ok(move running)
+        }
+        p.close()
+    } }
 }
 
 test "a song can be forgotten while it loads or plays" {

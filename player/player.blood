@@ -193,7 +193,8 @@ pub fn Player.load_file(p: Player, path: str) -> Song {
 }
 
 /// Makes a song from an MP3 that is still loading. Give it the bytes with `Player.feed`, and
-/// then call `Player.finish` or `Player.cut_off`.
+/// then call `Player.finish` or `Player.cut_off`. After one of the two, more bytes and calls are
+/// ignored, and all three do nothing to a song from a file.
 pub fn Player.open_stream(p: Player) -> Song {
     let id = p.add()
     p.ask(.Stream { song: id })

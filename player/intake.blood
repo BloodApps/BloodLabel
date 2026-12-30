@@ -34,6 +34,8 @@ priv struct Intake {
     /// An MP3 file, and how much of it was given to `mp3`. A stream has none.
     file: Option<Vec<u8>> = .None
     file_at: u64 = 0
+    /// The bytes come from the app. Only then may it feed, finish or cut off.
+    stream: bool = true
     converter: Option<Converter> = .None
     page: Vec<i16>
     frames: u64 = 0
@@ -50,6 +52,7 @@ priv fn intake_stream(max_frames: u64) -> Intake {
 /// `data` is the whole file, WAV or MP3.
 priv fn intake_file(move data: Vec<u8>, max_frames: u64) -> Intake {
     let i = intake_stream(max_frames)
+    i.stream = false
     if !has(data, 0, b"RIFF") {
         i.file = .Some(move data)
         return i
@@ -104,17 +107,19 @@ priv fn wav_problem(d: [u8], max_frames: u64) -> Option<Problem> {
 
 /// Adds bytes of a stream. What comes after the end or after a failure is dropped.
 priv fn intake_feed(mut i: Intake, bytes: [u8]) {
-    if i.done { return }
+    if i.done || !i.stream { return }
     mp3_feed(mut i.mp3, bytes) catch { e => i.problem = .Some(e) }
 }
 
 /// The stream is complete.
 priv fn intake_finish(mut i: Intake) {
+    if !i.stream { return }
     mp3_finish(mut i.mp3)
 }
 
 /// The stream broke: no more bytes come, though the song is not complete.
 priv fn intake_cut_off(mut i: Intake) {
+    if !i.stream || i.mp3.finished { return }
     i.cut_off = true
     mp3_finish(mut i.mp3)
 }
