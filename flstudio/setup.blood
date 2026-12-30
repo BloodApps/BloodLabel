@@ -274,7 +274,12 @@ priv fn ready_for_setup(now: Now) needs { std.sys.Fs } fails { Error } {
 priv fn nothing_runs() needs { Machine } fails { Error, std.sys.IoError } {
     let running = Machine.running()?
     if running.is_empty() { return () }
-    fail .NotOurs { whose: if running.find_index({ r => r.token.is_none() }).is_some() { .User } else { .EarlierRun } }
+    fail .NotOurs { whose: whose(running) }
+}
+
+/// Whose these are, for a session that has started none of them.
+priv fn whose(running: Vec<Running>) -> Whose {
+    if running.find_index({ r => r.token.is_none() }).is_some() { .User } else { .EarlierRun }
 }
 
 /// The path without its last `levels` parts.

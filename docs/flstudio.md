@@ -1,6 +1,6 @@
-# FL Studio: what the setup changes, and how to undo it
+# FL Studio: what the setup changes, how to undo it, and how it is started
 
-BloodLabel drives FL Studio through a small script that runs inside it. This page describes what the package `flstudio` puts into FL Studio, how it takes it out again, and how to do that by hand. The app does not use it yet.
+BloodLabel drives FL Studio through a small script that runs inside it. This page describes what the package `flstudio` puts into FL Studio, how it takes it out again, how to do that by hand, and how it starts FL Studio. The app does not use it yet.
 
 It works with FL Studio under Wine on Linux.
 
@@ -58,7 +58,8 @@ The caller names a folder for the package. `flstudio_try` uses `~/.local/share/b
 | File | What it is for |
 |---|---|
 | `setup.json` | the old values and what did not exist before. Written before anything changes, and deleted by `remove` |
-| `flstudio.lock` | empty, keeps two BloodLabel programs apart |
+| `flstudio.lock` | empty, keeps two BloodLabel programs apart. Held during `install` and `remove`, and as long as our FL Studio runs |
+| `work/BloodLabel-*.flp` | the copies of templates that were opened. BloodLabel does not delete them |
 | `settings-*.reg` | settings on their way to or from Wine. They exist only for a moment. If the program is killed in it, the next `install` or `remove` deletes them |
 
 `setup.json` has `format`, now `1`, and `entries`, one for each Wine prefix and version of FL Studio:
@@ -90,6 +91,26 @@ If `install` or `remove` stops halfway, for example because Wine fails, run `rem
 If FL Studio was updated or its settings were reset, the state is `Missing`, and with an old script `Outdated`. Run `install` again. It keeps the old values of the first time.
 
 If `setup.json` is damaged, `install` and `remove` refuse to work, so that the old values in it do not get lost. Read `midi_output_before` in it, then delete the file and run `remove`.
+
+## How FL Studio is started
+
+BloodLabel drives only an FL Studio that it has started itself. `Studio.start` does this:
+
+1. It takes the lock and looks whether any FL Studio runs, of any Wine prefix. If one does, nothing starts.
+2. It checks the setup, copies the template to `work/BloodLabel-<8 hex digits>.flp` and opens the MIDI ports.
+3. It starts FL Studio without a file and waits for the script to answer. If the user was faster and theirs is the one that runs, ours just ends, and no file reaches the other one.
+4. It looks again: every FL Studio that runs must have the token of this session in the variable `BLOODLABEL_FL`.
+5. It starts the program once more with the path of the copy. FL Studio hands that to the one that runs. If nothing happens for ten seconds, it does this a second time.
+
+From then on the title of FL Studio's window must begin with the file name of the copy. If another project is opened there, BloodLabel does not touch it any more (`TakenOver`).
+
+The title does not show the folder, so it looks the same after File > Save As with the same name in another folder. BloodLabel notices that in another way: FL Studio says that all changes are saved, but the copy in `work/` has not changed. That is `TakenOver`, too. It stays until FL Studio is closed, even if the title fits again, so that BloodLabel never writes into a file of the user.
+
+A template whose project info has a title cannot be used, because the window then shows that title and not the name of the file.
+
+BloodLabel never ends FL Studio by force. If a start fails after step 3, or if BloodLabel ends, FL Studio stays open. The next session does not touch it (`EarlierRun`), and only the user can close it.
+
+Tried with Wine 9.0 and another program in place of FL Studio: starting, the token, and the path of the copy. Not tried with the real FL Studio yet: the title of its window, and handing over the copy with this package.
 
 ## Undo it by hand
 

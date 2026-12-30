@@ -10,11 +10,26 @@ pub struct Key { pub path: str, pub values: Vec<(str, str)> = [] }
 /// The computer: it knows the Wine commands that `flstudio` uses, and which FL Studio runs.
 /// Files are those of `std.sys.Fs`.
 pub layer Fake.Computer: flstudio.Machine needs { Fake, std.sys.Fs } {
-    fn running() -> Vec<flstudio.Running> fails { std.sys.IoError } { Fake.running() }
+    let off: bool = turned_off()
+
+    fn running() -> Vec<flstudio.Running> fails { std.sys.IoError } {
+        let running = Fake.running()
+        // `Fake` has no files of its own, so a saved project reaches the disk here.
+        for file in Fake.written() {
+            let path = file[2..file.len()].clone().replace("\\", "/")
+            std.sys.write_text(path, "${std.text.from_utf8_lossy(std.sys.Fs.read(path) ?? [])} saved")?
+        }
+        running
+    }
     fn start(words: Vec<str>) fails { std.sys.IoError } {
         let token: Option<str> = .None
         for word in words { if word.starts_with("BLOODLABEL_FL=") { token = .Some(word[14..word.len()].clone()) } }
-        if words.find_index({ w => w.ends_with("/FL64.exe") }).is_some() { Fake.start(token) }
+        let .Some(at) = words.find_index({ w => w.ends_with("/FL64.exe") }) else { return () }
+        let file: Option<str> = .None
+        // A file that is not there opens nothing.
+        if at + 1 < words.len() && std.sys.Fs.exists(unix(prefix_of(words), words[at + 1]))? { file = .Some(words[at + 1].clone()) }
+        if at + 1 < words.len() && file.is_none() { return () }
+        Fake.start(token, file)
     }
     fn run(words: Vec<str>, limit_ms: u64) -> flstudio.Ran fails { std.sys.IoError } {
         let .Some(at) = words.find_index({ w => w == "wine" }) else { return ended(127) }
@@ -24,6 +39,11 @@ pub layer Fake.Computer: flstudio.Machine needs { Fake, std.sys.Fs } {
         Fake.after_wine(command)
         move ran
     }
+}
+
+priv fn turned_off() -> bool needs { Fake } {
+    Fake.turn_off()
+    true
 }
 
 /// Makes a Wine prefix in the folder `path`, with FL Studio 2026 in it that has run before.
