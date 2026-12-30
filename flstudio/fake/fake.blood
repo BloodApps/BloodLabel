@@ -1,6 +1,6 @@
 namespace flstudio_fake
 
-// A fake FL Studio in memory, with the script and the line to it. Everything in it is invented. It
+// A fake FL Studio in memory, with the script and the line to it. `computer.blood` has its Wine. Everything in it is invented. It
 // refuses what the real one would refuse, so a mistake in `flstudio` shows up here.
 
 /// Something that goes wrong once. An order is a message with a number; a hello is none.
@@ -27,6 +27,12 @@ pub enum Fault {
     ScriptRestarts,
     /// The next call of this function fails, for example `mixer.setTrackVolume`.
     Raises { call: str },
+    /// The next Wine command with this word fails and does nothing, for example `import`.
+    WineFails { word: str },
+    /// The next `reg import` says that all went well, and does nothing.
+    WineLies,
+    /// The user starts FL Studio right after the next Wine command with this word.
+    FlStarts { word: str },
 }
 
 /// How FL Studio is from now on.
@@ -42,12 +48,25 @@ pub enum Setting {
     Idle { ms: u64 },
     /// Every message to FL Studio comes back to us, too, as if somebody had connected our two ports.
     Echo,
+    /// A setting of FL Studio or Wine. `key` is without `HKEY_CURRENT_USER\`, and `data` as in a
+    /// `.reg` file, for example `"text"` in quotes. `None` removes the setting.
+    Registry { key: str, name: str, data: Option<str> },
+    /// Removes a key and everything in it.
+    NoKey { key: str },
+    /// The user has moved FL Studio's user data to this folder, a path as in Windows.
+    UserData { path: str },
+    /// FL Studio was only installed, so it has no settings yet.
+    NeverStarted,
 }
 
 /// Something that the user does.
 pub enum Act {
     /// Opens another project, whose name is then in the title of the window.
     OpensProject { title: str },
+    /// Starts an FL Studio of their own.
+    StartsFl,
+    /// Closes every FL Studio.
+    ClosesFl,
 }
 
 /// A mixer track.
@@ -65,6 +84,10 @@ pub struct World {
     pub longest: u64
     /// The highest byte between the first and the last of any message in either direction.
     pub highest_byte: u8
+    /// The settings in Wine's registry, a line for each key, and one for each value after its key.
+    pub registry: Vec<str>
+    /// Every Wine command that ran, without the name of the program, for example `reg export ...`.
+    pub wine: Vec<str>
 }
 
 /// The file name of our copy, which the title begins with.
@@ -89,6 +112,20 @@ pub shareable service Fake {
     fn arrive(message: Vec<u8>) -> bool
     /// For `Fake.Cable`: what happens next on our side.
     fn next() -> Next
+
+    /// For `Fake.Computer`: notes a Wine command. False: it fails.
+    fn wine(command: Vec<str>) -> bool
+    /// For `Fake.Computer`: whether an import is to do nothing.
+    fn lies() -> bool
+    /// For `Fake.Computer`: the user starts FL Studio, if a fault says so.
+    fn after_wine(command: Vec<str>)
+    /// For `Fake.Computer`: all keys of the registry, sorted.
+    fn keys() -> Vec<Key>
+    fn set_keys(keys: Vec<Key>)
+    /// For `Fake.Computer`: every FL Studio that runs.
+    fn running() -> Vec<flstudio.Running>
+    /// For `Fake.Computer`: one more starts.
+    fn start(token: Option<str>)
 }
 
 /// What `Fake.next` has.
@@ -122,16 +159,28 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
             .Track { index, name, volume } => s.fl.tracks[index] = Track { name: name.clone(), volume },
             .Idle { ms } => s.idle_ms = ms,
             .Echo => s.echoes = true,
+            .Registry { key, name, data } => match data {
+                .Some(d) => set_value(mut s.keys, key, name, d),
+                .None => drop_value(mut s.keys, key, name),
+            },
+            .NoKey { key } => drop_key(mut s.keys, key),
+            .UserData { path } => set_value(mut s.keys, "Software\\Image-Line\\Shared\\Paths", "Shared data", "\"${path.replace("\\", "\\\\")}\""),
+            .NeverStarted => drop_key(mut s.keys, "Software\\Image-Line"),
         } }
     }
     fn user(what: Act) {
-        state.with { mut s => match what { .OpensProject { title } => s.fl.title = "$title - FL Studio" } }
+        state.with { mut s => match what {
+            .OpensProject { title } => s.fl.title = "$title - FL Studio",
+            .StartsFl => start_fl(mut s, .None),
+            .ClosesFl => s.running = [],
+        } }
     }
     fn calls() -> Vec<str> { state.with { mut s => s.fl.calls.clone() } }
     fn world() -> World {
         state.with { mut s => World {
             tracks: s.fl.tracks.clone(), title: s.fl.title.clone(), changed: s.fl.changed,
             orders: s.orders, longest: s.longest, highest_byte: s.highest_byte,
+            registry: lines_of(s.keys), wine: s.wine.clone(),
         } }
     }
     fn arrive(message: Vec<u8>) -> bool {
@@ -148,6 +197,20 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
         let now = std.sys.Clock.now()
         state.with { mut s => next(mut s, now) }
     }
+    fn wine(command: Vec<str>) -> bool {
+        state.with { mut s =>
+            s.wine.push(std.text.join(command, " "))
+            !meets(mut s, { f => f is .WineFails { word } && command.contains(word) })
+        }
+    }
+    fn lies() -> bool { state.with { mut s => meets(mut s, { f => f is .WineLies }) } }
+    fn after_wine(command: Vec<str>) {
+        state.with { mut s => if meets(mut s, { f => f is .FlStarts { word } && command.contains(word) }) { start_fl(mut s, .None) } }
+    }
+    fn keys() -> Vec<Key> { state.with { mut s => s.keys.clone() } }
+    fn set_keys(keys: Vec<Key>) { state.with { mut s => s.keys = keys.clone() } }
+    fn running() -> Vec<flstudio.Running> { state.with { mut s => s.running.clone() } }
+    fn start(token: Option<str>) { state.with { mut s => start_fl(mut s, token) } }
 }
 
 /// The line to the fake, in place of the ALSA sequencer. Like that it keeps the order of messages
@@ -217,9 +280,19 @@ priv struct State {
     orders: u64 = 0
     longest: u64 = 0
     highest_byte: u8 = 0
+    keys: Vec<Key>
+    wine: Vec<str> = []
+    running: Vec<flstudio.Running> = []
+    // How many FL Studios were ever started.
+    started: u64 = 0
 }
 
-priv fn new_state() -> State { State { fl: new_studio() } }
+priv fn new_state() -> State { State { fl: new_studio(), keys: new_keys() } }
+
+priv fn start_fl(mut s: State, token: Option<str>) {
+    s.started += 1
+    s.running.push(flstudio.Running { pid: 1000 + s.started, token: token.clone() })
+}
 
 priv fn note(mut s: State, message: Vec<u8>) {
     s.longest = std.num.max(s.longest, message.len())

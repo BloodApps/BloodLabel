@@ -2,7 +2,8 @@ namespace flstudio_try
 
 // Tries the parts of `flstudio` on this computer. `midi` needs no FL Studio: two clients of this
 // program send each other messages through the ALSA sequencer. `script` prints the script that runs
-// inside FL Studio, so that `check.sh` can compile it.
+// inside FL Studio, so that `check.sh` can compile it. `real` works with the FL Studio of the user:
+// `find` and `plan` only look, `install` and `remove` change its settings, see docs/flstudio.md.
 
 /// Returns 0 when all went well or was skipped, 1 when something was wrong and 2 for wrong arguments.
 pub fn main() -> u8 {
@@ -18,7 +19,10 @@ pub fn main() -> u8 {
         if words.len() == 1 && words[0] == "script" {
             return try { std.sys.Stdio.write_out(flstudio.SCRIPT)?; 0 } catch { std.sys.IoError { .. } => 1 }
         }
-        std.sys.Stdio.eprintln("Usage: flstudio_try [midi]    sends messages there and back through the ALSA sequencer\n       flstudio_try script    prints the script for FL Studio")
+        if (words.len() == 2 || words.len() == 3) && words[0] == "real" && STEPS.contains(words[1]) {
+            provide { flstudio.Machine.System } { return real(words[1], if words.len() == 3 { words[2].clone() } else { "" }) }
+        }
+        std.sys.Stdio.eprintln("Usage: flstudio_try [midi]    sends messages there and back through the ALSA sequencer\n       flstudio_try script    prints the script for FL Studio\n       flstudio_try real find|plan|install|remove [PLACE]\n           works with your FL Studio. PLACE is a Wine prefix or an FL64.exe, needed if there are several")
         2
     }
 }
@@ -54,4 +58,46 @@ priv fn pass(from: u64, to: u64, length: u64) needs { flstudio.Midi } fails { fl
     flstudio.Midi.send(from, message)?
     let .Some(heard) = flstudio.Midi.receive(to, 2000)? else { fail Wrong { what: "$length bytes got lost" } }
     if heard.message != message { fail Wrong { what: "$length bytes arrived changed" } }
+}
+
+// --- The FL Studio of the user ---
+
+priv const STEPS: Vec<str> = ["find", "plan", "install", "remove"]
+
+/// Does one step, and prints what it did. The words can be private, so they go nowhere else.
+priv fn real(what: str, chosen: str) -> u8 needs { flstudio.Machine, std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let places = flstudio.find(home, std.sys.Env.var("WINEPREFIX") ?? "", chosen)
+    if places.is_empty() { say("No FL Studio found. Name its Wine prefix or its FL64.exe"); return 1 }
+    if what != "find" && places.len() > 1 {
+        say("There are several. Name one of these:")
+        for place in places { say(place.exe) }
+        return 1
+    }
+    if home.is_empty() { say("HOME is not set"); return 1 }
+    // Not the folder of the app, so that trying things out cannot confuse it.
+    let folder = "$home/.local/share/bloodlabel-try/flstudio"
+    try {
+        for place in places {
+            if what == "find" {
+                say("${place.exe}: ${flstudio.setup_state(place, folder)?}")
+                continue
+            }
+            let changes = match what {
+                "plan" => flstudio.plan_install(place, folder)?,
+                "install" => flstudio.install(place, folder)?,
+                _ => flstudio.remove(place, folder)?,
+            }
+            if changes.is_empty() { say("Nothing to change") }
+            for change in changes {
+                let kind = match change.kind { .File => "File", .Setting => "Setting", .Left => "Stays as it is:" }
+                say("$kind ${change.place}: ${change.before ?? "nothing"} -> ${change.after ?? "nothing"}")
+            }
+        }
+        if what == "find" { say("FL Studios that run: ${flstudio.Machine.running()?.len()}") }
+        0
+    } catch {
+        std.sys.IoError { .. } => { std.sys.Stdio.eprintln("flstudio_try: this computer refused something"); 1 }
+        e => { std.sys.Stdio.eprintln("flstudio_try: $e"); 1 }
+    }
 }
