@@ -89,6 +89,24 @@ test "a WAV whose sizes lie has a message" {
     }
 }
 
+test "a WAV with a second format chunk cannot get past the length limit" {
+    provide { Decoder } {
+        // The first `fmt ` claims huge frames, so that `data` looks short.
+        let parts = joined(fmt(1, 1, 48000, 65535, 8).view_of(), sound_data(5000).view_of())
+        parts.push_bytes(fmt(1, 1, 48000, 1, 8).view_of())
+        let t = limited(riff(parts.view_of()), 1000)
+        assert t.problem == .Some(.TooLong) && t.samples.len() == 0
+    }
+}
+
+test "a WAV with its sound before its format is measured by that format" {
+    provide { Decoder } {
+        let data = riff(joined(sound_data(1800).view_of(), fmt(1, 1, 48000, 2, 16).view_of()).view_of())
+        let t = limited(move data, 1000)
+        assert t.problem is .None && t.samples.len() == 2 * 900
+    }
+}
+
 test "a file without any sound says so" {
     provide { Decoder } {
         let wav = taken(riff(joined(fmt(1, 2, 44100, 4, 16).view_of(), sound_data(0).view_of()).view_of()))
