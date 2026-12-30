@@ -280,3 +280,28 @@ test "the last deleted artist comes first" {
         assert deleted_names(lib.deleted_artists()?) == ["A", "C", "B"]
     }
 }
+
+test "undo goes by the place in the trash" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let deleted = lib.delete_artist(lib.create_artist(mira())?)?
+        // Anybody can change the public name.
+        deleted.name = "../outside"
+        lib.undo(deleted)?
+        assert !std.sys.Fs.exists("/outside")?
+        assert std.sys.Fs.exists("/l/Mira Muster/artist.json")?
+    }
+}
+
+test "after a rename the listing finds what an old Deleted does not" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        let stale = lib.delete_song(lib.create_song(artist, boats())?)?
+        artist.value.name = "Mia Muster"
+        lib.rename_artist(mut artist)?
+        assert try { lib.undo(stale)?; false } catch { std.sys.IoError { kind, .. } => kind == std.sys.IoKind.NotFound, _ => ? }
+        lib.undo(lib.deleted_songs(artist)?[0])?
+        assert song_titles(lib, artist)? == ["Paper Boats"]
+    }
+}

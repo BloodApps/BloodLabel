@@ -146,7 +146,7 @@ A key without "required" can be missing and then has the default. A value of the
 }
 ```
 
-A version is only an id. Its sound is never saved here, because Suno allows keeping sound only from its own download. An id has 1 to 100 letters without accents, digits, `-` or `_`.
+A version is only an id. Its sound is never saved here, because Suno allows keeping sound only from its own download. An id has 1 to 100 letters without accents, digits, `-` or `_`. The file must have the name of its `suno_id`, otherwise it is reported as damaged.
 
 ### `lyrics.txt`
 
@@ -186,7 +186,7 @@ These are reported with the path and the reason, and never changed. Everything e
 | Missing | an artist or song folder without its `.json` file |
 | Damaged | not valid JSON or UTF-8, a required key is missing, a key is there twice, or a value is wrong. The report says where |
 | Newer | `format` is higher than this app knows |
-| Link | the file or folder is a symbolic link. Only the library folder itself may be one |
+| Link | the file or folder is a symbolic link, also a `songs`, `versions` or `.trash` folder. Only the library folder itself may be one |
 | Unreadable | the system refused to read it, for example missing rights |
 
 A picture or sound that is a link or a folder counts as not there. The app refuses to replace it.

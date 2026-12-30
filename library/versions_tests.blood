@@ -126,3 +126,33 @@ test "a song without a versions folder" {
         assert !std.sys.Fs.exists(song.folder())?
     }
 }
+
+test "a version whose id is not its file name" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        let versions = "/l/A/songs/S/versions"
+        by_hand("$versions/a.json", r#"{"format":1,"suno_id":"../a"}"#)?
+        by_hand("$versions/b.json", r#"{"format":1,"suno_id":"other"}"#)?
+        by_hand("$versions/c d.json", r#"{"format":1,"suno_id":"c d"}"#)?
+        by_hand("$versions/e.json", r#"{"format":1,"suno_id":"e"}"#)?
+        let listed = lib.versions(song)?
+        assert [entry.value.suno_id.clone() for entry in listed.entries] == ["e"]
+        assert listed.problems.len() == 3
+        for i in 0..3 {
+            let file = ["a.json", "b.json", "c d.json"][i]
+            assert listed.problems[i] is Error.Damaged { path, detail } && path == "$versions/$file" && detail.contains("suno_id")
+        }
+    }
+}
+
+test "the id of a version cannot be changed" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        let version = lib.create_version(song, quiet())?
+        version.value.suno_id = "other"
+        assert try { lib.save(mut version)?; false } catch { Error.Fixed { key } => key == "suno_id", _ => ? }
+        assert version_ids(lib, song)? == [ID]
+    }
+}
