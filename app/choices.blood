@@ -144,37 +144,54 @@ priv fn radio(mut v: ui.View<Msg>, s: App, on: bool) {
     v.decorative()
 }
 
-// The three who could write the lyrics. Only the first can be chosen until `writer` is there.
-priv fn writers(mut v: ui.View<Msg>, s: App, on: bool, width: f32) {
+// How high the card of a writer is, whose line of text is `inner` wide.
+priv fn writer_card_high(mut v: ui.View<Msg>, s: App, title: str, line: str, inner: f32) -> f32 {
+    let l = s.look
+    let font = l.font(.Small, line)
+    std.f32.max(l.font(.Label, title).line_height + font.line_height * line_count(mut v, line, font, inner).to_f32() + l.d.space.s.to_f32() * 2.0, l.d.control_height.to_f32())
+}
+
+priv const WRITERS: [(Text, Text); 3] = [(.WriterMe, .WriterMeLine), (.WriterClaude, .WriterClaudeLine), (.WriterLocal, .WriterLocalLine)]
+
+priv fn writer_text_wide(s: App, width: f32) -> f32 { std.f32.max(width - s.look.d.space.m.to_f32() * 2.0 - 20.0 - 12.0 - 4.0, 1.0) }
+
+// How high the three cards are, with the fields of the chosen one.
+priv fn writers_high(mut v: ui.View<Msg>, s: App, width: f32) -> f32 {
+    let inner = writer_text_wide(s, width)
+    let high = s.look.d.space.s.to_f32() * 2.0
+    for (title, line) in WRITERS { high += writer_card_high(mut v, s, s.say(title), s.say(line), inner) }
+    high + writer_fields_high(mut v, s, width)
+}
+
+// The three who could write the lyrics, each with its fields below it while it is chosen.
+priv fn writers(mut v: ui.View<Msg>, s: App, width: f32) {
     let l = s.look
     let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
-    let choices: [(Text, Text); 3] = [(.WriterMe, .WriterMeLine), (.WriterClaude, .WriterClaudeLine), (.WriterLocal, .WriterLocalLine)]
-    let inner = std.f32.max(width - m * 2.0 - 20.0 - 12.0 - 4.0, 1.0)
+    let inner = writer_text_wide(s, width)
     v.col("writers", ui.Box { gap: u }) { mut v =>
         for ix in 0..3u64 {
-            let off = ix != 0
-            let chosen = ix == 0 && on
-            let title = s.say(choices[ix].0)
-            let line = if off { "${s.say(choices[ix].1)} ${s.say(.ComesLater)}" } else { s.say(choices[ix].1) }
+            let chosen = ix == s.pen.way
+            let title = s.say(WRITERS[ix].0)
+            let line = s.say(WRITERS[ix].1)
             let font = l.font(.Small, line)
-            let high = std.f32.max(l.font(.Label, title).line_height + font.line_height * line_count(mut v, line, font, inner).to_f32() + u * 2.0, l.d.control_height.to_f32())
             let b = Shape {
-                w: .Fixed(width), h: high, off
-                fill: .Some(l.p.panel), hover: .Some(if off { l.p.panel } else { l.p.raised })
-                edge: .Some(if chosen { l.p.accent_text } else if off { l.p.line } else { l.p.quiet })
+                w: .Fixed(width), h: writer_card_high(mut v, s, title, line, inner)
+                fill: .Some(l.p.panel), hover: .Some(l.p.raised)
+                edge: .Some(if chosen { l.p.accent_text } else { l.p.quiet })
                 edge_wide: if chosen { 2.0 } else { l.d.line_width.to_f32() }
                 radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text
                 pad: ui.Insets.xy(m, 0.0), justify: .Start, gap: 12.0
             }
-            v.col_ix(ix, ui.Box {}) { mut v =>
+            v.col_ix(ix, ui.Box { gap: u }) { mut v =>
                 press_box(mut v, s, .Choice { ix }, "choice", "$title. $line", "", b) { mut v =>
                     radio(mut v, s, chosen)
                     v.col("words", ui.Box { w: .Fixed(inner) }) { mut v =>
-                        write(mut v, s, "title", title, .Label, if off { l.p.quiet } else { l.p.text })
+                        write(mut v, s, "title", title, .Label, l.p.text)
                         let _ = write_lines(mut v, "line", line, font, l.p.quiet, inner, 3)
                     }
                 }
                 v.describe_radio(chosen)
+                if chosen { writer_fields(mut v, s, width) }
             }
         }
     }
@@ -187,7 +204,7 @@ priv fn writer_step(mut v: ui.View<Msg>, s: App, wide: f32) {
     step(mut v, s, 3, s.chose_writer, s.say(.WriterTitle), wide, width) { mut v =>
         let _ = write_lines(mut v, "line", line, l.font(.Small, line), l.p.quiet, width, 3)
         v.rect("gap", ui.Box { h: .Fixed(4.0) })
-        writers(mut v, s, true, width)
+        writers(mut v, s, width)
     }
 }
 
@@ -199,7 +216,7 @@ pub fn settings_page(mut v: ui.View<Msg>, s: App, wide: f32) {
     v.col("connections card", ui.Box { w: .Fixed(wide), pad: ui.Insets.all(1.0), style: v.style(card_style(s)) }) { mut v =>
         suno_row(mut v, s, wide - 2.0)
         divider(mut v, "one", l.d.line_width.to_f32(), l.p.line)
-        let writer = s.say(.WriterMe)
+        let writer = s.say(WRITERS[writer_ix(s.settings.writer)].0)
         let reach = button_wide(mut v, s, writer)
         row(mut v, s, "writer", s.say(.WriterRow), s.say(.WriterRowLine), wide - 2.0, reach) { mut v => button(mut v, s, .Writer, "button", writer, false) }
         divider(mut v, "two", l.d.line_width.to_f32(), l.p.line)
@@ -431,9 +448,10 @@ priv fn theme_card(mut v: ui.View<Msg>, s: App, ix: u64, t: theme.Theme, wide: f
 pub fn writer_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     let room: f32 = 5.0
     dialog_head(mut v, s, s.say(.WriterTitle), s.say(.WriterDialogLine), wide, pad)
-    v.scroll("choices", ui.Box { h: .Fixed(list_high(s, 230.0)) }) { mut v =>
+    let full = writers_high(mut v, s, wide) + room * 2.0
+    v.scroll("choices", ui.Box { h: .Fixed(list_high(s, full)) }) { mut v =>
         mark(mut v, v.scope_id(), .DialogScroll, "")
-        v.col("in", ui.Box { pad: ui.Insets.xy(pad, room) }) { mut v => writers(mut v, s, true, wide) }
+        v.col("in", ui.Box { pad: ui.Insets.xy(pad, room) }) { mut v => writers(mut v, s, wide) }
     }
     dialog_buttons(mut v, s, s.say(.Done), pad)
 }

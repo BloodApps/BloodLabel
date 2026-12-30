@@ -1,0 +1,74 @@
+/// The work with the key on the task of its own, with a keyring of the test. Nothing is sent: the
+/// writer is given a place on this computer where nobody listens.
+namespace app
+
+
+priv fn ask_all(jobs: std.sync.Channel<WriterJob>, answers: std.sync.Channel<Answer>, move job: WriterJob) -> Answer {
+    let _ = jobs.try_send(move job)
+    let .Ok(a) = try answers.recv() else { return .NotSigned }
+    a
+}
+
+test "a key is kept, found and removed, and a broken keyring is told" {
+    for broken in [Option<secrets.Error>.None, .Some(.Locked), .Some(.NoService)] {
+        provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(broken), writer.Writer.Live(writer.Site.local(1)) } {
+            let jobs: std.sync.Channel<WriterJob> = std.sync.Channel.unbounded()
+            let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+            defer std.sync.Channel.release(move jobs)
+            defer std.sync.Channel.release(move answers)
+            let closing = std.sync.Atomic.new(false)
+            scope {
+                let worker = fork { writer_work(jobs, answers, closing) }
+                let none: KeyState = if broken is .Some(why) { key_state_of(why) } else { .Missing }
+                assert ask_all(jobs, answers, .Check) == .KeyFound { found: none }
+                let kept: secrets.Kept = if broken is .Some(why) { .Memory { why } } else { .Keyring }
+                assert ask_all(jobs, answers, .Keep { key: std.Redacted.new(KEY.clone()) }) == .KeyKept { kept: .Some(kept) }
+                // Asked again, a key that the keyring refused is still only in memory.
+                let after: KeyState = if broken is .Some(_) { .InMemory } else { .Stored }
+                assert ask_all(jobs, answers, .Check) == .KeyFound { found: after }
+                assert ask_all(jobs, answers, .Check) == .KeyFound { found: after }
+                assert ask_all(jobs, answers, .Forget) == .KeyForgotten { failed: broken }
+                assert ask_all(jobs, answers, .Keep { key: std.Redacted.new("two words") }) == .KeyKept { kept: .None }
+                let _ = jobs.try_send(.Quit)
+                std.tasks.Task.join_ok(move worker)
+            }
+        }
+    }
+}
+
+test "while the app closes, waiting checks are dropped, and a key is still kept and removed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), writer.Writer.Live(writer.Site.local(1)) } {
+        let jobs: std.sync.Channel<WriterJob> = std.sync.Channel.unbounded()
+        let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+        defer std.sync.Channel.release(move jobs)
+        defer std.sync.Channel.release(move answers)
+        let closing = std.sync.Atomic.new(true)
+        let _ = jobs.try_send(.Check)
+        let _ = jobs.try_send(.Keep { key: std.Redacted.new(KEY.clone()) })
+        let _ = jobs.try_send(.Check)
+        let _ = jobs.try_send(.Forget)
+        let _ = jobs.try_send(.Check)
+        let _ = jobs.try_send(.Quit)
+        writer_work(jobs, answers, closing)
+        let .Ok(first) = answers.try_recv() else { assert false; return }
+        let .Ok(second) = answers.try_recv() else { assert false; return }
+        assert first == .KeyKept { kept: .Some(.Keyring) } && second == .KeyForgotten { failed: .None }
+        assert answers.try_recv() is .Err(_)
+    }
+}
+
+test "the app takes the same keys and local addresses as the writer" {
+    assert could_be_key(KEY) && !could_be_key("") && !could_be_key("a b") && !could_be_key("é")
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), writer.Writer.Live(writer.Site.local(1)) } {
+        for address in ["http://127.0.0.1:8787/v1", " http://localhost:1/ ", "http://127.0.0.1:65535", "http://127.0.0.1:0", "http://127.0.0.1:65536",
+            "http://127.0.0.1", "https://127.0.0.1:8787", "http://192.168.0.2:8787", "http://127.0.0.1:8787/v2", "http://127.0.0.1:8787\u{40}example.com", ""] {
+            // Preparing a job sends nothing.
+            let taken = true
+            try {
+                let job = writer.Writer.begin(.Local { address: address.clone(), model: "" }, .Artist { words: "rain", language: "" })?
+                writer.Writer.close(job)
+            } catch { e => { assert e is .BadAddress; taken = false } }
+            assert is_local_address(address) == taken
+        }
+    }
+}

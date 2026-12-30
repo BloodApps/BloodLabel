@@ -6,7 +6,7 @@ namespace app
 priv fn is_labelled(spot: Spot) -> bool {
     match spot {
         .Roster | .BandsMenu | .AddBand | .Settings | .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain => true,
-        .ChangeFolder | .Suno | .CopyAddress | .SkipSetup | .Finish | .Writer | .ThemeChange | .LanguageMenu | .LanguageItem { ix: _ } => true,
+        .ChangeFolder | .Suno | .CopyAddress | .SkipSetup | .Finish | .Writer | .KeyButton | .ThemeChange | .LanguageMenu | .LanguageItem { ix: _ } => true,
         .Genre { ix: _ } | .Cancel | .Sign | .KeepWriting | .Discard | .ThemeCard { ix: _ } | .Mode { ix: _ } | .Done => true,
         _ => false,
     }
@@ -94,6 +94,16 @@ test "no button and not the name of the app wraps or is cut, in every theme, lan
                     for dialog in [Dialog.NewBand, .Discard, .Theme, .Writer, .FolderPath, .FolderAsk, .FolderCreate] {
                         s.dialog = .Some(dialog)
                         out.append_move(faults(mut s, mut sh, size, "$here $dialog"))
+                    }
+                    for (way, found) in [(1u64, KeyState.Stored), (1, .Locked), (1, .Stuck), (1, .InMemory), (2, .Unknown)] {
+                        s.dialog = .Some(.Writer)
+                        s.pen.way = way
+                        s.pen.found = found
+                        out.append_move(faults(mut s, mut sh, size, "$here writer $way $found"))
+                        s.dialog = .None
+                        s.setup = true
+                        out.append_move(faults(mut s, mut sh, size, "$here first start writer $way $found"))
+                        s.setup = false
                     }
                     s.dialog = .None
                     s.page = .Roster
