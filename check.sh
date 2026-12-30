@@ -19,6 +19,7 @@ done
 if grep -rl --include='*.blood' --exclude-dir=build 'std\.Unsafe' .; then
   echo "std.Unsafe is not allowed" >&2; exit 1
 fi
+if grep -n 'VERIFYPEER\|VERIFYHOST' suno/http.c; then echo "suno must not change certificate checks" >&2; exit 1; fi
 blood check
 # Only our packages: ui is checked by its own project.
 ours=$(sed '/^ *\/\//d' workspace.blood | tr -d '\r\n' | sed 's/.*members: *\[\([^]]*\)\].*/\1/' | tr ',' '\n' | tr -d ' "' | grep -v '^build/deps/' | tr '\n' ' ')

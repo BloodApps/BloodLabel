@@ -1,0 +1,55 @@
+namespace suno
+
+/// Why something did not work. No value contains a token or an address.
+@derive(Eq, Show)
+pub enum Error {
+    /// Nobody is signed in, or Suno has ended the sign-in.
+    SignedOut,
+    /// The user said no, or the answers did not fit together.
+    SignInRefused,
+    /// The user did not finish the sign-in in time.
+    SignInTimedOut,
+    /// Another `sign_in` is waiting for the browser.
+    AlreadySigningIn,
+    /// libcurl is not installed, or this is not Linux.
+    NoLibrary,
+    /// Suno cannot be reached and has not seen the request.
+    Offline,
+    /// The encryption failed: no trusted certificate, or something in between.
+    Tls,
+    /// An address that this package does not send anything to.
+    BadAddress,
+    /// The answer took too long.
+    TimedOut,
+    /// The connection broke. Suno may have seen the request.
+    Lost,
+    /// `stop` ended it.
+    Stopped,
+    /// Too many calls. Nothing is repeated by itself.
+    RateLimited { wait_s: u32 },
+    DailyLimit,
+    NoCredits,
+    /// The user's plan does not include this.
+    NeedsPlan,
+    /// This sign-in may not do that. Signing in again may help.
+    NotAllowed,
+    NotFound,
+    /// Suno's words, at most 500 characters, without control characters and without tokens.
+    Refused { text: str },
+    /// Suno reported an error without a known reason, in its words as in `Refused`.
+    Unclear { text: str },
+    /// Suno has a problem.
+    Server { status: u16 },
+    /// Suno answered with something this package does not understand.
+    BadAnswer,
+    /// Suno may have made the songs. Only the same `Order` may be sent again.
+    Unknown { after: str },
+    /// Suno may have forgotten the order. The songs may be in the user's library.
+    OrderTooOld,
+    /// The saved order is damaged.
+    BadOrder,
+    TooLong { field: str },
+    BadValue { field: str },
+    /// The file exists or cannot be written.
+    File,
+}

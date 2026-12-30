@@ -1,0 +1,263 @@
+namespace suno
+
+// These tests talk to a listener of a few lines instead of `suno_fake`, so that it can break the rules of HTTP.
+
+priv struct Piece { text: str, pause_ms: i64 = 0 }
+
+/// Accepts one connection, reads one whole request and answers with `pieces`. Returns the request.
+priv fn answer(listener: std.os.Fd, pieces: Vec<Piece>) -> str needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let fd = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move fd)
+    let got = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Net.recv(fd, mut got)?
+        let text = std.text.from_utf8_lossy(got)
+        let end = text.find("\r\n\r\n") ?? { if n == 0 { break }; continue() }
+        let wanted = if text.contains("Content-Length: 4\r\n") { 4 } else { 0 }
+        if n == 0 || text.len() >= end + 4 + wanted { break }
+    }
+    for piece in pieces {
+        std.sys.Clock.sleep(std.time.millis(piece.pause_ms))
+        std.sys.Net.send(fd, piece.text)?
+    }
+    std.text.from_utf8_lossy(got)
+}
+
+priv fn listener() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+}
+
+/// A port that nobody listens on.
+priv fn free_port() -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    let l = listener()?
+    defer std.sys.Net.close_quiet(move l)
+    std.sys.Net.local_port(l)?
+}
+
+// Lets time pass that no event marks.
+priv fn pause(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+
+priv fn local(port: u16) -> Request {
+    Request { url: "http://127.0.0.1:$port/x", plain: true, connect_ms: 1000, total_ms: 2000 }
+}
+
+priv fn failure(request: Request) -> Option<TransportError> needs { Transport } {
+    try {
+        let id = Transport.open(request)?
+        defer Transport.close(id)
+        let _ = Transport.head(id)?
+        let buffer = Vec.filled<u8>(100, 0)
+        while Transport.read(id, mut buffer.items.slice_mut(0, 100))? > 0 {}
+        Option<TransportError>.None
+    } catch { e => .Some(e) }
+}
+
+priv fn read_text(id: u64) -> str needs { Transport } fails { TransportError } {
+    let buffer = Vec.filled<u8>(100, 0)
+    let n = Transport.read(id, mut buffer.items.slice_mut(0, 100))?
+    std.text.from_utf8_lossy(buffer.view_of()[0..n])
+}
+
+test "a request arrives with its headers and body, the answer comes back" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Curl } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (got, reply) = all {
+            answer(l, [Piece { text: "HTTP/1.1 201 Created\r\nX-Example: a\r\nx-example: b\r\nContent-Length: 2\r\n\r\nok" }])?,
+            exchange(Request { post: true, headers: [("X-Example", "one"), ("Content-Type", "text/plain")], body: std.bytes.of_str("body"), ..local(port) }, 100)?
+        }
+        assert got.starts_with("POST /x HTTP/1.1\r\n")
+        assert got.contains("\r\nX-Example: one\r\n")
+        assert got.contains("\r\nUser-Agent: BloodLabel\r\n")
+        assert got.ends_with("\r\n\r\nbody")
+        assert reply.status == 201
+        assert header(reply.headers, "x-example") == .Some("a")
+        assert header(reply.headers, "missing") == .None
+        assert std.text.from_utf8_lossy(reply.body) == "ok"
+    }
+}
+
+test "an interim answer is skipped" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Curl } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (_, reply) = all {
+            answer(l, [Piece { text: "HTTP/1.1 103 Early Hints\r\nX-A: 1\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" }])?,
+            exchange(local(port), 100)?
+        }
+        assert reply.status == 200
+        assert header(reply.headers, "x-a") == .None
+    }
+}
+
+test "an answer in pieces is read while it arrives" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Curl } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (_, times) = all {
+            answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\none" }, Piece { text: "two", pause_ms: 600 }])?,
+            {
+                let start = std.perf.now_ns()
+                let id = Transport.open(local(port))?
+                defer Transport.close(id)
+                let _ = Transport.head(id)?
+                let first = read_text(id)?
+                let first_ms = (std.perf.now_ns() - start) / 1000000
+                let second = read_text(id)?
+                let end = read_text(id)?
+                (first, first_ms, second, end)
+            }
+        }
+        assert times.0 == "one"
+        assert times.1 < 500
+        assert times.2 == "two"
+        assert times.3 == ""
+    }
+}
+
+test "a redirect is not followed" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Curl } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let target = listener()?
+        defer std.sys.Net.close_quiet(move target)
+        let target_port = std.sys.Net.local_port(target)?
+        let (_, reply) = all {
+            answer(l, [Piece { text: "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:$target_port/\r\nContent-Length: 0\r\n\r\n" }])?,
+            exchange(local(port), 100)?
+        }
+        assert reply.status == 302
+        std.sys.Net.set_nonblocking(target, true)?
+        let visited = match move (try std.sys.Net.accept_nonblocking(target)) {
+            .Ok(fd) => { std.sys.Net.close_quiet(move fd); true }
+            .Err(_) => false
+        }
+        assert !visited
+    }
+}
+
+test "the C side refuses plain http to other hosts" {
+    provide { Curl } {
+        for url in ["http://127.0.0.1:80@evil.invalid/", "http://192.0.2.1/", "http://192.0.2.1:80/", "http://127.0.0.1:123456/", "http://127.0.0.1:80", "https://127.0.0.1:80/", ""] {
+            assert failure(Request { url: url.clone(), ..local(1) }) == .Some(.BadAddress)
+        }
+        // Without `plain`, only https.
+        assert failure(Request { plain: false, ..local(1) }) == .Some(.BadAddress)
+    }
+}
+
+test "a line break in a header is refused" {
+    provide { Curl } {
+        assert failure(Request { headers: [("X-A", "a\r\nX-B: b")], ..local(1) }) == .Some(.BadAddress)
+        assert failure(Request { headers: [("X-A", "a\nX-B: b")], ..local(1) }) == .Some(.BadAddress)
+        assert failure(Request { headers: [("X-A\n", "a")], ..local(1) }) == .Some(.BadAddress)
+        assert failure(Request { headers: [("X-A", "a\0")], ..local(1) }) == .Some(.BadAddress)
+    }
+    // The C side checks it once more.
+    provide { Native } {
+        let none: Vec<u8> = []
+        assert Native.open(2, "http://127.0.0.1:1/", "X-A: a\nX-B: b\n", 1, none, 100, 100, 1) == -2
+        assert Native.open(2, "http://127.0.0.1:1/", "X-A: a\r\n", 1, none, 100, 100, 1) == -2
+        assert Native.open(2, "http://127.0.0.1:1/\n", "", 0, none, 100, 100, 1) == -2
+    }
+}
+
+test "nobody listening is NotSent, a cut answer is Lost, a late one TimedOut" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Curl } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (_, cut) = all { answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nab" }])?, failure(local(port)) }
+        assert cut == .Some(.Lost)
+        let (_, silent) = all { answer(l, [])?, failure(local(port)) }
+        assert silent == .Some(.Lost)
+        // Not HTTP at all: the server may still have done what we asked for.
+        let (_, foreign) = all { answer(l, [Piece { text: "hello\r\n\r\n" }])?, failure(local(port)) }
+        assert foreign == .Some(.Lost)
+        let (_, late) = all { answer(l, [Piece { text: "", pause_ms: 500 }])?, failure(Request { total_ms: 200, ..local(port) }) }
+        assert late == .Some(.TimedOut)
+        assert failure(local(free_port()?)) == .Some(.NotSent)
+    }
+}
+
+test "an answer larger than allowed is refused" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Curl } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (_, large) = all {
+            answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n123456789" }])?,
+            try { let _ = exchange(local(port), 8)?; Option<Error>.None } catch { e => .Some(e) }
+        }
+        assert large == .Some(.BadAnswer)
+    }
+}
+
+test "stop_all ends a waiting read within a second, and later requests work" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Curl } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let start = std.perf.now_ns()
+        let (error, _) = all {
+            // Nobody accepts, so it waits.
+            failure(Request { total_ms: 5000, ..local(port) }),
+            { pause(200); Transport.stop_all() }
+        }
+        assert error == .Some(.Stopped)
+        assert std.perf.now_ns() - start < 1200000000
+    }
+}
+
+test "the 33rd request at once is refused, and closed or unknown ones are harmless" {
+    provide { Curl } {
+        let ids: Vec<u64> = []
+        for _ in 0..32 { ids.push(Transport.open(local(1))?) }
+        assert failure(local(1)) == .Some(.NotSent)
+        for id in ids { Transport.close(id) }
+        let id = Transport.open(local(1))?
+        Transport.close(id)
+        Transport.close(id)
+        Transport.close(0)
+        Transport.close(123456789)
+        assert (try Transport.head(id)).err() == .Some(.Closed)
+        assert (try Transport.head(0)).err() == .Some(.Closed)
+        assert (try read_text(id)).err() == .Some(.Closed)
+    }
+}
+
+@target(os: "linux")
+test "a certificate nobody signed is refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl } {
+        let dir = std.r#test.TempDir.with_prefix("suno-tls")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let key = dir.join("key")?
+        let cert = dir.join("cert")?
+        let make = std.sys.argv_command(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "2",
+            "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1", "-keyout", key.clone(), "-out", cert.clone()])
+        std.sys.timeout(mut make, 20000000000)
+        let _ = std.sys.Process.run(make)?
+        let port = free_port()?
+        let serve = std.sys.argv_command(["openssl", "s_server", "-accept", "127.0.0.1:$port", "-key", key, "-cert", cert, "-www", "-quiet", "-naccept", "1"])
+        std.sys.timeout(mut serve, 10000000000)
+        let request = Request { url: "https://127.0.0.1:$port/", plain: false, connect_ms: 2000, total_ms: 3000 }
+        // The time limit ends openssl in every case.
+        let (_, error) = all {
+            { let _ = std.sys.Process.run_status(serve)? },
+            {
+                let error = failure(request)
+                for _ in 0..50 {
+                    if error != .Some(.NotSent) { break }
+                    pause(50)
+                    error = failure(request)
+                }
+                error
+            }
+        }
+        assert error == .Some(.Tls)
+    }
+}
