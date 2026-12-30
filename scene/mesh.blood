@@ -1,0 +1,112 @@
+/// Triangle meshes. Each vertex is 11 numbers: position, normal, texture coordinate and tangent.
+namespace scene
+
+/// Vertices and the triangles between them.
+pub struct Mesh {
+    pub vertices: Vec<f32> = []
+    pub indices: Vec<u32> = []
+}
+
+/// Adds a vertex and answers its number.
+pub fn Mesh.vertex(mut m: Mesh, p: V3, n: V3, u: f32, v: f32, t: V3) -> u32 {
+    let ix = (m.vertices.len() / 11).to_u32()
+    for x in [p.x, p.y, p.z, n.x, n.y, n.z, u, v, t.x, t.y, t.z] { m.vertices.push(x) }
+    ix
+}
+
+/// Adds the triangle between three vertex numbers.
+pub fn Mesh.triangle(mut m: Mesh, a: u32, b: u32, c: u32) {
+    m.indices.push(a)
+    m.indices.push(b)
+    m.indices.push(c)
+}
+
+/// Adds a flat rectangle around `center`. `right` and `up` reach from the middle to the edges;
+/// the picture is upright when seen from where `right` cross `up` points.
+pub fn Mesh.quad(mut m: Mesh, center: V3, right: V3, up: V3) {
+    let n = right.cross(up).unit()
+    let t = right.unit()
+    let a = m.vertex(center.sub(right).add(up), n, 0.0, 0.0, t)
+    let b = m.vertex(center.add(right).add(up), n, 1.0, 0.0, t)
+    let c = m.vertex(center.add(right).sub(up), n, 1.0, 1.0, t)
+    let d = m.vertex(center.sub(right).sub(up), n, 0.0, 1.0, t)
+    m.triangle(a, b, c)
+    m.triangle(a, c, d)
+}
+
+/// Adds a flat ring in the x-y plane at depth `z`, facing +z or -z (`facing` is 1 or -1). The picture
+/// is laid over a square of half width `uv_radius`, and the tangent runs around the ring.
+pub fn Mesh.ring(mut m: Mesh, inner: f32, outer: f32, z: f32, facing: f32, uv_radius: f32, segments: u64) {
+    let n = V3.new(0.0, 0.0, facing)
+    let first = (m.vertices.len() / 11).to_u32()
+    for i in 0..=segments {
+        let (s, c) = std.f32.sin_cos(i.to_f32() / segments.to_f32() * std.f32.TAU)
+        let t = V3.new(-s, c, 0.0)
+        for radius in [inner, outer] {
+            let x = c * radius
+            let y = s * radius
+            let _ = m.vertex(V3.new(x, y, z), n, 0.5 + facing * x / (2.0 * uv_radius), 0.5 - y / (2.0 * uv_radius), t)
+        }
+    }
+    for i in 0..segments.to_u32() {
+        let a = first + i * 2
+        m.triangle(a, a + 1, a + 3)
+        m.triangle(a, a + 3, a + 2)
+    }
+}
+
+/// Adds the edge of a disk of `radius` around the z axis, from `-half` to `half` deep. Its
+/// texture coordinate is that of the rim.
+pub fn Mesh.rim(mut m: Mesh, radius: f32, half: f32, segments: u64) {
+    let first = (m.vertices.len() / 11).to_u32()
+    for i in 0..=segments {
+        let (s, c) = std.f32.sin_cos(i.to_f32() / segments.to_f32() * std.f32.TAU)
+        let n = V3.new(c, s, 0.0)
+        let t = V3.new(-s, c, 0.0)
+        for z in [half, -half] {
+            let _ = m.vertex(V3.new(c * radius, s * radius, z), n, 0.5 + c * 0.5, 0.5 - s * 0.5, t)
+        }
+    }
+    for i in 0..segments.to_u32() {
+        let a = first + i * 2
+        m.triangle(a, a + 1, a + 3)
+        m.triangle(a, a + 3, a + 2)
+    }
+}
+
+/// Adds a round floor in the x-z plane at height `y`, facing up.
+pub fn Mesh.floor(mut m: Mesh, radius: f32, y: f32, segments: u64) {
+    let up = V3.new(0.0, 1.0, 0.0)
+    let right = V3.new(1.0, 0.0, 0.0)
+    let middle = m.vertex(V3.new(0.0, y, 0.0), up, 0.5, 0.5, right)
+    let first = (m.vertices.len() / 11).to_u32()
+    for i in 0..=segments {
+        let (s, c) = std.f32.sin_cos(i.to_f32() / segments.to_f32() * std.f32.TAU)
+        let _ = m.vertex(V3.new(c * radius, y, s * radius), up, 0.5 + c * 0.5, 0.5 + s * 0.5, right)
+    }
+    for i in 0..segments.to_u32() { m.triangle(middle, first + i + 1, first + i) }
+}
+
+/// Adds a bent tube in the x-y plane: the part from angle `from` to `to` of a circle of `radius`
+/// around `center`, `tube` thick.
+pub fn Mesh.arc(mut m: Mesh, center: V3, radius: f32, tube: f32, from: f32, to: f32, segments: u64) {
+    let sides: u64 = 8
+    let first = (m.vertices.len() / 11).to_u32()
+    for i in 0..=segments {
+        let (s, c) = std.f32.sin_cos(from + (to - from) * i.to_f32() / segments.to_f32())
+        let out = V3.new(c, s, 0.0)
+        for k in 0..=sides {
+            let (ks, kc) = std.f32.sin_cos(k.to_f32() / sides.to_f32() * std.f32.TAU)
+            let n = out.scale(kc).add(V3.new(0.0, 0.0, ks))
+            let _ = m.vertex(center.add(out.scale(radius)).add(n.scale(tube)), n, 0.5, 0.5, V3.new(-s, c, 0.0))
+        }
+    }
+    let row = (sides + 1).to_u32()
+    for i in 0..segments.to_u32() {
+        for k in 0..sides.to_u32() {
+            let a = first + i * row + k
+            m.triangle(a, a + row, a + row + 1)
+            m.triangle(a, a + row + 1, a + 1)
+        }
+    }
+}
