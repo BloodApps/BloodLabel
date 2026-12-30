@@ -1,0 +1,68 @@
+namespace library
+
+/// The version of the file format, see "Changing the format" in docs/library.md.
+priv const FORMAT: u64 = 1
+
+/// The text of a file that holds `value`. `old` is the file as it was read, or `.Null`: its
+/// unknown top-level keys and the order of its keys stay. Fails with `Damaged` when `from_text`
+/// would refuse the text, so the package never writes a file that it cannot read.
+priv fn to_text<T: std.Json>(path: str, value: T, old: std.json.Value) -> str fails { Error } {
+    let new = parsed(path, std.bytes.of_str(std.json.encode(value)).view_of())?
+    let members: Vec<str> = ["\"format\":$FORMAT"]
+    if old is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == "format" { continue }
+            let text = if new.get_view(keys[i]) is .Some(changed) { changed.encode() } else { values[i].encode() }
+            members.push("${std.json.encode(keys[i])}:$text")
+        }
+    }
+    if new is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if old.get_view(keys[i]).is_none() {
+                members.push("${std.json.encode(keys[i])}:${values[i].encode()}")
+            }
+        }
+    }
+    let joined = "{${std.text.join(members, ",")}}"
+    let text = std.json.format_pretty(joined) catch { bad => fail damaged(path, bad, std.bytes.of_str(joined).view_of()) }
+    text.push("\n")
+    let _ = from_text<T>(path, std.bytes.of_str(text).view_of())?
+    text
+}
+
+/// Reads the text of the file `path`, which is only for the error.
+priv fn from_text<T: std.Json>(path: str, bytes: [u8]) -> T fails { Error } {
+    let all = parsed(path, bytes)?
+    // First of all, because a newer file may look different.
+    let format = if all.get_view("format") is .Some(number) { number.as_u64() ?? 0 } else { 0 }
+    if format == 0 { fail .Damaged { path: path.clone(), detail: "field `format`: expected a whole number from 1" } }
+    if format > FORMAT { fail .Newer { path: path.clone(), format } }
+    if all is .Object { keys, .. } {
+        let seen: Set<str> = Set.new()
+        for i in 0..keys.len() {
+            if !seen.insert(keys[i].clone()) {
+                fail .Damaged { path: path.clone(), detail: "field `${keys[i]}` is there twice" }
+            }
+        }
+    }
+    let value = std.json.decode_bytes<T>(bytes) catch { bad => fail damaged(path, bad, bytes) }
+    // What the types alone do not say. Only keys that `T` has count, others can hold anything.
+    let known = parsed(path, std.bytes.of_str(std.json.encode(value)).view_of())?
+    if known.get_view("settings") is .Some(settings) && !settings.is_object() {
+        fail .Damaged { path: path.clone(), detail: "field `settings`: expected an object" }
+    }
+    if known.get_view("rating") is .Some(rating) && !rating.is_null() {
+        let stars = rating.as_u64() ?? 0
+        if stars < 1 || stars > 5 { fail .Damaged { path: path.clone(), detail: "field `rating`: expected 1 to 5 or null" } }
+    }
+    value
+}
+
+/// Any JSON.
+priv fn parsed(path: str, bytes: [u8]) -> std.json.Value fails { Error } {
+    std.json.Value.parse_bytes(bytes) catch { bad => fail damaged(path, bad, bytes) }
+}
+
+priv fn damaged(path: str, bad: std.json.Bad, bytes: [u8]) -> Error {
+    .Damaged { path: path.clone(), detail: bad.format_in(bytes) }
+}

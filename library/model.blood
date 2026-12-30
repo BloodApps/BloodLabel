@@ -1,0 +1,101 @@
+namespace library
+
+/// Whether an artist is a band or one person.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Kind {
+    Band,
+    Solo,
+}
+
+/// How far a song is. The package stores it and draws no conclusions from it.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum State {
+    Draft,
+    InProgress,
+    Ready,
+    Kept,
+    Released,
+}
+
+/// Who made a part of a song.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Maker {
+    Human,
+    Ai,
+    Both,
+}
+
+/// A member of a band, or somebody in the credits of a song.
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Person {
+    pub name: str,
+    /// What the person does, any text, for example "drums".
+    pub role: str = "",
+}
+
+/// Who made the parts of a song. `.None` means unknown.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct AiUse {
+    pub lyrics: Option<Maker>,
+    pub music: Option<Maker>,
+    pub voice: Option<Maker>,
+}
+
+/// What `artist.json` holds. See docs/library.md for the file.
+@derive(Eq, Show, std.Json)
+pub struct Artist {
+    /// Any text. Two artists may have the same name.
+    pub name: str,
+    pub kind: Kind = .Solo,
+    pub bio: str = "",
+    pub members: Vec<Person> = [],
+    /// How the music sounds.
+    pub style: str = "",
+    /// How the voice sounds.
+    pub voice: str = "",
+    /// The id of a voice in the user's Suno account.
+    pub voice_id: Option<str> = .None,
+    /// One rule for the lyrics each.
+    pub writing_rules: Vec<str> = [],
+    /// Colours such as "#e0483e", the main one first. They are not checked.
+    pub colours: Vec<str> = [],
+}
+
+/// What `song.json` holds. See docs/library.md for the file.
+@derive(Eq, Show, std.Json)
+pub struct Song {
+    /// Any text, may be empty. Two songs may have the same title.
+    pub title: str,
+    pub state: State = .Draft,
+    /// What the song is about, as the user wrote it.
+    pub idea: str = "",
+    /// The style prompt for Suno.
+    pub style: str = "",
+    /// The Suno model, empty for Suno's default.
+    pub model: str = "",
+    /// Other settings for Suno, stored as they are. An object.
+    pub settings: std.json.Value = std.json.Value.Object { keys: std.buf.new<str>(), values: std.buf.new<std.json.Value>() },
+    /// The `suno_id` of the version to keep. Change it with `Library.choose`, which also takes
+    /// care of the sound. `Library.save` refuses another one.
+    pub chosen_version: Option<str> = .None,
+    pub credits: Vec<Person> = [],
+    pub ai_use: AiUse = AiUse { lyrics: .None, music: .None, voice: .None },
+}
+
+/// What the small file of a version holds. It is only an id, the sound stays at Suno.
+@derive(Eq, Show, std.Json)
+pub struct Version {
+    /// The id of the song at Suno, and the name of the file. Do not change it after creating.
+    pub suno_id: str,
+    /// A name the user gave, may be empty.
+    pub name: str = "",
+    /// When Suno made it, such as "2026-01-31T18:00:00Z", or empty. It is not checked.
+    pub made_at: str = "",
+    /// 1 to 5, or `.None` for not rated. Saving another number fails with `Damaged`.
+    pub rating: Option<u8> = .None,
+}

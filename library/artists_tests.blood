@@ -1,0 +1,307 @@
+namespace library
+
+priv const ID: str = "11111111-2222-4333-8444-555555555555"
+
+priv fn mira() -> Artist { Artist { name: "Mira Muster" } }
+
+/// The names of all artists, without a look at the problems.
+priv fn artist_names(lib: Library) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    [entry.value.name.clone() for entry in lib.artists()?.entries]
+}
+
+priv fn deleted_names(all: Vec<Deleted>) -> Vec<str> { [one.name.clone() for one in all] }
+
+/// The first artist, as after a restart.
+priv fn first_artist() -> Entry<Artist> needs { std.sys.Fs } fails { std.sys.IoError, std.NotFound } {
+    let all = Library.open("/l")?.artists()?
+    let first = all.entries.get_cloned(0)
+    let .Some(entry) = first else { fail std.NotFound {} }
+    entry
+}
+
+test "create and list artists" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        assert lib.artists()?.entries.is_empty()
+        let band = Artist { name: "The Paper Boats", kind: .Band, members: [Person { name: "Mira Muster", role: "drums" }] }
+        let made = lib.create_artist(band.clone())?
+        assert made.value == band
+        assert made.folder() == "/l/The Paper Boats"
+        assert std.sys.Fs.stat("/l/The Paper Boats/artist.json")?.kind is .File
+        assert std.sys.Fs.list("/l/The Paper Boats/songs")?.is_empty()
+        let listed = lib.artists()?
+        assert listed.problems.is_empty()
+        assert listed.entries.len() == 1
+        assert listed.entries[0].value == band
+        assert listed.entries[0].folder() == made.folder()
+        assert is_tidy()?
+    }
+}
+
+test "artists are sorted by name" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        for name in ["Ähre", "Bert", "anna"] { let _ = lib.create_artist(Artist { name: name.clone() })? }
+        assert artist_names(lib)? == ["anna", "Bert", "Ähre"]
+    }
+}
+
+test "real disk" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("library-")?
+        let root = "${temp.path()}/with space"
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let lib = Library.create(root)?
+        let strange = Artist { name: "Ä/Ö 🎸" }
+        let first = lib.create_artist(strange.clone())?
+        let second = lib.create_artist(strange.clone())?
+        assert leaf(first.folder()) == "Ä_Ö 🎸"
+        assert leaf(second.folder()) == "Ä_Ö 🎸 (2)"
+        assert std.sys.Fs.stat("${first.folder()}/artist.json")?.mode & 0o777 == 0o644
+        first.value.bio = "new"
+        lib.save(mut first)?
+        assert std.sys.Fs.stat("${first.folder()}/artist.json")?.mode & 0o777 == 0o644
+        let deleted = lib.delete_artist(second)?
+        let _ = lib.create_artist(strange.clone())?
+        lib.undo(deleted)?
+        let all = lib.artists()?
+        assert [entry.value.name.clone() for entry in all.entries] == ["Ä/Ö 🎸", "Ä/Ö 🎸", "Ä/Ö 🎸"]
+        assert all.problems.is_empty()
+        // The deleted one was called "(2)", and the new one took that name.
+        assert std.sys.Fs.exists("$root/Ä_Ö 🎸 (2) (2)/artist.json")?
+    }
+}
+
+test "names that need care" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let names = ["..", ".trash", "", "é".repeat(300), "artist.json", ".bloodlabel-tmp", "a\nb"]
+        for name in names { let _ = lib.create_artist(Artist { name: name.clone() })? }
+        let found = artist_names(lib)?
+        assert found.len() == names.len()
+        for name in names { assert found.contains(name) }
+        assert lib.artists()?.problems.is_empty()
+    }
+}
+
+test "save" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        artist.value.bio = "one"
+        lib.save(mut artist)?
+        artist.value.bio = "two"
+        lib.save(mut artist)?
+        artist.value.name = "Mia Muster"
+        lib.rename_artist(mut artist)?
+        artist.value.bio = "three"
+        lib.save(mut artist)?
+        assert first_artist()?.value == artist.value
+        assert first_artist()?.value.bio == "three"
+        assert is_tidy()?
+    }
+}
+
+test "save keeps keys that the app does not know" {
+    provide { std.sys.MemFs } {
+        by_hand("/l/Mira/artist.json", r#"{"format":1,"name":"Mira","note":[1.50]}"#)?
+        let artist = first_artist()?
+        artist.value.bio = "new"
+        Library.open("/l")?.save(mut artist)?
+        let text = std.sys.Fs.read_text("/l/Mira/artist.json")?
+        assert text.contains("\"note\": [\n    1.50\n  ]")
+        assert text.contains("\"bio\": \"new\"")
+    }
+}
+
+test "rename an artist" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        by_hand("${artist.folder()}/songs/extra.txt", "mine")?
+        artist.value.name = "Mia/Muster"
+        lib.rename_artist(mut artist)?
+        assert artist.folder() == "/l/Mia_Muster"
+        assert std.sys.Fs.read_text("/l/Mia_Muster/songs/extra.txt")? == "mine"
+        assert !std.sys.Fs.exists("/l/Mira Muster")?
+        // The same name again.
+        lib.rename_artist(mut artist)?
+        assert artist.folder() == "/l/Mia_Muster"
+        // A name that is taken.
+        let _ = lib.create_artist(mira())?
+        artist.value.name = "Mira Muster"
+        lib.rename_artist(mut artist)?
+        assert artist.folder() == "/l/Mira Muster (2)"
+        lib.rename_artist(mut artist)?
+        assert artist.folder() == "/l/Mira Muster (2)"
+        assert artist_names(lib)? == ["Mira Muster", "Mira Muster"]
+    }
+}
+
+test "hand edits" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        let edited = r#"{"format":1,"name":"By hand"}"#
+        by_hand("/l/Mira Muster/artist.json", edited)?
+        assert artist_names(lib)? == ["By hand"]
+        artist.value.name = "Other"
+        assert try { lib.save(mut artist)?; false } catch { Error.ChangedOnDisk { .. } => true, _ => ? }
+        assert try { lib.rename_artist(mut artist)?; false } catch { Error.ChangedOnDisk { .. } => true, _ => ? }
+        assert std.sys.Fs.read_text("/l/Mira Muster/artist.json")? == edited
+        std.sys.Fs.remove("/l/Mira Muster/artist.json")?
+        assert try { lib.save(mut artist)?; false } catch { Error.ChangedOnDisk { .. } => true, _ => ? }
+        assert !std.sys.Fs.exists("/l/Mira Muster/artist.json")?
+        // A folder that was renamed by hand keeps its artist.
+        by_hand("/l/Any Folder/artist.json", edited)?
+        assert artist_names(lib)? == ["By hand"]
+    }
+}
+
+test "problems are reported and nothing is changed" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let _ = lib.create_artist(mira())?
+        by_hand("/l/a damaged/artist.json", "{")?
+        by_hand("/l/b newer/artist.json", r#"{"format":2,"who":"N"}"#)?
+        std.sys.Fs.make_dir_all("/l/c missing/songs")?
+        by_hand("/elsewhere/artist.json", r#"{"format":1,"name":"N"}"#)?
+        std.sys.Fs.make_dir_all("/l/d link")?
+        std.sys.Fs.symlink("/elsewhere/artist.json", "/l/d link/artist.json")?
+        std.sys.Fs.make_dir_all("/l/e folder/artist.json")?
+        std.sys.Fs.symlink("/elsewhere", "/l/f link")?
+
+        let listed = lib.artists()?
+        assert [entry.value.name.clone() for entry in listed.entries] == ["Mira Muster"]
+        assert listed.problems.len() == 6
+        assert listed.problems[0] is Error.Damaged { path, .. } && path == "/l/a damaged/artist.json"
+        assert listed.problems[1] == Error.Newer { path: "/l/b newer/artist.json", format: 2 }
+        assert listed.problems[2] == Error.Missing { path: "/l/c missing/artist.json" }
+        assert listed.problems[3] == Error.Link { path: "/l/d link/artist.json" }
+        assert listed.problems[4] is Error.Damaged { path, .. } && path == "/l/e folder/artist.json"
+        assert listed.problems[5] == Error.Link { path: "/l/f link" }
+
+        // Work on the good artist leaves them alone.
+        let _ = lib.create_artist(Artist { name: "a damaged" })?
+        assert std.sys.Fs.read_text("/l/a damaged/artist.json")? == "{"
+        assert std.sys.Fs.read_text("/l/b newer/artist.json")? == r#"{"format":2,"who":"N"}"#
+        assert std.sys.Fs.read_link("/l/d link/artist.json")? == "/elsewhere/artist.json"
+        assert std.sys.Fs.read_link("/l/f link")? == "/elsewhere"
+        assert std.sys.Fs.read_text("/elsewhere/artist.json")? == r#"{"format":1,"name":"N"}"#
+    }
+}
+
+/// One file that the system refuses to read.
+layer Locked: std.sys.Fs needs { std.sys.Fs } {
+    fn read(path: str) -> Vec<u8> fails { std.sys.IoError } {
+        if path == "/l/Locked/artist.json" { fail std.sys.IoError { kind: std.sys.IoKind.Denied, path: path.clone() } }
+        std.sys.Fs.read(path)?
+    }
+    ..
+}
+
+test "an unreadable file does not hide the others" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let _ = lib.create_artist(mira())?
+        let _ = lib.create_artist(Artist { name: "Locked" })?
+        provide { Locked } {
+            let listed = lib.artists()?
+            assert listed.entries.len() == 1
+            assert listed.problems == [Error.Unreadable { path: "/l/Locked/artist.json", kind: std.sys.IoKind.Denied }]
+        }
+    }
+}
+
+test "other things in the folder" {
+    provide { std.sys.MemFs } {
+        by_hand("/l/Album/track.flac", "sound")?
+        by_hand("/l/list.m3u", "list")?
+        by_hand("/l/.hidden/artist.json", r#"{"format":1,"name":"N"}"#)?
+        by_hand("/elsewhere/track.flac", "sound")?
+        std.sys.Fs.symlink("/elsewhere", "/l/linked album")?
+        std.sys.Fs.symlink("/nowhere", "/l/broken link")?
+        let lib = Library.create("/l")?
+        let listed = lib.artists()?
+        assert listed.entries.is_empty()
+        assert listed.problems.is_empty()
+        let made = lib.create_artist(Artist { name: "Album" })?
+        assert made.folder() == "/l/Album (2)"
+        assert std.sys.Fs.read_text("/l/Album/track.flac")? == "sound"
+        assert std.sys.Fs.read_text("/l/list.m3u")? == "list"
+        assert std.sys.Fs.read_link("/l/linked album")? == "/elsewhere"
+    }
+}
+
+test "delete and undo an artist" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        by_hand("${artist.folder()}/extra.txt", "mine")?
+        let _ = lib.delete_artist(artist)?
+        assert lib.artists()?.entries.is_empty()
+        assert std.sys.Fs.read_text("/l/.trash/1/Mira Muster/extra.txt")? == "mine"
+
+        // After a restart.
+        let again = Library.open("/l")?
+        let trash = again.deleted_artists()?
+        assert deleted_names(trash) == ["Mira Muster"]
+        again.undo(trash[0])?
+        assert artist_names(again)? == ["Mira Muster"]
+        assert std.sys.Fs.read_text("/l/Mira Muster/extra.txt")? == "mine"
+        assert again.deleted_artists()?.is_empty()
+        assert std.sys.Fs.list("/l/.trash")?.is_empty()
+        assert try { again.undo(trash[0])?; false } catch { std.sys.IoError { .. } => true, _ => ? }
+        assert artist_names(again)? == ["Mira Muster"]
+    }
+}
+
+test "undo when the name was used again" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let deleted = lib.delete_artist(lib.create_artist(mira())?)?
+        let _ = lib.create_artist(mira())?
+        lib.undo(deleted)?
+        assert artist_names(lib)? == ["Mira Muster", "Mira Muster"]
+        assert std.sys.Fs.exists("/l/Mira Muster (2)/artist.json")?
+    }
+}
+
+test "the last deleted artist comes first" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        assert lib.deleted_artists()?.is_empty()
+        for name in ["B", "C", "A"] { let _ = lib.delete_artist(lib.create_artist(Artist { name: name.clone() })?)? }
+        // More than nine, so that the numbers are not sorted as text.
+        std.sys.Fs.rename("/l/.trash/3", "/l/.trash/10")?
+        std.sys.Fs.make_dir_all("/l/.trash/11")?
+        std.sys.Fs.make_dir_all("/l/.trash/not a number/X")?
+        by_hand("/l/.trash/12", "a file")?
+        assert deleted_names(lib.deleted_artists()?) == ["A", "C", "B"]
+    }
+}
+
+test "undo goes by the place in the trash" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let deleted = lib.delete_artist(lib.create_artist(mira())?)?
+        // Anybody can change the public name.
+        deleted.name = "../outside"
+        lib.undo(deleted)?
+        assert !std.sys.Fs.exists("/outside")?
+        assert std.sys.Fs.exists("/l/Mira Muster/artist.json")?
+    }
+}
+
+test "after a rename the listing finds what an old Deleted does not" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        let stale = lib.delete_song(lib.create_song(artist, boats())?)?
+        artist.value.name = "Mia Muster"
+        lib.rename_artist(mut artist)?
+        assert try { lib.undo(stale)?; false } catch { std.sys.IoError { kind, .. } => kind == std.sys.IoKind.NotFound, _ => ? }
+        lib.undo(lib.deleted_songs(artist)?[0])?
+        assert song_titles(lib, artist)? == ["Paper Boats"]
+    }
+}
