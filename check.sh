@@ -19,7 +19,15 @@ done
 if grep -rl --include='*.blood' --exclude-dir=build 'std\.Unsafe' .; then
   echo "std.Unsafe is not allowed" >&2; exit 1
 fi
-if grep -n 'VERIFYPEER\|VERIFYHOST' suno/http.c; then echo "suno must not change certificate checks" >&2; exit 1; fi
+# suno must not change libcurl's certificate checks. It names options by number, so only the
+# numbers it needs are allowed. None of them concerns certificates.
+options=$(sed -n 's/^ *# *define *OPT_[A-Z_]* *//p' suno/http.c | sort -n | tr '\n' ' ')
+if [ "$options" != "19 20 32 47 52 80 84 99 155 156 181 265 10001 10002 10018 10023 10029 10165 10177 20011 20079 30120 " ]; then
+  echo "suno/http.c has other libcurl options than check.sh allows: $options" >&2; exit 1
+fi
+if grep -n 'SET(\|curl_easy_setopt' suno/http.c | grep -v 'SET(OPT_[A-Z_]*, \|SET(option, value)\|curl_easy_setopt(r->easy, \(OPT_URL\|option\), \|X(int, curl_easy_setopt, '; then
+  echo "suno/http.c must name each libcurl option as OPT_..." >&2; exit 1
+fi
 blood check
 # Only our packages: ui is checked by its own project.
 ours=$(sed '/^ *\/\//d' workspace.blood | tr -d '\r\n' | sed 's/.*members: *\[\([^]]*\)\].*/\1/' | tr ',' '\n' | tr -d ' "' | grep -v '^build/deps/' | tr '\n' ' ')

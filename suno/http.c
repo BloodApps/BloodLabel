@@ -1,7 +1,7 @@
 // HTTP requests through the system's libcurl, one new connection for each request.
 // libcurl is opened at run time and the few types and numbers are declared here: no -dev package needed.
-// libcurl checks certificate and host name by itself. Nothing here changes that, and check.sh refuses
-// the options that could. Redirects are never followed, and nothing is ever sent twice.
+// libcurl checks certificate and host name by itself. Nothing here changes that, and check.sh allows
+// only the options below. Redirects are never followed, and nothing is ever sent twice.
 // Nothing here prints, so no token and no address can reach a log.
 
 #include <stddef.h>
