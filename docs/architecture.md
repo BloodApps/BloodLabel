@@ -42,4 +42,4 @@ The other tasks add no package:
 
 ## The window library
 
-`ui.sh` downloads Blood's window library `ui` at a fixed commit, applies `ui-patch/` and puts it into `build/deps/`. `window` allows its C code with `allow_ffi: true`.
+`ui.sh` downloads Blood's window library `ui` at a fixed commit, applies `ui-patch/` and puts it into `build/deps/`. `window` allows its C code with `allow_ffi: true`. The patch also asks for the strong graphics chip and adds four functions, with which another package can draw into the window (`ui-patch/files/linux/br_scene_host.h`).
