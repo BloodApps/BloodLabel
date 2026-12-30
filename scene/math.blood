@@ -1,0 +1,125 @@
+/// The little vector and matrix math the scene needs. Right-handed, y up, angles in radians.
+namespace scene
+
+/// A point or a direction.
+@derive(Copy)
+pub struct V3 {
+    pub x: f32
+    pub y: f32
+    pub z: f32
+}
+
+/// The point or direction `x`, `y`, `z`.
+pub fn V3.new(x: f32, y: f32, z: f32) -> V3 { V3 { x, y, z } }
+/// `a` plus `b`.
+pub fn V3.add(a: V3, b: V3) -> V3 { V3.new(a.x + b.x, a.y + b.y, a.z + b.z) }
+/// `a` minus `b`.
+pub fn V3.sub(a: V3, b: V3) -> V3 { V3.new(a.x - b.x, a.y - b.y, a.z - b.z) }
+/// `a` times `s`.
+pub fn V3.scale(a: V3, s: f32) -> V3 { V3.new(a.x * s, a.y * s, a.z * s) }
+/// The dot product.
+pub fn V3.dot(a: V3, b: V3) -> f32 { a.x * b.x + a.y * b.y + a.z * b.z }
+/// The cross product, right-handed.
+pub fn V3.cross(a: V3, b: V3) -> V3 { V3.new(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) }
+
+/// The same direction with length 1; a zero vector stays zero.
+pub fn V3.unit(a: V3) -> V3 {
+    let len = std.f32.hypot(std.f32.hypot(a.x, a.y), a.z)
+    if len > 0.0 { a.scale(1.0 / len) } else { a }
+}
+
+/// A 4 by 4 matrix, column by column, as the shader reads it.
+@derive(Copy)
+pub struct M4 { pub m: [f32; 16] }
+
+/// The matrix that changes nothing.
+pub fn M4.identity() -> M4 {
+    M4 { m: [1.0, 0.0, 0.0, 0.0,  0.0, 1.0, 0.0, 0.0,  0.0, 0.0, 1.0, 0.0,  0.0, 0.0, 0.0, 1.0] }
+}
+
+/// `a.mul(b)` moves a point by `b` first and then by `a`.
+pub fn M4.mul(a: M4, b: M4) -> M4 {
+    let out = M4.identity()
+    for c in 0..4u64 {
+        for r in 0..4u64 {
+            let s: f32 = 0.0
+            for k in 0..4u64 { s += a.m[k * 4 + r] * b.m[c * 4 + k] }
+            out.m[c * 4 + r] = s
+        }
+    }
+    out
+}
+
+/// Moves by `p`.
+pub fn M4.translate(p: V3) -> M4 {
+    let out = M4.identity()
+    out.m[12] = p.x
+    out.m[13] = p.y
+    out.m[14] = p.z
+    out
+}
+
+/// Turns by `a` around the x axis.
+pub fn M4.rotate_x(a: f32) -> M4 {
+    let (s, c) = std.f32.sin_cos(a)
+    let out = M4.identity()
+    out.m[5] = c
+    out.m[6] = s
+    out.m[9] = -s
+    out.m[10] = c
+    out
+}
+
+/// Turns by `a` around the y axis.
+pub fn M4.rotate_y(a: f32) -> M4 {
+    let (s, c) = std.f32.sin_cos(a)
+    let out = M4.identity()
+    out.m[0] = c
+    out.m[2] = -s
+    out.m[8] = s
+    out.m[10] = c
+    out
+}
+
+/// Turns by `a` around the z axis.
+pub fn M4.rotate_z(a: f32) -> M4 {
+    let (s, c) = std.f32.sin_cos(a)
+    let out = M4.identity()
+    out.m[0] = c
+    out.m[1] = s
+    out.m[4] = -s
+    out.m[5] = c
+    out
+}
+
+/// A point moved by the matrix.
+pub fn M4.point(a: M4, p: V3) -> V3 {
+    V3.new(
+        a.m[0] * p.x + a.m[4] * p.y + a.m[8] * p.z + a.m[12],
+        a.m[1] * p.x + a.m[5] * p.y + a.m[9] * p.z + a.m[13],
+        a.m[2] * p.x + a.m[6] * p.y + a.m[10] * p.z + a.m[14])
+}
+
+/// A direction turned by the matrix, without its translation.
+pub fn M4.direction(a: M4, p: V3) -> V3 {
+    V3.new(
+        a.m[0] * p.x + a.m[4] * p.y + a.m[8] * p.z,
+        a.m[1] * p.x + a.m[5] * p.y + a.m[9] * p.z,
+        a.m[2] * p.x + a.m[6] * p.y + a.m[10] * p.z)
+}
+
+/// The view of an eye at `eye` that looks at `target`.
+pub fn M4.look_at(eye: V3, target: V3) -> M4 {
+    let f = target.sub(eye).unit()
+    let s = f.cross(V3.new(0.0, 1.0, 0.0)).unit()
+    let u = s.cross(f)
+    M4 { m: [s.x, u.x, -f.x, 0.0,  s.y, u.y, -f.y, 0.0,  s.z, u.z, -f.z, 0.0,  -s.dot(eye), -u.dot(eye), f.dot(eye), 1.0] }
+}
+
+/// A perspective with the vertical angle `fov`, depth 0 to 1 as wgpu expects it.
+pub fn M4.perspective(fov: f32, aspect: f32, near: f32, far: f32) -> M4 {
+    let (s, c) = std.f32.sin_cos(fov * 0.5)
+    let h = c / s
+    let r = far / (near - far)
+    M4 { m: [h / aspect, 0.0, 0.0, 0.0,  0.0, h, 0.0, 0.0,  0.0, 0.0, r, -1.0,  0.0, 0.0, r * near, 0.0] }
+}
