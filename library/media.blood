@@ -1,0 +1,27 @@
+namespace library
+
+/// The lyrics of a song. Change `text`, then save it with `Library.save_lyrics`.
+pub struct Lyrics {
+    pub text: str,
+    priv file: str,
+    /// What the file held, to notice changes by others.
+    priv seen: Vec<u8>,
+}
+
+/// The lyrics of `song`, empty if there is no file yet. Fails with `Damaged` if the file is not
+/// UTF-8 text.
+pub fn Library.lyrics(_lib: Library, song: Entry<Song>) -> Lyrics needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let file = "${song.folder()}/lyrics.txt"
+    let seen = read_or_empty(file)?
+    let text = std.text.from_utf8_slice(seen.view_of()) catch {
+        std.Malformed { at } => fail Error.Damaged { path: file.clone(), detail: "not UTF-8 at byte $at" },
+    }
+    Lyrics { text, file, seen }
+}
+
+/// Saves `lyrics` exactly as they are. Fails with `ChangedOnDisk` if somebody changed or deleted
+/// the file since it was read. After any failure the old text is still whole.
+pub fn Library.save_lyrics(lib: Library, mut lyrics: Lyrics) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let new = std.bytes.of_str(lyrics.text)
+    update(lib, lyrics.file, mut lyrics.seen, move new)?
+}

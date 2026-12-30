@@ -86,7 +86,7 @@ pub fn Library.artists(lib: Library) -> Listing<Artist> needs { std.sys.Fs } fai
 /// Creates a new artist in a new folder. Never touches another artist, also with the same name.
 pub fn Library.create_artist(lib: Library, move artist: Artist) -> Entry<Artist> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
     let name = artist.name.clone()
-    create_folder(lib, lib.root, name, artist_shape(), move artist)?
+    create_folder(lib, lib.root, name, Shape { file: "artist.json", subfolder: "songs" }, move artist)?
 }
 
 /// Saves `artist`, then names its folder after its name. Songs that were read before still have
@@ -107,6 +107,41 @@ pub fn Library.deleted_artists(lib: Library) -> Vec<Deleted> needs { std.sys.Fs 
     deleted_in(lib.root)?
 }
 
+/// All songs of `artist`, sorted by title without regard to upper and lower case.
+pub fn Library.songs(_lib: Library, artist: Entry<Artist>) -> Listing<Song> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let listing = read_all<Song>(songs_folder(artist), "song.json", true)?
+    listing.entries.sort_by { a, b => std.text.lower(a.value.title).cmp(std.text.lower(b.value.title)) }
+    move listing
+}
+
+/// Creates a new song in a new folder. Never touches another song, also with the same title.
+/// Fails with `NotFound` if the folder of `artist` is gone.
+pub fn Library.create_song(lib: Library, artist: Entry<Artist>, move song: Song) -> Entry<Song> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let songs = songs_folder(artist)
+    ensure_dir(songs)?
+    if is_link(songs)? { fail .Link { path: move songs } }
+    let title = song.title.clone()
+    create_folder(lib, songs, title, Shape { file: "song.json", subfolder: "versions" }, move song)?
+}
+
+/// Saves `song`, then names its folder after its title. If only the second step fails, the new
+/// title is saved and `song` can be used further. Versions and lyrics that were read before still
+/// have the old folder, so read them again.
+pub fn Library.rename_song(lib: Library, mut song: Entry<Song>) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    lib.save(mut song)?
+    rename_folder(mut song.file, song.value.title)?
+}
+
+/// Moves the song into the trash of its artist, with lyrics, cover, sound and versions.
+pub fn Library.delete_song(_lib: Library, song: Entry<Song>) -> Deleted needs { std.sys.Fs } fails { std.sys.IoError } {
+    to_trash(song.folder())?
+}
+
+/// The deleted songs of `artist`, the last deleted one first.
+pub fn Library.deleted_songs(_lib: Library, artist: Entry<Artist>) -> Vec<Deleted> needs { std.sys.Fs } fails { std.sys.IoError } {
+    deleted_in(songs_folder(artist))?
+}
+
 /// Moves something back from the trash. If the name is taken by now, an artist or song gets a
 /// folder such as `name (2)`. Fails with `NotFound` if it is not in the trash any more.
 pub fn Library.undo(_lib: Library, deleted: Deleted) needs { std.sys.Fs } fails { std.sys.IoError } {
@@ -121,7 +156,7 @@ priv struct Shape {
     subfolder: str,
 }
 
-priv fn artist_shape() -> Shape { Shape { file: "artist.json", subfolder: "songs" } }
+priv fn songs_folder(artist: Entry<Artist>) -> str { "${artist.folder()}/songs" }
 
 /// Reads `"$dir/<name>/$file"` for every folder in `dir`. A missing `dir` holds nothing.
 /// `strict` says that everything in `dir` should be an entry, so a folder without the file is a
@@ -129,6 +164,7 @@ priv fn artist_shape() -> Shape { Shape { file: "artist.json", subfolder: "songs
 priv fn read_all<T: std.Json>(dir: str, file: str, strict: bool) -> Listing<T> needs { std.sys.Fs } fails { std.sys.IoError } {
     let entries: Vec<Entry<T>> = []
     let problems: Vec<Error> = []
+    if is_link(dir)? { return Listing { entries: [], problems: [.Link { path: dir.clone() }] } }
     for item in list_or_empty(dir)? {
         let folder = "$dir/${item.name}"
         let path = "$folder/$file"

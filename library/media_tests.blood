@@ -1,0 +1,56 @@
+namespace library
+
+/// A new library with one song.
+priv fn one_song() -> Entry<Song> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lib = Library.create("/l")?
+    lib.create_song(lib.create_artist(Artist { name: "A" })?, Song { title: "S" })?
+}
+
+test "lyrics" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        let lyrics = lib.lyrics(song)?
+        assert lyrics.text == ""
+        lib.save_lyrics(mut lyrics)?
+        assert lib.lyrics(song)?.text == ""
+        lyrics.text = "Boats on the water 🎸\r\n\r\nno end of line"
+        lib.save_lyrics(mut lyrics)?
+        assert std.sys.Fs.read_text("/l/A/songs/S/lyrics.txt")? == lyrics.text
+        assert lib.lyrics(song)?.text == lyrics.text
+        lyrics.text = "second"
+        lib.save_lyrics(mut lyrics)?
+        assert lib.lyrics(song)?.text == "second"
+    }
+}
+
+test "lyrics edited by hand" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        let lyrics = lib.lyrics(song)?
+        by_hand("/l/A/songs/S/lyrics.txt", "by hand")?
+        lyrics.text = "from the app"
+        assert try { lib.save_lyrics(mut lyrics)?; false } catch { Error.ChangedOnDisk { .. } => true, _ => ? }
+        assert lib.lyrics(song)?.text == "by hand"
+    }
+}
+
+test "lyrics that cannot be used" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        let lyrics = lib.lyrics(song)?
+        let path = "/l/A/songs/S/lyrics.txt"
+        let broken: Vec<u8> = ['a', 0xff, 'b']
+        std.sys.Fs.write(path, broken)?
+        assert try { let _ = lib.lyrics(song)?; false } catch { Error.Damaged { path: at, .. } => at == path, _ => ? }
+        assert try { lib.save_lyrics(mut lyrics)?; false } catch { Error.ChangedOnDisk { .. } => true, _ => ? }
+        assert std.sys.Fs.read(path)? == broken
+        std.sys.Fs.remove(path)?
+        std.sys.Fs.symlink("/l/A/artist.json", path)?
+        assert try { let _ = lib.lyrics(song)?; false } catch { Error.Link { .. } => true, _ => ? }
+        assert try { lib.save_lyrics(mut lyrics)?; false } catch { Error.Link { .. } => true, _ => ? }
+        assert std.sys.Fs.read_link(path)? == "/l/A/artist.json"
+    }
+}
