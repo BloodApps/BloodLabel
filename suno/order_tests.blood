@@ -449,3 +449,46 @@ test "texts and sliders outside of Suno's limits are refused before anything is 
         assert order_error(NewSong { title: "a" }) == .Some(.BadValue { field: "lyrics" })
     }
 }
+
+/// An error text with everything that must not come through.
+priv fn dirty_text() -> str { "line\nfake-access-1 fake-refresh-1 ${std.text.repeat("\u{fc}", 600)}" }
+
+priv fn is_clean(text: str) -> bool {
+    // `Unknown.after` has the name of the error around the text.
+    std.text.char_count(text) <= 540 && !text.contains("\n") && !text.contains("fake-access") && !text.contains("fake-refresh") && text.contains("line ")
+}
+
+test "a refusal before the call itself is cleaned, too" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                for code in [-32602i64, -32603] {
+                    suno_fake.Fake.fault("tools/list", .RpcError { code, text: dirty_text() })
+                    match account_error() {
+                        .Some(.Refused { text }) => { assert code == -32602 && is_clean(text) }
+                        .Some(.Unclear { text }) => { assert code == -32603 && is_clean(text) }
+                        _ => fail Error.BadAnswer,
+                    }
+                }
+                let order = Order.new(NewSong { style: "example pop" })?
+                suno_fake.Fake.fault("tools/list", .RpcError { code: -32602, text: dirty_text() })
+                let .Some(.Refused { text }) = create_error(mut order) else { fail Error.BadAnswer }
+                assert is_clean(text)
+                // A loaded order is in doubt, so the text ends up in `after`.
+                let loaded = Order.from_json(Order.to_json(order))?
+                suno_fake.Fake.fault("tools/list", .RpcError { code: -32602, text: dirty_text() })
+                let .Some(.Unknown { after }) = create_error(mut loaded) else { fail Error.BadAnswer }
+                assert is_clean(after)
+                // The same for `initialize` of an old server.
+                suno_fake.Fake.set(.Protocol { old: true })
+                suno_fake.Fake.fault("initialize", .RpcError { code: -32602, text: dirty_text() })
+                let .Some(.Refused { text: old }) = account_error() else { fail Error.BadAnswer }
+                assert is_clean(old)
+            }
+        }
+    }
+}

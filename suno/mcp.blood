@@ -102,6 +102,11 @@ priv fn offered(answer: Answer) -> Vec<str> {
 /// Finds out once which protocol the server speaks. This never costs anything, so that nothing
 /// that costs something has to be sent twice for it.
 priv fn agree(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, dialect: std.sync.Mutex<Dialect>) needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+    agree_unclean(site, tokens, view, dialect) catch { e => fail clean_error(tokens, e) }
+}
+
+/// Its errors have Suno's words as they came.
+priv fn agree_unclean(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, dialect: std.sync.Mutex<Dialect>) needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
     dialect.with { mut d =>
         if !d.version.is_empty() { return () }
         let next = Dialect { version: NEW_VERSION, session: "", tools: [], last_id: d.last_id }
@@ -266,7 +271,16 @@ priv fn clean_text(tokens: std.sync.Mutex<Held>, text: str) -> str {
     for c in plain.chars() {
         if count == 500 { break }
         count += 1
-        if c < 32 || (c >= 127 && c < 160) { short.push(" ") } else { std.text.push_char(mut short, c) }
+        std.text.push_char(mut short, c)
     }
-    short
+    one_line(short)
+}
+
+/// Turns control characters into spaces: in a terminal they could do more than show text.
+priv fn one_line(text: str) -> str {
+    let line = ""
+    for c in text.chars() {
+        if c < 32 || (c >= 127 && c < 160) { line.push(" ") } else { std.text.push_char(mut line, c) }
+    }
+    line
 }

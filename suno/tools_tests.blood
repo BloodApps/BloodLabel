@@ -449,3 +449,18 @@ test "the stream check returns status and type and reads no more than 64 KiB" {
         }
     }
 }
+
+test "control characters in Suno's texts become spaces" {
+    let bad = "a\\u001b[31m\\n\\u0085b"
+    let good = "a [31m  b"
+    let s = read_song(json("{\"id\":\"song-1\",\"status\":\"$bad\",\"title\":\"$bad\",\"error\":\"$bad\",\"moderation_warning\":\"$bad\",\"created_at\":\"$bad\",\"metadata\":{\"model\":\"$bad\",\"style\":\"$bad\"}}"))?
+    assert s.title == good
+    for text in [s.error, s.notice, s.created_at, s.model, s.style] { assert text == .Some(good.clone()) }
+    let v = read_voices(json("{\"voices\":[{\"id\":\"voice-1\",\"name\":\"$bad\",\"description\":\"$bad\"}]}"))?
+    assert v.voices[0].name == good
+    assert v.voices[0].description == good
+    let a = read_account(json("{\"suno_account\":{\"plan\":\"$bad\",\"renews_on\":\"$bad\"},\"allowed_models\":[\"$bad\"]}"))?
+    assert a.plan == good
+    assert a.renews_on == .Some(good.clone())
+    assert a.models == [good]
+}

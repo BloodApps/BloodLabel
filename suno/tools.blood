@@ -85,11 +85,16 @@ priv fn some_text(v: std.json.Value, name: str) -> Option<str> {
     if text.is_empty() { .None } else { .Some(text) }
 }
 
+/// Like `text_field` and `some_text`, for words that the user will see.
+priv fn shown_field(v: std.json.Value, name: str) -> str { one_line(text_field(v, name)) }
+
+priv fn shown_text(v: std.json.Value, name: str) -> Option<str> { some_text(v, name).map { move t => one_line(t) } }
+
 priv fn either(a: Option<str>, b: Option<str>) -> Option<str> { if a.is_some() { a.clone() } else { b.clone() } }
 
 priv fn first_text(v: std.json.Value, names: [str]) -> Option<str> {
     for name in names {
-        let text = some_text(v, name)
+        let text = shown_text(v, name)
         if text.is_some() { return text }
     }
     .None
@@ -107,7 +112,7 @@ priv fn texts(v: std.json.Value, name: str) -> Vec<str> {
     let found: Vec<str> = []
     if v.get_view(name) is .Some(list) {
         for i in 0..list.len() {
-            if list.at_view(i) is .Some(item) && item.as_str() is .Some(text) { found.push(text.clone()) }
+            if list.at_view(i) is .Some(item) && item.as_str() is .Some(text) { found.push(one_line(text)) }
         }
     }
     found
@@ -122,9 +127,9 @@ priv fn web_address(v: std.json.Value, name: str) -> Option<str> {
 priv fn read_account(v: std.json.Value) -> Account fails { Error } {
     let .Some(a) = v.get_view("suno_account") else { fail .BadAnswer }
     if !a.is_object() { fail .BadAnswer }
-    let plan = text_field(a, "plan")
-    if plan.is_empty() { plan = text_field(a, "plan_name") }
-    if plan.is_empty() && a.get_view("plan") is .Some(p) { plan = text_field(p, "name") }
+    let plan = shown_field(a, "plan")
+    if plan.is_empty() { plan = shown_field(a, "plan_name") }
+    if plan.is_empty() && a.get_view("plan") is .Some(p) { plan = shown_field(p, "name") }
     Account {
         plan,
         credits: first_number(a, ["credits_remaining", "credits_left", "remaining_credits", "total_credits_left", "credits"]),
@@ -148,7 +153,7 @@ priv fn read_voices(v: std.json.Value) -> Voices fails { Error } {
         let id = text_field(item, "id")
         if id.is_empty() { continue }
         voices.push(Voice {
-            id, name: text_field(item, "name"), description: text_field(item, "description"), image_url: web_address(item, "image_url"),
+            id, name: shown_field(item, "name"), description: shown_field(item, "description"), image_url: web_address(item, "image_url"),
             is_owned: item.get_view("is_owned") is .Some(b) && (b.as_bool() ?? false),
         })
     }
@@ -188,10 +193,10 @@ priv fn read_song(v: std.json.Value) -> Song fails { Error } {
     let more = v.get_view("metadata") ?? nothing
     let duration = if v.get_view("duration") is .Some(d) { d.as_f64() } else if more.get_view("duration") is .Some(d) { d.as_f64() } else { Option<f64>.None }
     Song {
-        id, title: text_field(v, "title"), status, page_url: web_address(v, "song_url"), cover_url: web_address(v, "image_url"),
-        created_at: some_text(v, "created_at"), duration_s: duration,
-        model: either(some_text(more, "model"), some_text(v, "model")), style: either(some_text(more, "style"), some_text(v, "style")),
-        error: some_text(v, "error"), notice: some_text(v, "moderation_warning"),
+        id, title: shown_field(v, "title"), status, page_url: web_address(v, "song_url"), cover_url: web_address(v, "image_url"),
+        created_at: shown_text(v, "created_at"), duration_s: duration,
+        model: either(shown_text(more, "model"), shown_text(v, "model")), style: either(shown_text(more, "style"), shown_text(v, "style")),
+        error: shown_text(v, "error"), notice: shown_text(v, "moderation_warning"),
     }
 }
 
