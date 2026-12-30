@@ -1,0 +1,51 @@
+namespace suno
+
+// The one page the browser shows when it comes back from the sign-in. It loads nothing and takes
+// nothing from the request: style and drawing are inside it. Colours are BloodTheme's Vein, dark or
+// light as the browser asks, and flat like every control of the app.
+
+/// The page for a sign-in that arrived (`done`) or that did not work, in German and English.
+priv fn browser_page(done: bool) -> str {
+    let t = theme.find("vein")
+    let mark = if done {
+        "<path class=\"mark\" d=\"M86 101l10 10 19-21\"/>"
+    } else {
+        "<path class=\"mark\" style=\"stroke:var(--bg)\" d=\"M90 90l20 20M110 90l-20 20\"/>"
+    }
+    let label = if done { "var(--accent)" } else { "var(--bad)" }
+    let (title, line, en_title, en_line) = if done {
+        ("Anmeldung angekommen", "Du kannst dieses Fenster schliessen und in BloodLabel weitermachen.",
+            "Sign-in received", "You can close this window and carry on in BloodLabel.")
+    } else {
+        ("Anmeldung nicht geklappt", "Schliess dieses Fenster und versuche es in BloodLabel noch einmal.",
+            "Sign-in did not work", "Close this window and try again in BloodLabel.")
+    }
+    std.text.join([
+        "<!doctype html><html lang=\"de\"><meta charset=\"utf-8\">",
+        "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>$title · BloodLabel</title><style>",
+        ":root{color-scheme:dark light;${colours(t.dark)}}",
+        "@media (prefers-color-scheme:light){:root{${colours(t.light)}}}",
+        "body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--text);",
+        "font:17px/1.55 Archivo,system-ui,sans-serif}",
+        "header{padding:24px 32px;font-size:26px;font-weight:700}header b{color:var(--accent)}",
+        "main{flex:1;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:56px;padding:24px 32px 96px}",
+        "svg{width:min(260px,70vw);height:auto}.disc{fill:#000;stroke:var(--line)}.groove{fill:none;stroke:#3b3a36}",
+        ".mark{fill:none;stroke:var(--on);stroke-width:5;stroke-linecap:round;stroke-linejoin:round}",
+        "div{max-width:26em}h1{margin:0 0 8px;font-size:36px;line-height:1.15}p{margin:0}",
+        "section{margin-top:32px;padding-top:24px;border-top:1px solid var(--line);color:var(--quiet)}",
+        "h2{margin:0 0 4px;font-size:20px;line-height:1.15;color:var(--text)}",
+        "</style><header>BloodLabel<b>.</b></header><main>",
+        "<svg viewBox=\"0 0 200 200\" aria-hidden=\"true\"><circle class=\"disc\" cx=\"100\" cy=\"100\" r=\"99\"/>",
+        "<g class=\"groove\"><circle cx=\"100\" cy=\"100\" r=\"86\"/><circle cx=\"100\" cy=\"100\" r=\"74\"/>",
+        "<circle cx=\"100\" cy=\"100\" r=\"62\"/></g><circle cx=\"100\" cy=\"100\" r=\"44\" style=\"fill:$label\"/>$mark</svg>",
+        "<div><h1>$title</h1><p>$line</p><section lang=\"en\"><h2>$en_title</h2><p>$en_line</p></section></div></main>",
+    ], "")
+}
+
+/// The colours of one mode as CSS variables. `on` is what stands on the record's label.
+priv fn colours(p: theme.Palette) -> str {
+    std.text.join([
+        "--bg:${theme.hex(p.bg)};--text:${theme.hex(p.text)};--quiet:${theme.hex(p.quiet)};--line:${theme.hex(p.line)};",
+        "--accent:${theme.hex(p.accent)};--bad:${theme.hex(p.bad)};--on:${theme.hex(p.on_accent)}",
+    ], "")
+}
