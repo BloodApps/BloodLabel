@@ -6,7 +6,7 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
     let l = s.look
     let come = s.movement.at(.Dialog, .Open, 1.0)
     let rise = if s.less_motion { 0.0 } else { l.d.motion.open_distance.to_f32() * (1.0 - come) }
-    let wide = std.f32.min(match which { .NewBand => DIALOG_WIDE, .Discard => QUESTION_WIDE }, s.size.w - DIALOG_ROOM * 2.0)
+    let wide = std.f32.min(match which { .NewBand | .Theme | .Writer | .FolderPath => DIALOG_WIDE, .Discard | .FolderAsk | .FolderCreate => QUESTION_WIDE }, s.size.w - DIALOG_ROOM * 2.0)
     let shadow = l.shadows.window
     let pad = l.d.space.l.to_f32()
     v.stack("scrim", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, fade_exit: true }) }) { mut v =>
@@ -23,6 +23,11 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
                 match which {
                     .NewBand => { v.describe_label(s.say(.NewTitle)); new_band(mut v, s, wide - pad * 2.0, pad) }
                     .Discard => { v.describe_label(s.say(.DiscardTitle)); discard(mut v, s, pad) }
+                    .Theme => { v.describe_label(s.say(.ThemeTitle)); theme_dialog(mut v, s, wide - pad * 2.0, pad) }
+                    .Writer => { v.describe_label(s.say(.WriterTitle)); writer_dialog(mut v, s, wide - pad * 2.0, pad) }
+                    .FolderPath => { v.describe_label(s.say(.PathTitle)); path_dialog(mut v, s, wide - pad * 2.0, pad) }
+                    .FolderAsk => { v.describe_label(s.say(.FolderAsk)); folder_dialog(mut v, s, .FolderAsk, .FolderAskLine, .ChangeFolder, wide - pad * 2.0, pad) }
+                    .FolderCreate => { v.describe_label(s.say(.FolderCreate)); folder_dialog(mut v, s, .FolderCreate, .FolderCreateLine, .CreateLabel, wide - pad * 2.0, pad) }
                 }
             }
         }
@@ -64,7 +69,7 @@ priv fn new_band(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     let side = ui.Insets.xy(pad, 0.0)
     let label = l.font(.Label, "")
     let widths: Vec<f32> = []
-    for genre in GENRES { widths.push(v.measure_text(genre, label) + m * 2.0 + 2.0) }
+    for genre in GENRES { widths.push(button_wide(mut v, s, genre)) }
     let rows = rows_of(widths, wide, u)
     let small = l.font(.Small, "").line_height
     let fields = label.line_height * 3.0 + u * 3.0 + high + (if d.name_missing { small + u } else { 0.0 })
@@ -133,6 +138,22 @@ priv fn name_field(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
     }
 }
 
+/// The field for the path of a folder.
+pub fn path_field(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let high = l.d.control_height.to_f32()
+    v.stack("field", ui.Box { h: .Fixed(high) }) { mut v =>
+        v.rect("back", ui.Box { h: .Fill, style: v.style(field_style(s, .Path, s.path_wrong)) })
+        v.decorative()
+        focus_ring(mut v, s, .Path, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
+        let text = v.style(ui.Style { font: l.font(.Text, s.path.value), color: .Some(ink(l.p.text)), caret_ink: .Some(ink(l.p.text)), pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+        v.text_field("input", "~/", s.path, ui.FieldSpec { w: .Fixed(wide), h: .Fixed(high), font: .Some(l.font(.Text, s.path.value)), style: text }, |move change| Msg.PathTyped { change })
+        v.on_key(.Enter, ui.Mods {}, .Press { spot: .Done })
+        v.describe_label(s.say(.PathName))
+        mark(mut v, v.last_id(), .Path, "")
+    }
+}
+
 // The field for several lines. See area.blood for the text itself.
 priv fn about_field(mut v: ui.View<Msg>, s: App, wide: f32) {
     let l = s.look
@@ -162,6 +183,10 @@ priv fn about_field(mut v: ui.View<Msg>, s: App, wide: f32) {
     v.on_input { move e => about_input(a, s.dragging, up, step, move e) }
 }
 
+// Whether the line at `y` of the long field is in view. The field scrolls by whole lines, so a line
+// is there or not.
+priv fn in_field(s: App, y: f32) -> bool { y > 7.5 && y + 7.5 < s.about_high() }
+
 priv fn about_lines(mut v: ui.View<Msg>, s: App, a: Area, font: ui.Font, up: f32, has_focus: bool) {
     let l = s.look
     let step = font.line_height
@@ -170,7 +195,7 @@ priv fn about_lines(mut v: ui.View<Msg>, s: App, a: Area, font: ui.Font, up: f32
         for i in 0..a.lines.len() {
             let line = a.lines[i]
             let y = 8.0 + step * i.to_f32() - up
-            if y + step < 0.0 || y > s.about_high() { continue }
+            if !in_field(s, y) { continue }
             if from < to && from <= line.to && to > line.from {
                 // A line that goes on in the selection shows a little more at its end.
                 let x0 = 12.0 + line.x_of(from)
@@ -183,8 +208,8 @@ priv fn about_lines(mut v: ui.View<Msg>, s: App, a: Area, font: ui.Font, up: f32
     for i in 0..a.lines.len() {
         let line = a.lines[i]
         let y = 8.0 + step * i.to_f32() - up
-        if y + step < 0.0 || y > s.about_high() || line.from == line.to { continue }
-        v.col_ix(i, ui.Box { w: .Hug, pad: ui.Insets { left: 12.0, top: std.f32.max(y, 0.0), right: 0.0, bottom: 0.0 } }) { mut v =>
+        if !in_field(s, y) || line.from == line.to { continue }
+        v.col_ix(i, ui.Box { w: .Hug, pad: ui.Insets { left: 12.0, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.text("line", a.text()[line.from..line.to], v.style(ui.Style { font, color: .Some(ink(l.p.text)) }))
         }
     }
@@ -256,32 +281,36 @@ priv fn about_key(a: Area, key: ui.KeyIn, select: bool, word: bool) -> ui.Reply<
     .Send(.Edit { edit })
 }
 
-/// The messages in the corner above the player bar, the newest at the bottom.
-pub fn notes(mut v: ui.View<Msg>, s: App) {
+/// The messages between the page and the player bar, on the right and the newest last. They have a
+/// place of their own, so they never lie on something that can be pressed. `wide` is the width of
+/// the page.
+pub fn notes(mut v: ui.View<Msg>, s: App, wide: f32) {
     if s.notes.is_empty() { return }
-    let l = s.look
+    let gap = s.look.d.space.s.to_f32()
+    let one = std.f32.floor(std.f32.min((wide - NOTE_ROOM * 2.0 - gap * 2.0) / 3.0, NOTE_WIDE))
     let sliding = s.movement.now_ns < s.room_until_ns
-    v.row("notes", ui.Box { h: .Fill, justify: .End, align: .End, pad: ui.Insets { left: 0.0, top: 0.0, right: NOTE_ROOM, bottom: PLAYER_HIGH + NOTE_ROOM }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-        v.col("list", ui.Box { w: .Fixed(NOTE_WIDE), gap: l.d.space.s.to_f32() }) { mut v =>
-            for note in s.notes { one_note(mut v, s, note, sliding) }
-        }
+    // The page ends here, so what it cuts off does not look broken.
+    divider(mut v, "above notes", s.look.d.line_width.to_f32(), s.look.p.line)
+    v.row("notes", ui.Box { justify: .End, align: .End, gap, pad: ui.Insets.xy(NOTE_ROOM, 0.0) }) { mut v =>
+        for note in s.notes { one_note(mut v, s, note, one, sliding) }
     }
 }
 
-priv fn one_note(mut v: ui.View<Msg>, s: App, note: Note, sliding: bool) {
+priv fn one_note(mut v: ui.View<Msg>, s: App, note: Note, wide: f32, sliding: bool) {
     let l = s.look
     let spot = Spot.Note { id: note.id }
     let come = s.movement.at(spot, .Open, 1.0)
-    let rise = if s.less_motion { 0.0 } else { l.d.motion.open_distance.to_f32() * (1.0 - come) }
+    // It rises inside its own room, so that the page does not move with it.
+    let rise = if s.less_motion { 0.0 } else { std.f32.min(l.d.motion.open_distance.to_f32() * (1.0 - come), NOTE_ROOM) }
     let (colour, sign): (u32, Icon) = match note.kind { .Ok => (l.p.ok, .Check), .Warn => (l.p.warn, .Info), .Bad => (l.p.bad, .Info) }
     let shadow = l.shadows.window
-    v.col_at("note", note.id, ui.Box { pad: ui.Insets { left: 0.0, top: rise, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { animate: sliding, transition: if sliding { slide(s) } else { .Inherit } }) }) { mut v =>
+    v.col_at("note", note.id, ui.Box { w: .Fixed(wide), pad: ui.Insets { left: 0.0, top: NOTE_ROOM + rise, right: 0.0, bottom: NOTE_ROOM - rise }, style: v.style(ui.Style { animate: sliding, transition: if sliding { slide(s) } else { .Inherit } }) }) { mut v =>
         v.row("box", ui.Box { gap: 12.0, pad: ui.Insets.xy(16.0, 12.0), style: v.style(ui.Style {
-            overlay: true, blocks_input: false, opacity: come, group_opacity: true, fade_exit: true
+            opacity: come, group_opacity: true, fade_exit: true
             bg: .Some(ink(l.p.panel)), border: .Some(ink(colour)), border_w: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32()
             shadow_blur: shadow.blur.to_f32(), shadow_dy: shadow.y.to_f32(), shadow_alpha: shadow.alpha.to_f32() / 100.0
         }) }) { mut v =>
-            v.on_input_masked(ui.InputMask.of(.Move)) { move _e => .Take }
+            mark(mut v, v.scope_id(), spot, "")
             v.col("sign", ui.Box { w: .Fixed(16.0), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v => icon(mut v, "icon", sign, 16.0, ink(colour)) }
             v.col("text", ui.Box {}) { mut v => write(mut v, s, "text", note.text, .Text, l.p.text) }
             v.describe_live_polite()

@@ -1,0 +1,118 @@
+namespace writer
+
+// The rules for texts that go to Suno. They count characters, not bytes.
+
+pub const TITLE_MAX: u64 = 256
+pub const STYLE_MAX: u64 = 1000
+pub const LYRICS_MAX: u64 = 5000
+
+/// A rule that a text breaks.
+@derive(Eq, Show)
+pub enum Problem {
+    Empty { field: Field },
+    TooLong { field: Field, length: u64, max: u64 },
+    /// Lyrics without a mark such as `[Verse]` or `[Chorus]` on a line of its own.
+    NoSections,
+    /// The style or voice points at a real artist ("in the style of"), which makes Suno refuse
+    /// the song.
+    NamesAnArtist { words: str },
+    /// A title, style or voice of more than one line.
+    NotOneLine { field: Field },
+    /// A suggested artist lacks its kind, members or writing rules.
+    Missing { part: str },
+}
+
+/// The number of characters.
+pub fn length(text: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        // Every byte that does not continue a character.
+        if b < 128 || b >= 192 { n += 1 }
+    }
+    n
+}
+
+pub fn check_title(title: str) -> Vec<Problem> { one_line(title, .Title, TITLE_MAX) }
+
+/// This finds only the usual ways to point at an artist, not every name.
+pub fn check_style(style: str) -> Vec<Problem> { described(style, .Style) }
+
+pub fn check_voice(voice: str) -> Vec<Problem> { described(voice, .Voice) }
+
+/// A prompt that describes a sound.
+priv fn described(text: str, field: Field) -> Vec<Problem> {
+    let found = one_line(text, field, STYLE_MAX)
+    let low = std.text.ascii_lower_str(text)
+    // `À` stays as it is above, so both ways to write it are listed.
+    let phrases: Vec<str> = ["in the style of", "sounds like", "sounding like", "type beat", "a la", "à la", "À la", "im stil von", "klingt wie", "so wie die band"]
+    for phrase in phrases {
+        if has_words(low, phrase) { found.push(.NamesAnArtist { words: phrase.clone() }) }
+    }
+    found
+}
+
+/// Whether `words` stand in `text` on their own, not as the end or start of other words, as
+/// "a la" does in "salsa la playa".
+priv fn has_words(text: str, words: str) -> bool {
+    let from: u64 = 0
+    loop {
+        let at = text.find_from(words, from) ?? { return false }
+        let end = at + words.len()
+        if (at == 0 || !is_letter(text.byte(at - 1))) && (end == text.len() || !is_letter(text.byte(end))) { return true }
+        from = end
+    }
+}
+
+/// An ASCII letter, or a byte of a letter beyond ASCII.
+priv fn is_letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b >= 128 }
+
+priv fn one_line(text: str, field: Field, max: u64) -> Vec<Problem> {
+    let found = sized(text, field, max)
+    if text.trim().contains("\n") { found.push(.NotOneLine { field }) }
+    found
+}
+
+pub fn check_lyrics(lyrics: str) -> Vec<Problem> {
+    let found = sized(lyrics, .Lyrics, LYRICS_MAX)
+    if !lyrics.trim().is_empty() && !sections(lyrics).any({ s => !s.mark.is_empty() }) { found.push(.NoSections) }
+    found
+}
+
+/// Call this before anything goes to Suno, also for texts the user wrote by hand.
+pub fn check_song(title: str, style: str, lyrics: str) -> Vec<Problem> {
+    let found = check_title(title)
+    for p in check_style(style) { found.push(p.clone()) }
+    for p in check_lyrics(lyrics) { found.push(p.clone()) }
+    found
+}
+
+priv fn sized(text: str, field: Field, max: u64) -> Vec<Problem> {
+    let found: Vec<Problem> = []
+    if text.trim().is_empty() { found.push(.Empty { field }) }
+    let n = length(text)
+    if n > max { found.push(.TooLong { field, length: n, max }) }
+    found
+}
+
+/// A problem in words, for the model and for logs without any text of the user.
+pub fn describe(p: Problem) -> str {
+    match p {
+        .Empty { field } => "the ${name_of(field)} is empty",
+        .TooLong { field, length, max } => "the ${name_of(field)} has $length characters, at most $max are allowed",
+        .NoSections => "the lyrics have no section marks such as [Verse] and [Chorus] on their own lines",
+        .NamesAnArtist { words } => "it says \"$words\": describe the sound itself and name no artist",
+        .NotOneLine { field } => "the ${name_of(field)} must be one line, without any explanation",
+        .Missing { part } => "the $part is missing",
+    }
+}
+
+priv fn name_of(field: Field) -> str {
+    match field {
+        .Title => "title",
+        .Style => "style",
+        .Lyrics => "lyrics",
+        .Bio => "bio",
+        .Voice => "voice",
+    }
+}

@@ -3,6 +3,7 @@ namespace app
 
 /// Draws the open page into a place `wide` points wide.
 pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
+    if s.setup { first_start(mut v, s, wide); return }
     let l = s.look
     let pad = l.d.space.xl.to_f32()
     let inner = std.f32.max(wide - pad * 2.0, 1.0)
@@ -11,7 +12,7 @@ pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
         mark(mut v, v.scope_id(), .PageScroll, "")
         v.col("page", ui.Box { pad: ui.Insets.all(pad), gap: l.d.space.l.to_f32() }) { mut v =>
             match s.page {
-                .Settings => settings(mut v, s, std.f32.min(inner, FORM_WIDE)),
+                .Settings => settings_page(mut v, s, std.f32.min(inner, FORM_WIDE)),
                 _ => match s.label {
                     .Reading { since_ns } => reading(mut v, s, since_ns),
                     .Missing | .Broken => lost_folder(mut v, s, std.f32.min(inner, FORM_WIDE)),
@@ -27,12 +28,14 @@ pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
 
 /// The header of a page: tag, title, one line, and a button on the right, or below if there is no
 /// room beside the text. Then a line.
-priv fn header(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str, line: str, action: Option<Text>) {
+pub fn header(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str, line: str, action: Option<Text>) {
     let l = s.look
     let (u, m, gap) = (l.d.space.s.to_f32(), l.d.space.m.to_f32(), l.d.space.l.to_f32())
-    let reach = if action is .Some(t) { v.measure_text(s.say(t), l.font(.Label, "")) + m * 2.0 + 2.0 } else { 0.0 }
-    let beside = reach > 0.0 && wide - reach - gap >= 480.0
-    let text = std.f32.min(if beside { wide - reach - gap } else { wide }, TEXT_WIDE)
+    let reach = if action is .Some(t) { button_wide(mut v, s, s.say(t)) } else { 0.0 }
+    // The gap comes twice: on both sides of the empty room between text and button.
+    let room = wide - reach - gap * 2.0
+    let beside = reach > 0.0 && room >= 480.0
+    let text = std.f32.min(if beside { room } else { wide }, TEXT_WIDE)
     v.col("header", ui.Box { w: .Fixed(wide), gap: m }) { mut v =>
         v.row("row", ui.Box { align: .End, gap }) { mut v =>
             v.col("words", ui.Box { w: .Fixed(text), gap: u }) { mut v =>
@@ -108,7 +111,8 @@ priv fn number(mut v: ui.View<Msg>, s: App, ix: u64, n: u64, one: Text, many: Te
     }
 }
 
-priv fn card_style(s: App) -> ui.Style {
+/// The fill, edge and shadow of a card.
+pub fn card_style(s: App) -> ui.Style {
     let l = s.look
     let shadow = l.shadows.card
     ui.Style {
@@ -152,7 +156,8 @@ priv fn add_card(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
     let l = s.look
     let b = Shape { w: .Fixed(wide), h: high, hover: .Some(l.p.panel), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text }
     v.stack("add card", ui.Box { w: .Fixed(wide), h: .Fixed(high) }) { mut v =>
-        press_box(mut v, s, .AddCard, "add", s.say(.SignNewBand), "", b) { mut v => write(mut v, s, "text", s.say(.AddBand), .Label, l.p.quiet) }
+        let text = add_text(mut v, s, wide - l.d.space.m.to_f32() * 2.0)
+        press_box(mut v, s, .AddCard, "add", s.say(.SignNewBand), "", b) { mut v => write(mut v, s, "text", text, .Label, l.p.quiet) }
         dashes(mut v, s, wide, high)
     }
 }
@@ -226,7 +231,9 @@ priv fn band_page(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
     write(mut v, s, "songs", s.say(.Songs), .Title, l.p.text)
     v.describe_heading()
     // #10 adds "Create music" here, and a card per song.
-    if b.songs.is_empty() {
+    if b.songs.is_empty() && s.suno is .SignedIn { kept: _ } {
+        write(mut v, s, "no songs yet", s.say(.NoSongs), .Text, l.p.quiet)
+    } else if b.songs.is_empty() {
         v.col("no songs", ui.Box { gap: l.d.space.m.to_f32() }) { mut v =>
             write(mut v, s, "line", s.say(.ConnectSunoLine), .Text, l.p.quiet)
             button(mut v, s, .ConnectSuno, "connect", s.say(.ConnectSuno), true)
@@ -255,19 +262,15 @@ priv fn member_row(mut v: ui.View<Msg>, s: App, i: u64, p: library.Person, wide:
     }
 }
 
-/// The page for the settings. #48 fills it.
-priv fn settings(mut v: ui.View<Msg>, s: App, wide: f32) {
-    header(mut v, s, wide, "", s.say(.Settings), s.say(.SettingsLine), .None)
-    write(mut v, s, "none", s.say(.SettingsNone), .Text, s.look.p.quiet)
-}
-
 /// The label folder is not there, for example because a drive is not connected.
 priv fn lost_folder(mut v: ui.View<Msg>, s: App, wide: f32) {
     let folder = short_folder(s.folder, s.home)
     let line = s.language.fill(if s.label is .Broken { .FolderUnreadable } else { .FolderLine }, "folder", folder)
-    header(mut v, s, wide, "", s.say(.FolderTitle), line, .None)
-    // #48 adds "Change folder" beside it.
-    button(mut v, s, .TryAgain, "again", s.say(.TryAgain), true)
+    header(mut v, s, wide, "", s.say(if s.label is .Broken { .FolderTitleUnreadable } else { .FolderTitle }), line, .None)
+    v.row("buttons", ui.Box { gap: s.look.d.space.m.to_f32() }) { mut v =>
+        button(mut v, s, .TryAgain, "again", s.say(.TryAgain), true)
+        button(mut v, s, .ChangeFolder, "change", s.say(.ChangeFolder), false)
+    }
 }
 
 /// Shows nothing at first, because reading is mostly over at once, then the glass.

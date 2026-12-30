@@ -6,7 +6,10 @@ Package {
     // The tests start tasks and `openssl`.
     test_caps: [.Env, .Scheduler]
     test_deps: [Dep { name: "suno_fake", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
-    deps: [Dep { name: "secrets", allow_ffi: true }]
+    deps: [
+        Dep { name: "secrets", allow_ffi: true }
+        Dep { name: "theme", source: .Git { url: "https://github.com/BloodApps/BloodTheme.git", rev: "9bdf56ef089fc6ec73a9bda39642d6d4a2f6ae71", path: "theme" } }
+    ]
     ffi: Ffi {
         symbols: ["bl_http_*"]
         common: Link { c_sources: ["http.c"] }

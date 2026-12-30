@@ -96,9 +96,9 @@ priv fn look(mut c: Caller, port: u16, expected: Expected) -> Look needs { std.s
     let text = std.text.from_utf8_lossy(c.got)
     let end = text.find("\r\n\r\n") ?? { return if hung_up { Look.Done } else { .Waiting } }
     match judge(read_request(text[0..end].clone(), port), expected) {
-        .Err(status) => { answer_caller(c.fd, status, FAILED_PAGE); .Done }
-        .Ok(.Some(code)) => { answer_caller(c.fd, 200, DONE_PAGE); .Code { code: code.clone() } }
-        .Ok(.None) => { answer_caller(c.fd, 200, FAILED_PAGE); .Refused }
+        .Err(status) => { answer_caller(c.fd, status, false); .Done }
+        .Ok(.Some(code)) => { answer_caller(c.fd, 200, true); .Code { code: code.clone() } }
+        .Ok(.None) => { answer_caller(c.fd, 200, false); .Refused }
     }
 }
 
@@ -163,14 +163,11 @@ priv fn decode_value(text: str) -> Option<str> {
     .Some(value)
 }
 
-priv const DONE_PAGE: str = "<p>Die Anmeldung ist angekommen. Du kannst dieses Fenster schließen.</p><p>The sign-in has arrived. You can close this window.</p>"
-priv const FAILED_PAGE: str = "<p>Diese Anmeldung hat nicht geklappt. Versuche es in BloodLabel noch einmal.</p><p>This sign-in did not work. Try again in BloodLabel.</p>"
-
 /// Sends a fixed page. It never contains anything from the request.
-priv fn answer_caller(fd: std.os.Fd, status: u16, text: str) needs { std.sys.Net } {
+priv fn answer_caller(fd: std.os.Fd, status: u16, done: bool) needs { std.sys.Net } {
     let reason = if status == 200 { "OK" } else if status == 404 { "Not Found" } else { "Bad Request" }
-    let page = "<!doctype html><meta charset=\"utf-8\"><title>BloodLabel</title>$text"
-    let answer = "HTTP/1.1 $status $reason\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.len()}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\n\r\n$page"
+    let page = browser_page(done)
+    let answer = "HTTP/1.1 $status $reason\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.len()}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nConnection: close\r\n\r\n$page"
     std.sys.Net.send(fd, answer) ?? ()
     std.sys.Net.shutdown_write(fd) ?? ()
 }

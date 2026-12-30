@@ -22,6 +22,19 @@ pub enum Spot {
     AddCard,
     ConnectSuno,
     TryAgain,
+    // First start and settings. `Suno` connects, cancels or signs out, as it is just now.
+    ChangeFolder,
+    Suno,
+    CopyAddress,
+    SkipSetup,
+    Finish,
+    Writer,
+    Landr,
+    ThemeChange,
+    LessMotion,
+    LanguageMenu,
+    // The menu of the languages.
+    LanguageItem { ix: u64 },
     // Messages.
     Hide { id: u64 },
     // Player bar.
@@ -37,6 +50,11 @@ pub enum Spot {
     Sign,
     KeepWriting,
     Discard,
+    Choice { ix: u64 },
+    ThemeCard { ix: u64 },
+    Mode { ix: u64 },
+    Path,
+    Done,
     // Parts that only move or scroll.
     Dialog,
     Menu,
@@ -82,6 +100,10 @@ pub fn Spot.place(spot: Spot) -> Option<u64> {
         .Band { ix } => .Some(ix),
         .MenuBand { ix } => .Some(ix),
         .Genre { ix } => .Some(ix),
+        .LanguageItem { ix } => .Some(ix),
+        .Choice { ix } => .Some(ix),
+        .ThemeCard { ix } => .Some(ix),
+        .Mode { ix } => .Some(ix),
         _ => .None,
     }
 }
@@ -92,6 +114,10 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
         .Band { ix: _ } => .Band { ix },
         .MenuBand { ix: _ } => .MenuBand { ix },
         .Genre { ix: _ } => .Genre { ix },
+        .LanguageItem { ix: _ } => .LanguageItem { ix },
+        .Choice { ix: _ } => .Choice { ix },
+        .ThemeCard { ix: _ } => .ThemeCard { ix },
+        .Mode { ix: _ } => .Mode { ix },
         other => other,
     }
 }
@@ -100,7 +126,7 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
 pub fn Spot.same_stop(a: Spot, b: Spot) -> bool { a.neighbour(0) == b.neighbour(0) }
 
 /// Whether the part is a field for typing, which always shows its focus.
-pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .About }
+pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .About || spot is .Path }
 
 /// The part that scrolls `spot`, if any.
 pub fn Spot.scroller(spot: Spot) -> Spot {
@@ -108,9 +134,17 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
         .Band { ix: _ } => .SideScroll,
         .MenuBand { ix: _ } => .MenuScroll,
         .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain => .PageScroll,
-        .Name | .Genre { ix: _ } | .About => .DialogScroll,
+        .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu => .PageScroll,
+        .Name | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } => .DialogScroll,
         _ => .Nothing,
     }
+}
+
+/// The part that scrolls `spot` as things are now. The cards of the writer stand on a page at the
+/// first start and in a dialog in the settings.
+pub fn App.scroller_of(s: App, spot: Spot) -> Spot {
+    if spot is .Choice { ix: _ } { return if s.dialog is .Some(_) { .DialogScroll } else { .PageScroll } }
+    spot.scroller()
 }
 
 /// The stops of the Tab key from first to last.
@@ -126,11 +160,42 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             for spot in [Spot.KeepWriting, Spot.Discard] { out.push(Halt { zone: .Above, spot }) }
             return out
         }
+        .Some(.Theme) => {
+            let card = if s.focus is .ThemeCard { ix } { ix } else { s.theme_place() }
+            let mode = if s.focus is .Mode { ix } { ix } else if s.look.light { 1 } else { 0 }
+            for spot in [Spot.ThemeCard { ix: card }, Spot.Mode { ix: mode }, Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
+            return out
+        }
+        .Some(.Writer) => {
+            for spot in [Spot.Choice { ix: 0 }, Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
+            return out
+        }
+        .Some(.FolderPath) => {
+            for spot in [Spot.Path, Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
+            return out
+        }
+        .Some(.FolderAsk) | .Some(.FolderCreate) => {
+            for spot in [Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
+            return out
+        }
         .None => (),
+    }
+    if s.tongues {
+        let ix = if s.focus is .LanguageItem { ix } { ix } else if s.language is .German { 1 } else { 0 }
+        out.push(Halt { zone: .Above, spot: .LanguageItem { ix } })
+        return out
     }
     if s.menu {
         let ix = if s.focus is .MenuBand { ix } { ix } else { s.open_band() ?? 0 }
         out.push(Halt { zone: .Above, spot: .MenuBand { ix } })
+        return out
+    }
+    if s.setup {
+        out.push(Halt { zone: .Page, spot: .ChangeFolder })
+        if !(s.suno is .SignedIn { kept: _ }) { out.push(Halt { zone: .Page, spot: .Suno }) }
+        if s.address() is .Some(_) { out.push(Halt { zone: .Page, spot: .CopyAddress }) }
+        for spot in [Spot.Choice { ix: 0 }, Spot.SkipSetup, Spot.Finish] { out.push(Halt { zone: .Page, spot }) }
+        s.last_stops(mut out)
         return out
     }
     out.push(Halt { zone: .Side, spot: .Roster })
@@ -150,15 +215,24 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         }
         .Band { folder: _ } => {
             let empty = if s.open_band() is .Some(ix) { s.bands[ix].songs.is_empty() } else { false }
-            if s.label is .Ready && empty { out.push(Halt { zone: .Page, spot: .ConnectSuno }) }
+            if s.label is .Ready && empty && !(s.suno is .SignedIn { kept: _ }) { out.push(Halt { zone: .Page, spot: .ConnectSuno }) }
         }
-        .Settings => (),
+        .Settings => {
+            out.push(Halt { zone: .Page, spot: .Suno })
+            if s.address() is .Some(_) { out.push(Halt { zone: .Page, spot: .CopyAddress }) }
+            for spot in [Spot.Writer, Spot.Landr, Spot.ThemeChange, Spot.LessMotion, Spot.LanguageMenu, Spot.ChangeFolder] { out.push(Halt { zone: .Page, spot }) }
+        }
     }
-    if s.has_lost_folder() { out.push(Halt { zone: .Page, spot: .TryAgain }) }
+    if s.has_lost_folder() { for spot in [Spot.TryAgain, Spot.ChangeFolder] { out.push(Halt { zone: .Page, spot }) } }
+    s.last_stops(mut out)
+    out
+}
+
+// The messages and the player bar, which end every page.
+priv fn App.last_stops(s: App, mut out: Vec<Halt>) {
     for note in s.notes { if note.stays() { out.push(Halt { zone: .Notes, spot: .Hide { id: note.id } }) } }
     if s.deck.can_play() { out.push(Halt { zone: .Player, spot: .Play }) }
     if s.deck.can_jump() { out.push(Halt { zone: .Player, spot: .Progress }) }
-    out
 }
 
 /// Where Tab leads from the focus, or Shift+Tab with `back`. After the last stop comes the first.
@@ -191,7 +265,14 @@ pub fn App.next_zone(s: App, back: bool) -> Spot {
 /// Where an arrow key, Home or End leads inside the list that has the focus.
 pub fn App.roved(s: App, to: Rove) -> Spot {
     let .Some(ix) = s.focus.place() else { return s.focus }
-    let n = if s.focus is .Genre { ix: _ } { GENRES.len() } else { s.bands.len() }
+    let n = match s.focus {
+        .Genre { ix: _ } => GENRES.len(),
+        .LanguageItem { ix: _ } | .Mode { ix: _ } => 2,
+        .ThemeCard { ix: _ } => theme.all().len(),
+        // Only the first writer can be chosen until `writer` is there.
+        .Choice { ix: _ } => 1,
+        _ => s.bands.len(),
+    }
     if n == 0 { return .Nothing }
     s.focus.neighbour(match to {
         .Before => if ix == 0 { 0 } else { std.num.min(ix - 1, n - 1) },

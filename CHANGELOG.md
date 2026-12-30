@@ -4,7 +4,10 @@
 
 ### Added
 
-- The app has its look and its first pages: a roster with a card for each band, a page for each band, and a player bar. New bands are signed in a dialog and stored in your music folder. Everything works with the keyboard, in English and German.
+- A first start in three steps (label folder, Suno, who writes the lyrics), where Suno can be skipped, and a Settings page with Suno sign-in and sign-out, LANDR (off), theme, less motion, language and the label folder. Your choices are kept in your config folder. So far only you can write the lyrics.
+- The app has its look and its first pages: a roster with a card for each band, a page for each band, and a player bar. New bands are signed in a dialog and stored in your music folder. Everything works with the keyboard, in English and German. Closing the window asks before a half-written band is lost, and songs that cannot be read are counted in a message.
 - On a computer with two graphics chips, the window uses the strong one.
 - The package `scene`, which draws lit 3D scenes in the window, and an example with an invented record that is turned with the mouse or the keyboard. Without a usable graphics driver it shows a still picture.
+- The package `writer`, which suggests artists, lyrics and style prompts through the Claude API or a model on this computer. The app does not use it yet.
 - `check.sh`, which type-checks, lints, tests and opens the window on hidden X11 and Wayland desktops.
+- The page in the browser after the Suno sign-in looks like BloodLabel, dark or light, in German and English.

@@ -1,0 +1,57 @@
+namespace writer
+
+// Lyrics in parts, so that one part can change while the others stay byte for byte.
+
+/// One part of lyrics. `text` is exactly as in the lyrics, with its mark and line ends.
+@derive(Eq, Show)
+pub struct Section {
+    /// Such as "[Verse 1]", or empty for lines before the first mark.
+    pub mark: str,
+    pub text: str,
+}
+
+/// The parts of `lyrics`, each starting at a line like `[Chorus]`. Joined they are `lyrics`.
+pub fn sections(lyrics: str) -> Vec<Section> {
+    let found: Vec<Section> = []
+    let mark = ""
+    let start: u64 = 0
+    let line: u64 = 0
+    while line < lyrics.len() {
+        let end = line_end(lyrics, line)
+        let trimmed = lyrics[line..end].trim().clone()
+        if is_mark(trimmed) {
+            if line > start { found.push(Section { mark: mark.clone(), text: lyrics[start..line].clone() }) }
+            mark = trimmed.clone()
+            start = line
+        }
+        line = end
+    }
+    if lyrics.len() > start { found.push(Section { mark: mark.clone(), text: lyrics[start..lyrics.len()].clone() }) }
+    found
+}
+
+/// The place behind the next line end, or the end of the text.
+priv fn line_end(text: str, from: u64) -> u64 {
+    let at = text.find_from("\n", from) ?? { return text.len() }
+    at + 1
+}
+
+priv fn is_mark(line: str) -> bool { line.len() > 2 && line.starts_with("[") && line.ends_with("]") }
+
+/// `old` with `new` in its place. The blank lines behind the old part stay, and a new part
+/// without a mark keeps the old one.
+priv fn replaced(old: Section, new: str) -> str {
+    let text = ""
+    let body = new.trim()
+    let first = body.lines()
+    if !old.mark.is_empty() && !(first.len() > 0 && is_mark(first[0].trim().clone())) {
+        text.push(old.mark)
+        text.push("\n")
+    }
+    text.push(body)
+    let kept = old.text.trim().len()
+    // Whatever white space stood behind the old part, such as the blank line before the next.
+    let from = (old.text.find(old.text.trim().clone()) ?? 0) + kept
+    text.push(old.text[from..old.text.len()].clone())
+    text
+}

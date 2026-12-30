@@ -1,0 +1,52 @@
+namespace app
+
+test "settings come back as they were written" {
+    let s = Settings { folder: "/users/x/Label", theme: "oxygen", mode: "light", language: "de", less_motion: true, landr: true }
+    assert read_settings(s.to_text(), Settings {}) == .Some(s.clone())
+    assert s.is_light() && s.tongue() == .German
+}
+
+test "a missing or wrong value keeps the usual one, and unknown keys do no harm" {
+    let base = Settings { folder: "/users/x/Music/BloodLabel" }
+    assert read_settings("{}", base) == .Some(base.clone())
+    assert read_settings("{\"folder\":\"music\",\"mode\":\"pink\",\"language\":\"fr\",\"landr\":\"yes\",\"more\":1,\"writer\":\"claude\"}", base) == .Some(base.clone())
+    assert read_settings("", base) is .None && read_settings("[]", base) is .None && read_settings("{", base) is .None
+}
+
+test "the settings file is below the folder for settings, never a relative one" {
+    assert settings_file("/users/x/cfg", "/users/x") == "/users/x/cfg/bloodlabel/settings.json"
+    assert settings_file("", "/users/x") == "/users/x/.config/bloodlabel/settings.json"
+    assert settings_file("cfg", "") == ""
+}
+
+test "a typed folder is a whole path" {
+    assert typed_folder(" ~/Label ", "/users/x") == .Some("/users/x/Label")
+    assert typed_folder("~", "/users/x") == .Some("/users/x")
+    assert typed_folder("/data//label/", "/users/x") == .Some("/data/label")
+    assert typed_folder("label", "/users/x") is .None && typed_folder("", "/users/x") is .None && typed_folder("~/a", "") is .None
+}
+
+test "the settings file and the label folder are written, and only there" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodlabel")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let path = dir.join("cfg/bloodlabel/settings.json")?
+        let folder = dir.join("music/BloodLabel")?
+        let text = Settings { folder: folder.clone() }.to_text()
+        assert perform(.SetUp { folder: folder.clone(), path: path.clone(), text: text.clone() }) == .SetUp { made: true, saved: true }
+        assert std.sys.Fs.exists(folder)? && std.sys.Fs.read_text(path)? == text
+        assert perform(.Save { path: path.clone(), text: "{}\n" }) == .Saved
+        assert std.sys.Fs.read_text(path)? == "{}\n"
+        // A file in the way: nothing is opened, and the settings stay.
+        assert perform(.Switch { folder: path.clone(), path: path.clone(), text }) == .Switched { folder: path.clone(), made: false, saved: false }
+        assert std.sys.Fs.read_text(path)? == "{}\n"
+        assert perform(.Save { path: "$path/below", text: "" }) == .SaveFailed
+    }
+}
+
+test "the portal's address is a path" {
+    assert folder_of("file:///users/x/My%20Label") == .Some("/users/x/My Label")
+    assert folder_of("file:///users/x/M%C3%BCll") == .Some("/users/x/Müll")
+    assert folder_of("file://host/a") is .None && folder_of("https://example.com") is .None
+    assert folder_of("file:///a%2") is .None && folder_of("file:///a%00") is .None && folder_of("file:///a%ff") is .None
+}

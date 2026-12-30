@@ -1,0 +1,466 @@
+/// The first start, the settings, and the dialogs and the menu that they open.
+namespace app
+
+/// Width of the round number of a step at the first start.
+priv const STEP_NUMBER: f32 = 40.0
+/// Height of a row in the settings, at least.
+priv const ROW_HIGH: f32 = 66.0
+/// Height of a choice card for a theme.
+priv const THEME_HIGH: f32 = 56.0
+/// Width of the menu with the languages.
+priv const TONGUES_WIDE: f32 = 200.0
+
+/// How many lines `text` takes in `width`.
+priv fn line_count(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> u64 {
+    break_lines(text, width) { piece => v.measure_text(piece, font) }.len()
+}
+
+/// Draws the first start: three steps, and Skip and Finish below the part that scrolls.
+pub fn first_start(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let (m, pad) = (l.d.space.m.to_f32(), l.d.space.xl.to_f32())
+    let inner = std.f32.max(std.f32.min(wide - pad * 2.0, FORM_WIDE), 1.0)
+    let connected = s.suno is .SignedIn { kept: _ }
+    v.col("first start", ui.Box { h: .Fill }) { mut v =>
+        v.scroll("setup", ui.Box { h: .Fill }) { mut v =>
+            mark(mut v, v.scope_id(), .PageScroll, "")
+            v.col("page", ui.Box { pad: ui.Insets { left: pad, top: pad, right: pad, bottom: m }, gap: m }) { mut v =>
+                header(mut v, s, inner, "", s.say(.SetupTitle), s.say(.SetupLine), .None)
+                folder_step(mut v, s, inner)
+                suno_step(mut v, s, inner)
+                writer_step(mut v, s, inner)
+            }
+        }
+        // Above Skip and Finish, which stay where they are.
+        notes(mut v, s, wide)
+        divider(mut v, "above footer", l.d.line_width.to_f32(), l.p.line)
+        let skip = s.say(.SkipForNow)
+        let finish = s.say(.Finish)
+        let buttons = button_wide(mut v, s, skip) + button_wide(mut v, s, finish) + m * 2.0
+        let text = std.f32.max(std.f32.min(inner - buttons, TEXT_WIDE), 120.0)
+        v.row("footer", ui.Box { align: .Center, gap: m, pad: ui.Insets.xy(pad, m) }) { mut v =>
+            v.col("words", ui.Box { w: .Fixed(text) }) { mut v =>
+                if !connected {
+                    let line = s.say(.WithoutSuno)
+                    let _ = write_lines(mut v, "line", line, l.font(.Small, line), l.p.quiet, text, 3)
+                }
+            }
+            v.spacer("room", .Fixed(std.f32.max(inner - buttons - text - m, 0.0)), .Hug)
+            button(mut v, s, .SkipSetup, "skip", skip, false)
+            button(mut v, s, .Finish, "finish", finish, true)
+        }
+    }
+}
+
+// A card of the first start: the round number, a title, and what `body` puts below it in `width`.
+@inline
+priv fn step(mut v: ui.View<Msg>, s: App, n: u64, done: bool, title: str, wide: f32, width: f32, body: |mut ui.View<Msg>| -> ()) {
+    let l = s.look
+    let m = l.d.space.m.to_f32()
+    v.row_ix(n, ui.Box { w: .Fixed(wide), gap: m, pad: ui.Insets.all(m + 1.0), style: v.style(card_style(s)) }) { mut v =>
+        v.row("number", ui.Box { w: .Fixed(STEP_NUMBER), h: .Fixed(STEP_NUMBER), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ink(if done { l.p.ok } else { l.p.accent })), corners: .Circle }) }) { mut v =>
+            if done { icon(mut v, "done", .Check, 20.0, ink(l.p.bg)) }
+            else { write(mut v, s, "n", "$n", .Label, l.p.on_accent) }
+        }
+        if done { v.describe_label(s.say(.StepDone)) }
+        v.col("words", ui.Box { w: .Fixed(width), gap: 4.0 }) { mut v =>
+            write(mut v, s, "title", title, .SmallTitle, l.p.text)
+            v.describe_heading()
+            body(mut v)
+        }
+    }
+}
+
+// The width left for the text of a step beside a button of `button` points.
+priv fn step_text(s: App, wide: f32, button: f32) -> f32 {
+    let m = s.look.d.space.m.to_f32()
+    std.f32.max(wide - m * 2.0 - 2.0 - STEP_NUMBER - m - (if button > 0.0 { button + m } else { 0.0 }), 1.0)
+}
+
+priv fn folder_step(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let change = s.say(.ChangeFolder)
+    let reach = button_wide(mut v, s, change)
+    let width = step_text(s, wide, reach)
+    let line = s.language.fill(.PickFolderLine, "folder", short_folder(s.folder, s.home))
+    v.row("folder", ui.Box { w: .Fixed(wide), align: .Center }) { mut v =>
+        v.stack("card", ui.Box { w: .Fixed(wide) }) { mut v =>
+            step(mut v, s, 1, true, s.say(.PickFolder), wide, width) { mut v =>
+                let _ = write_lines(mut v, "line", line, l.font(.Small, line), l.p.quiet, width, 4)
+            }
+            beside(mut v, s, wide) { mut v => button(mut v, s, .ChangeFolder, "change", change, false) }
+        }
+    }
+}
+
+// Puts `body` at the right edge of a card, in the middle of its height.
+@inline
+priv fn beside(mut v: ui.View<Msg>, s: App, wide: f32, body: |mut ui.View<Msg>| -> ()) {
+    v.row("beside", ui.Box { w: .Fixed(wide), h: .Fill, align: .Center, justify: .End, pad: ui.Insets.xy(s.look.d.space.m.to_f32() + 1.0, 0.0) }) { mut v => body(mut v) }
+}
+
+// The text of the button for Suno, as it acts just now.
+priv fn suno_button(s: App) -> str {
+    s.say(if s.signing { .Cancel } else if s.suno is .SignedIn { kept: _ } { .SignOut } else { .Connect })
+}
+
+// The address to open by hand, with a button that copies it.
+priv fn address(mut v: ui.View<Msg>, s: App, url: str, width: f32) {
+    let l = s.look
+    let copy = s.say(.Copy)
+    let reach = button_wide(mut v, s, copy)
+    v.row("address", ui.Box { align: .Center, gap: l.d.space.s.to_f32() }) { mut v =>
+        v.col("url", ui.Box { w: .Fixed(std.f32.max(width - reach - l.d.space.s.to_f32(), 1.0)) }) { mut v =>
+            let _ = write_cut(mut v, "text", url, l.font(.Small, url), l.p.text, std.f32.max(width - reach - l.d.space.s.to_f32(), 1.0))
+        }
+        button(mut v, s, .CopyAddress, "copy", copy, false)
+    }
+}
+
+priv fn suno_step(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let connected = s.suno is .SignedIn { kept: _ }
+    let text = suno_button(s)
+    let reach = if connected { 0.0 } else { button_wide(mut v, s, text) }
+    let width = step_text(s, wide, reach)
+    let line = s.say(if connected { .Connected } else if s.signing { .WaitingBrowser } else { .ConnectLine })
+    v.stack("suno", ui.Box { w: .Fixed(wide) }) { mut v =>
+        step(mut v, s, 2, connected, s.say(.ConnectTitle), wide, width) { mut v =>
+            let _ = write_lines(mut v, "line", line, l.font(.Small, line), l.p.quiet, width, 4)
+            if s.signing { v.describe_live_polite() }
+            if s.address() is .Some(url) { address(mut v, s, url, width) }
+        }
+        if !connected { beside(mut v, s, wide) { mut v => button(mut v, s, .Suno, "connect", text, false) } }
+    }
+}
+
+// The round mark of a choice card.
+priv fn radio(mut v: ui.View<Msg>, s: App, on: bool) {
+    let l = s.look
+    let edge = if on { l.p.accent_text } else { l.p.quiet }
+    v.row("radio", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ink(if on { l.p.accent } else { l.p.panel })), border: .Some(ink(edge)), border_w: 1.5, corners: .Circle }) }) { mut v =>
+        if on { v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(ink(l.p.on_accent)), corners: .Circle }) }) }
+    }
+    v.decorative()
+}
+
+// The three who could write the lyrics. Only the first can be chosen until `writer` is there.
+priv fn writers(mut v: ui.View<Msg>, s: App, on: bool, width: f32) {
+    let l = s.look
+    let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
+    let choices: [(Text, Text); 3] = [(.WriterMe, .WriterMeLine), (.WriterClaude, .WriterClaudeLine), (.WriterLocal, .WriterLocalLine)]
+    let inner = std.f32.max(width - m * 2.0 - 20.0 - 12.0 - 4.0, 1.0)
+    v.col("writers", ui.Box { gap: u }) { mut v =>
+        for ix in 0..3u64 {
+            let off = ix != 0
+            let chosen = ix == 0 && on
+            let title = s.say(choices[ix].0)
+            let line = if off { "${s.say(choices[ix].1)} ${s.say(.ComesLater)}" } else { s.say(choices[ix].1) }
+            let font = l.font(.Small, line)
+            let high = std.f32.max(l.font(.Label, title).line_height + font.line_height * line_count(mut v, line, font, inner).to_f32() + u * 2.0, l.d.control_height.to_f32())
+            let b = Shape {
+                w: .Fixed(width), h: high, off
+                fill: .Some(l.p.panel), hover: .Some(if off { l.p.panel } else { l.p.raised })
+                edge: .Some(if chosen { l.p.accent_text } else if off { l.p.line } else { l.p.quiet })
+                edge_wide: if chosen { 2.0 } else { l.d.line_width.to_f32() }
+                radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text
+                pad: ui.Insets.xy(m, 0.0), justify: .Start, gap: 12.0
+            }
+            v.col_ix(ix, ui.Box {}) { mut v =>
+                press_box(mut v, s, .Choice { ix }, "choice", "$title. $line", "", b) { mut v =>
+                    radio(mut v, s, chosen)
+                    v.col("words", ui.Box { w: .Fixed(inner) }) { mut v =>
+                        write(mut v, s, "title", title, .Label, if off { l.p.quiet } else { l.p.text })
+                        let _ = write_lines(mut v, "line", line, font, l.p.quiet, inner, 3)
+                    }
+                }
+                v.describe_radio(chosen)
+            }
+        }
+    }
+}
+
+priv fn writer_step(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let width = step_text(s, wide, 0.0)
+    let line = s.say(.WriterLine)
+    step(mut v, s, 3, s.chose_writer, s.say(.WriterTitle), wide, width) { mut v =>
+        let _ = write_lines(mut v, "line", line, l.font(.Small, line), l.p.quiet, width, 3)
+        v.rect("gap", ui.Box { h: .Fixed(4.0) })
+        writers(mut v, s, true, width)
+    }
+}
+
+/// Draws the page with the settings, `wide` points wide.
+pub fn settings_page(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    header(mut v, s, wide, "", s.say(.Settings), s.say(.SettingsLine), .None)
+    group(mut v, s, "connections", s.say(.Connections))
+    v.col("connections card", ui.Box { w: .Fixed(wide), pad: ui.Insets.all(1.0), style: v.style(card_style(s)) }) { mut v =>
+        suno_row(mut v, s, wide - 2.0)
+        divider(mut v, "one", l.d.line_width.to_f32(), l.p.line)
+        let writer = s.say(.WriterMe)
+        let reach = button_wide(mut v, s, writer)
+        row(mut v, s, "writer", s.say(.WriterRow), s.say(.WriterRowLine), wide - 2.0, reach) { mut v => button(mut v, s, .Writer, "button", writer, false) }
+        divider(mut v, "two", l.d.line_width.to_f32(), l.p.line)
+        switch_row(mut v, s, .Landr, "landr", s.say(.Landr), s.say(.LandrLine), s.settings.landr, wide - 2.0)
+    }
+    group(mut v, s, "look", s.say(.LookLanguage))
+    v.col("look card", ui.Box { w: .Fixed(wide), pad: ui.Insets.all(1.0), style: v.style(card_style(s)) }) { mut v =>
+        let change = s.say(.Change)
+        let value = s.language.fill(if s.settings.is_light() { .ThemeLight } else { .ThemeDark }, "theme", theme.find(s.settings.theme).name)
+        let reach = button_wide(mut v, s, change)
+        row(mut v, s, "theme", s.say(.Theme), value, wide - 2.0, reach) { mut v => button(mut v, s, .ThemeChange, "button", change, false) }
+        divider(mut v, "one", l.d.line_width.to_f32(), l.p.line)
+        switch_row(mut v, s, .LessMotion, "motion", s.say(.LessMotion), s.say(.LessMotionLine), s.settings.less_motion, wide - 2.0)
+        divider(mut v, "two", l.d.line_width.to_f32(), l.p.line)
+        let language = s.say(if s.language is .German { .German } else { .English })
+        let menu = button_wide(mut v, s, language) + 24.0
+        row(mut v, s, "language", s.say(.LanguageName), s.say(.LanguageLine), wide - 2.0, menu) { mut v => language_button(mut v, s, language) }
+    }
+    v.col("folder card", ui.Box { w: .Fixed(wide), pad: ui.Insets.all(1.0), style: v.style(card_style(s)) }) { mut v =>
+        let change = s.say(.ChangeFolder)
+        let reach = button_wide(mut v, s, change)
+        row(mut v, s, "folder", s.say(.LabelFolder), short_folder(s.folder, s.home), wide - 2.0, reach) { mut v => button(mut v, s, .ChangeFolder, "button", change, false) }
+    }
+}
+
+priv fn group(mut v: ui.View<Msg>, s: App, key: str, title: str) {
+    write(mut v, s, key, title, .SmallTitle, s.look.p.text)
+    v.describe_heading()
+}
+
+// How high a row is whose small line is `line` in `width`.
+priv fn row_high(mut v: ui.View<Msg>, s: App, line: str, width: f32) -> f32 {
+    let font = s.look.font(.Small, line)
+    let text = s.look.font(.Label, "").line_height + font.line_height * std.num.min(line_count(mut v, line, font, width), 3).to_f32()
+    std.f32.max(text + s.look.d.space.s.to_f32() * 2.0, ROW_HIGH)
+}
+
+// The name and the small line on the left of a row.
+priv fn row_words(mut v: ui.View<Msg>, s: App, name: str, line: str, width: f32) {
+    let l = s.look
+    v.col("words", ui.Box { w: .Fixed(width) }) { mut v =>
+        let _ = write_cut(mut v, "name", name, l.font(.Label, name), l.p.text, width)
+        let _ = write_lines(mut v, "line", line, l.font(.Small, line), l.p.quiet, width, 3)
+    }
+}
+
+// A row with one control of `control` points on the right.
+@inline
+priv fn row(mut v: ui.View<Msg>, s: App, key: str, name: str, line: str, wide: f32, control: f32, body: |mut ui.View<Msg>| -> ()) {
+    let m = s.look.d.space.m.to_f32()
+    let width = std.f32.max(wide - m * 4.0 - control, 1.0)
+    let high = row_high(mut v, s, line, width)
+    v.row(key, ui.Box { h: .Fixed(high), align: .Center, gap: m, pad: ui.Insets.xy(m, 0.0) }) { mut v =>
+        row_words(mut v, s, name, line, width)
+        v.spacer("room", .Fill, .Hug)
+        body(mut v)
+    }
+}
+
+priv fn suno_row(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let m = l.d.space.m.to_f32()
+    let connected = s.suno is .SignedIn { kept: _ }
+    let text = suno_button(s)
+    let line = s.say(if s.signing { .WaitingBrowser } else if connected { .SunoOn } else { .SunoOff })
+    let reach = button_wide(mut v, s, text)
+    row(mut v, s, "suno", "Suno", line, wide, reach) { mut v => button(mut v, s, .Suno, "button", text, false) }
+    if s.address() is .Some(url) {
+        v.col("open", ui.Box { pad: ui.Insets { left: m, top: 0.0, right: m, bottom: l.d.space.s.to_f32() } }) { mut v => address(mut v, s, url, wide - m * 2.0) }
+    }
+}
+
+// The switch itself, which its row presses.
+priv fn switch_mark(mut v: ui.View<Msg>, s: App, spot: Spot, on: bool) {
+    let l = s.look
+    let lit = s.movement.at(spot, .On, if on { 1.0 } else { 0.0 })
+    let rest = mix(l.p.panel, l.p.raised, s.movement.at(spot, .Hover, 0.0))
+    v.row("switch", ui.Box { w: .Fixed(52.0), h: .Fixed(30.0), align: .Center, pad: ui.Insets { left: 4.0 + 22.0 * lit, top: 0.0, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(ink(mix(rest, l.p.accent, lit))), border: .Some(ink(mix(l.p.quiet, l.p.accent_text, lit))), border_w: 1.5, corners: .Capsule }) }) { mut v =>
+        v.rect("knob", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), style: v.style(ui.Style { bg: .Some(ink(mix(l.p.quiet, l.p.on_accent, lit))), corners: .Circle }) })
+    }
+    v.decorative()
+}
+
+// A row with a switch. The whole row can be pressed.
+priv fn switch_row(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, name: str, line: str, on: bool, wide: f32) {
+    let l = s.look
+    let m = l.d.space.m.to_f32()
+    let width = std.f32.max(wide - m * 4.0 - 52.0, 1.0)
+    let high = row_high(mut v, s, line, width)
+    let b = Shape { w: .Fixed(wide), h: high, hover: .Some(l.p.raised), radius: l.d.corners.small.to_f32(), ring: l.p.accent_text, ring_away: -RING_WIDE - 1.0, pad: ui.Insets.xy(m, 0.0), justify: .Start, gap: m }
+    press_box(mut v, s, spot, key, "$name. $line", "", b) { mut v =>
+        row_words(mut v, s, name, line, width)
+        v.spacer("room", .Fill, .Hug)
+        switch_mark(mut v, s, spot, on)
+    }
+    v.describe_switch(on)
+}
+
+priv fn language_button(mut v: ui.View<Msg>, s: App, text: str) {
+    let l = s.look
+    let b = Shape { w: .Fixed(button_wide(mut v, s, text) + 24.0), h: l.d.control_height.to_f32(), fill: .Some(l.p.panel), hover: .Some(l.p.raised), edge: .Some(l.p.quiet), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0), gap: 8.0 }
+    press_box(mut v, s, .LanguageMenu, "button", "${s.say(.LanguageName)}, $text", "", b) { mut v =>
+        write(mut v, s, "text", text, .Label, l.p.text)
+        icon(mut v, "down", .Down, 16.0, ink(l.p.text))
+    }
+    v.describe(if s.tongues { ui.EXPANDED } else { 0u8 }, "")
+}
+
+/// The menu with the two languages, at its button.
+pub fn language_menu(mut v: ui.View<Msg>, s: App) {
+    let l = s.look
+    let high = l.d.control_height.to_f32()
+    let full = high * 2.0 + MENU_PAD * 2.0 + 2.0
+    let come = s.movement.at(.Menu, .Open, 1.0)
+    let rise = if s.less_motion { 0.0 } else { l.d.motion.open_distance.to_f32() * (1.0 - come) }
+    let left = std.f32.max(std.f32.min(s.anchor.x + s.anchor.w - TONGUES_WIDE, s.size.w - TONGUES_WIDE - 8.0), 8.0)
+    let below = s.anchor.y + s.anchor.h + 4.0
+    let top = if below + full > s.size.h - PLAYER_HIGH { std.f32.max(s.anchor.y - full - 4.0, 8.0) } else { below }
+    let shadow = l.shadows.window
+    v.stack("tongues", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+        shortcuts(mut v, s)
+        v.rect("behind", ui.Box { h: .Fill })
+        v.on_click(.Press { spot: .LanguageMenu })
+        v.decorative()
+        v.col("place", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left, top: top + rise, right: 0.0, bottom: 0.0 } }) { mut v =>
+            v.col("panel", ui.Box { w: .Fixed(TONGUES_WIDE), pad: ui.Insets.all(MENU_PAD), style: v.style(ui.Style {
+                overlay: true, opacity: come, group_opacity: true, fade_exit: true
+                bg: .Some(ink(l.p.panel)), border: .Some(ink(l.p.line)), border_w: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32()
+                shadow_blur: shadow.blur.to_f32(), shadow_dy: shadow.y.to_f32(), shadow_alpha: shadow.alpha.to_f32() / 100.0
+            }) }) { mut v =>
+                v.describe_label(s.say(.LanguageName))
+                for ix in 0..2u64 {
+                    let on = (ix == 1) == (s.language is .German)
+                    let name = s.say(if ix == 1 { .German } else { .English })
+                    let spot = Spot.LanguageItem { ix }
+                    let b = Shape { h: high, hover: .Some(l.p.raised), fill: if s.focus == spot { .Some(l.p.raised) } else { .None }, radius: l.d.corners.small.to_f32(), ring: l.p.accent_text, ring_away: -RING_WIDE, pad: ui.Insets.xy(l.d.space.m.to_f32() - MENU_PAD, 0.0), justify: .Start, gap: 8.0 }
+                    v.col_ix(ix, ui.Box {}) { mut v =>
+                        press_box(mut v, s, spot, "language", name, "", b) { mut v =>
+                            v.row("name", ui.Box { w: .Fixed(TONGUES_WIDE - 70.0) }) { mut v => write(mut v, s, "text", name, .Label, l.p.text) }
+                            if on { icon(mut v, "check", .Check, 16.0, ink(l.p.text)) }
+                        }
+                        if on { v.describe(ui.SELECTED, "") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The title and the line of a dialog.
+priv fn dialog_head(mut v: ui.View<Msg>, s: App, title: str, line: str, wide: f32, pad: f32) {
+    let l = s.look
+    v.col("title", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        write(mut v, s, "title", title, .Title, l.p.text)
+        v.describe_heading()
+        let _ = write_lines(mut v, "line", line, l.font(.Text, line), l.p.quiet, wide, 6)
+    }
+}
+
+// Cancel on the left and the action on the right.
+priv fn dialog_buttons(mut v: ui.View<Msg>, s: App, action: str, pad: f32) {
+    v.row("buttons", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        button(mut v, s, .Cancel, "cancel", s.say(.Cancel), false)
+        v.spacer("room", .Fill, .Hug)
+        button(mut v, s, .Done, "done", action, true)
+    }
+}
+
+/// How high the part of a dialog that scrolls is: `full` for all of it, less in a low window.
+priv fn list_high(s: App, full: f32) -> f32 {
+    let l = s.look
+    let around = l.d.space.l.to_f32() * 2.0 + l.font(.Title, "").line_height + l.font(.Text, "").line_height * 2.0
+        + l.d.space.m.to_f32() * 2.0 + l.d.control_height.to_f32() + 2.0
+    std.f32.max(std.f32.min(full, s.size.h - DIALOG_ROOM * 2.0 - around), 80.0)
+}
+
+/// The content of the dialog for the theme: a card for each theme, and Dark or Light.
+pub fn theme_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let l = s.look
+    let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
+    let all = theme.all()
+    let rows = (all.len() + 1) / 2
+    let card = std.f32.floor((wide - u) / 2.0)
+    let room: f32 = 5.0
+    let full = (THEME_HIGH + u) * rows.to_f32() + l.d.control_height.to_f32() + m - u + room * 2.0
+    dialog_head(mut v, s, s.say(.ThemeTitle), s.say(.ThemeLine), wide, pad)
+    v.scroll("themes", ui.Box { h: .Fixed(list_high(s, full)) }) { mut v =>
+        mark(mut v, v.scope_id(), .DialogScroll, "")
+        v.col("in", ui.Box { gap: u, pad: ui.Insets.xy(pad, room) }) { mut v =>
+            for r in 0..rows {
+                v.row_ix(r, ui.Box { gap: u }) { mut v =>
+                    for ix in r * 2..std.num.min(r * 2 + 2, all.len()) { theme_card(mut v, s, ix, all[ix], card) }
+                }
+            }
+            v.row("modes", ui.Box { gap: u, pad: ui.Insets { left: 0.0, top: m - u, right: 0.0, bottom: 0.0 } }) { mut v =>
+                chip(mut v, s, .Mode { ix: 0 }, "dark", s.say(.Dark), !s.settings.is_light())
+                chip(mut v, s, .Mode { ix: 1 }, "light", s.say(.Light), s.settings.is_light())
+            }
+        }
+    }
+    dialog_buttons(mut v, s, s.say(.Done), pad)
+}
+
+priv fn theme_card(mut v: ui.View<Msg>, s: App, ix: u64, t: theme.Theme, wide: f32) {
+    let l = s.look
+    let m = l.d.space.m.to_f32()
+    let on = ix == s.theme_place()
+    let p = if s.settings.is_light() { t.light } else { t.dark }
+    let b = Shape {
+        w: .Fixed(wide), h: THEME_HIGH, fill: .Some(l.p.panel), hover: .Some(l.p.raised)
+        edge: .Some(if on { l.p.accent_text } else { l.p.quiet }), edge_wide: if on { 2.0 } else { l.d.line_width.to_f32() }
+        radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(m, 0.0), justify: .Start, gap: 12.0
+    }
+    v.col_ix(ix, ui.Box { w: .Hug }) { mut v =>
+        press_box(mut v, s, .ThemeCard { ix }, "theme", t.name, "", b) { mut v =>
+            radio(mut v, s, on)
+            write(mut v, s, "name", t.name, .Label, l.p.text)
+            v.spacer("room", .Fill, .Hug)
+            for (key, colour) in [("bg", p.bg), ("panel", p.panel), ("accent", p.accent), ("text", p.text)] {
+                v.rect(key, ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(ink(colour)), border: .Some(ink(l.p.quiet)), border_w: 1.0, corners: .Circle }) })
+                v.decorative()
+            }
+        }
+        v.describe_radio(on)
+    }
+}
+
+/// The content of the dialog that asks who writes the lyrics.
+pub fn writer_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let room: f32 = 5.0
+    dialog_head(mut v, s, s.say(.WriterTitle), s.say(.WriterDialogLine), wide, pad)
+    v.scroll("choices", ui.Box { h: .Fixed(list_high(s, 230.0)) }) { mut v =>
+        mark(mut v, v.scope_id(), .DialogScroll, "")
+        v.col("in", ui.Box { pad: ui.Insets.xy(pad, room) }) { mut v => writers(mut v, s, true, wide) }
+    }
+    dialog_buttons(mut v, s, s.say(.Done), pad)
+}
+
+/// The content of the dialog for the path of a folder, where the system has no dialog for one.
+pub fn path_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let l = s.look
+    dialog_head(mut v, s, s.say(.PathTitle), s.say(.PathLine), wide, pad)
+    v.col("path", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        write(mut v, s, "label", s.say(.PathName), .Label, l.p.text)
+        path_field(mut v, s, wide)
+        if s.path_wrong {
+            let line = s.say(.PathWrong)
+            let _ = write_lines(mut v, "wrong", line, l.font(.Small, line), l.p.bad, wide, 3)
+            v.describe_live_polite()
+        }
+    }
+    dialog_buttons(mut v, s, s.say(.UseFolder), pad)
+}
+
+/// The questions before another folder is opened, and before a label is created where one is missing.
+pub fn folder_dialog(mut v: ui.View<Msg>, s: App, title: Text, line: Text, action: Text, wide: f32, pad: f32) {
+    let l = s.look
+    dialog_head(mut v, s, s.say(title), s.say(line), wide, pad)
+    v.col("which", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        let folder = short_folder(s.picked, s.home)
+        let _ = write_lines(mut v, "folder", folder, l.font(.Label, folder), l.p.text, wide, 3)
+    }
+    dialog_buttons(mut v, s, s.say(action), pad)
+}

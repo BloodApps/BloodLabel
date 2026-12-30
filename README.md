@@ -4,7 +4,7 @@ BloodLabel is a desktop app that works like a small record label of your own: yo
 
 It ships empty: no artists, songs, keys or account data come with it. Your data belongs in a data folder on your computer, never in this repository.
 
-**What works today:** you can sign bands and see them in your roster. Everything else is planned, see [docs/architecture.md](docs/architecture.md).
+**What works today:** the first start and the settings, including the sign-in to Suno. You can sign bands and see them in your roster. Everything else is planned, see [docs/architecture.md](docs/architecture.md).
 
 BloodLabel is written in [Blood](https://blood-lang.org/) ([source](https://github.com/anomalyco/blood)). Another language is also called Blood (`jkindrix/blood`), and its documentation does not apply here. Blood is early pre-alpha, so the version is pinned in `workspace.blood`.
 
@@ -27,7 +27,9 @@ blood build app.main -o build/bin/app
 build/bin/app
 ```
 
-Your bands are stored in `BloodLabel` in your music folder. `build/bin/app --folder FOLDER` uses another one.
+The first start asks where your label lives. It suggests `BloodLabel` in your music folder. `build/bin/app --folder FOLDER` opens another one. Your choices are kept in `bloodlabel/settings.json` in your config folder (`~/.config`), and no key or token is in that file.
+
+To sign in to Suno, the app also needs `libcurl4t64 libsecret-1-0 xdg-utils` (Arch: `curl libsecret xdg-utils`). The dialog for choosing a folder comes from the desktop portal (`xdg-desktop-portal`). Without it, you type the path.
 
 ## Check
 
@@ -59,6 +61,7 @@ Keys, tokens, account data, e-mail addresses, paths from your home folder and re
 | `player/` | Plays songs from files and streams, and measures them for pictures |
 | `secrets/` | Keeps tokens and keys in the system keyring through libsecret |
 | `suno/` | Talks to Suno with the user's own account, see [docs/suno.md](docs/suno.md). `suno/fake/` is a fake Suno for tests, `suno/try/` a command to try it |
+| `writer/` | Suggests artists, lyrics and style prompts, see [docs/writer.md](docs/writer.md) |
 | `ui-patch/` | Our Linux patch of Blood's window library `ui` |
 
 `setup.sh`, `ui.sh`, `ui-patch/`, `check.sh` and `sound/` come from [BloodRunner](https://github.com/BloodApps/BloodRunner) (MIT). Its `docs/window.md` explains the patch.
