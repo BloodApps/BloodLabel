@@ -1,0 +1,10 @@
+Package {
+    name: "writer"
+    // `.Clock`, `.Fs`, `.Net`, `.Process` and `.Random` are only there because this package sends its
+    // requests through `suno.Transport`, and Blood wants every cap of a dependency. Its own code
+    // uses none of them. There is no `.Stdio`: this package cannot print.
+    caps: [.Clock, .Fs, .Net, .Process, .Random]
+    // The tests start tasks for their fake server.
+    test_caps: [.Scheduler]
+    deps: [Dep { name: "suno", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }, Dep { name: "secrets", allow_ffi: true }]
+}

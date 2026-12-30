@@ -1,0 +1,84 @@
+namespace writer
+
+// The rules for texts that go to Suno. They count characters, not bytes.
+
+pub const TITLE_MAX: u64 = 256
+pub const STYLE_MAX: u64 = 1000
+pub const LYRICS_MAX: u64 = 5000
+
+/// A rule that a text breaks.
+@derive(Eq, Show)
+pub enum Problem {
+    Empty { field: Field },
+    TooLong { field: Field, length: u64, max: u64 },
+    /// Lyrics without a mark such as `[Verse]` or `[Chorus]` on a line of its own.
+    NoSections,
+    /// The style points at a real artist ("in the style of"), which makes Suno refuse the song.
+    NamesAnArtist { words: str },
+}
+
+/// The number of characters.
+pub fn length(text: str) -> u64 {
+    let n: u64 = 0
+    for i in 0..text.len() {
+        let b = text.byte(i)
+        // Every byte that does not continue a character.
+        if b < 128 || b >= 192 { n += 1 }
+    }
+    n
+}
+
+pub fn check_title(title: str) -> Vec<Problem> { sized(title, .Title, TITLE_MAX) }
+
+/// This finds only the usual ways to point at an artist, not every name.
+pub fn check_style(style: str) -> Vec<Problem> {
+    let found = sized(style, .Style, STYLE_MAX)
+    let low = std.text.ascii_lower_str(style)
+    let phrases: Vec<str> = ["in the style of", "sounds like", "sounding like", "a la ", "à la ", "im stil von", "klingt wie", "so wie die band"]
+    for phrase in phrases {
+        if low.contains(phrase) { found.push(.NamesAnArtist { words: phrase.trim().clone() }) }
+    }
+    found
+}
+
+pub fn check_lyrics(lyrics: str) -> Vec<Problem> {
+    let found = sized(lyrics, .Lyrics, LYRICS_MAX)
+    if !lyrics.trim().is_empty() && !sections(lyrics).any({ s => !s.mark.is_empty() }) { found.push(.NoSections) }
+    found
+}
+
+/// Call this before anything goes to Suno, also for texts the user wrote by hand.
+pub fn check_song(title: str, style: str, lyrics: str) -> Vec<Problem> {
+    let found = check_title(title)
+    for p in check_style(style) { found.push(p.clone()) }
+    for p in check_lyrics(lyrics) { found.push(p.clone()) }
+    found
+}
+
+priv fn sized(text: str, field: Field, max: u64) -> Vec<Problem> {
+    let found: Vec<Problem> = []
+    if text.trim().is_empty() { found.push(.Empty { field }) }
+    let n = length(text)
+    if n > max { found.push(.TooLong { field, length: n, max }) }
+    found
+}
+
+/// A problem in words, for the model and for logs without any text of the user.
+pub fn describe(p: Problem) -> str {
+    match p {
+        .Empty { field } => "the ${name_of(field)} is empty",
+        .TooLong { field, length, max } => "the ${name_of(field)} has $length characters, at most $max are allowed",
+        .NoSections => "the lyrics have no section marks such as [Verse] and [Chorus] on their own lines",
+        .NamesAnArtist { words } => "the style says \"$words\": describe the sound itself and name no artist",
+    }
+}
+
+priv fn name_of(field: Field) -> str {
+    match field {
+        .Title => "title",
+        .Style => "style",
+        .Lyrics => "lyrics",
+        .Bio => "bio",
+        .Voice => "voice",
+    }
+}

@@ -1,0 +1,350 @@
+namespace writer
+
+// A fake Claude and a fake local model on 127.0.0.1. Each answers one connection after the
+// other with a prepared reply, and the tests look at what arrived. All of it is invented.
+
+priv const KEY: str = "sk-test-invented-0000"
+
+/// Reads one request: its head, and as much body as `Content-Length` says.
+priv fn read_request(fd: std.os.Fd) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let got = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Net.recv(fd, mut got)?
+        if n == 0 { break }
+        let text = std.text.from_utf8_lossy(got)
+        let end = text.find("\r\n\r\n") ?? continue()
+        let wanted: u64 = 0
+        for line in text[0..end].lines() {
+            if line.starts_with("Content-Length:") { wanted = (try std.num.parse_u64(line[15..line.len()].trim())).ok() ?? 0 }
+        }
+        if got.len() >= end + 4 + wanted { break }
+    }
+    std.text.from_utf8_lossy(got)
+}
+
+/// Answers `replies` in turn and returns the requests. Gives up after 5 seconds without a caller.
+/// A reply that ends in `HOLD` leaves the connection open.
+priv fn serve(listener: std.os.Fd, replies: Vec<str>) -> Vec<str> needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let seen: Vec<str> = []
+    for reply in replies {
+        let waited: u64 = 0
+        let fd = loop {
+            match move (try std.sys.Net.accept_nonblocking(listener)) {
+                .Ok(fd) => break fd,
+                .Err(_) => {
+                    if waited > 5000 { return seen }
+                    waited += 2
+                    std.sys.Clock.sleep(std.time.millis(2))
+                }
+            }
+        }
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.set_nonblocking(fd, false)?
+        seen.push(read_request(fd)?)
+        if reply.ends_with("HOLD") {
+            std.sys.Net.send(fd, reply[0..reply.len() - 4])?
+            // Until the other side hangs up.
+            let rest = std.bytes.Bytes.new()
+            loop {
+                // A broken connection ends the wait like a closed one.
+                if ((try std.sys.Net.recv(fd, mut rest)).ok() ?? 0) == 0 { break }
+            }
+        } else {
+            std.sys.Net.send(fd, reply)?
+        }
+    }
+    seen
+}
+
+priv fn listen() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+    errdefer std.sys.Net.close_quiet(move listener)
+    std.sys.Net.set_nonblocking(listener, true)?
+    listener
+}
+
+priv fn http(status: str, headers: str, body: str) -> str {
+    "HTTP/1.1 $status\r\n${headers}Content-Length: ${body.len()}\r\nConnection: close\r\n\r\n$body"
+}
+
+priv fn events(body: str) -> str { "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n$body" }
+
+priv fn json_text(text: str) -> str { quoted(text) }
+
+priv fn claude_delta(text: str) -> str {
+    "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":${json_text(text)}}}\n\n"
+}
+
+/// A whole Claude answer in the pieces given, with 100 tokens in and 20 out.
+priv fn claude_answer(pieces: Vec<str>, stop: str) -> str {
+    let body = "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-opus-9-1\",\"usage\":{\"input_tokens\":100,\"output_tokens\":1}}}\n\n"
+    body.push("event: ping\ndata: {\"type\":\"ping\"}\n\n")
+    body.push("data: {\"type\":\"content_block_delta\",\"delta\":{\"type\":\"thinking_delta\",\"thinking\":\"never shown\"}}\n\n")
+    for p in pieces { body.push(claude_delta(p)) }
+    body.push("event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"$stop\"},\"usage\":{\"output_tokens\":20}}\n\n")
+    body.push("event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+    events(body)
+}
+
+priv fn local_answer(pieces: Vec<str>, finish: str) -> str {
+    let body = ""
+    for p in pieces { body.push("data: {\"model\":\"tiny\",\"choices\":[{\"delta\":{\"content\":${json_text(p)}},\"finish_reason\":null}]}\n\n") }
+    body.push("data: {\"choices\":[{\"delta\":{},\"finish_reason\":\"$finish\"}]}\n\n")
+    body.push("data: {\"choices\":[],\"usage\":{\"prompt_tokens\":50,\"completion_tokens\":7}}\n\n")
+    body.push("data: [DONE]\n\n")
+    events(body)
+}
+
+priv fn model_list() -> str {
+    http("200 OK", "Content-Type: application/json\r\n", "{\"data\":[{\"id\":\"claude-sonnet-9\",\"created_at\":\"2030-05-01T00:00:00Z\"},{\"id\":\"claude-opus-8\",\"created_at\":\"2029-01-01T00:00:00Z\"},{\"id\":\"claude-opus-9-1\",\"created_at\":\"2030-01-01T00:00:00Z\"}],\"has_more\":false}")
+}
+
+priv fn song_ask() -> Ask { .Song { idea: "two paper boats", artist: ArtistIdea { name: "The Tin Gulls", writing_rules: ["short lines"] }, language: "English" } }
+
+priv const SONG: str = "Title: Paper Boats\nStyle: slow folk, accordion\nLyrics:\n[Verse]\nTwo boats of paper\n"
+
+/// What a job brought: the texts shown, how often it started again, and its end.
+priv struct Run { shown: str, again: u64, done: Option<Done>, error: Option<Error>, tokens: Tokens }
+
+/// 0 names no job, so a `begin` that fails shows in the test.
+priv fn begin(way: Way, ask: Ask) -> u64 needs { Writer } { (try Writer.begin(way, ask)).ok() ?? 0 }
+
+/// Stores the invented key. A test notices if that fails: nothing is sent without a key.
+priv fn keep() needs { Writer } {
+    let _ = try Writer.keep_key(std.Redacted.new("$KEY"))
+}
+
+// Gives `next` time to start waiting. Nothing marks that moment.
+priv fn stop_soon(job: u64) needs { Writer, std.sys.Clock } {
+    std.sys.Clock.sleep(std.time.millis(100))
+    Writer.stop(job)
+}
+
+priv fn run(job: u64) -> Run needs { Writer } {
+    let r = Run { shown: "", again: 0, done: .None, error: .None, tokens: Tokens { input: 0, output: 0 } }
+    loop {
+        match move (try Writer.next(job)) {
+            .Ok(step) => match step {
+                .Text(piece) => r.shown.push(piece),
+                .Again { .. } => {
+                    r.again += 1
+                    r.shown = ""
+                }
+                .Done(done) => {
+                    r.done = .Some(done.clone())
+                    break
+                }
+            },
+            .Err(e) => {
+                r.error = .Some(e.clone())
+                break
+            }
+        }
+    }
+    r.tokens = Writer.tokens(job)
+    Writer.close(job)
+    r
+}
+
+test "Claude writes a song piece by piece with the newest Opus, and the key goes only into its header" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None) } {
+        let listener = listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let replies: Vec<str> = [model_list(), claude_answer([SONG[0..9], SONG[9..30], SONG[30..SONG.len()]], "end_turn")]
+        scope {
+            let server = fork { try serve(listener, replies) }
+            provide { Writer.Live(Site.local(port)) } {
+                keep()
+                assert (try Writer.has_key()) == .Ok(true)
+                let r = run(begin(.Claude { model: "" }, song_ask()))
+                assert r.error == .None && r.again == 0
+                let .Some(done) = r.done else { assert false; return }
+                assert done.output == .Song(SongIdea { title: "Paper Boats", style: "slow folk, accordion", lyrics: "[Verse]\nTwo boats of paper" })
+                assert done.problems == [] && done.model == "claude-opus-9-1"
+                assert r.shown == SONG.trim()
+                assert r.tokens == Tokens { input: 100, output: 20 }
+            }
+            let seen = (std.tasks.Task.join(move server)?)?
+            assert seen.len() == 2
+            assert seen[0].starts_with("GET /v1/models?limit=1000 ")
+            assert seen[1].starts_with("POST /v1/messages ")
+            assert seen[1].contains("x-api-key: $KEY\r\n") && seen[1].contains("anthropic-version: 2026-10-21\r\n")
+            assert seen[1].contains("\"model\":\"claude-opus-9-1\"") && seen[1].contains("\"stream\":true")
+            assert seen[1].contains("The Tin Gulls") && seen[1].contains("Writing rule: short lines")
+            // The key is in no body.
+            for request in seen {
+                let body = (request.find("\r\n\r\n") ?? 0) + 4
+                assert !request[body..request.len()].contains(KEY)
+            }
+        }
+    }
+}
+
+test "a named model is used as it is, and a model that can decline gets a fallback" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None) } {
+        let listener = listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let replies: Vec<str> = [claude_answer(["New title"], "end_turn")]
+        scope {
+            let server = fork { try serve(listener, replies) }
+            provide { Writer.Live(Site.local(port)) } {
+                keep()
+                let r = run(begin(.Claude { model: "claude-opus-5-6" }, .Rewrite { field: .Title, text: "Old", wish: "newer", language: "" }))
+                let .Some(done) = r.done else { assert false; return }
+                assert done.output == .Text("New title")
+            }
+            let seen = (std.tasks.Task.join(move server)?)?
+            assert seen.len() == 1
+            assert seen[0].contains("\"fallbacks\":\"default\"") && seen[0].contains("anthropic-beta: server-side-fallback-2026-07-01\r\n")
+        }
+    }
+}
+
+test "a broken rule is repaired once, and the tokens of both attempts count" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None) } {
+        let listener = listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let bad = "Title: Paper Boats\nStyle: sounds like somebody\nLyrics:\n[Verse]\nTwo boats"
+        let replies: Vec<str> = [claude_answer([bad.clone()], "end_turn"), claude_answer([SONG], "end_turn"),
+            // Twice broken: the text is handed over with its problems.
+            claude_answer([bad.clone()], "end_turn"), claude_answer([bad.clone()], "end_turn"),
+            // Twice the wrong form, and twice cut off.
+            claude_answer(["Sorry."], "end_turn"), claude_answer(["Sorry."], "end_turn"),
+            claude_answer([SONG], "max_tokens"), claude_answer([SONG], "max_tokens")]
+        scope {
+            let server = fork { try serve(listener, replies) }
+            provide { Writer.Live(Site.local(port)) } {
+                keep()
+                let way = Way.Claude { model: "claude-opus-8" }
+                let r = run(begin(way, song_ask()))
+                let .Some(done) = r.done else { assert false; return }
+                assert r.again == 1 && done.problems == [] && r.shown == SONG.trim()
+                assert r.tokens == Tokens { input: 200, output: 40 }
+
+                let still = run(begin(way, song_ask()))
+                let .Some(kept) = still.done else { assert false; return }
+                assert still.again == 1 && kept.problems == [.NamesAnArtist { words: "sounds like" }]
+
+                assert run(begin(way, song_ask())).error == .Some(.BadAnswer)
+                assert run(begin(way, song_ask())).error == .Some(.TooLong)
+            }
+            let seen = (std.tasks.Task.join(move server)?)?
+            assert seen.len() == 8
+            assert seen[1].contains("It has these problems") && seen[1].contains("name no artist")
+            assert seen[7].contains("too long and got cut off")
+        }
+    }
+}
+
+test "errors of Claude are told apart and carry no text of the server" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None) } {
+        let listener = listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let secret = "{\"type\":\"error\",\"error\":{\"type\":\"invalid_request_error\",\"message\":\"echo $KEY\"}}"
+        let replies: Vec<str> = [
+            http("401 Unauthorized", "", secret),
+            http("429 Too Many Requests", "retry-after: 30\r\n", ""),
+            http("529 Overloaded", "", ""),
+            http("400 Bad Request", "", secret),
+            http("400 Bad Request", "", "{\"error\":{\"type\":\"$KEY\"}}"),
+            events("data: {\"type\":\"error\",\"error\":{\"type\":\"overloaded_error\",\"message\":\"$KEY\"}}\n\n"),
+            claude_answer([], "refusal"),
+            // The answer ends in the middle.
+            events(claude_delta("Title: A")),
+            events("data: not json\n\n"),
+        ]
+        let wanted: Vec<Error> = [.KeyRefused, .RateLimited { retry_after_s: .Some(30) }, .Overloaded,
+            .Rejected { status: 400, kind: "invalid_request_error" }, .Rejected { status: 400, kind: "" },
+            .Overloaded, .Refused, .Lost, .BadAnswer]
+        scope {
+            let server = fork { try serve(listener, replies) }
+            provide { Writer.Live(Site.local(port)) } {
+                keep()
+                for want in wanted {
+                    let r = run(begin(.Claude { model: "claude-opus-8" }, song_ask()))
+                    assert r.error == .Some(want.clone())
+                }
+            }
+            let seen = (std.tasks.Task.join(move server)?)?
+            assert seen.len() == 9
+        }
+    }
+}
+
+test "without a key or with a bad one nothing is sent" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None) } {
+        // Nothing listens on port 1, so a request would end in another error.
+        provide { Writer.Live(Site.local(1)) } {
+            assert !Writer.has_key()?
+            assert run(begin(.Claude { model: "" }, song_ask())).error == .Some(.NoKey)
+            for bad in ["", "two words", "line\nbreak"] {
+                assert (try Writer.keep_key(std.Redacted.new("$bad"))).is_err()
+            }
+            assert (try Writer.begin(.Hand, song_ask())) == .Err(.ByHand)
+            assert (try Writer.begin(.Local { address: "http://example.com/v1", model: "" }, song_ask())) == .Err(.BadAddress)
+            assert (try Writer.begin(.Claude { model: "" }, .Change { lyrics: "[A]\nx", wish: "y", section: .Some(3), artist: ArtistIdea {}, language: "" })) == .Err(.BadAsk)
+            keep()
+            assert run(begin(.Claude { model: "" }, song_ask())).error == .Some(.Offline)
+            assert (try Writer.forget_key()).is_ok()
+            assert (try Writer.has_key()) == .Ok(false)
+        }
+    }
+}
+
+test "a local model writes without any key, and only downloaded models count" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None) } {
+        let listener = listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let list = http("200 OK", "Content-Type: application/json\r\n", "{\"data\":[{\"id\":\"big\",\"downloaded\":false},{\"id\":\"tiny\",\"downloaded\":true}]}")
+        let replies: Vec<str> = [list, local_answer(["<think>", "hmm</think>\n", "New title"], "stop")]
+        scope {
+            let server = fork { try serve(listener, replies) }
+            provide { Writer.Live(Site.official()) } {
+                keep()
+                let way = Way.Local { address: "http://localhost:$port/v1", model: "" }
+                let r = run(begin(way, .Rewrite { field: .Title, text: "Old", wish: "newer", language: "" }))
+                let .Some(done) = r.done else { assert false; return }
+                assert done.output == .Text("New title") && done.model == "tiny" && r.shown == "New title"
+                assert r.tokens == Tokens { input: 50, output: 7 }
+            }
+            let seen = (std.tasks.Task.join(move server)?)?
+            assert seen.len() == 2 && seen[1].starts_with("POST /v1/chat/completions ")
+            assert seen[1].contains("\"model\":\"tiny\"") && seen[1].contains("\"include_usage\":true")
+            for request in seen { assert !request.contains(KEY) }
+        }
+    }
+}
+
+test "stop ends a job while its answer arrives" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None) } {
+        let listener = listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let first = events(claude_delta("Title: A"))
+        let replies: Vec<str> = ["${first}HOLD"]
+        scope {
+            let server = fork { try serve(listener, replies) }
+            provide { Writer.Live(Site.local(port)) } {
+                keep()
+                let job = begin(.Claude { model: "claude-opus-8" }, song_ask())
+                assert (try Writer.next(job)) == .Ok(.Text("Title: A"))
+                let start = std.sys.Clock.now()
+                let (result, _) = all {
+                    try Writer.next(job),
+                    stop_soon(job),
+                }
+                assert result == .Err(.Stopped)
+                assert std.sys.Clock.now() - start < 3000000000
+                assert (try Writer.next(job)) == .Err(.UnknownJob)
+                Writer.close(job)
+            }
+            let seen = (std.tasks.Task.join(move server)?)?
+            assert seen.len() == 1
+        }
+    }
+}

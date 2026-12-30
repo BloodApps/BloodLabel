@@ -1,0 +1,136 @@
+namespace writer
+
+// What goes in and what comes out. See docs/writer.md.
+
+/// Who writes.
+@derive(Eq, Show)
+pub enum Way {
+    /// The user writes. Nothing is sent anywhere.
+    Hand,
+    /// Claude with the user's own API key. An empty `model`: the newest Opus the key can use.
+    Claude { model: str },
+    /// A model on this computer behind an OpenAI-compatible address, such as
+    /// `LOCAL_ADDRESS`. An empty `model`: the first one it offers.
+    Local { address: str, model: str },
+}
+
+/// The local API of BloodRunner.
+pub const LOCAL_ADDRESS: str = "http://127.0.0.1:8787/v1"
+
+/// A member of an invented band.
+@derive(Eq, Show)
+pub struct Member { pub name: str, pub role: str }
+
+/// An invented artist, suggested or as the user has it.
+@derive(Eq, Show)
+pub struct ArtistIdea {
+    pub name: str = "",
+    pub band: bool = false,
+    pub bio: str = "",
+    pub members: Vec<Member> = [],
+    /// How the music sounds.
+    pub style: str = "",
+    /// How the voice sounds.
+    pub voice: str = "",
+    /// One rule for the lyrics each.
+    pub writing_rules: Vec<str> = [],
+}
+
+/// An invented song.
+@derive(Eq, Show)
+pub struct SongIdea { pub title: str = "", pub style: str = "", pub lyrics: str = "" }
+
+/// One text that can be rewritten on its own.
+@derive(Copy, Eq, Show)
+pub enum Field { Title, Style, Lyrics, Bio, Voice }
+
+/// What the writer is asked to do. `language` is any name of a language, such as "German".
+/// An empty one: the language of the user's words.
+@derive(Eq, Show)
+pub enum Ask {
+    /// An artist from a few words.
+    Artist { words: str, language: str },
+    /// Title, style and lyrics from an idea, following the artist's rules.
+    Song { idea: str, artist: ArtistIdea, language: str },
+    /// Changes parts of lyrics and leaves every other part exactly as it is. `section` is a
+    /// place in `sections`, or `.None` to let the writer find the parts that `wish` means.
+    Change { lyrics: str, wish: str, section: Option<u64>, artist: ArtistIdea, language: str },
+    /// Rewrites one title, style, bio or voice. Lyrics are changed with `Change`.
+    Rewrite { field: Field, text: str, wish: str, language: str },
+}
+
+/// The result of an `Ask`, in the same order.
+@derive(Eq, Show)
+pub enum Output {
+    Artist(ArtistIdea),
+    Song(SongIdea),
+    /// The whole lyrics, and the places in `sections` that are new.
+    Changed { lyrics: str, sections: Vec<u64> },
+    Text(str),
+}
+
+/// Tokens used by one job, over all its attempts. A local server reports them only at the end.
+@derive(Copy, Eq, Show)
+pub struct Tokens { pub input: u64, pub output: u64 }
+
+/// A finished job. `problems` must be shown to the user: the text breaks these rules even
+/// after the second attempt.
+@derive(Eq, Show)
+pub struct Done { pub output: Output, pub problems: Vec<Problem>, pub model: str }
+
+/// What `Writer.next` brings.
+@derive(Eq, Show)
+pub enum Step {
+    /// More of the answer as the model writes it, to show while it arrives.
+    Text(str),
+    /// The answer broke a rule and is written once more. Clear what was shown.
+    Again { problems: Vec<Problem> },
+    Done(Done),
+}
+
+/// Why nothing was written. No error holds a key or a text of the user.
+@derive(Eq, Show)
+pub enum Error {
+    /// The way is `Hand`.
+    ByHand,
+    /// No API key is stored.
+    NoKey,
+    /// The keyring cannot say whether there is a key.
+    Keyring { why: secrets.Error },
+    /// Empty, or it holds spaces or other characters no key has.
+    BadKey,
+    /// The server does not accept the key.
+    KeyRefused,
+    /// The key may not do this.
+    NoAccess,
+    NoCredit,
+    RateLimited { retry_after_s: Option<u64> },
+    Overloaded,
+    /// The model would not write this.
+    Refused,
+    /// The server rejects the request. `kind` is its name for the reason.
+    Rejected { status: u16, kind: str },
+    /// The server offers no model that can be used.
+    NoModel,
+    /// A local address must be `http://127.0.0.1:port` or `http://localhost:port`, with or
+    /// without `/v1`.
+    BadAddress,
+    /// The request cannot be done as it is, for example a section that the lyrics do not have.
+    BadAsk,
+    /// No server there. Nothing was sent.
+    Offline,
+    Tls,
+    TimedOut,
+    /// The connection broke while the answer arrived.
+    Lost,
+    /// `stop` ended the job.
+    Stopped,
+    /// libcurl is not installed, or this is not Linux.
+    NoLibrary,
+    /// The answer is not what was asked for, also on the second attempt.
+    BadAnswer,
+    /// The answer was cut off twice.
+    TooLong,
+    /// The job is closed or another `next` works on it.
+    UnknownJob,
+}

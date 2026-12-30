@@ -1,0 +1,118 @@
+namespace writer
+
+// Takes a stream of server-sent events apart and reads the events of Claude and of
+// OpenAI-compatible servers.
+
+priv struct Lines { line: std.bytes.Bytes }
+
+/// The `data` of every line that `bytes` completes. Each event of both APIs has one.
+priv fn feed(mut l: Lines, bytes: [u8]) -> Vec<str> {
+    let found: Vec<str> = []
+    for i in 0..bytes.len() {
+        let b = bytes[i]
+        if b != '\n' {
+            if b != '\r' { l.line.push_byte(b) }
+            continue
+        }
+        let line = std.text.from_utf8_lossy(l.line)
+        l.line.clear()
+        if line.starts_with("data:") { found.push(line[5..line.len()].trim().clone()) }
+    }
+    found
+}
+
+/// What one event means.
+priv struct Event {
+    text: str = ""
+    /// Counts so far, not additions.
+    input: Option<u64> = .None
+    output: Option<u64> = .None
+    /// Why the model stopped.
+    stop: str = ""
+    model: str = ""
+    /// The answer is complete.
+    end: bool = false
+    /// The server's name for an error.
+    error: str = ""
+}
+
+priv fn text_of(v: std.json.Value, name: str) -> str {
+    let .Some(f) = v.get_view(name) else { return "" }
+    f.as_str() ?? ""
+}
+
+priv fn count_of(v: std.json.Value, name: str) -> Option<u64> {
+    let .Some(f) = v.get_view(name) else { return .None }
+    f.as_u64()
+}
+
+/// The server's name for an error, only when it looks like one, so that no text of the
+/// server or the user ends up in an `Error`.
+priv fn error_name(v: std.json.Value) -> str {
+    let .Some(error) = v.get_view("error") else { return "" }
+    let name = text_of(error.clone(), "type")
+    if name.is_empty() || name.len() > 40 { return "" }
+    for i in 0..name.len() {
+        let b = name.byte(i)
+        if !(b == '_' || (b >= 'a' && b <= 'z')) { return "" }
+    }
+    name
+}
+
+priv fn claude_event(data: str) -> Event fails { Error } {
+    let v = std.json.decode_value_bytes(std.bytes.of_str(data), 32) catch { _ => fail .BadAnswer }
+    let e = Event {}
+    match text_of(v, "type") {
+        kind if kind == "message_start" => {
+            if v.get_view("message") is .Some(m) {
+                e.model = text_of(m.clone(), "model")
+                if m.get_view("usage") is .Some(u) {
+                    // Cached input counts, too.
+                    let parts: Vec<str> = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"]
+                    let sum: u64 = 0
+                    for part in parts { sum += count_of(u.clone(), part) ?? 0 }
+                    e.input = .Some(sum)
+                }
+            }
+        },
+        kind if kind == "content_block_delta" => {
+            // Other deltas, such as thinking, are not part of the text.
+            if v.get_view("delta") is .Some(d) && text_of(d.clone(), "type") == "text_delta" { e.text = text_of(d.clone(), "text") }
+        },
+        kind if kind == "message_delta" => {
+            if v.get_view("delta") is .Some(d) { e.stop = text_of(d.clone(), "stop_reason") }
+            if v.get_view("usage") is .Some(u) { e.output = count_of(u.clone(), "output_tokens") }
+        },
+        kind if kind == "message_stop" => e.end = true,
+        kind if kind == "error" => {
+            e.error = error_name(v)
+            if e.error.is_empty() { e.error = "api_error" }
+        },
+        _ => {},
+    }
+    e
+}
+
+priv fn local_event(data: str) -> Event fails { Error } {
+    let e = Event {}
+    if data == "[DONE]" {
+        e.end = true
+        return e
+    }
+    let v = std.json.decode_value_bytes(std.bytes.of_str(data), 32) catch { _ => fail .BadAnswer }
+    if v.get_view("error").is_some() {
+        e.error = "api_error"
+        return e
+    }
+    e.model = text_of(v, "model")
+    if v.get_view("choices") is .Some(choices) && choices.at_view(0) is .Some(choice) {
+        if choice.get_view("delta") is .Some(d) { e.text = text_of(d.clone(), "content") }
+        let finish = text_of(choice.clone(), "finish_reason")
+        e.stop = if finish == "length" { "max_tokens" } else if finish == "content_filter" { "refusal" } else { finish }
+    }
+    if v.get_view("usage") is .Some(u) && u.is_object() {
+        e.input = count_of(u.clone(), "prompt_tokens")
+        e.output = count_of(u.clone(), "completion_tokens")
+    }
+    e
+}
