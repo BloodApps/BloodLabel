@@ -1,0 +1,257 @@
+/// The controls of the app, drawn from the theme.
+///
+/// Every part that can be pressed goes through `press_box`. It makes the part known under its `Spot`,
+/// so that the focus, the mouse and tooltips can find it, draws the focus ring, and mixes the colours
+/// between rest, hover and press.
+namespace app
+
+/// The colours and the shape of a part that can be pressed.
+pub struct Shape {
+    pub w: ui.Sizing = .Fill
+    pub h: f32
+    /// Fill at rest, hovered and pressed. `None` is see-through.
+    pub fill: Option<u32> = .None
+    pub hover: Option<u32> = .None
+    pub press: Option<u32> = .None
+    pub edge: Option<u32> = .None
+    pub edge_wide: f32 = 1.0
+    pub radius: f32 = 0.0
+    /// The colour of the focus ring.
+    pub ring: u32
+    /// How far it is away from the part. Less than 0 is inside, for lists that would cut it off.
+    pub ring_away: f32 = RING_AWAY
+    pub pad: ui.Insets = ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }
+    pub align: ui.Align = .Center
+    pub justify: ui.Justify = .Center
+    pub gap: f32 = 0.0
+    /// Presses do nothing, and it does not react to the mouse.
+    pub off: bool = false
+}
+
+/// Remembers that the part with the name `id` is `spot`. `tip` is the text of its tooltip, or "".
+/// It travels as a message that is never sent, because drawing cannot change the state: `settle`
+/// collects these messages after the picture.
+pub fn mark(mut v: ui.View<Msg>, id: ui.Id, spot: Spot, tip: str) {
+    if v.is_probe { return }
+    v.msgs.push(.Here { part: Seen { id, spot, tip: tip.clone() } })
+}
+
+/// The colour of a part between rest, hover and press in this picture.
+pub fn Shape.fill_now(b: Shape, s: App, spot: Spot) -> Option<ui.Color> {
+    let over = s.movement.at(spot, .Hover, 0.0)
+    let down = s.movement.at(spot, .Press, 0.0)
+    let rest: ui.Color = if b.fill is .Some(c) { ink(c) } else { ink(b.hover ?? 0).with_alpha(0.0) }
+    let hover = if b.hover is .Some(c) { ink(c) } else { rest }
+    let press = if b.press is .Some(c) { ink(c) } else { hover }
+    let now = rest.mix_srgb(hover, over).mix_srgb(press, down)
+    if now.a <= 0.0 { .None } else { .Some(now) }
+}
+
+/// A part that can be pressed, with `body` in a row inside. `name` is what a screen reader says.
+@inline
+pub fn press_box(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, name: str, tip: str, b: Shape, body: |mut ui.View<Msg>| -> ()) {
+    let shrink = if s.less_motion { 0.0 } else { 1.0 - s.look.d.motion.press_scale.to_f32() / 100.0 }
+    let style = v.style(ui.Style {
+        bg: b.fill_now(s, spot)
+        border: if b.edge is .Some(c) { .Some(ink(c)) } else { .None }
+        border_w: if b.edge is .Some(_) { b.edge_wide } else { 0.0 }
+        radius: b.radius
+        scale: 1.0 - shrink * s.movement.at(spot, .Press, 0.0)
+    })
+    v.stack(key, ui.Box { w: b.w, h: .Fixed(b.h), style }) { mut v =>
+        if !b.off { v.on_click(.Press { spot }) } else { v.describe(ui.DISABLED, "") }
+        v.describe_label(name)
+        mark(mut v, v.scope_id(), spot, tip)
+        focus_ring(mut v, s, spot, b.radius, b.ring, b.ring_away)
+        v.row("in", ui.Box { h: .Fill, w: if b.w is .Hug { .Hug } else { .Fill }, align: b.align, justify: b.justify, gap: b.gap, pad: b.pad }) { mut v => body(mut v) }
+    }
+}
+
+/// The ring around the part that has the keyboard. It is drawn from a point without a size at the
+/// top left of the part, so it takes no room.
+pub fn focus_ring(mut v: ui.View<Msg>, s: App, spot: Spot, radius: f32, colour: u32, apart: f32) {
+    // While the focus is on its way, the size is still that of the part before.
+    if s.focus != spot || s.want is .Some(_) || !(s.by_key || spot.is_field()) || s.focus_size.w <= 0.0 { return }
+    let away = apart + RING_WIDE / 2.0
+    let (w, h) = (s.focus_size.w, s.focus_size.h)
+    let r = std.f32.min(radius, std.f32.min(w, h) / 2.0) + away
+    let pen = ui.canvas.StrokeStyle { width: RING_WIDE, ink: ink(colour) }
+    v.canvas_static("ring", ui.Size { w: 0.0, h: 0.0 }) { mut c =>
+        outline(mut c, -away, -away, w + away * 2.0, h + away * 2.0, r, pen)
+    }
+    v.decorative()
+}
+
+/// A rectangle with round corners as strokes.
+pub fn outline(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, r: f32, pen: ui.canvas.StrokeStyle) {
+    let half = std.f32.PI / 2.0
+    if w > r * 2.0 {
+        c.line(corner(x, y, r, 0.0), corner(x, y, w - r, 0.0), pen)
+        c.line(corner(x, y, r, h), corner(x, y, w - r, h), pen)
+    }
+    if h > r * 2.0 {
+        c.line(corner(x, y, 0.0, r), corner(x, y, 0.0, h - r), pen)
+        c.line(corner(x, y, w, r), corner(x, y, w, h - r), pen)
+    }
+    c.arc(corner(x, y, r, r), r, half * 2.0, half * 3.0, pen)
+    c.arc(corner(x, y, w - r, r), r, half * 3.0, half * 4.0, pen)
+    c.arc(corner(x, y, w - r, h - r), r, 0.0, half, pen)
+    c.arc(corner(x, y, r, h - r), r, half, half * 2.0, pen)
+}
+
+priv fn corner(x: f32, y: f32, dx: f32, dy: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x + dx, y + dy) }
+
+/// One text in a style of docs/design.md.
+pub fn write(mut v: ui.View<Msg>, s: App, key: str, text: str, kind: Kind, colour: u32) {
+    v.text(key, text, v.style(ui.Style { font: s.look.font(kind, text), color: .Some(ink(colour)) }))
+}
+
+/// One line that is cut with "…" where it gets wider than `width`. Says whether it was cut.
+pub fn write_cut(mut v: ui.View<Msg>, key: str, text: str, font: ui.Font, colour: u32, width: f32) -> bool {
+    let (shown, cut) = cut_text(mut v, text, font, width)
+    v.text(key, shown, v.style(ui.Style { font, color: .Some(ink(colour)) }))
+    cut
+}
+
+/// `text` on one line, cut with "…" if it is wider than `width`.
+pub fn cut_text(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> (str, bool) {
+    let line = text.replace("\n", " ")
+    if v.measure_text(line, font) <= width { return (line, false) }
+    (cut_at(mut v, line, font, width), true)
+}
+
+// The start of `text` that fits with "…" behind it. Adds up single letters: each one is measured only
+// once for all texts, and the sum is never much shorter than the whole.
+priv fn cut_at(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> str {
+    let left = width - v.measure_text("…", font) - 1.0
+    let end: u64 = 0
+    while end < text.len() {
+        let next = ui.doc.boundary(text, end + 1, .After)
+        left -= v.measure_text(text[end..next], font)
+        if left < 0.0 { break }
+        end = next
+    }
+    "${text[0..end].trim()}…"
+}
+
+/// At most `most` lines, the last one cut with "…" if more text follows.
+pub fn write_lines(mut v: ui.View<Msg>, key: str, text: str, font: ui.Font, colour: u32, width: f32, most: u64) -> bool {
+    let lines = break_lines(text, width) { piece => v.measure_text(piece, font) }
+    let cut = lines.len() > most
+    let shown = ""
+    for i in 0..std.num.min(lines.len(), most) {
+        if i > 0 { shown.push("\n") }
+        if i + 1 == most && cut { shown.push(cut_at(mut v, text[lines[i].from..text.len()].clone().replace("\n", " "), font, width)) }
+        else { shown.push(text[lines[i].from..lines[i].to]) }
+    }
+    v.text(key, shown, v.style(ui.Style { font, color: .Some(ink(colour)) }))
+    cut
+}
+
+
+/// A button as wide as its text needs. The text never wraps. `on` is what lies under it: on the bars
+/// the ring has another colour.
+pub fn button(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, text: str, main: bool) {
+    let l = s.look
+    let b = if main {
+        Shape { w: .Hug, h: l.d.control_height.to_f32(), fill: .Some(l.p.accent), hover: .Some(l.accent_moved(false)), press: .Some(l.accent_moved(true)), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0) }
+    } else {
+        Shape { w: .Hug, h: l.d.control_height.to_f32(), fill: .Some(l.p.panel), hover: .Some(l.p.raised), edge: .Some(l.p.quiet), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0) }
+    }
+    press_box(mut v, s, spot, key, text, "", b) { mut v => write(mut v, s, "text", text, .Label, if main { l.p.on_accent } else { l.p.text }) }
+}
+
+/// A chip: one of a row, of which one can be on.
+pub fn chip(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, text: str, on: bool) {
+    let l = s.look
+    let lit = s.movement.at(spot, .On, if on { 1.0 } else { 0.0 })
+    let b = Shape {
+        w: .Hug, h: l.d.control_height.to_f32()
+        fill: .Some(mix(l.p.panel, l.p.accent, lit))
+        hover: .Some(mix(l.p.raised, l.p.accent, lit))
+        edge: .Some(mix(l.p.quiet, l.p.accent_text, lit))
+        edge_wide: l.d.line_width.to_f32()
+        radius: l.d.corners.medium.to_f32()
+        ring: l.p.accent_text
+        pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0)
+    }
+    press_box(mut v, s, spot, key, text, "", b) { mut v => write(mut v, s, "text", text, .Label, mix(l.p.text, l.p.on_accent, lit)) }
+    v.describe_radio(on)
+}
+
+/// A tag, which is not a control. Its text is cut at `width`.
+pub fn tag(mut v: ui.View<Msg>, s: App, key: str, text: str, width: f32) {
+    let l = s.look
+    let big = std.text.upper(text)
+    let font = l.font(.Tag, big)
+    v.row(key, ui.Box { w: .Hug, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 1.5 }, style: v.style(ui.Style { border: .Some(ink(l.p.quiet)), border_w: l.d.line_width.to_f32(), radius: l.d.corners.small.to_f32() }) }) { mut v =>
+        let _ = write_cut(mut v, "text", big, font, l.p.text, width - 18.0)
+    }
+}
+
+/// The round badge of a band or a person with the initials of `name`.
+pub fn badge(mut v: ui.View<Msg>, s: App, key: str, name: str, colour: Option<u32>, size: f32) {
+    let l = s.look
+    let (fill, text) = l.badge(colour)
+    v.row(key, ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ink(fill)), border: .Some(ink(l.p.quiet)), border_w: l.d.line_width.to_f32(), corners: .Circle }) }) { mut v =>
+        write(mut v, s, "text", initials(name), .Label, text)
+    }
+    v.decorative()
+}
+
+/// A small sign, drawn in the colour of the text beside it.
+@derive(Copy, Eq, Show)
+pub enum Icon {
+    Play,
+    Pause,
+    Again,
+    Down,
+    Check,
+    Info,
+    Close,
+}
+
+/// Draws `icon` into a square of `size`.
+pub fn icon(mut v: ui.View<Msg>, key: str, which: Icon, size: f32, colour: ui.Color) {
+    let z = size / 16.0
+    let pen = ui.canvas.StrokeStyle { width: 2.0 * z, ink: colour }
+    v.canvas_static(key, ui.Size { w: size, h: size }) { mut c =>
+        match which {
+            .Play => c.tri_solid(scaled(z, 4.0, 2.0), scaled(z, 14.0, 8.0), scaled(z, 4.0, 14.0), colour, 0u32),
+            .Pause => for x in [4.0f32, 9.0f32] {
+                c.tri_solid(scaled(z, x, 2.0), scaled(z, x + 3.0, 2.0), scaled(z, x + 3.0, 14.0), colour, 0u32)
+                c.tri_solid(scaled(z, x, 2.0), scaled(z, x + 3.0, 14.0), scaled(z, x, 14.0), colour, 0u32)
+            },
+            .Again => {
+                c.arc(scaled(z, 8.0, 8.5), 5.0 * z, -0.9, 4.0, pen)
+                c.tri_solid(scaled(z, 8.2, 0.6), scaled(z, 13.4, 3.4), scaled(z, 8.4, 6.4), colour, 0u32)
+            }
+            .Down => {
+                c.line(scaled(z, 4.0, 6.0), scaled(z, 8.0, 10.0), pen)
+                c.line(scaled(z, 8.0, 10.0), scaled(z, 12.0, 6.0), pen)
+            }
+            .Check => {
+                c.line(scaled(z, 3.0, 8.5), scaled(z, 6.5, 12.0), pen)
+                c.line(scaled(z, 6.5, 12.0), scaled(z, 13.0, 4.5), pen)
+            }
+            .Info => {
+                c.arc(scaled(z, 8.0, 8.0), 6.5 * z, 0.0, std.f32.PI * 2.0, ui.canvas.StrokeStyle { width: 1.5 * z, ink: colour })
+                c.line(scaled(z, 8.0, 4.5), scaled(z, 8.0, 8.5), pen)
+                c.line(scaled(z, 8.0, 11.0), scaled(z, 8.0, 11.6), pen)
+            }
+            .Close => {
+                c.line(scaled(z, 4.0, 4.0), scaled(z, 12.0, 12.0), pen)
+                c.line(scaled(z, 12.0, 4.0), scaled(z, 4.0, 12.0), pen)
+            }
+        }
+    }
+    v.decorative()
+}
+
+priv fn scaled(z: f32, x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt.new(x * z, y * z) }
+
+/// A line across the page.
+pub fn divider(mut v: ui.View<Msg>, key: str, high: f32, colour: u32) {
+    v.rect(key, ui.Box { h: .Fixed(high), style: v.style(ui.Style { bg: .Some(ink(colour)) }) })
+    v.decorative()
+}

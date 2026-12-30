@@ -1,0 +1,279 @@
+/// Every text that the app shows, in English and German.
+///
+/// A text has one name in `Text` and both languages side by side in `Text.both`. The compiler
+/// refuses a name without texts, and a test looks for empty ones and different `{braces}`.
+namespace app
+
+/// The languages of the app.
+@derive(Copy, Eq, Show)
+pub enum Language {
+    English,
+    German,
+}
+
+/// The name of a text.
+@derive(Copy, Eq, Show, std.arena.Ordinal)
+pub enum Text {
+    // Side bar and top bar.
+    LabelRoster,
+    BandOne,
+    BandMany,
+    NoBands,
+    Bands,
+    AddBand,
+    Settings,
+    MembersOne,
+    MembersMany,
+    MembersNone,
+    Solo,
+    GenreAnd,
+    // Roster.
+    RosterTitle,
+    RosterLine,
+    RosterEmptyLine,
+    StatBand,
+    StatBands,
+    StatArtist,
+    StatArtists,
+    StatSong,
+    StatSongs,
+    Roster,
+    OpenBand,
+    OpenThisBand,
+    EmptyTitle,
+    EmptyLine,
+    SignNewBand,
+    // The dialog for a new band.
+    NewTitle,
+    NewLine,
+    BandName,
+    BandNameHint,
+    BandNameMissing,
+    MainGenre,
+    AboutBand,
+    AboutHint,
+    Cancel,
+    SignBand,
+    NotSigned,
+    // The question before text is lost.
+    DiscardTitle,
+    KeepWriting,
+    Discard,
+    // The page of a band.
+    LineUp,
+    NoMembers,
+    Songs,
+    ConnectSunoLine,
+    ConnectSuno,
+    Untitled,
+    // The page without a folder.
+    FolderTitle,
+    FolderLine,
+    TryAgain,
+    // Settings, which come with #48.
+    SettingsLine,
+    SettingsNone,
+    // Player bar.
+    PlayerIdle,
+    Loading,
+    Play,
+    Pause,
+    PlayAgain,
+    Position,
+    // Messages.
+    Signed,
+    NoSpeaker,
+    UnreadableOne,
+    UnreadableMany,
+    FolderUnreadable,
+    Hide,
+    Messages,
+    // Why a song does not play, one for each `player.Problem`.
+    FileUnreadable,
+    NotASong,
+    NoSound,
+    FreeFormat,
+    BadTag,
+    BadWav,
+    FormatChange,
+    TooLarge,
+    TooLong,
+    CutOff,
+    Damaged,
+}
+
+/// How many names `Text` has.
+pub const TEXTS: u64 = Text.Damaged.index() + 1
+
+/// The text in English and in German.
+pub fn Text.both(t: Text) -> (str, str) {
+    match t {
+        .LabelRoster => ("Label roster", "Übersicht"),
+        .BandOne => ("1 band", "1 Band"),
+        .BandMany => ("{n} bands", "{n} Bands"),
+        .NoBands => ("No bands yet", "Noch keine Bands"),
+        .Bands => ("Bands", "Bands"),
+        .AddBand => ("+ Sign a new band", "+ Band unter Vertrag nehmen"),
+        .Settings => ("Settings", "Einstellungen"),
+        .MembersOne => ("1 member", "1 Mitglied"),
+        .MembersMany => ("{n} members", "{n} Mitglieder"),
+        .MembersNone => ("No members yet", "Noch keine Mitglieder"),
+        .Solo => ("Solo", "Solo"),
+        .GenreAnd => ("{genre} · {more}", "{genre} · {more}"),
+
+        .RosterTitle => ("Your bands, all in one place.", "Deine Bands, alle an einem Ort."),
+        .RosterLine => (
+            "Sign bands, build out their line-ups, give every artist a voice that stays theirs, then make music with a prompt.",
+            "Nimm Bands unter Vertrag, stell sie zusammen, gib allen eine eigene Stimme und mach dann Musik aus einer Idee.",
+        ),
+        .RosterEmptyLine => ("Your label has no bands yet.", "Dein Label hat noch keine Bands."),
+        .StatBand => ("band", "Band"),
+        .StatBands => ("bands", "Bands"),
+        .StatArtist => ("artist", "Mitglied"),
+        .StatArtists => ("artists", "Mitglieder"),
+        .StatSong => ("song", "Song"),
+        .StatSongs => ("songs", "Songs"),
+        .Roster => ("Roster", "Bands"),
+        .OpenBand => ("Open band", "Band öffnen"),
+        .OpenThisBand => ("Open band: {band}", "Band öffnen: {band}"),
+        .EmptyTitle => ("Sign your first band", "Nimm deine erste Band unter Vertrag"),
+        .EmptyLine => (
+            "A name, a genre and a few words are enough. You add the people next.",
+            "Ein Name, ein Genre und ein paar Worte reichen. Die Leute kommen danach.",
+        ),
+        .SignNewBand => ("Sign a new band", "Band unter Vertrag nehmen"),
+
+        .NewTitle => ("Sign a new band", "Band unter Vertrag nehmen"),
+        .NewLine => ("The basics. You add the people next.", "Das Wichtigste zuerst. Die Leute kommen danach."),
+        .BandName => ("Band name", "Name der Band"),
+        .BandNameHint => ("e.g. The Midnight Tide", "z. B. The Midnight Tide"),
+        .BandNameMissing => ("Give the band a name.", "Gib der Band einen Namen."),
+        .MainGenre => ("Main genre", "Genre"),
+        .AboutBand => ("About the band", "Über die Band"),
+        .AboutHint => ("Sound, story, what makes them different", "Sound, Geschichte, was sie besonders macht"),
+        .Cancel => ("Cancel", "Abbrechen"),
+        .SignBand => ("Sign band", "Unter Vertrag nehmen"),
+        .NotSigned => (
+            "The band was not saved. Check that the label folder is there and has room, then try again.",
+            "Die Band wurde nicht gespeichert. Prüf, ob der Label-Ordner da ist und Platz hat, und versuch es nochmal.",
+        ),
+
+        .DiscardTitle => ("Discard what you wrote?", "Geschriebenes verwerfen?"),
+        .KeepWriting => ("Keep writing", "Weiterschreiben"),
+        .Discard => ("Discard", "Verwerfen"),
+
+        .LineUp => ("Line-up", "Besetzung"),
+        .NoMembers => ("Nobody is in the band yet.", "Noch ist niemand in der Band."),
+        .Songs => ("Songs", "Songs"),
+        .ConnectSunoLine => ("Connect Suno to make songs.", "Verbinde Suno, um Songs zu machen."),
+        .ConnectSuno => ("Connect Suno", "Mit Suno verbinden"),
+        .Untitled => ("Untitled", "Ohne Titel"),
+
+        .FolderTitle => ("Your label folder is missing.", "Dein Label-Ordner fehlt."),
+        .FolderLine => ("It was at {folder}. Is the drive connected?", "Er lag in {folder}. Ist das Laufwerk angeschlossen?"),
+        .TryAgain => ("Try again", "Nochmal versuchen"),
+
+        .SettingsLine => ("Everything here stays on this computer.", "Alles hier bleibt auf diesem Computer."),
+        .SettingsNone => ("There is nothing to set yet.", "Hier gibt es noch nichts einzustellen."),
+
+        .PlayerIdle => ("Press play on any song to start. Nothing plays until you do.", "Drück bei einem Song auf Play. Vorher spielt nichts."),
+        .Loading => ("Loading", "Lädt"),
+        .Play => ("Play", "Abspielen"),
+        .Pause => ("Pause", "Pause"),
+        .PlayAgain => ("Play again", "Nochmal abspielen"),
+        .Position => ("Position in the song", "Stelle im Song"),
+
+        .Signed => ("{band} is signed.", "{band} ist unter Vertrag."),
+        .NoSpeaker => ("No speaker found. The song goes on when one is back.", "Kein Lautsprecher gefunden. Der Song läuft weiter, sobald einer da ist."),
+        .UnreadableOne => (
+            "One folder in your label cannot be read. It was left as it is.",
+            "Ein Ordner in deinem Label lässt sich nicht lesen. Er bleibt, wie er ist.",
+        ),
+        .UnreadableMany => (
+            "{n} folders in your label cannot be read. They were left as they are.",
+            "{n} Ordner in deinem Label lassen sich nicht lesen. Sie bleiben, wie sie sind.",
+        ),
+        .FolderUnreadable => (
+            "Your label folder cannot be read. Check that you may open {folder}, then try again.",
+            "Dein Label-Ordner lässt sich nicht lesen. Prüf, ob du {folder} öffnen darfst, und versuch es nochmal.",
+        ),
+        .Hide => ("Hide message", "Meldung ausblenden"),
+        .Messages => ("Messages", "Meldungen"),
+
+        .FileUnreadable => ("The file cannot be read. Check that it is still there.", "Die Datei lässt sich nicht lesen. Prüf, ob sie noch da ist."),
+        .NotASong => ("This is neither an MP3 nor a WAV file.", "Das ist weder eine MP3- noch eine WAV-Datei."),
+        .NoSound => ("There is no sound in this file.", "In dieser Datei ist kein Ton."),
+        .FreeFormat => ("This kind of MP3 cannot be played. Save it with a fixed bitrate.", "Diese Art MP3 lässt sich nicht abspielen. Speichere sie mit fester Bitrate."),
+        .BadTag => ("The start of this MP3 is damaged. Get the song again.", "Der Anfang dieser MP3 ist beschädigt. Hol den Song nochmal."),
+        .BadWav => ("This WAV file is damaged or of a kind that cannot be played.", "Diese WAV-Datei ist beschädigt oder von einer Art, die sich nicht abspielen lässt."),
+        .FormatChange => ("This song changes its format in the middle and ends there.", "Dieser Song wechselt in der Mitte das Format und endet dort."),
+        .TooLarge => ("This file is too large for a song.", "Für einen Song ist diese Datei zu umfangreich."),
+        .TooLong => ("This song is longer than 20 minutes, which is too long.", "Dieser Song ist länger als 20 Minuten. Das ist zu lang."),
+        .CutOff => ("The end of this song is missing.", "Das Ende dieses Songs fehlt."),
+        .Damaged => ("Damaged parts of this song were left out.", "Beschädigte Teile dieses Songs wurden ausgelassen."),
+    }
+}
+
+/// The text in one language.
+pub fn Language.say(l: Language, t: Text) -> str {
+    let (english, german) = t.both()
+    match l { .English => english, .German => german }
+}
+
+/// The text with `{name}` replaced by `value`.
+pub fn Language.fill(l: Language, t: Text, name: str, value: str) -> str { l.say(t).replace("{$name}", value) }
+
+/// "1 band", "2 bands": `one` for 1, otherwise `many` with the number in place of `{n}`.
+pub fn Language.count(l: Language, one: Text, many: Text, n: u64) -> str {
+    if n == 1 { l.say(one) } else { l.fill(many, "n", "$n") }
+}
+
+/// The environment variables that say which language the user wants, "" for a missing one.
+pub struct Locale {
+    /// `LANGUAGE`, a list.
+    pub language: str = ""
+    /// `LC_ALL`.
+    pub lc_all: str = ""
+    /// `LC_MESSAGES`.
+    pub lc_messages: str = ""
+    /// `LANG`.
+    pub lang: str = ""
+}
+
+/// The language of the system: German if it is German, otherwise English.
+pub fn system_language(env: Locale) -> Language {
+    let Locale { language, lc_all, lc_messages, lang } = env
+    let locale = if !lc_all.is_empty() { lc_all } else if !lc_messages.is_empty() { lc_messages } else { lang }
+    // `LANGUAGE` is a list such as "de_CH:de:en". It does not count without a language.
+    let first = if locale.is_empty() || locale == "C" || locale == "POSIX" || locale.starts_with("C.") || language.is_empty() { locale } else { language }
+    if first == "de" || first.starts_with("de_") || first.starts_with("de.") || first.starts_with("de@") || first.starts_with("de:") { .German } else { .English }
+}
+
+/// Why a song does not play, or not all of it.
+pub fn problem_text(p: player.Problem) -> Text {
+    match p {
+        .Unreadable { detail: _ } => .FileUnreadable,
+        .NotASong => .NotASong,
+        .NoSound => .NoSound,
+        .FreeFormat => .FreeFormat,
+        .BadTag => .BadTag,
+        .BadWav { detail: _ } => .BadWav,
+        .FormatChange => .FormatChange,
+        .TooLarge => .TooLarge,
+        .TooLong => .TooLong,
+        .CutOff => .CutOff,
+        .Damaged => .Damaged,
+    }
+}
+
+/// Minutes and seconds, such as "0:19" or "12:05".
+pub fn clock_text(ms: u64) -> str {
+    let seconds = ms / 1000
+    let rest = seconds % 60
+    if rest < 10 { "${seconds / 60}:0$rest" } else { "${seconds / 60}:$rest" }
+}
+
+/// A folder to show: `~` in place of the home folder.
+pub fn short_folder(folder: str, home: str) -> str {
+    if home.len() > 1 && (folder == home || folder.starts_with("$home/")) { "~${folder[home.len()..]}" } else { folder.clone() }
+}

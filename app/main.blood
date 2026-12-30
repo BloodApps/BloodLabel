@@ -1,0 +1,207 @@
+/// The program: opens the window, passes on what happens, and measures itself on request.
+namespace app
+
+/// What the command line asked for.
+@derive(Eq, Show)
+pub struct Options {
+    /// Draw this many frames by itself, print the timings and end. 0 is a normal window.
+    pub frames: u64 = 0
+    /// Look at the picture, and fail when something is missing.
+    pub check: bool = false
+    /// Fail when a frame was too slow.
+    pub measure: bool = false
+    /// Open the label in this folder and not in the usual one.
+    pub folder: str = ""
+}
+
+/// `None` when an argument is unknown or lacks its value.
+pub fn options(args: Vec<str>) -> Option<Options> {
+    let o = Options {}
+    let i: u64 = 0
+    while i < args.len() {
+        match args[i] {
+            "--check" => { o.frames = 60; o.check = true }
+            "--measure" => { o.frames = 1200; o.measure = true }
+            "--folder" => {
+                i += 1
+                if i >= args.len() || args[i].is_empty() { return .None }
+                o.folder = args[i].clone()
+            }
+            _ => return .None
+        }
+        i += 1
+    }
+    .Some(o)
+}
+
+/// Reads the command line and runs.
+pub fn main() -> u8 needs { std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+    let args: Vec<str> = []
+    let i: u64 = 0
+    while std.sys.Env.arg(i) is .Some(a) { args.push(a); i += 1 }
+    let .Some(o) = options(args) else {
+        std.sys.Stdio.eprintln("Usage: app [--folder FOLDER] [--check | --measure]")
+        return 2
+    }
+    let fonts = font_folder()
+    provide { ui.WindowHost, player.Decoder, sound.Native, std.tasks.PoolTasks } {
+        if o.check && text_fault() is .Some(fault) { std.sys.Stdio.eprintln("FAIL: ${fault}"); return 1 }
+        run(start(o), o, fonts)
+    }
+}
+
+priv fn env(name: str) -> str needs { std.sys.Env } { std.sys.Env.var(name) ?? "" }
+
+/// The app for the user of this computer.
+priv fn start(o: Options) -> App needs { std.sys.Env, std.sys.Fs } {
+    let home = env("HOME")
+    let config = env("XDG_CONFIG_HOME")
+    if config.is_empty() { config = "$home/.config" }
+    let dirs: Option<str> = try std.sys.Fs.read_text("$config/user-dirs.dirs")
+    let folder = if o.folder.is_empty() { library.default_folder(home, dirs ?? "") } else { o.folder.clone() }
+    let language = system_language(Locale { language: env("LANGUAGE"), lc_all: env("LC_ALL"), lc_messages: env("LC_MESSAGES"), lang: env("LANG") })
+    let app = App.new(language, move folder, home, !o.folder.is_empty(), std.perf.now_ns())
+    if o.frames > 0 {
+        // A measured window does not touch the label of the user.
+        app.jobs = []
+        app.label = .Ready
+    }
+    app
+}
+
+/// The folder with the font files: next to the program, or in the source code during development.
+priv fn font_folder() -> str needs { std.sys.Fs } {
+    let program: Option<str> = try std.path.resolve("/proc/self/exe")
+    let dir: Option<str> = try std.path.parent(program ?? "")
+    let near = "${dir ?? "."}/fonts"
+    let there: Option<bool> = try std.sys.Fs.exists(near)
+    if there ?? false { near } else { std.path.normalize("${dir ?? "."}/../../app/fonts") }
+}
+
+/// Opens the window and starts the tasks behind it. Answers the exit code.
+pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, player.Decoder, sound.Native, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks } {
+    let sh = ui.Window.open(WINDOW.w, WINDOW.h, title(), app.look.window_theme(), .Standard { min_w_pt: WINDOW_MIN.w, min_h_pt: WINDOW_MIN.h })
+    if !sh.is_open() {
+        std.sys.Stdio.eprintln("Cannot open a window. On Linux this needs Vulkan and Wayland or X11.")
+        return 1
+    }
+    defer sh.close()
+    app.look.load_fonts(mut sh, fonts)
+    let p = player.Player.new("")
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+    let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+    let code: u8 = 0
+    scope {
+        let playing = fork { p.run() }
+        let working = fork { work(jobs, answers) }
+        code = window(mut sh, mut app, jobs, answers, p, o)
+        let _ = jobs.try_send(.Quit)
+        p.quit()
+        std.tasks.Task.join_ok(move working)
+        std.tasks.Task.join_ok(move playing)
+    }
+    p.close()
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move answers)
+    code
+}
+
+/// Does what `on` wrote down, and takes over what the tasks answered. Says whether the window has to
+/// be drawn. `playing` is the song in the player.
+pub fn exchange(mut s: App, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, p: player.Player, mut playing: Option<player.Song>) -> bool {
+    let changed = false
+    for job in move std.mem.replace(mut s.jobs, []) { let _ = jobs.try_send(move job) }
+    while answers.try_recv() is .Ok(answer) { s.answer(move answer); changed = true }
+    for order in move std.mem.replace(mut s.orders, []) {
+        match move order {
+            .Play { path, title, band } => {
+                if playing is .Some(old) { p.forget(old) }
+                let song = p.load_file(path)
+                playing = .Some(song)
+                s.deck = Deck { state: .Waiting, title, band }
+                p.play(song)
+            }
+            .Pause => p.pause(),
+            .Resume => p.resume(),
+            .Jump { ms } => p.jump(ms),
+        }
+    }
+    let info: Option<player.SongInfo> = if playing is .Some(song) { p.song_info(song) } else { .None }
+    s.follow(p.moment(), info) || changed
+}
+
+/// Copies and pastes for the field with several lines.
+priv fn use_clipboard(mut s: App, sh: ui.Window) -> bool needs { ui.WindowHost } {
+    let .Some(clip) = std.mem.replace(mut s.clip, .None) else { return false }
+    match move clip {
+        .Copy { text } => { let _ = sh.clipboard_write(text) }
+        .Paste => if sh.clipboard_read() is .Some(text) { let _ = s.draft.about.edit(.Put { text }) },
+    }
+    true
+}
+
+/// One turn before a picture: the time, the tasks, the clipboard, and the lines of the long field.
+pub fn prepare(mut s: App, mut w: ui.Scene<Msg>, sh: ui.Window) needs { ui.WindowHost } {
+    if use_clipboard(mut s, sh) { w.invalidate() }
+    if s.size != w.vp() { s.size = w.vp(); w.invalidate() }
+    if s.dialog is .Some(.NewBand) {
+        let font = s.look.font(.Text, "")
+        s.draft.about.lay_out(s.about_wide()) { text => sh.measure_text(text, font.size_pt, font.face, "") }
+    }
+}
+
+priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, p: player.Player, o: Options) -> u8 needs { ui.WindowHost, std.sys.Stdio } {
+    let w = ui.Scene.open<Msg>(1024, WINDOW.w, WINDOW.h)
+    if app.less_motion { w.prefer(.Reduced) }
+    let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
+    let playing: Option<player.Song> = .None
+    let work: Vec<u64> = []
+    let gaps: Vec<u64> = []
+    let last: u64 = 0
+    let shown: u64 = 0
+    let open = true
+    while open {
+        let began = std.perf.now_ns()
+        let moving = app.tick(began)
+        let news = exchange(mut app, jobs, answers, p, mut playing)
+        prepare(mut app, mut w, sh)
+        if moving || news || o.frames > 0 { w.invalidate() }
+        let kind = w.step_host_with(app, mut sh, draw)
+        if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() { if sh.present(mut w, kind, w.wants_frame()) != 0 { shown += 1 } }
+        let again = settle(mut app, mut w)
+        if again { w.invalidate() }
+        if o.frames > 0 {
+            let now = std.perf.now_ns()
+            work.push(now - began)
+            if last > 0 { gaps.push(now - last) }
+            last = now
+            if work.len() >= o.frames {
+                if shown < o.frames / 2 { std.sys.Stdio.eprintln("FAIL: only ${shown} of ${o.frames} frames reached the window"); return 1 }
+                return report(work, gaps, o)
+            }
+        }
+        let busy = moving || app.movement.is_moving() || app.is_flowing() || app.draft.saving || w.wants_frame()
+        // Between two pictures the loop only waits for input, an answer from a task or a tooltip.
+        let wait: u64 = if o.frames > 0 || again { 0 } else if busy { 12 } else { 100 }
+        open = {
+            let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 32u64)
+            sh.poll_inputs_with(wait, mut into, mut w, mut app, ui.OutlineText {}, draw, on)
+        }
+        if settle(mut app, mut w) { w.invalidate() }
+    }
+    // Closed before all frames were drawn.
+    if o.frames > 0 { 1 } else { 0 }
+}
+
+priv fn report(work: Vec<u64>, gaps: Vec<u64>, o: Options) -> u8 needs { std.sys.Stdio } {
+    let a = sorted(work)
+    let g = sorted(gaps)
+    std.sys.Stdio.eprintln("frames ${work.len()}")
+    std.sys.Stdio.eprintln("work us p50 ${at(a, 50) / 1000} p99 ${at(a, 99) / 1000} max ${at(a, 100) / 1000}")
+    std.sys.Stdio.eprintln("frame us p50 ${at(g, 50) / 1000} p99 ${at(g, 99) / 1000} max ${at(g, 100) / 1000}")
+    if o.measure && at(g, 99) > 17_500_000 { std.sys.Stdio.eprintln("FAIL: slower than 60 pictures per second"); return 1 }
+    0
+}
+
+priv fn sorted(v: Vec<u64>) -> Vec<u64> { let c = v.clone(); c.sort(); c }
+priv fn at(v: Vec<u64>, percent: u64) -> u64 { if v.is_empty() { 0 } else { v[(v.len() - 1) * percent / 100] } }

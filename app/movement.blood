@@ -1,0 +1,84 @@
+/// What moves in the window at the moment.
+///
+/// `ui` moves things with springs and cannot take the curve of a theme, so the app does it: each
+/// movement is a `Track` that says where a value was, where it goes and since when. Drawing asks
+/// `Movement.at` for the value of this picture.
+namespace app
+
+/// What of a part moves.
+@derive(Copy, Eq, Show)
+pub enum Lane {
+    /// The mouse is on it: 0 to 1.
+    Hover,
+    /// It is pressed: 0 to 1.
+    Press,
+    /// It is switched on or selected: 0 to 1.
+    On,
+    /// It opens: 0 to 1.
+    Open,
+}
+
+/// One value on its way.
+@derive(Copy, Eq, Show)
+pub struct Track {
+    pub spot: Spot
+    pub lane: Lane
+    pub from: f32
+    pub to: f32
+    pub start_ns: u64
+    pub ms: u32
+}
+
+/// Everything that moves, and the time of the picture.
+pub struct Movement {
+    pub now_ns: u64 = 0
+    pub curve: theme.Curve = .Linear
+    priv tracks: Vec<Track> = []
+}
+
+/// Sends the value to `to`. A movement that is turned around starts from where it is now. `rest` is
+/// where the value is when nothing moved it yet.
+pub fn Movement.go(mut m: Movement, spot: Spot, lane: Lane, rest: f32, to: f32, ms: u32) {
+    let from = m.at(spot, lane, rest)
+    m.tracks.retain(|t| !(t.spot == spot && t.lane == lane))
+    if from != to || rest != to { m.tracks.push(Track { spot, lane, from, to, start_ns: m.now_ns, ms }) }
+}
+
+/// The value in this picture, or `rest` if nothing moves it.
+pub fn Movement.at(m: Movement, spot: Spot, lane: Lane, rest: f32) -> f32 {
+    for t in m.tracks {
+        if t.spot == spot && t.lane == lane { return t.from + (t.to - t.from) * eased(m.curve, m.now_ns, t.start_ns, t.ms) }
+    }
+    rest
+}
+
+/// Sets the time, and forgets what has arrived where it rests anyway. `Hover` and `Press` rest at 0,
+/// the others where the state of the app says.
+pub fn Movement.tick(mut m: Movement, now_ns: u64) {
+    m.now_ns = now_ns
+    m.tracks.retain(|t| !t.is_over(now_ns) || ((t.lane is .Hover || t.lane is .Press) && t.to != 0.0))
+}
+
+/// Whether the next picture looks different.
+pub fn Movement.is_moving(m: Movement) -> bool {
+    for t in m.tracks { if !t.is_over(m.now_ns) { return true } }
+    false
+}
+
+priv fn Track.is_over(t: Track, now_ns: u64) -> bool { now_ns >= t.start_ns + t.ms.to_u64() * 1_000_000 }
+
+/// How far a movement of `ms` milliseconds is at `now_ns` on the curve of the theme.
+pub fn eased(curve: theme.Curve, now_ns: u64, start_ns: u64, ms: u32) -> f32 {
+    if ms == 0 { return 1.0 }
+    let length = ms.to_u64() * 1_000_000
+    match curve {
+        .Linear => motion.curve_window(now_ns, start_ns, length, .Linear),
+        .Bezier { x1, y1, x2, y2 } => motion.curve_window(now_ns, start_ns, length, .Bezier {
+            x1: x1.to_f32() / 100.0, y1: y1.to_f32() / 100.0, x2: x2.to_f32() / 100.0, y2: y2.to_f32() / 100.0
+        }),
+        .Steps { count } => {
+            let n = std.num.max(count, 1).to_f32()
+            std.f32.floor(motion.curve_window(now_ns, start_ns, length, .Linear) * n) / n
+        }
+    }
+}
