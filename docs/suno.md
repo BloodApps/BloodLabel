@@ -24,7 +24,7 @@ A program provides `{ secrets.Host, suno.Curl, suno.Browser.System, suno.Suno.Li
 - **Make an `Order`, save it, then call `create`.** Remove the saved order once you have the ids or a refusal.
 - **`Unknown` means that Suno may have made the songs.** Send the same `Order` again, never a new one.
 - **`OrderTooOld` means that nothing was sent.** Suno may have forgotten the order, and sending it could cost credits again. Show the user's library at Suno instead.
-- **Ask before `accept`.** `download` never spends a credit. When it answers `NeedsCredit`, ask the user, then pass the offer on. If the answer to `accept` gets lost and Suno still wants a credit, a new offer comes back for a new question.
+- **Ask before `accept`.** `download` never spends a credit. When it answers `NeedsCredit`, ask the user, then pass the offer on. If the answer to `accept` gets lost and Suno still wants a credit, a new offer comes back. The new question must say that the first credit may already be spent.
 - **`RateLimited`** is never repeated by itself. Wait `wait_s` seconds.
 
 ## How it works

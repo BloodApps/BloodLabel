@@ -105,7 +105,8 @@ pub shareable service Suno {
     /// Asks for a file. Never spends a download credit.
     fn download(id: str, format: AudioFormat) -> Download fails { Error }
     /// Spends one download credit. Call it only after the user said yes to this `Offer`. When the
-    /// answer gets lost and Suno asks for a credit again, there is a new `Offer` for the user.
+    /// answer gets lost and Suno asks for a credit again, there is a new `Offer`. Tell the user that
+    /// the first credit may already be spent.
     fn accept(move offer: Offer) -> Download fails { Error }
     /// Writes a new file and returns its length. An existing file is an error, a failed one is removed.
     fn save(link: Link, path: str) -> u64 fails { Error }

@@ -90,3 +90,54 @@ test "a credit is only spent after the typed yes" {
         }
     }
 }
+
+test "a file that cannot be written is found before a credit is spent" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("suno-try")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let order = dir.join("order.json")?
+            let file = dir.join("song.mp3")?
+            let site = suno.Site.local(suno_fake.Fake.port())
+            let answers: Vec<str> = ["sign-in", "song $order", "example pop", "", "", "yes", "download song-1 mp3 $file", "yes", "download song-1 mp3 ${dir.join("missing/song.mp3")?}", "yes"]
+            provide { suno.Suno.Live(site), Script(answers) } {
+                suno_fake.Fake.set(.SongNeedsCredit { on: true })
+                std.sys.write_text(file, "mine")?
+                real()
+                assert suno_fake.Fake.counts().downloads_spent == 0
+                assert !Shown.text().contains("costs one download credit")
+                assert std.sys.Fs.read_text(file)? == "mine"
+            }
+        }
+    }
+}
+
+test "a second question after a lost answer says that the first credit may be spent" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("suno-try")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let order = dir.join("order.json")?
+            let file = dir.join("song.mp3")?
+            let site = suno.Site.local(suno_fake.Fake.port())
+            let answers: Vec<str> = ["sign-in", "song $order", "example pop", "", "", "yes", "download song-1 mp3 $file", "yes", "no"]
+            provide { suno.Suno.Live(site), Script(answers) } {
+                suno_fake.Fake.set(.SongNeedsCredit { on: true })
+                // The question for the file goes well, the yes gets lost.
+                suno_fake.Fake.fault("audio-download", .Slow { ms: 0 })
+                suno_fake.Fake.fault("audio-download", .DropBefore)
+                real()
+                let shown = Shown.text()
+                let first = shown.find("This costs one download credit.")?
+                let second = shown.find("Suno asks again. The first credit may already be spent, and this may cost another one.")?
+                assert first < second
+                assert shown.contains("Nothing more was spent")
+                assert !std.sys.Fs.exists(file)?
+            }
+        }
+    }
+}

@@ -230,7 +230,14 @@ priv fn write_new(path: str, text: str) needs { std.sys.Fs } fails { suno.Error 
     if !(try std.sys.Fs.close(move fd)).is_ok() || !written { fail .File }
 }
 
-priv fn download(id: str, format: suno.AudioFormat, path: str) needs { suno.Suno, Console, std.sys.Clock } fails { suno.Error } {
+priv fn download(id: str, format: suno.AudioFormat, path: str) needs { suno.Suno, Console, std.sys.Clock, std.sys.Fs } fails { suno.Error } {
+    // Before a credit is spent on a file that cannot be saved. `save` makes the file itself.
+    write_new(path, "") catch { e => {
+        Console.print("$path exists or cannot be written")
+        fail e
+    } }
+    std.sys.Fs.remove(path) catch { _ => fail .File }
+    let asked = false
     let answer = suno.Suno.download(id, format)?
     for _ in 0..30 {
         match move answer {
@@ -243,10 +250,12 @@ priv fn download(id: str, format: suno.AudioFormat, path: str) needs { suno.Suno
                 answer = suno.Suno.download(id, format)?
             }
             .NeedsCredit { offer } => {
-                if !yes("This costs one download credit.") {
-                    Console.print("Nothing was spent")
+                let question = if asked { "Suno asks again. The first credit may already be spent, and this may cost another one." } else { "This costs one download credit." }
+                if !yes(question) {
+                    Console.print(if asked { "Nothing more was spent" } else { "Nothing was spent" })
                     return ()
                 }
+                asked = true
                 answer = suno.Suno.accept(move offer)?
             }
         }
