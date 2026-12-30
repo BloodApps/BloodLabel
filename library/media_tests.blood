@@ -195,6 +195,39 @@ test "choose keeps a link or folder in place of the sound" {
     }
 }
 
+test "songs on a real disk" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("library-")?
+        let root = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let lib = Library.create(root)?
+        let artist = lib.create_artist(mira())?
+        let songs = "${artist.folder()}/songs"
+        by_hand("$songs/Paper Boats", "a file")?
+        std.sys.Fs.symlink("/nowhere", "$songs/Paper Boats (2)")?
+        let song = lib.create_song(artist, boats())?
+        assert song.folder() == "$songs/Paper Boats (3)"
+        let lyrics = lib.lyrics(song)?
+        lyrics.text = "Boats"
+        lib.save_lyrics(mut lyrics)?
+        lib.set_cover(song, png("one").view_of())?
+        let version = lib.create_version(song, quiet())?
+        lib.undo(lib.delete_version(version)?)?
+        lib.choose(mut song, "one", mp3("1").view_of())?
+        lib.choose(mut song, ID, wav("2").view_of())?
+        assert [item.name.clone() for item in list_or_empty(song.folder())?] == [
+            ".trash", "cover.png", "lyrics.txt", "song.json", "song.wav", "versions",
+        ]
+        assert std.sys.Fs.list("${song.folder()}/.trash")?.is_empty()
+        lib.undo(lib.delete_song(song)?)?
+        let listed = lib.songs(artist)?
+        assert listed.entries[0].value == song.value
+        assert version_ids(lib, listed.entries[0])? == [ID]
+        assert listed.problems == [Error.Link { path: "$songs/Paper Boats (2)" }]
+        assert std.sys.Fs.list("$root/$STAGING")?.is_empty()
+    }
+}
+
 test "a sound placed by hand" {
     provide { std.sys.MemFs } {
         let song = one_song()?
