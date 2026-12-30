@@ -1,0 +1,310 @@
+namespace suno
+
+// Sign-in after OAuth 2.1: read the metadata, register, let the user agree in the browser, exchange
+// the code. Every address is checked before anything is sent to it.
+
+/// What the metadata of the server says. All addresses are checked.
+priv struct Service {
+    issuer: str
+    authorize_url: str
+    token_url: str
+    register_url: str
+    /// Empty when the server cannot revoke.
+    revoke_url: str
+    scope: str
+    iss_promised: bool
+}
+
+/// A sign-in as it lies in the keyring. `refresh` may be empty.
+priv struct Tokens {
+    access: str
+    refresh: str
+    expires_s: u64
+    client_id: str
+    issuer: str
+    token_url: str
+    revoke_url: str
+    scope: str
+}
+
+priv const MAX_METADATA: u64 = 262144
+
+priv fn json_of(bytes: [u8]) -> std.json.Value fails { Error } {
+    std.json.decode_value_bytes(bytes, 32) catch { _ => fail .BadAnswer }
+}
+
+/// A text field, or nothing.
+priv fn text_field(v: std.json.Value, name: str) -> str {
+    let .Some(f) = v.get_view(name) else { return "" }
+    f.as_str() ?? ""
+}
+
+/// Whether the list `name` contains `wanted`.
+priv fn lists(v: std.json.Value, name: str, wanted: str) -> bool {
+    let .Some(list) = v.get_view(name) else { return false }
+    for i in 0..list.len() {
+        if list.at_view(i) is .Some(item) && item.as_str() is .Some(text) && text == wanted { return true }
+    }
+    false
+}
+
+/// An error for an answer that should have been a success.
+priv fn status_failed(status: u16) -> Error {
+    if status == 429 { return .RateLimited { wait_s: 60 } }
+    if status >= 500 { .Server { status } } else { .SignInRefused }
+}
+
+priv fn auth_request(site: Site, url: str) -> Request {
+    Request { url: url.clone(), plain: site.local, connect_ms: site.connect_ms, total_ms: site.auth_ms, headers: [("Accept", "application/json")] }
+}
+
+priv fn form_request(site: Site, url: str, values: Vec<(str, str)>) -> Request {
+    let request = auth_request(site, url)
+    request.post = true
+    request.headers.push(("Content-Type", "application/x-www-form-urlencoded"))
+    request.body = std.bytes.of_str(encode_values(values))
+    request
+}
+
+priv fn encode_values(values: Vec<(str, str)>) -> str {
+    let text = ""
+    for v in values {
+        if v.1.is_empty() { continue }
+        if !text.is_empty() { text.push("&") }
+        text.push(v.0)
+        text.push("=")
+        std.enc.push_percent(mut text, v.1, .Component)
+    }
+    text
+}
+
+/// The first of `urls` that answers with JSON.
+priv fn first_json(site: Site, urls: Vec<str>) -> std.json.Value needs { Transport } fails { Error } {
+    let last = Error.BadAnswer
+    for url in urls {
+        let _ = check_address(site, url)?
+        let answer = exchange(auth_request(site, url), MAX_METADATA)?
+        if answer.status == 200 { return json_of(answer.body)? }
+        last = status_failed(answer.status)
+    }
+    fail last
+}
+
+/// One value of a `WWW-Authenticate` header, for example `scope`.
+priv fn auth_value(header: str, name: str) -> Option<str> {
+    let i: u64 = 0
+    let word = ""
+    while i < header.len() {
+        let b = header.byte(i)
+        if b == '"' {
+            // A quoted value, where `\` keeps the next character.
+            let value = std.bytes.Bytes.new()
+            i += 1
+            while i < header.len() && header.byte(i) != '"' {
+                if header.byte(i) == '\\' && i + 1 < header.len() { i += 1 }
+                value.push_byte(header.byte(i))
+                i += 1
+            }
+            i += 1
+            if word == "$name=" { return .Some(std.text.from_utf8_lossy(value)) }
+            word = ""
+        } else {
+            if b == ' ' || b == ',' {
+                word = ""
+            } else {
+                word.push(header[i..i + 1])
+                if b >= 128 { return .None }
+            }
+            i += 1
+        }
+    }
+    .None
+}
+
+/// Asks the server where to sign in.
+priv fn discover(site: Site) -> Service needs { Transport } fails { Error } {
+    let origin = check_address(site, site.server)?.origin
+    let probe = auth_request(site, site.server)
+    probe.post = true
+    probe.headers = [("Content-Type", "application/json"), ("Accept", "application/json, text/event-stream")]
+    probe.body = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
+    let refusal = exchange(probe, MAX_METADATA)?
+    if refusal.status >= 500 || refusal.status == 429 { fail status_failed(refusal.status) }
+    let challenge_text = header(refusal.headers, "www-authenticate") ?? ""
+    let places: Vec<str> = ["$origin/.well-known/oauth-protected-resource/mcp", "$origin/.well-known/oauth-protected-resource"]
+    if auth_value(challenge_text, "resource_metadata") is .Some(url) { places = [url.clone()] }
+    let resource = first_json(site, places)?
+    if text_field(resource, "resource") != site.server { fail .SignInRefused }
+    let .Some(servers) = resource.get_view("authorization_servers") else { fail .SignInRefused }
+    let .Some(first) = servers.at_view(0) else { fail .SignInRefused }
+    let issuer = first.as_str() ?? ""
+
+    let place = check_address(site, issuer)?
+    let path = place.path.clone()
+    if path.ends_with("/") { path = path[0..path.len() - 1].clone() }
+    let server = first_json(site, [
+        "${place.origin}/.well-known/oauth-authorization-server$path", "${place.origin}/.well-known/openid-configuration$path",
+        "${place.origin}$path/.well-known/openid-configuration",
+    ])?
+    if text_field(server, "issuer") != issuer { fail .SignInRefused }
+    if !lists(server, "code_challenge_methods_supported", "S256") { fail .SignInRefused }
+
+    let scope = auth_value(challenge_text, "scope") ?? joined(resource, "scopes_supported")
+    if lists(server, "scopes_supported", "offline_access") && !scope.split(" ").contains("offline_access") {
+        scope = if scope.is_empty() { "offline_access" } else { "$scope offline_access" }
+    }
+    let promised = server.get_view("authorization_response_iss_parameter_supported") is .Some(p) && (p.as_bool() ?? false)
+    let service = Service {
+        issuer, authorize_url: text_field(server, "authorization_endpoint"), token_url: text_field(server, "token_endpoint"),
+        register_url: text_field(server, "registration_endpoint"), revoke_url: text_field(server, "revocation_endpoint"),
+        scope, iss_promised: promised,
+    }
+    for url in [service.authorize_url.clone(), service.token_url.clone(), service.register_url.clone()] { let _ = check_address(site, url)? }
+    if !service.revoke_url.is_empty() { let _ = check_address(site, service.revoke_url)? }
+    service
+}
+
+/// The texts of a list with spaces between them.
+priv fn joined(v: std.json.Value, name: str) -> str {
+    let texts: Vec<str> = []
+    if v.get_view(name) is .Some(list) {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(item) && item.as_str() is .Some(text) { texts.push(text.clone()) }
+        }
+    }
+    std.text.join(texts, " ")
+}
+
+/// Registers the app for this one callback address, and returns its number there.
+priv fn register(site: Site, service: Service, callback: str) -> str needs { Transport } fails { Error } {
+    let request = auth_request(site, service.register_url)
+    request.post = true
+    request.headers.push(("Content-Type", "application/json"))
+    request.body = std.bytes.of_str("{\"client_name\":\"BloodLabel\",\"application_type\":\"native\",\"token_endpoint_auth_method\":\"none\",\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"],\"redirect_uris\":[${std.json.encode(callback)}]}")
+    let answer = exchange(request, MAX_METADATA)?
+    if answer.status != 200 && answer.status != 201 { fail status_failed(answer.status) }
+    let id = text_field(json_of(answer.body)?, "client_id")
+    if id.is_empty() { fail .BadAnswer }
+    id
+}
+
+/// 32 random bytes as text.
+priv fn random_text() -> str needs { std.sys.Random } fails { Error } {
+    let bytes = std.sys.Random.bytes(32) catch { _ => fail .Offline }
+    std.enc.base64_str(bytes, .UrlNoPad)
+}
+
+/// The hash that goes through the browser. Only the owner of the verifier can use the code.
+priv fn challenge(verifier: str) -> str { std.enc.base64_str(std.crypto.sha256(verifier), .UrlNoPad) }
+
+/// The whole sign-in up to the tokens. `show` gets the address and whether a browser opened.
+priv fn run_sign_in(site: Site, show: (str, bool) -> (), stopped: () -> bool) -> Tokens needs { Transport, Browser, std.sys.Net, std.sys.Clock, std.sys.Random } fails { Error } {
+    let service = discover(site)?
+    if stopped() { fail .Stopped }
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { reuse_addr: false }) catch { _ => fail .Offline }
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener) catch { _ => fail .Offline }
+    let callback = "http://127.0.0.1:$port/callback"
+    let client_id = register(site, service, callback)?
+    if stopped() { fail .Stopped }
+
+    let state = random_text()?
+    let verifier = random_text()?
+    let query = encode_values([
+        ("response_type", "code"), ("client_id", client_id.clone()), ("redirect_uri", callback.clone()),
+        ("code_challenge", challenge(verifier)), ("code_challenge_method", "S256"), ("state", state.clone()),
+        ("resource", site.server.clone()), ("scope", service.scope.clone()),
+    ])
+    let url = "${service.authorize_url}${if service.authorize_url.contains("?") { "&" } else { "?" }}$query"
+    show(url, Browser.open(url))
+    let code = wait_for_code(listener, port, Expected { state, issuer: service.issuer.clone(), iss_promised: service.iss_promised }, site.callback_ms, stopped)?
+
+    // A code works once, so this is never repeated.
+    let answer = exchange(form_request(site, service.token_url, [
+        ("grant_type", "authorization_code"), ("client_id", client_id.clone()), ("code", code.expose().to_owned()),
+        ("code_verifier", verifier), ("redirect_uri", callback), ("resource", site.server.clone()),
+    ]), MAX_METADATA)?
+    if answer.status != 200 { fail status_failed(answer.status) }
+    let start = Tokens {
+        access: "", refresh: "", expires_s: 0, client_id, issuer: service.issuer.clone(),
+        token_url: service.token_url.clone(), revoke_url: service.revoke_url.clone(), scope: service.scope.clone(),
+    }
+    read_tokens(std.text.from_utf8_lossy(answer.body), start, now_s())?
+}
+
+priv fn now_s() -> u64 needs { std.sys.Clock } {
+    let ns = std.sys.Clock.wall().ns
+    if ns < 0 { 0 } else { (ns / 1000000000).to_u64() }
+}
+
+/// A token goes into a header, so it must be plain visible text.
+priv fn is_token(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) <= 32 || text.byte(i) >= 127 { return false }
+    }
+    !text.is_empty() && text.len() <= 65536
+}
+
+/// The answer of the token address. What it leaves out stays as in `before`.
+priv fn read_tokens(body: str, before: Tokens, now: u64) -> Tokens fails { Error } {
+    let v = json_of(std.bytes.of_str(body))?
+    let access = text_field(v, "access_token")
+    let refresh = text_field(v, "refresh_token")
+    if refresh.is_empty() { refresh = before.refresh.clone() }
+    if !is_token(access) || std.text.ascii_lower_str(text_field(v, "token_type")) != "bearer" { fail .BadAnswer }
+    if !refresh.is_empty() && !is_token(refresh) { fail .BadAnswer }
+    let life: u64 = 3600
+    if v.get_view("expires_in") is .Some(e) && e.as_u64() is .Some(seconds) { life = std.num.min(seconds, 315360000) }
+    Tokens { access, refresh, expires_s: now + life, ..before.clone() }
+}
+
+priv enum Renewal { Renewed { tokens: Tokens }, Ended }
+
+/// Asks once for new tokens. `Ended`: the server does not know the refresh token any more.
+priv fn renew_once(site: Site, t: Tokens) -> Renewal needs { Transport, std.sys.Clock } fails { Error } {
+    let _ = check_address(site, t.token_url)?
+    let answer = exchange(form_request(site, t.token_url, [
+        ("grant_type", "refresh_token"), ("client_id", t.client_id.clone()), ("refresh_token", t.refresh.clone()),
+        ("resource", site.server.clone()),
+    ]), MAX_METADATA)?
+    let body = std.text.from_utf8_lossy(answer.body)
+    if answer.status == 200 { return .Renewed { tokens: read_tokens(body, t, now_s())? } }
+    if answer.status == 400 || answer.status == 401 {
+        let reason = text_field(std.json.Value.parse(body) ?? std.json.Value.Null, "error")
+        if reason == "invalid_grant" || reason == "invalid_client" { return .Ended }
+    }
+    match status_failed(answer.status) {
+        .SignInRefused => fail .BadAnswer,
+        e => fail e.clone(),
+    }
+}
+
+/// True when the server has said that it ended the sign-in.
+priv fn revoke(site: Site, t: Tokens) -> bool needs { Transport } {
+    if t.revoke_url.is_empty() || (try check_address(site, t.revoke_url)).is_err() { return false }
+    let token = if t.refresh.is_empty() { t.access.clone() } else { t.refresh.clone() }
+    let kind = if t.refresh.is_empty() { "access_token" } else { "refresh_token" }
+    let answer = try exchange(form_request(site, t.revoke_url, [("token", token), ("token_type_hint", kind), ("client_id", t.client_id.clone())]), MAX_METADATA)
+    answer.ok() is .Some(a) && a.status == 200
+}
+
+// --- The entry in the keyring ---
+
+priv fn tokens_to_json(t: Tokens) -> str {
+    let q: fn(str) -> str = { s => std.json.encode(s) }
+    "{\"v\":1,\"access\":${q(t.access)},\"refresh\":${q(t.refresh)},\"expires_s\":${t.expires_s},\"client_id\":${q(t.client_id)},\"issuer\":${q(t.issuer)},\"token_url\":${q(t.token_url)},\"revoke_url\":${q(t.revoke_url)},\"scope\":${q(t.scope)}}"
+}
+
+/// `None` for damaged text, another version, and addresses this package would not use.
+priv fn tokens_from_json(site: Site, text: str) -> Option<Tokens> {
+    let v = std.json.Value.parse(text) ?? { return .None }
+    let version = if v.get_view("v") is .Some(n) { n.as_u64() ?? 0 } else { 0 }
+    let expires_s = if v.get_view("expires_s") is .Some(n) { n.as_u64() ?? 0 } else { 0 }
+    let t = Tokens {
+        access: text_field(v, "access"), refresh: text_field(v, "refresh"), expires_s, client_id: text_field(v, "client_id"),
+        issuer: text_field(v, "issuer"), token_url: text_field(v, "token_url"), revoke_url: text_field(v, "revoke_url"), scope: text_field(v, "scope"),
+    }
+    if version != 1 || !is_token(t.access) || (!t.refresh.is_empty() && !is_token(t.refresh)) { return .None }
+    if (try check_address(site, t.token_url)).is_err() { return .None }
+    .Some(t)
+}

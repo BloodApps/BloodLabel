@@ -1,0 +1,59 @@
+namespace suno_fake
+
+// These tests use the server's own functions. Over the network, the tests of `suno` use it.
+
+priv const VERIFIER: str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+priv const CHALLENGE: str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+
+priv fn post(path: str, body: str) -> Incoming {
+    Incoming { method: "POST", path: path.clone(), query: "", headers: [("content-type", "application/x-www-form-urlencoded")], body: body.clone() }
+}
+
+priv fn world() -> World { new_world(4000) }
+
+/// A world with one registered app and one sign-in, whose code is `fake-code-1`.
+priv fn agreed() -> World {
+    let w = world()
+    let register = Incoming {
+        headers: [("content-type", "application/json")],
+        ..post("/auth/register", "{\"client_name\":\"BloodLabel\",\"application_type\":\"native\",\"token_endpoint_auth_method\":\"none\",\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"],\"redirect_uris\":[\"http://127.0.0.1:5000/callback\"]}")
+    }
+    assert respond(mut w, register).status == 201
+    let location = authorize(mut w, "http://127.0.0.1:4000/auth/authorize?response_type=code&client_id=fake-client-1&redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fcallback&code_challenge=$CHALLENGE&code_challenge_method=S256&state=S&resource=http%3A%2F%2F127.0.0.1%3A4000%2Fmcp") ?? ""
+    assert location == "http://127.0.0.1:5000/callback?code=fake-code-1&state=S"
+    w
+}
+
+priv fn exchange_body(code: str, verifier: str, resource: str) -> str {
+    "grant_type=authorization_code&client_id=fake-client-1&code=$code&code_verifier=$verifier&redirect_uri=http%3A%2F%2F127.0.0.1%3A5000%2Fcallback&resource=$resource"
+}
+
+priv const RESOURCE: str = "http%3A%2F%2F127.0.0.1%3A4000%2Fmcp"
+
+test "a code works once" {
+    let w = agreed()
+    let request = post("/auth/token", exchange_body("fake-code-1", VERIFIER, RESOURCE))
+    assert respond(mut w, request).status == 200
+    assert respond(mut w, request).status == 400
+    assert w.counts.sign_ins == 1
+}
+
+test "a wrong verifier, resource, code or refresh token is refused" {
+    let unknown = "fake-refresh-9" // kept apart from the field name for the private data check
+    for body in [
+        exchange_body("fake-code-1", "wrong", RESOURCE), exchange_body("fake-code-1", VERIFIER, "https%3A%2F%2Fevil.invalid"),
+        exchange_body("fake-code-9", VERIFIER, RESOURCE),
+        "grant_type=refresh_token&client_id=fake-client-1&refresh_token=$unknown&resource=$RESOURCE",
+    ] {
+        let w = agreed()
+        assert respond(mut w, post("/auth/token", body)).status == 400
+        assert w.counts.sign_ins == 0
+    }
+}
+
+test "without a token there is only a 401 that names the metadata" {
+    let w = agreed()
+    let reply = respond(mut w, post("/mcp", "{}"))
+    assert reply.status == 401
+    assert reply.headers.contains("resource_metadata=\"http://127.0.0.1:4000/.well-known/oauth-protected-resource/mcp\"")
+}

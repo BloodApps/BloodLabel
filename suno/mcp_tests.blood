@@ -1,0 +1,160 @@
+namespace suno
+
+/// What arrived for one method, in order.
+priv fn calls(method: str) -> Vec<suno_fake.Seen> needs { suno_fake.Fake } { suno_fake.Fake.seen().filter { s => s.mcp_method == method } }
+
+priv fn tool_calls(tool: str) -> Vec<suno_fake.Seen> needs { suno_fake.Fake } { suno_fake.Fake.seen().filter { s => s.tool == tool } }
+
+/// The methods and headers that an old server saw have no `Mcp-Method`, so this counts by session.
+priv fn sessions() -> Vec<str> needs { suno_fake.Fake } {
+    let found: Vec<str> = []
+    for s in suno_fake.Fake.seen() { if s.path == "/mcp" && s.has_token { found.push(s.session.clone()) } }
+    found
+}
+
+test "events survive every split" {
+    let text = ": note\r\nevent: message\r\ndata: one\r\n\r\ndata:two\ndata: three\n\nid: 1\n\r\ndata: f\u{fc}nf\r\rdata\n\ndata: never"
+    let bytes = std.bytes.of_str(text)
+    for cut in 0..=bytes.len() {
+        let e = new_events()
+        let found = feed_events(mut e, bytes.view_of()[0..cut])
+        for more in feed_events(mut e, bytes.view_of()[cut..bytes.len()]) { found.push(more.clone()) }
+        assert found == ["one", "two\nthree", "f\u{fc}nf", ""]
+    }
+}
+
+test "the new protocol sends the version, method and name in headers" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                let _ = Suno.account()?
+                let _ = Suno.account()?
+                // The version is agreed once.
+                assert calls("tools/list").len() == 1
+                let seen = calls("tools/call")
+                assert seen.len() == 2
+                assert seen[0].version == "2026-07-28"
+                assert seen[0].mcp_name == "account-usage"
+                assert seen[0].session == ""
+            }
+        }
+    }
+}
+
+test "an old server gets initialize, and its session id comes back" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                suno_fake.Fake.set(.Protocol { old: true })
+                Suno.sign_in()?
+                let _ = Suno.account()?
+                // tools/list, initialize, notifications/initialized, tools/list, tools/call
+                assert sessions() == ["", "", "fake-session-1", "fake-session-1", "fake-session-1"]
+            }
+        }
+    }
+}
+
+test "a lost session is started again once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                suno_fake.Fake.set(.Protocol { old: true })
+                Suno.sign_in()?
+                let _ = Suno.account()?
+                suno_fake.Fake.set(.LoseSession)
+                let _ = Suno.account()?
+                assert tool_calls("account-usage").len() == 3
+                assert sessions().contains("fake-session-2")
+            }
+        }
+    }
+}
+
+test "a server that changes its protocol is asked again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                let _ = Suno.account()?
+                suno_fake.Fake.set(.Protocol { old: true })
+                assert (try Suno.account()).is_err()
+                assert Suno.account()?.plan == "Example Plan"
+            }
+        }
+    }
+}
+
+test "an answer is found in structuredContent, in text, and in a stream after notifications" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                for structured in [true, false] {
+                    for stream in [true, false] {
+                        suno_fake.Fake.set(.Shape { structured })
+                        suno_fake.Fake.set(.Stream { on: stream })
+                        assert Suno.account()?.plan == "Example Plan"
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "a stream that stays open after the answer does not hold us up" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                suno_fake.Fake.set(.Stream { on: true })
+                suno_fake.Fake.set(.KeepOpen { on: true })
+                Suno.sign_in()?
+                let start = std.sys.Clock.now()
+                let _ = Suno.account()?
+                assert std.sys.Clock.now() - start < 1000000000
+            }
+        }
+    }
+}
+
+test "answers that are too large, too deep or without an end are refused" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                for c in [(suno_fake.Fault.TooLarge, Error.BadAnswer), (.TooDeep, .BadAnswer), (.NotJson, .BadAnswer), (.NoEnd, .TimedOut), (.Cut, .Lost), (.DropAfter, .Lost)] {
+                    suno_fake.Fake.fault("account-usage", c.0)
+                    assert (try Suno.account()).err() == .Some(c.1.clone())
+                }
+                suno_fake.Fake.set(.Stream { on: true })
+                suno_fake.Fake.fault("account-usage", .TooLarge)
+                assert (try Suno.account()).err() == .Some(.BadAnswer)
+                suno_fake.Fake.fault("account-usage", .Redirect { to: "https://evil.invalid/" })
+                assert (try Suno.account()).is_err()
+                assert Suno.account()?.plan == "Example Plan"
+            }
+        }
+    }
+}

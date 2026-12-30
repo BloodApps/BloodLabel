@@ -1,0 +1,92 @@
+namespace suno
+
+/// Which Suno to talk to, with its address rules and time limits.
+pub struct Site {
+    priv server: str
+    priv local: bool
+    priv connect_ms: u32
+    // Metadata, registration and tokens.
+    priv auth_ms: u32
+    priv tool_ms: u32
+    // `audio-wait` and `audio-download`.
+    priv wait_ms: u32
+    priv create_ms: u32
+    priv callback_ms: u32
+    // Before the second and the third attempt.
+    priv pauses_ms: (u32, u32)
+    // A download ends after this time without a byte.
+    priv idle_s: u32
+}
+
+/// The real Suno. Every request with a token goes to `suno.com` over HTTPS.
+pub fn Site.suno() -> Site {
+    Site {
+        server: "https://api.suno.com/mcp", local: false, connect_ms: 10000, auth_ms: 30000, tool_ms: 60000,
+        wait_ms: 90000, create_ms: 120000, callback_ms: 300000, pauses_ms: (1000, 4000), idle_s: 30,
+    }
+}
+
+/// A fake Suno on this computer, without encryption and with short time limits. For tests and `suno_try`.
+pub fn Site.local(port: u16) -> Site {
+    Site {
+        server: "http://127.0.0.1:$port/mcp", local: true, connect_ms: 1000, auth_ms: 2000, tool_ms: 2000,
+        wait_ms: 2000, create_ms: 1000, callback_ms: 5000, pauses_ms: (10, 10), idle_s: 1,
+    }
+}
+
+/// `origin` is scheme, host and port as written, `path` starts with `/` or is empty and has no query.
+@derive(Eq, Show)
+priv struct Address { origin: str, path: str }
+
+/// Allows only addresses that may get a token, a code or a registration.
+priv fn check_address(site: Site, url: str) -> Address fails { Error } {
+    let (address, host) = parse_address(url, site.local)?
+    if !site.local && host != "suno.com" && !host.ends_with(".suno.com") { fail .BadAddress }
+    address
+}
+
+/// A song may lie on any HTTPS host. No token is sent there.
+priv fn check_file_address(site: Site, url: str) -> Address fails { Error } {
+    let (address, _) = parse_address(url, site.local)?
+    address
+}
+
+/// The address and its host. With `local` only `http://127.0.0.1:<port>`, otherwise only HTTPS.
+priv fn parse_address(url: str, local: bool) -> (Address, str) fails { Error } {
+    let scheme = if local { "http://" } else { "https://" }
+    if !url.starts_with(scheme) || url.len() > 8192 { fail .BadAddress }
+    for i in 0..url.len() {
+        let b = url.byte(i)
+        // Spaces, control characters, anything but ASCII, and what programs read in different ways.
+        if b <= 32 || b >= 127 || b == '\\' || b == '@' || b == '#' { fail .BadAddress }
+    }
+    let end = url.find_from("/", scheme.len()) ?? url.len()
+    let place = url[scheme.len()..end].clone()
+    let colon = place.find(":") ?? place.len()
+    let host = place[0..colon].clone()
+    if colon < place.len() {
+        let port = place[colon + 1..place.len()].clone()
+        for i in 0..port.len() {
+            if port.byte(i) < '0' || port.byte(i) > '9' { fail .BadAddress }
+        }
+        let number = std.num.parse_u64(port) ?? 0
+        if port.len() > 5 || number == 0 || number > 65535 { fail .BadAddress }
+    } else if local {
+        fail .BadAddress
+    }
+    if local {
+        if host != "127.0.0.1" { fail .BadAddress }
+    } else {
+        for part in host.split(".") {
+            if part.is_empty() { fail .BadAddress }
+            for i in 0..part.len() {
+                let b = part.byte(i)
+                let fits = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-'
+                if !fits { fail .BadAddress }
+            }
+        }
+    }
+    let rest = url[end..url.len()].clone()
+    let path = rest[0..rest.find("?") ?? rest.len()].clone()
+    (Address { origin: url[0..end].clone(), path }, host)
+}
