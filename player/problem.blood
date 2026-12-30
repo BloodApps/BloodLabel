@@ -17,7 +17,8 @@ pub enum Problem {
     FormatChange,
     /// More than 64 MiB of MP3 or 256 MiB of WAV.
     TooLarge,
-    /// Longer than 20 minutes. An MP3 plays until there.
+    /// Longer than 20 minutes, or for a WAV more frames than 20 minutes at 48000 Hz have. An MP3
+    /// plays until there, a WAV does not play.
     TooLong,
     /// The file or stream stops before the song ends. What is there plays.
     CutOff,
@@ -35,7 +36,7 @@ pub fn Problem.text(p: Problem) -> str {
         .BadWav { detail } => "This WAV file cannot be played: $detail.",
         .FormatChange => "This MP3 changes its sample rate or channels in the middle, so it ends there.",
         .TooLarge => "This file is too large for a song.",
-        .TooLong => "This song is longer than 20 minutes. The rest is left out.",
+        .TooLong => "This song is longer than 20 minutes, which is too long.",
         .CutOff => "This song is cut off: its end is missing.",
         .Damaged => "Parts of this song are damaged and were left out.",
     }

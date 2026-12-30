@@ -74,6 +74,14 @@ priv fn intake_file(move data: Vec<u8>, max_frames: u64) -> Intake {
     i
 }
 
+/// A song that ended before it began.
+priv fn intake_failed(move problem: Problem) -> Intake {
+    let i = intake_stream(0)
+    i.problem = .Some(move problem)
+    i.done = true
+    i
+}
+
 /// Refuses what would take too much memory before `audio.decode_wav` allocates it. All else that
 /// can be wrong is left to `audio.decode_wav`.
 priv fn wav_problem(d: [u8], max_frames: u64) -> Option<Problem> {

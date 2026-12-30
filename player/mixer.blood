@@ -63,6 +63,10 @@ priv struct Mixer {
     wanted: bool = false
     /// The position while no voice plays.
     at: u64 = 0
+    /// Counts the jumps, also those to the start of a song, and where the last one went. Sound
+    /// that is still on its way to the ear may be from before the jump.
+    visit: u64 = 0
+    visit_at: u64 = 0
     voice: Option<Voice> = .None
     fading: Vec<Voice>
     volume: f32 = 1.0
@@ -115,9 +119,8 @@ priv fn mixer_complete(mut m: Mixer, song: u64, move problem: Option<Problem>) {
 priv fn mixer_forget(mut m: Mixer, song: u64) {
     let .Some(i) = m.find(song) else { return }
     if m.song == .Some(song) {
-        m.leave()
+        m.go(0)
         m.song = .None
-        m.at = 0
     }
     m.tracks[i].forgotten = true
     m.versions.retain { v => v != song }
@@ -132,12 +135,19 @@ priv fn Mixer.leave(mut m: Mixer) {
     if v.level > 0 { m.fading.push(v) }
 }
 
+/// Goes to another place, or to the same place in a new song.
+priv fn Mixer.go(mut m: Mixer, frame: u64) {
+    m.leave()
+    m.at = frame
+    m.visit += 1
+    m.visit_at = frame
+}
+
 /// Starts a song at its beginning.
 priv fn mixer_play(mut m: Mixer, song: u64) {
     if m.find(song) is .None { return }
-    m.leave()
+    m.go(0)
     m.song = .Some(song)
-    m.at = 0
     m.wanted = true
 }
 
@@ -148,13 +158,12 @@ priv fn mixer_pause(mut m: Mixer) {
 
 /// Goes on after `mixer_pause`. At the end of a song it starts again.
 priv fn mixer_resume(mut m: Mixer) {
-    if m.voice is .None && m.is_at_end() { m.at = 0 }
+    if m.voice is .None && m.is_at_end() { m.go(0) }
     m.wanted = true
 }
 
 priv fn mixer_jump(mut m: Mixer, frame: u64) {
-    m.leave()
-    m.at = frame
+    m.go(frame)
 }
 
 /// Another song at the same position, playing or paused as before.
