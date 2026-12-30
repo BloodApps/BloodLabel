@@ -54,6 +54,7 @@ Keys, tokens, account data, e-mail addresses, paths from your home folder and re
 |---|---|
 | `window/` | The program and its window |
 | `sound/` | Plays and records sound through PulseAudio or PipeWire |
+| `player/` | Plays songs from files and streams, and measures them for pictures |
 | `ui-patch/` | Our Linux patch of Blood's window library `ui` |
 
 `setup.sh`, `ui.sh`, `ui-patch/`, `check.sh` and `sound/` come from [BloodRunner](https://github.com/BloodApps/BloodRunner) (MIT). Its `docs/window.md` explains the patch.

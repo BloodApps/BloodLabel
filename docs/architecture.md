@@ -16,7 +16,7 @@ The caps of planned packages are a first proposal. The task that creates a packa
 | `secrets` | planned | #3 | Keeps tokens and keys in the system keyring | `[]`, reaches the keyring through C |
 | `scene` | planned | #4 | Draws 3D scenes in the window | `[]` |
 | `library` | planned | #5 | Stores artists, songs and versions in the user's data folder | `[.Fs, .Random]` |
-| `player` | planned | #6 | Plays songs, gives loudness and spectrum | `[.Fs, .Scheduler]` |
+| `player` | exists | #6 | Plays songs, gives loudness and spectrum, decodes MP3 through C | `[]`, tests also `[.Fs, .Env, .Process, .Scheduler]` |
 | `writer` | planned | #7 | Suggests artists, lyrics and style prompts, through Claude or a local model | `[.Net, .Clock]` |
 | `app` | planned | #8 | The app itself: frame, pages and settings. Connects the other packages | everything its packages need |
 | `landr` | only if built | #13 | Mastering through LANDR's API | `[.Net]` |
