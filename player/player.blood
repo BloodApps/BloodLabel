@@ -454,12 +454,12 @@ priv fn load_songs(p: Player) needs { Decoder, sound.Native, std.sys.Fs } {
     loop {
         let busy = jobs.any { j => j.busy }
         let next = p.work.recv_timeout(if busy { 0 } else { std.u64.MAX })
+        // `quit` closes the queue. What is still waiting or loading is of no use then.
+        if p.work.is_closed() || std.tasks.scope_cancelled() { break }
         match move next {
             .Ok(work) => { take_work(p, mut jobs, move work); continue }
-            .Err(e) => if e is .Closed { break }
+            .Err(_) => {}
         }
-        // `quit` closes the queue. What is still loading is of no use then.
-        if p.work.is_closed() || std.tasks.scope_cancelled() { break }
         for j in mut jobs { if j.busy { work_on(p, mut j) } }
         jobs.retain { j => !j.intake.done }
     }

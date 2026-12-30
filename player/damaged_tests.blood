@@ -308,6 +308,28 @@ test "a song can be forgotten while it loads or plays" {
     } }
 }
 
+test "quitting while many songs load does not wait for them" {
+    provide { Decoder, sound.Native, std.tasks.PoolTasks } { provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("br_player")?
+        defer remove(move dir)
+        // Ten minutes each: reading and decoding one takes a while.
+        let path = "${dir.path()}/long.wav"
+        std.sys.Fs.write(path, riff(joined(fmt(1, 2, 48000, 4, 16).view_of(), sound_data(600 * 48000 * 4).view_of()).view_of()))?
+        let p = Player.new("br_no_such_device")
+        scope {
+            let running = fork { p.run() }
+            for _ in 0..40 { let _ = p.load_file(path) }
+            sleep_ms(20)
+            let start = std.perf.now_ns()
+            p.quit()
+            std.tasks.Task.join_ok(move running)
+            let _ = dbg("quit took ${ms_since(start)} ms")
+            assert ms_since(start) < 3000
+        }
+        p.close()
+    } }
+}
+
 test "much that is no music in front of a song or behind it is reported" {
     provide { Decoder } {
         let junk = Vec.filled<u8>(8000, 0x55)
