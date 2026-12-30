@@ -1,0 +1,197 @@
+/// The window of the example: what it keeps, what it draws and how it answers input.
+namespace scene.example
+
+/// Width of the column with the text and the buttons, in points.
+pub const SIDE: f32 = 300.0
+
+// Radians for each point of a drag.
+priv const TURN_PER_POINT: f32 = 0.0085
+priv const TILT_PER_POINT: f32 = 0.006
+// One arrow key press.
+priv const STEP: f32 = 0.16
+
+/// What input asks for.
+@derive(Copy)
+pub enum Msg {
+    Drag { kind: ui.DragKind, dx: f32, dy: f32 }
+    Zoom { delta: f32 }
+    Turn { yaw: f32, pitch: f32 }
+    ToggleSpin
+    ToggleLess
+    Reset
+}
+
+/// What the window shows and how it moves.
+pub struct App {
+    pub camera: scene.Orbit
+    /// The record runs and the view goes slowly round.
+    pub spin: bool = false
+    pub less_motion: bool = false
+    /// How far the record has turned.
+    pub angle: f32 = 0.0
+    /// The scene has to be drawn again.
+    pub changed: bool = true
+    /// The picture can be turned; otherwise it is a still one.
+    pub live: bool = true
+    pub dragging: bool = false
+    pub image: ui.ImageId
+    /// Width by height of a still picture that keeps its shape; 0 fills the room.
+    pub shape: f32 = 0.0
+    /// Said below the buttons.
+    pub note: str = ""
+    priv seen_dx: f32 = 0.0
+    priv seen_dy: f32 = 0.0
+    priv drag_ns: u64 = 0
+}
+
+/// A still, live view from `camera`.
+pub fn App.new(camera: scene.Orbit) -> App { App { camera, image: ui.ImageId.none() } }
+
+/// Whether the next picture will differ from this one even without input.
+pub fn App.moving(a: App) -> bool {
+    a.live && !a.less_motion && !a.dragging && (a.spin || a.camera.moving())
+}
+
+/// Lets `seconds` pass. Answers whether the scene looks different now.
+pub fn App.animate(mut a: App, seconds: f32) -> bool {
+    if !a.moving() { return false }
+    if a.spin {
+        // 33 1/3 turns a minute.
+        a.angle = std.f32.rem_euclid(a.angle + seconds * 3.4907, std.f32.TAU)
+        a.camera.turn(seconds * 0.22, 0.0)
+    }
+    a.camera.glide(seconds)
+    true
+}
+
+priv fn stop(mut a: App) {
+    a.camera.spin_yaw = 0.0
+    a.camera.spin_pitch = 0.0
+}
+
+priv fn drag(mut a: App, kind: ui.DragKind, dx: f32, dy: f32) {
+    let now = std.perf.now_ns()
+    match kind {
+        .Start => {
+            a.dragging = true
+            a.seen_dx = 0.0
+            a.seen_dy = 0.0
+            stop(mut a)
+        }
+        .Move => {
+            let yaw = (a.seen_dx - dx) * TURN_PER_POINT
+            let pitch = (dy - a.seen_dy) * TILT_PER_POINT
+            a.camera.turn(yaw, pitch)
+            // The speed of the hand, for the run-out after letting go.
+            let seconds = std.f32.max((now - a.drag_ns).to_f32() / 1_000_000_000.0, 0.008)
+            a.camera.spin_yaw = (a.camera.spin_yaw + yaw / seconds) * 0.5
+            a.camera.spin_pitch = (a.camera.spin_pitch + pitch / seconds) * 0.5
+            a.seen_dx = dx
+            a.seen_dy = dy
+            a.changed = true
+        }
+        .End => {
+            a.dragging = false
+            // A hand that rested before letting go gives no push.
+            if a.less_motion || now - a.drag_ns > 80_000_000 { stop(mut a) }
+        }
+        .Cancel => {
+            a.dragging = false
+            stop(mut a)
+        }
+    }
+    a.drag_ns = now
+}
+
+/// Answers one message.
+pub fn on(mut a: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    match msg {
+        .Drag { kind, dx, dy } => { if a.live { drag(mut a, kind, dx, dy) } }
+        .Zoom { delta } => {
+            if a.live {
+                a.camera.zoom(std.f32.exp(std.f32.clamp(delta, -120.0, 120.0) * 0.0022))
+                a.changed = true
+            }
+        }
+        .Turn { yaw, pitch } => {
+            if a.live {
+                stop(mut a)
+                a.camera.turn(yaw, pitch)
+                a.changed = true
+            }
+        }
+        .ToggleSpin => { a.spin = !a.spin && !a.less_motion }
+        .ToggleLess => {
+            a.less_motion = !a.less_motion
+            if a.less_motion {
+                a.spin = false
+                stop(mut a)
+            }
+        }
+        .Reset => {
+            a.camera = start_camera()
+            a.spin = false
+            a.angle = 0.0
+            a.changed = true
+        }
+    }
+    move cmds
+}
+
+priv fn words(mut v: ui.View<Msg>, key: str, text: str, size: f32, color: ui.Color) {
+    v.text(key, text, v.style(ui.Style { color: .Some(color), font: ui.Font { size_pt: size } }))
+}
+
+/// The column of text and buttons, and the picture beside it.
+pub fn draw(a: App, mut v: ui.View<Msg>) {
+    let t = ui.Theme.dark()
+    let wide = std.f32.max(v.width() - SIDE, 1.0)
+    let high = std.f32.max(v.height(), 1.0)
+    v.row("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(t.bg) }) }) { mut v =>
+        v.col("side", ui.Box { w: ui.Sizing.fixed(SIDE), h: .Fill, gap: 10.0, style: v.style(ui.Style { bg: .Some(t.surface), pad: ui.Insets.all(26.0) }) }) { mut v =>
+            words(mut v, "title", "Test Pressing", 28.0, t.text)
+            words(mut v, "kind", "An invented record, side A", 13.0, t.muted)
+            v.spacer("space1", .Fill, ui.Sizing.fixed(14.0))
+            if a.live {
+                words(mut v, "help1", "Drag the picture to turn it.", 13.0, t.muted)
+                words(mut v, "help2", "Scroll or press + and - to zoom.", 13.0, t.muted)
+                words(mut v, "help3", "The arrow keys turn it, too.", 13.0, t.muted)
+                v.spacer("space2", .Fill, ui.Sizing.fixed(14.0))
+                let label = if a.spin { "Stop the record" } else { "Play the record" }
+                ui.kit.button(mut v, "spin", label, ui.kit.ButtonStyle { kind: .Primary, size: .Lg, fill: true, disabled: a.less_motion }, .Dark, Msg.ToggleSpin)
+                ui.kit.button(mut v, "reset", "Reset the view", ui.kit.ButtonStyle { size: .Lg, fill: true }, .Dark, Msg.Reset)
+                v.spacer("space3", .Fill, ui.Sizing.fixed(6.0))
+                ui.kit.switch(mut v, "less", "Less motion", a.less_motion, Msg.ToggleLess, .Dark)
+            }
+            v.spacer("push", .Fill, .Fill)
+            let n: u64 = 0
+            for line in a.note.split("\n") {
+                v.text("note$n", line, v.style(ui.Style { color: .Some(t.muted), font: ui.Font { size_pt: 12.0 } }))
+                n += 1
+            }
+        }
+        v.col("stage", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+            v.on_drag(|e| .Some(Msg.Drag { kind: e.kind, dx: e.dx, dy: e.dy }))
+            let size = if a.shape > 0.0 {
+                let width = std.f32.min(wide, high * a.shape)
+                ui.Size { w: width, h: width / a.shape }
+            } else {
+                ui.Size { w: wide, h: high }
+            }
+            v.image("scene", size, a.image)
+        }
+        v.on_input(|move e| match e.kind {
+            .Wheel { dy, .. } => .Send(Msg.Zoom { delta: dy })
+            _ => .Pass
+        })
+    }
+    v.key(.Left, ui.Mods {}, Msg.Turn { yaw: STEP, pitch: 0.0 })
+    v.key(.Right, ui.Mods {}, Msg.Turn { yaw: -STEP, pitch: 0.0 })
+    v.key(.Up, ui.Mods {}, Msg.Turn { yaw: 0.0, pitch: STEP })
+    v.key(.Down, ui.Mods {}, Msg.Turn { yaw: 0.0, pitch: -STEP })
+    let plus: u32 = '+'
+    let minus: u32 = '-'
+    v.key(.Char { ch: plus }, ui.Mods {}, Msg.Zoom { delta: -60.0 })
+    v.key(.Char { ch: plus }, ui.Mods { shift: true }, Msg.Zoom { delta: -60.0 })
+    v.key(.Char { ch: minus }, ui.Mods {}, Msg.Zoom { delta: 60.0 })
+}
