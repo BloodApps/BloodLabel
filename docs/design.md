@@ -1,0 +1,220 @@
+# The design of the app
+
+How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Nothing here is built yet.
+
+The owner approved the screens on 2026-12-30: roster, empty roster, new band, band page and song page in the [mockups](https://claude.ai/artifact/MMQU17NHLmFcXBWW6aHCzi), and "Create music", "Add a member", Settings and first start in [BloodLabel app screens](https://canva.link/zgy8wk7fzu3ikwv) (both private). Where they and this page differ, this page wins, see [Differences](#differences-from-the-approved-pictures). Every band, person and song in the pictures is a placeholder: **the app never shows sample data**.
+
+## Theme
+
+All looks come from BloodTheme's package `theme` (read at commit `9bdf56e`). The theme is **Vein, dark** until the user picks another one.
+
+- Save `id` and mode (`"dark"`, `"light"`) in the settings. `theme.find(id)` gives the theme, `theme.all()` the list to choose from.
+- Always read the field: `space.m`, not 16. The numbers on this page are Vein's, to check against. **[app]** marks a value that the package does not have: keep these together in one place of `app`.
+- Controls are flat: no gradients, highlights, bevels or lit edges. Depth and materials exist only inside a 3D scene (`scene`). No approved screen shows a scene yet; its place comes with #11.
+
+| Palette field | Dark | Light | Used for |
+|---|---|---|---|
+| `bg` | `#141413` | `#ffffff` | the page |
+| `side`, `side_text`, `side_quiet` | `#181817` `#ecebe8` `#a3a19a` | `#ffffff` `#0f0f0f` `#636363` | side bar, top bar, player bar and their texts |
+| `panel` | `#1e1d1c` | `#ffffff` | cards, dialogs, messages, fields, buttons, empty tracks |
+| `raised` | `#2d2c29` | `#fbdfe2` | hovered or selected |
+| `line` | `#3b3a36` | `#d6d6d6` | dividers, card edges, edge of a disabled control |
+| `text`, `quiet` | `#ecebe8` `#a3a19a` | `#0f0f0f` `#636363` | text, less important text. `quiet` is also the edge of buttons and fields |
+| `accent`, `on_accent` | `#e01e37` `#ffffff` | `#d81a33` `#ffffff` | the one main button, what is switched on, progress |
+| `accent_text` | `#ff6b78` | `#b3122a` | accent as text, and the edge of selected or switched-on parts and focus |
+| `ok`, `warn`, `bad` | `#5fbf8a` `#e3b05a` `#f0843c` | `#1a7044` `#855600` `#a8430c` | status only, never decoration |
+
+- On `side`, use `side_text` for every edge that is `accent_text` elsewhere, and `side_quiet` instead of `quiet`. In light mode `side`, `bg` and `panel` are all white, so bars and cards need their `line`.
+- Main button **[app]**: hovered `accent` moved 12% towards black (`#c51a30`, light `#be172d`), pressed 24% (`#aa172a`, `#a41427`). In other themes: towards black or white, whichever contrasts more with `on_accent`; towards `on_accent` if `accent` is within 1.9:1 of that. Behind a dialog: black at 55% **[app]**.
+
+| `design` field | Vein | Used for |
+|---|---|---|
+| `space` | `xs` 4, `s` 8, `m` 16, `l` 24, `xl` 32 | below |
+| `corners` | `small` 6, `medium` 12, `large` 18 | tags; buttons, fields, chips, cards, messages; dialogs |
+| `line_width`, `card_line` | 1, `true` | all edges, unless said otherwise |
+| `control_height` | 42 | buttons, fields, chips, play button, one-line nav items |
+| (`dark_shadows`, `light_shadows`) | `card`: y 2, blur 8, 40% / 10%. `window`: y 16, blur 40, 60% / 20% | cards; dialogs, menus, messages |
+
+## Type
+
+`design.fonts`: Archivo 400 (`text`), Archivo 700 (`heading`, `small_heading`), JetBrains Mono 400 (`code`). The files come with the package in `fonts/`; ship them and their `-OFL.txt` files next to the program. If one cannot be loaded, use its `system` font. Choose heading fonts with `theme.heading_font` and `theme.small_heading_font`.
+
+| Style | Size | Line | Font | Used for |
+|---|---|---|---|---|
+| Page title | `h1` 36 | 1.15 **[app]** | `heading` | one per page |
+| Title | `h2` 26 | 1.15 | `heading` | sections, dialogs, the name "BloodLabel." |
+| Small title | `h3` 20 | 1.15 | `small_heading` | cards, steps, settings groups |
+| Text | `body` 15 | `line_height` 1.55 | `text` | normal text, placeholders |
+| Label | `body` 15 | 1.55 | `small_heading` | buttons, field labels, names in lists |
+| Small | `small` 13 | 1.55 | `text` | second lines, hints, errors |
+| Tag | `small` 13 | 1.55 | `small_heading`, `std.text.upper` | genre and page tags |
+| Time | `small` 13 | 1.55 | `code` | times in the player bar, so digits do not jump |
+
+- Only weights 400 and 700 exist. Two-line items in the side bar and the player bar use line height 1.3 **[app]**. `large` (17) is not used yet.
+- Text blocks are at most 620 wide **[app]**. Text is left-aligned; only empty states are centred. Names that are too long end in "…", and a tooltip shows them in full.
+
+## Controls
+
+`ui.kit` cannot be used as it is: it takes only its own dark or light palette and fixed heights. Build the parts below from `v.button_box`, `v.text_field`, `v.editor`, `v.canvas` and `ui.Style`, and take BloodTheme's own controls once they exist.
+
+| Part | Rest | Hover, pressed | On, error, disabled |
+|---|---|---|---|
+| Main button | fill `accent`, text `on_accent`, padding `m` | see Theme | disabled: like the button |
+| Button | fill `panel`, edge `quiet`, text `text`, padding `m` | fill `raised` | disabled: text `quiet`, edge `line`, no hover |
+| Danger button | text and edge `bad`, fill `panel`, never filled | fill `raised` | |
+| Chip | like the button | fill `raised` | on: fill `accent`, text `on_accent`, edge `accent_text` |
+| Choice card | edge `quiet`, padding `m`, radio 20 round | fill `raised` | on: edge `accent_text` 2 wide, radio `accent` with a dot of 8 in `on_accent` |
+| Field | fill `panel`, edge `quiet`, padding 8 × 12, placeholder `quiet` | edge `text` | error: edge `bad`, below it the reason in `bad`, small |
+| Switch | 52 × 30, round, fill `panel`, edge `quiet` 1.5, knob 22 `quiet` | fill `raised` | on: fill `accent`, edge `accent_text`, knob `on_accent` |
+| Tag | edge `quiet`, corners `small`, padding 0 × 8 | none, not a control | |
+| Badge | round: 40 side bar, 44 member, 56 band card. Initials, label style | none | |
+| Menu | `panel`, edge `line`, corners `medium`, window shadow, padding 6, items as high as controls | item `raised` | chosen item: check mark |
+
+- **Badge colour:** the first of the band's `colours` in `artist.json`, with black or white initials, whichever contrasts more. Without a colour: fill `raised`, initials `text`. Edge `quiet`.
+- **Progress** (`.CalmLiquid`): track 16 high, round, fill `panel`, edge `accent_text`. The fill is flat `accent`, its front a wave 5 high that moves 1.6 rad/s, with a second wave behind it (`accent` halfway to `panel`) **[app]**. It moves only while something plays or loads and the window is visible; paused means still.
+- **Waiting** (`.SwayingGlass`): a round glass of 72 with flat `accent` that sways, ring `quiet` 2.5 **[app]**. Show it only after 300 ms and always with a text. Inside a row or button, use the text alone.
+- Icons: 16 or 20, in the colour of the text next to them. An icon without text needs an accessible name and a tooltip.
+
+## Motion
+
+`design.motion`: `press_ms` 90, `switch_ms` 180, `open_ms` 240, `move_ms` 300, `curve` bezier (0.30, 0.70, 0.20, 1.00), `open_distance` 8, `press_scale` 98.
+
+| What | How | Time |
+|---|---|---|
+| Press of any button | scale to `press_scale` and back | `press_ms` |
+| Hover, chip, radio, switch, nav selection | colour changes, knob slides | `switch_ms` |
+| Dialog, menu and message open | fade in and rise `open_distance` | `open_ms` |
+| They close | fade out only, faster than they came | `switch_ms` |
+| Messages and cards make room | slide to the new place | `move_ms` |
+| Page change, focus ring, typing, scrolling to focus | at once | 0 |
+
+- A reversed movement starts from where the part is now. Input is never blocked by a movement.
+- `ui` moves styles with springs and cannot take the curve. Use `motion.curve_window` with `.Bezier` and the frame time. Where only a spring fits, use `motion.Spring { duration: ms / 1000, bounce: 0 }`.
+
+**Less motion** (a setting, off at first; `ui` cannot read the setting of the system): `ui.MotionPref.Reduced`, `open_distance` 0, `press_scale` 100, `move_ms` 0. Only colours and fades stay. The liquid keeps a flat front and still shows the position, the glass stands still, and 3D scenes stand still (`docs/scene.md`).
+
+## Layout
+
+Sizes are in points. **[app]** applies to all of them, unless a field is named.
+
+- **Window:** starts at 1280 × 800, smallest 1000 × 700 (`Window.set_min_size`). A desktop may ignore that, so nothing may break below it; the page scrolls.
+- **Frame:** the player bar (72 high) spans the bottom. Above it, from a window width of 1100, the side bar (280 wide) and the page; below 1100 the top bar (64 high) and the page under it.
+- **Side bar:** padding `m`, gaps `s`, `line` on its right. From the top: "BloodLabel." (`h2`, the dot in `accent`), Label roster with the number of bands, the small heading "Bands", the bands, "+ Sign a new band", and at the bottom Settings. Only the list of bands scrolls (`v.list`, works with 200). A band shows badge, name, and "genre · 3 members" or "genre · Solo". Two-line items are 56 high, padding `s`, corners `medium`. Hovered: `raised`. Selected: `raised` with an edge in `side_text`.
+- **Top bar:** the same parts in one row, padding `l`, `line` below: name, Label roster, "Bands ▾" (a menu, 320 wide, up to 60% of the window high, only when there are bands), "+ Sign a new band", and Settings at the right.
+- **Page:** padding `xl`, gaps `l`, left-aligned. Forms, Settings and first start are at most 936 wide, pages with cards 1568. Card columns: (width + 16) / 316, rounded down, 1 to 5. That is 2 at a window of 1100, 3 at 1280.
+- **Page header:** tag (if any), title, one line in `quiet`, gaps `s`; buttons on the right at the bottom, wrapping below the text if there is no room. Then `m` and a line in `text`.
+- **Roster with bands:** below the header three numbers (`h1`, `accent_text`, a label under each, gaps 40), then "Roster" (`h2`) and a card per band: badge, name (`h3`), genre tag, about text, members, and the button "Open band". The last card adds a band.
+- **Player bar:** padding 12 × 24, gaps `m`, `line` above, always there. Idle: one sentence in `side_quiet`. Otherwise: round play or pause button in `accent`, title and band (220 wide), position, progress, length. The edge of the progress is `side_text`. It follows `Player.moment` by `State`: `Idle`, `Playing`, `Paused`, `Waiting` (the text "Loading"), `Ended` (play again, position 0), `Failed` (the reason in `bad`). The player's own sentences are English only, so `app` translates them by `Problem` case. Only songs with sound on disk can play. Others open in the browser at Suno and never show a play button.
+- **Dialog:** centred, 700 wide for forms, 440 for questions, at least 24 to every window edge, corners `large`, edge `line`, window shadow, padding `l`, gaps `m`. Title `h2` and one line, content, then Cancel on the left and the action on the right. If it is too high, the content scrolls and the buttons stay. Never two dialogs on top of each other.
+- **Message:** 340 wide, 16 from the right and 16 above the player bar, padding 12 × 16, edge, icon and title in `ok`, `warn` or `bad`, text in `text`. At most 3, the newest at the bottom. `ok` leaves after 4 s, with "Undo" after 10 s, not while hovered or focused. `warn` and `bad` stay until closed. What belongs to one field or row is written there, not in a message.
+
+## Keyboard and focus
+
+- Everything works without a mouse. Tab goes through side bar, page header, page and player bar, in the order on the screen. F6 and Shift+F6 jump between these areas.
+- One Tab stop each, then arrow keys, Home and End: the list of bands, a row of chips, a group of choice cards, a menu.
+- Enter or Space presses, and Enter in a one-line field of a dialog presses its action. In the progress of the player bar, Left and Right move 5 s, Home and End go to the start and end. Escape closes the topmost menu or dialog. If text would be lost, it asks first.
+- Shortcuts: Ctrl+N opens "Sign a new band", Ctrl+, opens Settings. Space plays or pauses when no control or field has the focus.
+- A dialog takes the focus to its first field, or to the safe button of a question, keeps it inside, and gives it back when it closes. After deleting, the focus goes to the next item, else to the one before, else to the button that adds.
+- **Focus ring [app]:** 2 wide, 2 away from the part, `accent_text`, on the bars `side_text`, only for keyboard focus and in fields. `ui` draws its own ring (1.5, in its own text colour) around the part named in `focus_for` and cannot take a colour. So leave `focus_for` out and draw the ring in `app`. If that does not work, `ui`'s ring is fine: it is readable in both modes.
+
+## Contrast
+
+Text needs 4.5:1, edges and marks that carry meaning 3:1. BloodTheme tests its text colours on `bg`, `panel` and `raised`. Vein's lowest values, computed from the package, dark / light: `on_accent` on `accent` 4.76 / 5.10, `quiet` on `raised` 5.40 / 4.79, `accent_text` on `raised` 5.07 / 5.52, status colours on `raised` 5.37 / 4.82. `accent` on `panel` is 3.53 / 5.10: enough for a fill, not for text.
+
+- Never write text in `accent`, and never put `quiet` on a mixed colour. `line` is only 1.2 to 1.6:1: it divides, but never carries meaning. Colour is never the only sign. On, done and failed also have a dot, check mark, icon or word.
+
+## Languages
+
+English and German. The first start uses German if the language of the system is German, otherwise English; Settings changes it at once. Every text lies in one table with both languages, and a missing one fails a test.
+
+- German says "du". None of the German texts here needs "ß", so they suit Switzerland too.
+- An action keeps its name: "Sign band" leads to "{band} is signed". Sentence case. No exclamation marks, no apologies. An error says what happened and what to do.
+- `{braces}` are filled in. One and many are separate texts ("1 band", "2 bands"). Folders are shown with `~` for the home folder. User names and genres are not translated. German is up to 60% longer: buttons grow with their text and never wrap or cut it.
+- English texts are from the approved screens, except those marked *. All German texts are new.
+
+## First start
+
+Shown until the user presses Finish or Skip. No tag. The side bar has only its name, Label roster and Settings, both disabled. Three cards with gaps `m`, each with a round number of 40 (`accent`; when done `ok` with a check mark in `bg`), an `h3` title and a small line. Skip and Finish stay visible below the scrolling part.
+
+| Place | English | German |
+|---|---|---|
+| Title, line | Set up your label / Three steps. You can change all of it later in Settings. | Richte dein Label ein / Drei Schritte. Du kannst alles später in den Einstellungen ändern. |
+| 1 | Pick a folder / Bands, songs and lyrics are kept here: {folder} [Change folder] | Ordner wählen / Hier liegen deine Bands, Songs und Texte: {folder} [Ordner ändern] |
+| 2 | Connect Suno / Suno makes the songs. You sign in in your browser, and songs use your credits. [Connect] | Mit Suno verbinden / Suno macht die Songs. Du meldest dich im Browser an, und Songs kosten deine Credits. [Verbinden] |
+| 3 | Who writes the lyrics? / You can still change every line yourself. | Wer schreibt die Texte? / Du kannst trotzdem jede Zeile selbst ändern. |
+| Choice | I write them: No account and no key needed. | Ich schreibe sie: Ohne Konto und ohne Schlüssel. |
+| Choice | Claude: With your own key. You pay for what you use. | Claude: Mit deinem eigenen Schlüssel. Du zahlst, was du verbrauchst. |
+| Choice | A model on this computer: Free, and nothing leaves this computer. | Ein Modell auf diesem Computer: Kostenlos, und nichts verlässt diesen Computer. |
+| Below | Without Suno you can add bands and write lyrics, but not make songs. [Skip for now] [Finish] | Ohne Suno kannst du Bands anlegen und Texte schreiben, aber keine Songs machen. [Später] [Fertig] |
+
+- Step 1 is done from the start, with `library.default_folder`. `ui` has no file dialog on Linux: use the desktop portal, and without it a dialog with a field for the path. The folder is created on Finish or Skip, not before.
+- Step 2 while waiting: button "Cancel", line "Waiting for your browser" * / "Warte auf deinen Browser". `SigningIn { opened: false }`: show the address with "Copy" * / "Kopieren". Signed in: no button, line "Connected." / "Verbunden.", and the line about Suno below disappears.
+- Step 3 is done as soon as the user picks a card. "I write them" is preselected. Claude and the local model open the fields described under Settings.
+- Finish is never disabled, but stays on the page and marks a field that is needed and empty. Skip keeps the folder and an existing sign-in, with "I write them". Without internet everything but step 2 works.
+
+## Settings
+
+Changes apply at once, there is no Save button. The groups "Connections" / "Verbindungen" (Suno, writer, LANDR) and "Look and language" / "Aussehen und Sprache" (theme, less motion, language), each with an `h3` title and one card, then a card for the folder. A row is at least 66 high, padding 8 × 16, `line` between rows: name and small line on the left, one control on the right. For a switch, the whole row can be clicked.
+
+| Place | English | German |
+|---|---|---|
+| Title, line | Settings / Everything here stays on this computer. | Einstellungen / Alles hier bleibt auf diesem Computer. |
+| Suno | Connected. It makes the songs and uses your credits. [Sign out] | Verbunden. Suno macht die Songs und nutzt deine Credits. [Abmelden] |
+| Suno, signed out | Not connected. You can add bands and write lyrics, but not make songs. * [Connect] | Nicht verbunden. Du kannst Bands anlegen und Texte schreiben, aber keine Songs machen. [Verbinden] |
+| Who writes the lyrics | You, Claude with your own key, or a model on this computer. [I write them] | Wer die Texte schreibt: Du, Claude mit deinem eigenen Schlüssel oder ein Modell auf diesem Computer. [Ich schreibe sie] |
+| LANDR | Optional. Puts the finished files in order for LANDR. (switch, **off by default**) | Freiwillig. Ordnet die fertigen Dateien für LANDR. |
+| Theme | Vein, dark [Change] | Vein, dunkel [Ändern] |
+| Less motion | Keeps the 3D scenes still. (switch) | Weniger Bewegung: Die 3D-Szenen stehen still. |
+| Language | English or German [English ▾] | Sprache: Englisch oder Deutsch [Deutsch ▾] |
+| Label folder | {folder} [Change folder] | Label-Ordner: {folder} [Ordner ändern] |
+
+- **Writer:** the button names the current choice and opens a dialog with the three cards of the first start. Claude adds a hidden field "Your Claude key" * / "Dein Claude-Schlüssel" with "Kept in the keyring of this computer. Your request goes to Anthropic, which bills it." * / "Liegt im Schlüsselbund dieses Computers. Deine Anfrage geht an Anthropic und wird dort verrechnet." The local model adds "Address of the model" * / "Adresse des Modells" and accepts only addresses of this computer. Until `writer` (#7) exists, only "I write them" can be chosen.
+- **Theme:** a dialog with a choice card per theme (name and four dots: `bg`, `panel`, `accent`, `text`) and the chips Dark / Light (Dunkel / Hell). It previews at once; Cancel goes back. `about` is English only, so do not show it.
+- **Folder:** ask first, because nothing is moved: "The old folder stays as it is. BloodLabel opens the new one." * / "Der alte Ordner bleibt, wie er ist. BloodLabel öffnet den neuen." **Sign out** needs no question, because nothing is lost. **Language** is a menu with "English" and "Deutsch".
+
+## Frame, empty states and messages
+
+An empty state says what is missing and offers the one next step. The roster shows an area with a dashed edge in `quiet`, 260 high, centred: title `h2`, line, main button. `ui` has no dashed edges: draw them with `v.canvas`, or use a plain edge.
+
+| Where | English | German |
+|---|---|---|
+| Side bar | Label roster / {n} bands / No bands yet / Bands / + Sign a new band / Settings | Übersicht / {n} Bands / Noch keine Bands / Bands / + Band unter Vertrag nehmen / Einstellungen |
+| A band in it | {genre} · {n} members / {genre} · Solo * | {genre} · {n} Mitglieder / {genre} · Solo |
+| Roster header | Your bands, all in one place. / Your label has no bands yet. | Deine Bands, alle an einem Ort. / Dein Label hat noch keine Bands. |
+| Roster with bands | Sign bands, build out their line-ups, give every artist a voice that stays theirs, then make music with a prompt. / bands, artists, songs / Roster / Open band | Nimm Bands unter Vertrag, stell sie zusammen, gib allen eine eigene Stimme und mach dann Musik aus einer Idee. / Bands, Mitglieder, Songs / Bands / Band öffnen |
+| Empty roster | Sign your first band / A name, a genre and a few words are enough. You add the people next. [Sign a new band] | Nimm deine erste Band unter Vertrag / Ein Name, ein Genre und ein paar Worte reichen. Die Leute kommen danach. [Band unter Vertrag nehmen] |
+| New band | Sign a new band / The basics. You add the people next. / Band name / Main genre / About the band [Cancel] [Sign band] | Band unter Vertrag nehmen / Das Wichtigste zuerst. Die Leute kommen danach. / Name der Band / Genre / Über die Band [Abbrechen] [Unter Vertrag nehmen] |
+| Band, no members | Nobody is in the band yet. * [+ Add a member] | Noch ist niemand in der Band. [+ Mitglied hinzufügen] |
+| Band, no songs | No songs yet. An idea is enough. * [Create music] / without Suno: Connect Suno to make songs. * [Connect Suno] | Noch keine Songs. Eine Idee reicht. [Musik machen] / Verbinde Suno, um Songs zu machen. [Mit Suno verbinden] |
+| Player bar | Press play on any song to start. Nothing plays until you do. | Drück bei einem Song auf Play. Vorher spielt nichts. |
+| Folder missing, whole page | Your label folder is missing. It was at {folder}. Is the drive connected? * [Try again] [Change folder] | Dein Label-Ordner fehlt. Er lag in {folder}. Ist das Laufwerk angeschlossen? [Nochmal versuchen] [Ordner ändern] |
+
+| Message or question | English * | German |
+|---|---|---|
+| `ok` | {band} is signed. | {band} ist unter Vertrag. |
+| `ok`, Undo | {band} is in the trash. [Undo] | {band} liegt im Papierkorb. [Rückgängig] |
+| `Offline` | No connection to Suno. Check your internet and try again. | Keine Verbindung zu Suno. Prüf dein Internet und versuch es nochmal. |
+| `SignInTimedOut` | The sign-in took too long. Try again. | Die Anmeldung hat zu lange gedauert. Versuch es nochmal. |
+| Keyring `Locked` | Your keyring is locked. Unlock it, then try again. | Dein Schlüsselbund ist gesperrt. Entsperr ihn und versuch es nochmal. |
+| Kept in `Memory` | This computer has no keyring that works. You sign in again after each start. | Dieser Computer hat keinen Schlüsselbund, der geht. Du meldest dich nach jedem Start neu an. |
+| No speaker | No speaker found. The song goes on when one is back. | Kein Lautsprecher gefunden. Der Song läuft weiter, sobald einer da ist. |
+| Changed elsewhere | This file was changed outside BloodLabel. Nothing was saved. [Load again] | Diese Datei wurde von einem anderen Programm geändert. Nichts wurde gespeichert. [Neu laden] |
+| Question | Drop {band}? The band and its songs move to the trash in your label folder. [Keep band] [Drop band] | {band} entlassen? Die Band und ihre Songs kommen in den Papierkorb in deinem Label-Ordner. [Behalten] [Entlassen] |
+| Question | Discard what you wrote? [Keep writing] [Discard] | Geschriebenes verwerfen? [Weiterschreiben] [Verwerfen] |
+
+## Differences from the approved pictures
+
+| Pictures | This page | Why |
+|---|---|---|
+| Corners: buttons and fields 6, chips 18 or fully round | 12 | `corners.medium` is for controls and cards |
+| Weight 600; in Canva also bold second lines | 700 and 400 | the package has no other weights |
+| Selected or hovered in the side bar: a mixed grey, no edge | `raised`, selected with an edge in `side_text` | BloodTheme's rule. In light mode the mix has only 4.42:1 |
+| Edge in `accent` or none on selected chips and cards, in `quiet` on the progress | `accent_text`, on the bars `side_text` | BloodTheme's rule |
+| Empty tracks and switches: a mixed grey | `panel` with an edge | the package has no such colour |
+| Badges in `accent`, `ok`, `warn` | the band's own colour | status colours are not decoration |
+| Times in Archivo, wide-spaced small headings | `code`; normal spacing | digits must line up; `ui` spaces letters only on Android |
+| No line beside the side bar; only 1280 wide | `line`; a narrow layout | both sides are white in light mode; the window works from 1000 × 700 |
+
+## Not tried yet
+
+First start, Settings, empty roster and the new band dialog were drawn in a browser with these values and the package's fonts, in both languages, at 1000 × 700, 1100 × 700 and 1280 × 800: nothing was cut off or ran over. What this page says about `ui` was read in its source (Blood 0.0.26). Nothing was tried in Blood, with another theme or by a person.
