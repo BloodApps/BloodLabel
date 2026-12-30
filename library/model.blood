@@ -28,6 +28,16 @@ pub enum Maker {
     Both,
 }
 
+/// Where a version of a song comes from.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Source {
+    Suno,
+    FlStudio,
+    /// A sound file of the user.
+    File,
+}
+
 /// A member of a band, or somebody in the credits of a song.
 @derive(Eq, Show, std.Json)
 @std.Json(deny_unknown_fields)
@@ -80,22 +90,60 @@ pub struct Song {
     pub model: str = "",
     /// Other settings for Suno, stored as they are. An object.
     pub settings: std.json.Value = std.json.Value.Object { keys: std.buf.new<str>(), values: std.buf.new<std.json.Value>() },
-    /// The `suno_id` of the version to keep. Change it with `Library.choose`, which also takes
+    /// The `Version.key` of the version to keep. Change it with `Library.choose`, which also takes
     /// care of the sound. `Library.save` refuses another one.
     pub chosen_version: Option<str> = .None,
     pub credits: Vec<Person> = [],
     pub ai_use: AiUse = AiUse { lyrics: .None, music: .None, voice: .None },
 }
 
-/// What the small file of a version holds. It is only an id, the sound stays at Suno.
+/// What the small file of a version holds. See docs/library.md for the file.
+///
+/// A version from Suno has `suno_id` and no sound of its own. The others come with their sound,
+/// see `Library.add_version`, which also gives them their `id`.
 @derive(Eq, Show, std.Json)
 pub struct Version {
-    /// The id of the song at Suno, and the name of the file. Do not change it after creating.
-    pub suno_id: str,
+    /// Only Suno: the id of the song at Suno, and the name of the file. Do not change it after
+    /// creating.
+    pub suno_id: str = "",
+    /// Only the other sources: the id that the library gave, and the name of the file. It cannot
+    /// be changed.
+    pub id: str = "",
+    /// It cannot be changed.
+    pub source: Source = .Suno,
     /// A name the user gave, may be empty.
     pub name: str = "",
-    /// When Suno made it, such as "2026-01-31T18:00:00Z", or empty. It is not checked.
+    /// When it was made, such as "2026-01-31T18:00:00Z", or empty. It is not checked.
     pub made_at: str = "",
     /// 1 to 5, or `.None` for not rated. Saving another number fails with `Damaged`.
     pub rating: Option<u8> = .None,
+    /// How long it is, or `.None` for unknown. Useful while the sound is not on the computer.
+    pub seconds: Option<u32> = .None,
+}
+
+/// The id of the version, whatever its source. It names the file, and `Song.chosen_version`
+/// holds it.
+pub fn Version.key(version: Version) -> str {
+    if version.source == .Suno { version.suno_id.clone() } else { version.id.clone() }
+}
+
+/// The address of the version's page at Suno. `.None` for other sources. Opening it only shows
+/// the page and downloads nothing.
+pub fn Version.page(version: Version) -> Option<str> {
+    if version.source != .Suno || version.suno_id.is_empty() { return .None }
+    .Some("https://suno.com/song/${version.suno_id}")
+}
+
+/// What the ids of the versions from `source` begin with. Suno's ids never begin like that.
+priv fn own_prefix(source: Source) -> str {
+    match source {
+        .Suno => "",
+        .FlStudio => "fl-",
+        .File => "file-",
+    }
+}
+
+/// Whether the id is one that the library gave, to a version with its own sound.
+priv fn is_own_id(id: str) -> bool {
+    id.starts_with(own_prefix(.FlStudio)) || id.starts_with(own_prefix(.File))
 }

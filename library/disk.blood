@@ -48,6 +48,44 @@ priv fn next_slot(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError,
     }
 }
 
+/// A number for a new version with its own sound: higher than every one that the folder
+/// `versions` or its trash has in a name that begins with `prefix`, so that none is used again.
+priv fn next_number(versions: str, prefix: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let trash = "$versions/$TRASH"
+    if is_link(trash)? { fail .Link { path: move trash } }
+    let folders: Vec<str> = [versions.clone()]
+    for item in list_or_empty(trash)? {
+        if item.kind is .Dir { folders.push("$trash/${item.name}") }
+    }
+    let last: u64 = 0
+    for folder in folders {
+        for item in list_or_empty(folder)? {
+            if !item.name.starts_with(prefix) { continue }
+            let rest = std.text.strip_prefix(item.name, prefix) catch { _ => "" }
+            let number = try { std.text.split_once(rest, ".")?.before.clone() } catch { _ => rest.clone() }
+            last = std.num.max(last, slot_number(number))
+        }
+    }
+    last + 1
+}
+
+/// The first `len` bytes of a file, or all of a shorter one.
+priv fn first_bytes(path: str, len: u64) -> std.bytes.Bytes needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move file)
+    let bytes = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(file, 0, len, mut bytes)?
+    move bytes
+}
+
+/// Copies the content of `from`, not its rights, to `to` and forces it to the disk.
+priv fn copy_durable(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = std.sys.Fs.copy_file_with(from, to, std.sys.CopyOptions { mode: std.sys.CopyMode.Default })?
+    let file = std.sys.Fs.open(to, .ReadWrite)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.sync(file, std.os.SyncMode.Stable)?
+}
+
 /// 0 for names that no slot has.
 priv fn slot_number(name: str) -> u64 {
     // Longer numbers would leave no room for the next one.

@@ -103,14 +103,14 @@ test "a picture that is a link" {
 }
 
 test "kinds of sound" {
-    assert sound_name(wav("").view_of())? == "song.wav"
-    assert sound_name(mp3("").view_of())? == "song.mp3"
+    assert sound_extension(wav("").view_of())? == ".wav"
+    assert sound_extension(mp3("").view_of())? == ".mp3"
     let bare: Vec<u8> = [0xff, 0xfb, 0x90]
-    assert sound_name(bare.view_of())? == "song.mp3"
+    assert sound_extension(bare.view_of())? == ".mp3"
     let aac: Vec<u8> = [0xff, 0xf1, 0x50]
     let half: Vec<u8> = [0xff]
     for bad in [aac, half, bytes("text"), bytes("RIFF1234AVI "), bytes("RIFF")] {
-        assert (try sound_name(bad.view_of())) is .Err(Error.UnknownSound)
+        assert (try sound_extension(bad.view_of())) is .Err(Error.UnknownSound)
     }
 }
 
