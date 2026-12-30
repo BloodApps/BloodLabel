@@ -1,0 +1,326 @@
+namespace writer
+
+/// Where Claude is. Programs use `official`; tests a server on this computer.
+pub struct Site { url: str, plain: bool }
+
+/// The only place that the API key is ever sent to.
+pub fn Site.official() -> Site { Site { url: "https://api.anthropic.com", plain: false } }
+
+/// A fake Claude on this computer.
+pub fn Site.local(port: u16) -> Site { Site { url: "http://127.0.0.1:$port", plain: true } }
+
+priv const ACCOUNT: str = "writer.claude_key"
+priv const API_VERSION: str = "2026-10-21"
+priv const MAX_TOKENS_CLAUDE: u64 = 16000
+priv const MAX_TOKENS_LOCAL: u64 = 8192
+/// An answer of more bytes than this is not wanted.
+priv const MAX_ANSWER: u64 = 2097152
+
+/// Writes texts. Calls wait for the network or the keyring, so make them in a background task.
+/// One job is one `Ask`: `begin`, then `next` until `Done`, then `close`.
+pub shareable service Writer {
+    /// Keeps the API key in the keyring, or only in memory where there is none.
+    fn keep_key(key: std.Redacted<str>) -> secrets.Kept fails { Error }
+    fn has_key() -> bool fails { Error }
+    fn forget_key() fails { Error }
+    /// The models a way offers, for the settings.
+    fn models(way: Way) -> Vec<str> fails { Error }
+    /// Prepares a job. Nothing is sent before the first `next`.
+    fn begin(way: Way, ask: Ask) -> u64 fails { Error }
+    /// Waits for the next part of the answer.
+    fn next(job: u64) -> Step fails { Error }
+    /// Ends a job, also while another task waits in `next`, which then fails with `Stopped`.
+    fn stop(job: u64)
+    /// The tokens used so far.
+    fn tokens(job: u64) -> Tokens
+    /// Forgets the job. Always call it.
+    fn close(job: u64)
+}
+
+/// What one request has brought so far.
+priv struct Attempt {
+    request: u64
+    lines: Lines
+    answer: std.bytes.Bytes
+    shown: u64
+    input: u64
+    output: u64
+    stop: str
+    /// Events that are read, and how many of them are handled.
+    waiting: Vec<str>
+    done: u64
+}
+
+priv struct Job {
+    way: Way
+    ask: Ask
+    first: str
+    prompt: str
+    model: str
+    attempts: u32
+    now: Option<Attempt>
+}
+
+/// What `stop` and `tokens` may touch while `next` works.
+@derive(Copy)
+priv struct Control { request: Option<u64>, stopped: bool, input: u64, output: u64 }
+
+/// `keys` counts the changes of the key, `opus` belongs to the current one.
+priv struct Jobs { made: u64, idle: Map<u64, Job>, control: Map<u64, Control>, opus: str, keys: u64 }
+
+priv fn new_jobs() -> std.sync.Mutex<Jobs> {
+    std.sync.Mutex.new(Jobs { made: 0, idle: Map.new(), control: Map.new(), opus: "", keys: 0 })
+}
+
+/// Asks Claude or a local model through `suno.Transport`, the libcurl of the system.
+pub layer Writer.Live(claude: Site): Writer needs { suno.Transport, secrets.Secrets } {
+    let jobs: std.sync.Mutex<Jobs> = new_jobs()
+
+    fn keep_key(key: std.Redacted<str>) -> secrets.Kept fails { Error } {
+        if !usable_key(key.expose().to_owned()) { fail .BadKey }
+        // Another account may offer other models.
+        jobs.with { mut j => forget_model(mut j) }
+        secrets.Secrets.keep(ACCOUNT, key)
+    }
+
+    fn has_key() -> bool fails { Error } {
+        let found = secrets.Secrets.find(ACCOUNT) catch { why => fail .Keyring { why } }
+        found.is_some()
+    }
+
+    fn forget_key() fails { Error } {
+        jobs.with { mut j => forget_model(mut j) }
+        secrets.Secrets.forget(ACCOUNT) catch { why => fail .Keyring { why } }
+    }
+
+    fn models(way: Way) -> Vec<str> fails { Error } {
+        match way {
+            .Hand => fail .ByHand,
+            .Claude { .. } => claude_models(claude, jobs, .None)?.map { m => m.0.clone() },
+            .Local { address, .. } => local_models(jobs, .None, local_base(address)?)?,
+        }
+    }
+
+    fn begin(way: Way, ask: Ask) -> u64 fails { Error } {
+        if way is .Hand { fail .ByHand }
+        if way is .Local { address, .. } { let _ = local_base(address)? }
+        let first = prompt(ask)?
+        jobs.with { mut j =>
+            j.made += 1
+            let id = j.made
+            j.control.insert(id, Control { request: .None, stopped: false, input: 0, output: 0 })
+            j.idle.insert(id, Job { way: way.clone(), ask: ask.clone(), first: first.clone(), prompt: first.clone(), model: "", attempts: 0, now: .None })
+            id
+        }
+    }
+
+    fn next(job: u64) -> Step fails { Error } {
+        let .Some(work) = jobs.with({ mut j => j.idle.remove(job) }) else { fail .UnknownJob }
+        let work = move work
+        // A failed job stays closed: its request is ended here, and `next` finds it no more.
+        errdefer drop_request(jobs, job, work)
+        if stopped(jobs, job) { fail .Stopped }
+        // Closing a request from `stop` looks like a lost connection.
+        if work.now.is_none() {
+            start(claude, jobs, job, mut work) catch { e => fail (if stopped(jobs, job) { Error.Stopped } else { e }) }
+        }
+        let step = advance(jobs, job, mut work) catch { e => fail (if stopped(jobs, job) { Error.Stopped } else { e }) }
+        // A finished job is not kept: another `next` would send it all again.
+        if step is .Done(_) {
+            drop_request(jobs, job, work)
+        } else {
+            jobs.with { mut j => if j.control.contains(job) { j.idle.insert(job, move work) } }
+        }
+        step
+    }
+
+    fn stop(job: u64) {
+        let request = jobs.with { mut j => mark_stopped(mut j, job) }
+        if request is .Some(id) { suno.Transport.close(id) }
+    }
+
+    fn tokens(job: u64) -> Tokens {
+        jobs.with { mut j =>
+            let c = j.control.lookup(job) ?? Control { request: .None, stopped: false, input: 0, output: 0 }
+            Tokens { input: c.input, output: c.output }
+        }
+    }
+
+    fn close(job: u64) {
+        let request = jobs.with { mut j =>
+            let r = mark_stopped(mut j, job)
+            let _ = j.control.remove(job)
+            let _ = j.idle.remove(job)
+            r
+        }
+        if request is .Some(id) { suno.Transport.close(id) }
+    }
+}
+
+priv fn forget_model(mut j: Jobs) {
+    j.opus = ""
+    j.keys += 1
+}
+
+priv fn mark_stopped(mut j: Jobs, job: u64) -> Option<u64> {
+    let .Some(c) = j.control.lookup(job) else { return .None }
+    let request = c.request
+    j.control.insert(job, Control { request: .None, stopped: true, input: c.input, output: c.output })
+    request
+}
+
+/// Lets `stop` find the request that the job waits for. `false`: the job is stopped already.
+priv fn track(jobs: std.sync.Mutex<Jobs>, job: u64, request: u64) -> bool {
+    jobs.with { mut j =>
+        let c = j.control.lookup(job) ?? Control { request: .None, stopped: true, input: 0, output: 0 }
+        if !c.stopped { j.control.insert(job, Control { request: .Some(request), stopped: false, input: c.input, output: c.output }) }
+        !c.stopped
+    }
+}
+
+priv fn stopped(jobs: std.sync.Mutex<Jobs>, job: u64) -> bool {
+    jobs.with { mut j =>
+        let c = j.control.lookup(job) ?? Control { request: .None, stopped: true, input: 0, output: 0 }
+        c.stopped
+    }
+}
+
+priv fn drop_request(jobs: std.sync.Mutex<Jobs>, job: u64, work: Job) needs { suno.Transport } {
+    if work.now is .Some(a) { suno.Transport.close(a.request) }
+    jobs.with { mut j =>
+        if j.control.lookup(job) is .Some(c) { j.control.insert(job, Control { request: .None, stopped: c.stopped, input: c.input, output: c.output }) }
+    }
+}
+
+/// Sends the request of the next attempt and reads the start of the answer.
+priv fn start(claude: Site, jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job) needs { suno.Transport, secrets.Secrets } fails { Error } {
+    let request = match work.way.clone() {
+        .Claude { model } => {
+            let key = stored_key()?
+            if work.model.is_empty() { work.model = if model.is_empty() { newest_opus(claude, jobs, .Some(job))? } else { model.clone() } }
+            claude_request(claude, key, work.model, work.prompt)
+        }
+        .Local { address, model } => {
+            let base = local_base(address)?
+            if work.model.is_empty() {
+                work.model = if model.is_empty() { first_of(local_models(jobs, .Some(job), base)?)? } else { model.clone() }
+            }
+            local_request(base, work.model, work.prompt)
+        }
+        .Hand => fail .ByHand,
+    }
+    if stopped(jobs, job) { fail .Stopped }
+    let id = suno.Transport.open(request) catch { e => fail transport_failed(e) }
+    errdefer suno.Transport.close(id)
+    if !track(jobs, job, id) { fail .Stopped }
+    let head = suno.Transport.head(id) catch { e => fail transport_failed(e) }
+    if head.status != 200 { fail error_answer(id, head) }
+    work.attempts += 1
+    work.now = .Some(Attempt { request: id, lines: Lines { line: std.bytes.Bytes.new() }, answer: std.bytes.Bytes.new(), shown: 0, input: 0, output: 0, stop: "", waiting: [], done: 0 })
+}
+
+/// Reads until there is something to tell.
+priv fn advance(jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job) -> Step needs { suno.Transport } fails { Error } {
+    let .Some(taken) = std.mem.take(mut work.now) else { fail .UnknownJob }
+    let attempt = move taken
+    let piece = read_on(jobs, job, mut work, mut attempt) catch { e =>
+        {
+            suno.Transport.close(attempt.request)
+            fail e
+        }
+    }
+    if piece is .Some(text) {
+        work.now = .Some(move attempt)
+        return .Text(text.clone())
+    }
+    finish(jobs, job, mut work, move attempt)?
+}
+
+/// The next piece of text to show, or `.None` when the answer is complete.
+priv fn read_on(jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job, mut attempt: Attempt) -> Option<str> needs { suno.Transport } fails { Error } {
+    let claude = work.way is .Claude { .. }
+    let buffer = Vec.filled<u8>(16384, 0)
+    loop {
+        while attempt.done < attempt.waiting.len() {
+            let data = attempt.waiting[attempt.done].clone()
+            attempt.done += 1
+            let event = if claude { claude_event(data)? } else { local_event(data)? }
+            if !event.error.is_empty() { fail stream_error(event.error) }
+            if !event.model.is_empty() { work.model = event.model.clone() }
+            count(jobs, job, mut attempt, event)
+            if !event.stop.is_empty() { attempt.stop = event.stop.clone() }
+            if !event.text.is_empty() {
+                attempt.answer.push_str(event.text)
+                if attempt.answer.len() > MAX_ANSWER { fail .BadAnswer }
+                let now = visible(std.text.from_utf8_lossy(attempt.answer))
+                if now.len() > attempt.shown && now.is_char_boundary(attempt.shown) {
+                    let piece = now[attempt.shown..now.len()].clone()
+                    attempt.shown = now.len()
+                    return .Some(piece)
+                }
+            }
+            if event.end { return .None }
+        }
+        let n = suno.Transport.read(attempt.request, mut buffer.items.slice_mut(0, buffer.len())) catch { e => fail transport_failed(e) }
+        if n == 0 {
+            // Some local servers end without `[DONE]`, but never without a reason to stop.
+            if !claude && !attempt.stop.is_empty() { return .None }
+            fail .Lost
+        }
+        attempt.waiting = feed(mut attempt.lines, buffer.view_of()[0..n])?
+        attempt.done = 0
+    }
+}
+
+priv fn count(jobs: std.sync.Mutex<Jobs>, job: u64, mut attempt: Attempt, event: Event) {
+    let input = if event.input is .Some(n) { n } else { attempt.input }
+    let output = if event.output is .Some(n) { n } else { attempt.output }
+    // The events count one attempt so far, the job counts all of them.
+    jobs.with { mut j =>
+        if j.control.lookup(job) is .Some(c) {
+            j.control.insert(job, Control { request: c.request, stopped: c.stopped, input: c.input + input - attempt.input, output: c.output + output - attempt.output })
+        }
+    }
+    attempt.input = input
+    attempt.output = output
+}
+
+/// The answer is complete: it is good, gets a second attempt or is reported.
+priv fn finish(jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job, move attempt: Attempt) -> Step needs { suno.Transport } fails { Error } {
+    suno.Transport.close(attempt.request)
+    if attempt.stop == "refusal" { fail .Refused }
+    let answer = std.text.from_utf8_lossy(attempt.answer)
+    let cut = attempt.stop == "max_tokens" || attempt.stop == "model_context_window_exceeded"
+    let broken = cut || attempt.stop == "schema_enforcement_failed"
+    let judged: Option<(Output, Vec<Problem>)> = if broken { .None } else { judge(work.ask, answer) }
+    let problems: Vec<Problem> = []
+    let words: Vec<str> = []
+    if judged is .Some(found) {
+        problems = found.1.clone()
+        for p in problems { words.push(describe(p)) }
+    } else if cut {
+        words.push("it was too long and got cut off: write much less")
+    } else {
+        words.push("it does not have the requested format")
+    }
+    if !words.is_empty() && work.attempts < 2 {
+        work.prompt = again(work.first, visible(answer), words)
+        return .Again { problems }
+    }
+    let .Some(found) = judged else { fail if cut { Error.TooLong } else { Error.BadAnswer } }
+    .Done(Done { output: found.0.clone(), problems, model: work.model.clone() })
+}
+
+priv fn usable_key(key: str) -> bool {
+    if key.is_empty() || key.len() > 500 { return false }
+    for i in 0..key.len() {
+        if key.byte(i) <= 32 || key.byte(i) >= 127 { return false }
+    }
+    true
+}
+
+priv fn stored_key() -> std.Redacted<str> needs { secrets.Secrets } fails { Error } {
+    let found = secrets.Secrets.find(ACCOUNT) catch { why => fail .Keyring { why } }
+    let .Some(key) = found else { fail .NoKey }
+    key
+}

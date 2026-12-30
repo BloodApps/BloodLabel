@@ -1,0 +1,171 @@
+namespace writer
+
+// The HTTP requests. The key goes into one header for `Site` and nowhere else.
+
+priv fn quoted(text: str) -> str {
+    let out = std.bytes.Bytes.new()
+    std.json.push_str_with(mut out, text, std.json.PutStrOptions {})
+    std.text.from_utf8_lossy(out)
+}
+
+priv fn claude_headers(key: std.Redacted<str>) -> Vec<(str, str)> {
+    [("x-api-key", key.expose().to_owned()), ("anthropic-version", API_VERSION.clone()), ("content-type", "application/json")]
+}
+
+priv fn claude_request(site: Site, key: std.Redacted<str>, model: str, prompt: str) -> suno.Request {
+    let headers = claude_headers(key)
+    let extra = ""
+    // These models can decline a request by mistake; the server then asks another one.
+    let can_fall_back: Vec<str> = ["claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-fable-5-2", "claude-fable-5-1"]
+    if can_fall_back.contains(model.clone()) {
+        headers.push(("anthropic-beta", "server-side-fallback-2026-07-01"))
+        extra = ",\"fallbacks\":\"default\""
+    }
+    let body = "{\"model\":${quoted(model)},\"max_tokens\":$MAX_TOKENS_CLAUDE,\"stream\":true,\"system\":${quoted(system_prompt())},\"messages\":[{\"role\":\"user\",\"content\":${quoted(prompt)}}]$extra}"
+    suno.Request { url: "${site.url}/v1/messages", plain: site.plain, post: true, headers, body: std.bytes.of_str(body), total_ms: 0, idle_s: 180 }
+}
+
+priv fn local_request(base: str, model: str, prompt: str) -> suno.Request {
+    let body = "{\"model\":${quoted(model)},\"stream\":true,\"stream_options\":{\"include_usage\":true},\"max_tokens\":$MAX_TOKENS_LOCAL,\"messages\":[{\"role\":\"system\",\"content\":${quoted(system_prompt())}},{\"role\":\"user\",\"content\":${quoted(prompt)}}]}"
+    // A local model may first have to be loaded.
+    suno.Request { url: "$base/chat/completions", plain: true, post: true, headers: [("content-type", "application/json")], body: std.bytes.of_str(body), total_ms: 0, idle_s: 600 }
+}
+
+/// `http://127.0.0.1:port/v1`. Only this computer: the texts must not leave it on this way.
+priv fn local_base(address: str) -> str fails { Error } {
+    let text = address.trim().replace("http://localhost:", "http://127.0.0.1:")
+    while text.ends_with("/") { text = text[0..text.len() - 1].clone() }
+    if text.ends_with("/v1") { text = text[0..text.len() - 3].clone() }
+    let start = "http://127.0.0.1:"
+    if !text.starts_with(start) { fail .BadAddress }
+    let port = (try std.num.parse_u64(text[start.len()..text.len()].clone())).ok() ?? 0
+    if port == 0 || port > 65535 { fail .BadAddress }
+    "$start$port/v1"
+}
+
+/// A whole answer of at most 1 MiB, such as a list of models.
+priv fn fetch(jobs: std.sync.Mutex<Jobs>, job: Option<u64>, request: suno.Request) -> std.json.Value needs { suno.Transport } fails { Error } {
+    let id = suno.Transport.open(request) catch { e => fail transport_failed(e) }
+    defer suno.Transport.close(id)
+    if job is .Some(n) && !track(jobs, n, id) { fail .Stopped }
+    let head = suno.Transport.head(id) catch { e => fail transport_failed(e) }
+    if head.status != 200 { fail error_answer(id, head) }
+    let body = rest(id) catch { e => fail transport_failed(e) }
+    std.json.decode_value_bytes(body, 32) catch { _ => fail .BadAnswer }
+}
+
+/// The rest of the body, as far as 1 MiB.
+priv fn rest(id: u64) -> Vec<u8> needs { suno.Transport } fails { suno.TransportError } {
+    let body = std.bytes.Bytes.new()
+    let buffer = Vec.filled<u8>(16384, 0)
+    while body.len() <= 1048576 {
+        let n = suno.Transport.read(id, mut buffer.items.slice_mut(0, buffer.len()))?
+        if n == 0 { break }
+        body.push_bytes(buffer.view_of()[0..n])
+    }
+    std.bytes.Bytes.into_vec(move body)
+}
+
+/// Why a request with an error status failed. Its body may be missing.
+priv fn error_answer(id: u64, head: suno.Head) -> Error needs { suno.Transport } {
+    let body: Vec<u8> = (try rest(id)).ok() ?? []
+    refused(head.status, head.headers, body)
+}
+
+priv fn listed(v: std.json.Value) -> Vec<std.json.Value> {
+    let found: Vec<std.json.Value> = []
+    if v.get_view("data") is .Some(list) {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(item) { found.push(item.to_owned()) }
+        }
+    }
+    found
+}
+
+/// Every model of the account with the date it came out.
+priv fn claude_models(site: Site, jobs: std.sync.Mutex<Jobs>, job: Option<u64>) -> Vec<(str, str)> needs { suno.Transport, secrets.Secrets } fails { Error } {
+    let key = stored_key()?
+    let v = fetch(jobs, job, suno.Request { url: "${site.url}/v1/models?limit=1000", plain: site.plain, headers: claude_headers(key), total_ms: 30000 })?
+    listed(v).map { m => (text_of(m, "id"), text_of(m, "created_at")) }
+}
+
+priv fn newest_opus(site: Site, jobs: std.sync.Mutex<Jobs>, job: Option<u64>) -> str needs { suno.Transport, secrets.Secrets } fails { Error } {
+    let (known, keys) = jobs.with { mut j => (j.opus.clone(), j.keys) }
+    if !known.is_empty() { return known }
+    let best = ""
+    let date = ""
+    for m in claude_models(site, jobs, job)? {
+        // The dates have one form, so the later one is also the greater text.
+        if m.0.starts_with("claude-opus-") && (best.is_empty() || later(m.1, date)) {
+            best = m.0.clone()
+            date = m.1.clone()
+        }
+    }
+    if best.is_empty() { fail .NoModel }
+    jobs.with { mut j => if j.keys == keys { j.opus = best.clone() } }
+    best
+}
+
+priv fn later(a: str, b: str) -> bool {
+    for i in 0..std.num.min(a.len(), b.len()) {
+        if a.byte(i) != b.byte(i) { return a.byte(i) > b.byte(i) }
+    }
+    a.len() > b.len()
+}
+
+priv fn local_models(jobs: std.sync.Mutex<Jobs>, job: Option<u64>, base: str) -> Vec<str> needs { suno.Transport } fails { Error } {
+    let v = fetch(jobs, job, suno.Request { url: "$base/models", plain: true, total_ms: 30000 })?
+    // BloodRunner also lists models that are not downloaded yet.
+    let found: Vec<str> = []
+    for m in listed(v) {
+        let missing = m.get_view("downloaded") is .Some(d) && d.as_bool() == .Some(false)
+        if !missing { found.push(text_of(m, "id")) }
+    }
+    found
+}
+
+priv fn first_of(models: Vec<str>) -> str fails { Error } {
+    if models.is_empty() || models[0].is_empty() { fail .NoModel }
+    models[0].clone()
+}
+
+priv fn transport_failed(e: suno.TransportError) -> Error {
+    match e {
+        .NoLibrary => .NoLibrary,
+        .BadAddress => .BadAddress,
+        .NotSent => .Offline,
+        .Tls => .Tls,
+        .TimedOut => .TimedOut,
+        .Stopped => .Stopped,
+        .Lost | .Closed => .Lost,
+    }
+}
+
+/// An answer with an error status. Only the server's short name for it is kept.
+priv fn refused(status: u16, headers: Vec<(str, str)>, body: Vec<u8>) -> Error {
+    let v = std.json.decode_value_bytes(body, 32) ?? std.json.Value.Null
+    let kind = error_name(v)
+    let wait: Option<u64> = .None
+    for h in headers {
+        if h.0 == "retry-after" { wait = (try std.num.parse_u64(h.1)).ok() }
+    }
+    match status {
+        x if x == 401 => .KeyRefused,
+        x if x == 403 => .NoAccess,
+        x if x == 402 => .NoCredit,
+        x if x == 429 => .RateLimited { retry_after_s: wait },
+        x if x == 529 => .Overloaded,
+        _ => if kind == "billing_error" { .NoCredit } else { .Rejected { status, kind } },
+    }
+}
+
+/// An error inside a stream, which arrives with status 200.
+priv fn stream_error(kind: str) -> Error {
+    match kind {
+        k if k == "overloaded_error" => .Overloaded,
+        k if k == "rate_limit_error" => .RateLimited { retry_after_s: .None },
+        k if k == "authentication_error" => .KeyRefused,
+        k if k == "billing_error" => .NoCredit,
+        _ => .Rejected { status: 200, kind: kind.clone() },
+    }
+}

@@ -61,6 +61,7 @@ Keys, tokens, account data, e-mail addresses, paths from your home folder and re
 | `player/` | Plays songs from files and streams, and measures them for pictures |
 | `secrets/` | Keeps tokens and keys in the system keyring through libsecret |
 | `suno/` | Talks to Suno with the user's own account, see [docs/suno.md](docs/suno.md). `suno/fake/` is a fake Suno for tests, `suno/try/` a command to try it |
+| `writer/` | Suggests artists, lyrics and style prompts, see [docs/writer.md](docs/writer.md) |
 | `ui-patch/` | Our Linux patch of Blood's window library `ui` |
 
 `setup.sh`, `ui.sh`, `ui-patch/`, `check.sh` and `sound/` come from [BloodRunner](https://github.com/BloodApps/BloodRunner) (MIT). Its `docs/window.md` explains the patch.

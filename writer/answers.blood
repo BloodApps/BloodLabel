@@ -1,0 +1,183 @@
+namespace writer
+
+// Reads the plain text that the prompts ask for. Small slips of a model are accepted, such as
+// a code fence or bold labels. Anything else is not guessed.
+
+/// The answer without the thinking that some local models write first, and without fences.
+/// While that thinking is unfinished, it is empty. Only grows while the answer grows, apart
+/// from white space and fences at the end.
+priv fn visible(answer: str) -> str {
+    let text = answer.trim().clone()
+    if "<think>".starts_with(text) { return "" }
+    if text.starts_with("<think>") {
+        let end = text.find("</think>") ?? { return "" }
+        text = text[end + 8..text.len()].trim().clone()
+    }
+    if text.starts_with("```") {
+        let first = text.find("\n") ?? { return "" }
+        text = text[first + 1..text.len()].clone()
+        if text.ends_with("```") { text = text[0..text.len() - 3].clone() }
+    }
+    text.trim().clone()
+}
+
+/// `value` when `line` starts with `label:`, also as `**Label:** value`.
+priv fn labelled(line: str, label: str) -> Option<str> {
+    let plain = line.replace("**", "").trim().clone()
+    let head = "$label:"
+    if plain.len() < head.len() || !plain.is_char_boundary(head.len()) { return .None }
+    if std.text.ascii_lower_str(plain[0..head.len()].clone()) != std.text.ascii_lower_str(head) { return .None }
+    .Some(plain[head.len()..plain.len()].trim().clone())
+}
+
+priv fn read_artist(answer: str) -> Option<ArtistIdea> {
+    let found = ArtistIdea {}
+    for line in visible(answer).lines() {
+        if labelled(line, "Name") is .Some(v) {
+            found.name = v.clone()
+        } else if labelled(line, "Kind") is .Some(v) {
+            found.band = std.text.ascii_lower_str(v) == "band"
+        } else if labelled(line, "Bio") is .Some(v) {
+            found.bio = v.clone()
+        } else if labelled(line, "Member") is .Some(v) {
+            let parts = v.split("|")
+            let role = if parts.len() > 1 { parts[1].trim().clone() } else { "" }
+            found.members.push(Member { name: parts[0].trim().clone(), role })
+        } else if labelled(line, "Style") is .Some(v) {
+            found.style = v.clone()
+        } else if labelled(line, "Voice") is .Some(v) {
+            found.voice = v.clone()
+        } else if labelled(line, "Rule") is .Some(v) {
+            found.writing_rules.push(v.clone())
+        }
+    }
+    if found.name.is_empty() || found.bio.is_empty() || found.style.is_empty() { return .None }
+    .Some(move found)
+}
+
+priv fn has_kind(answer: str) -> bool {
+    visible(answer).lines().any { line =>
+        let kind = std.text.ascii_lower_str(labelled(line, "Kind") ?? "")
+        kind == "band" || kind == "solo"
+    }
+}
+
+priv fn read_song(answer: str) -> Option<SongIdea> {
+    let found = SongIdea {}
+    let in_lyrics = false
+    let lyrics: Vec<str> = []
+    for line in visible(answer).lines() {
+        if in_lyrics {
+            lyrics.push(line.clone())
+        } else if labelled(line, "Title") is .Some(v) {
+            found.title = v.clone()
+        } else if labelled(line, "Style") is .Some(v) {
+            found.style = v.clone()
+        } else if labelled(line, "Lyrics") is .Some(v) {
+            in_lyrics = true
+            if !v.is_empty() { lyrics.push(v.clone()) }
+        }
+    }
+    if !in_lyrics || found.title.is_empty() { return .None }
+    found.lyrics = std.text.join(lyrics, "\n").trim().clone()
+    .Some(move found)
+}
+
+/// The new parts by their place. `.None` when the answer is not numbered parts, names a part
+/// twice or one that does not exist, or one other than `only`.
+priv fn read_changes(answer: str, count: u64, only: Option<u64>) -> Option<Vec<(u64, str)>> {
+    let found: Vec<(u64, str)> = []
+    let place: Option<u64> = .None
+    let lines: Vec<str> = []
+    for line in visible(answer).lines() {
+        let t = line.trim()
+        if t.len() > 6 && t.starts_with("===") && t.ends_with("===") {
+            if place is .Some(at) { found.push((at, std.text.join(lines, "\n").trim().clone())) }
+            lines.clear()
+            let number = (try std.num.parse_u64(t[3..t.len() - 3].trim().clone())).ok() ?? 0
+            if number == 0 || number > count { return .None }
+            if only is .Some(wanted) && wanted != number - 1 { return .None }
+            if found.any({ f => f.0 == number - 1 }) { return .None }
+            place = .Some(number - 1)
+        } else if place.is_some() {
+            lines.push(line.clone())
+        } else if !t.is_empty() {
+            return .None
+        }
+    }
+    if place is .Some(at) { found.push((at, std.text.join(lines, "\n").trim().clone())) }
+    if found.is_empty() || found.any({ f => f.1.is_empty() }) { return .None }
+    .Some(move found)
+}
+
+/// The result of `ask` and the rules it breaks. `.None`: the answer has the wrong form.
+priv fn judge(ask: Ask, answer: str) -> Option<(Output, Vec<Problem>)> {
+    match ask {
+        .Artist { .. } => {
+            let .Some(artist) = read_artist(answer) else { return .None }
+            let problems = check_style(artist.style)
+            for p in check_voice(artist.voice) { problems.push(p.clone()) }
+            if !has_kind(answer) { problems.push(.Missing { part: "kind" }) }
+            if artist.band && artist.members.is_empty() { problems.push(.Missing { part: "members" }) }
+            if artist.writing_rules.is_empty() { problems.push(.Missing { part: "writing rules" }) }
+            .Some((.Artist(artist.clone()), problems))
+        }
+        .Song { .. } => {
+            let .Some(song) = read_song(answer) else { return .None }
+            let problems = check_song(song.title, song.style, song.lyrics)
+            .Some((.Song(song.clone()), problems))
+        }
+        .Change { lyrics, section, .. } => {
+            let parts = sections(lyrics)
+            let .Some(changes) = read_changes(answer, parts.len(), section) else { return .None }
+            let whole = ""
+            // Where each new text starts and ends in the new lyrics.
+            let new: Vec<(u64, u64)> = []
+            for i in 0..parts.len() {
+                let text = parts[i].text.clone()
+                let changed = false
+                for change in changes {
+                    if change.0 == i {
+                        text = replaced(parts[i], change.1)
+                        changed = true
+                    }
+                }
+                // A part that was last has no line end of its own.
+                if !whole.is_empty() && !whole.ends_with("\n") { whole.push("\n") }
+                if changed { new.push((whole.len(), whole.len() + text.len())) }
+                if changed { new.push((whole.len(), whole.len() + text.len())) }
+                whole.push(text)
+            }
+            // One new text may hold several parts, which moves those behind it.
+            let places: Vec<u64> = []
+            let after = sections(whole)
+            let at: u64 = 0
+            for i in 0..after.len() {
+                if new.any({ span => at >= span.0 && at < span.1 }) { places.push(i) }
+                at += after[i].text.len()
+            }
+            // One new text may hold several parts, which moves those behind it.
+            // Where each new text starts and ends in the new lyrics.
+            let new: Vec<(u64, u64)> = []
+            let after = sections(whole)
+            let at: u64 = 0
+            for i in 0..after.len() {
+                if new.any({ span => at >= span.0 && at < span.1 }) { places.push(i) }
+                at += after[i].text.len()
+            }
+            let problems = check_lyrics(whole)
+            .Some((.Changed { lyrics: whole, sections: places }, problems))
+        }
+        .Rewrite { field, .. } => {
+            let text = visible(answer)
+            if text.is_empty() { return .None }
+            let problems = match field {
+                .Title => check_title(text),
+                .Style => check_style(text),
+                .Voice => check_voice(text),
+                _ => [],
+            }
+            .Some((.Text(text), problems))
+        }
+    }
+}

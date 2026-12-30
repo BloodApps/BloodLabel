@@ -1,0 +1,125 @@
+namespace writer
+
+// The rules, the parts of lyrics and the reading of answers. All names and texts are invented.
+
+priv const LYRICS: str = "[Verse 1]\nPaper boats on the water\nOne of them gets away\n\n[Chorus]\nSail on, sail on\n\n[Verse 2]\nThe lantern waits\nfor the morning\n"
+
+priv fn repeated(unit: str, times: u64) -> str {
+    let text = ""
+    for _ in 0..times { text.push(unit) }
+    text
+}
+
+test "lengths count characters, and each limit has its problem" {
+    assert length("Lied über Möwen 🎵") == 17
+    assert check_title(repeated("ü", 256)) == []
+    assert check_title(repeated("ü", 257)) == [.TooLong { field: .Title, length: 257, max: 256 }]
+    assert check_style(repeated("a", 1001)) == [.TooLong { field: .Style, length: 1001, max: 1000 }]
+    let long = "[Verse]\n${repeated("a", 4993)}"
+    assert check_lyrics(long) == [.TooLong { field: .Lyrics, length: 5001, max: 5000 }]
+    assert check_lyrics("just words") == [.NoSections]
+    assert check_song(" ", "", "") == [.Empty { field: .Title }, .Empty { field: .Style }, .Empty { field: .Lyrics }]
+    assert check_song("Paper Boats", "slow folk pop, piano", LYRICS) == []
+}
+
+test "a style must describe the sound and point at nobody" {
+    assert check_style("folk in the style of Mira Muster") == [.NamesAnArtist { words: "in the style of" }]
+    assert check_style("Klingt wie eine Hafenkneipe") == [.NamesAnArtist { words: "klingt wie" }]
+    assert check_style("Mira Muster type beat") == [.NamesAnArtist { words: "type beat" }]
+    assert check_style("À la Mira") == [.NamesAnArtist { words: "À la" }]
+    assert check_voice("sounds like Mira Muster") == [.NamesAnArtist { words: "sounds like" }]
+    assert check_style("salsa la playa, warm brass") == []
+    assert check_title("Here it is:\n\nPaper") == [.NotOneLine { field: .Title }]
+}
+
+test "the parts of lyrics join to the lyrics again" {
+    let cases: Vec<str> = [LYRICS, "no mark at all", "intro line\n\n[Chorus]\nla\n", "[A]\r\nx\r\n\r\n[B]\r\ny", ""]
+    for text in cases {
+        let joined = ""
+        for part in sections(text) { joined.push(part.text) }
+        assert joined == text
+    }
+    let parts = sections(LYRICS)
+    assert parts.len() == 3 && parts[1].mark == "[Chorus]" && parts[1].text == "[Chorus]\nSail on, sail on\n\n"
+}
+
+test "an artist that lacks a part is reported" {
+    let .Some(found) = judge(.Artist { words: "x", language: "" }, "Name: A\nBio: b\nStyle: s\nVoice: v") else { assert false; return }
+    assert found.1 == [.Missing { part: "kind" }, .Missing { part: "writing rules" }]
+    let .Some(band) = judge(.Artist { words: "x", language: "" }, "Name: A\nKind: band\nBio: b\nStyle: s\nVoice: v\nRule: r") else { assert false; return }
+    assert band.1 == [.Missing { part: "members" }]
+}
+
+test "the places of changed parts are those of the new lyrics" {
+    let .Some(found) = change_of(.None, "=== 1 ===\n[Verse 1]\nA\n\n[Bridge]\nB\n=== 3 ===\nC") else { assert false; return }
+    let .Changed { sections: places, .. } = found.0 else { assert false; return }
+    assert places == [0, 1, 3]
+}
+
+test "no count of a server overflows, and a fallback counts every attempt" {
+    let huge = "{\"usage\":{\"prompt_tokens\":18446744073709551615,\"completion_tokens\":1}}"
+    let e = local_event(huge) ?? Event {}
+    assert e.input == .Some(1000000000)
+    let delta = "{\"type\":\"message_delta\",\"usage\":{\"output_tokens\":2,\"iterations\":[{\"input_tokens\":10,\"output_tokens\":3},{\"input_tokens\":10,\"output_tokens\":2}]}}"
+    let d = claude_event(delta) ?? Event {}
+    assert d.input == .Some(20) && d.output == .Some(5)
+    let turn = claude_event("{\"type\":\"content_block_start\",\"content_block\":{\"type\":\"fallback\",\"to\":{\"model\":\"claude-opus-8\"}}}") ?? Event {}
+    assert turn.model == "claude-opus-8"
+}
+
+test "a line without an end is refused" {
+    let lines = Lines { line: std.bytes.Bytes.new() }
+    let chunk = Vec.filled<u8>(600000, 'x')
+    assert (try feed(mut lines, chunk.view_of())).is_ok()
+    assert (try feed(mut lines, chunk.view_of())) == .Err(.BadAnswer)
+}
+
+priv fn change_of(wish_section: Option<u64>, answer: str) -> Option<(Output, Vec<Problem>)> {
+    judge(.Change { lyrics: LYRICS, wish: "shorter", section: wish_section, artist: ArtistIdea {}, language: "" }, answer)
+}
+
+test "a change touches the named part and no other byte" {
+    let .Some(found) = change_of(.None, "=== 3 ===\n[Verse 2]\nThe lantern waits\n") else { assert false; return }
+    assert found.0 == .Changed { lyrics: "[Verse 1]\nPaper boats on the water\nOne of them gets away\n\n[Chorus]\nSail on, sail on\n\n[Verse 2]\nThe lantern waits\n", sections: [2] }
+    assert found.1 == []
+
+    // A part in the middle keeps the blank line behind it, and its mark when the model leaves it out.
+    let .Some(middle) = change_of(.Some(1), "```\n=== 2 ===\nSail home\n```") else { assert false; return }
+    assert middle.0 == .Changed { lyrics: "[Verse 1]\nPaper boats on the water\nOne of them gets away\n\n[Chorus]\nSail home\n\n[Verse 2]\nThe lantern waits\nfor the morning\n", sections: [1] }
+}
+
+test "a change with the wrong form is not taken" {
+    assert change_of(.None, "Here you go:\n=== 1 ===\nx").is_none()
+    assert change_of(.None, "=== 4 ===\nx").is_none()
+    assert change_of(.None, "=== 0 ===\nx").is_none()
+    assert change_of(.None, "=== 1 ===\n\n=== 2 ===\nx").is_none()
+    assert change_of(.None, "=== 1 ===\nx\n=== 1 ===\ny").is_none()
+    assert change_of(.Some(1), "=== 1 ===\nx").is_none()
+    assert change_of(.None, "").is_none()
+}
+
+test "an artist and a song are read from labelled lines" {
+    let .Some(artist) = read_artist("<think>a solo? no, a band</think>\n**Name:** The Tin Gulls\nKind: band\nBio: Three invented friends.\nMember: Ona Example | voice\nMember: Bo Sample\nStyle: slow folk, accordion\nVoice: rough and warm\nRule: short lines\n") else { assert false; return }
+    assert artist == ArtistIdea { name: "The Tin Gulls", band: true, bio: "Three invented friends.", members: [Member { name: "Ona Example", role: "voice" }, Member { name: "Bo Sample", role: "" }], style: "slow folk, accordion", voice: "rough and warm", writing_rules: ["short lines"] }
+    assert read_artist("Sorry, I cannot.").is_none()
+
+    let .Some(song) = read_song("Title: Paper Boats\nStyle: slow folk\nLyrics:\n$LYRICS") else { assert false; return }
+    assert song.title == "Paper Boats" && song.style == "slow folk" && song.lyrics == LYRICS.trim()
+    assert read_song("Title: Paper Boats\nStyle: slow folk").is_none()
+}
+
+test "what is shown hides unfinished thinking" {
+    assert visible("<thi") == ""
+    assert visible("<think>hmm") == ""
+    assert visible("<think>hmm</think>\n\nTitle: A") == "Title: A"
+    assert visible("```text\nTitle: A\n```") == "Title: A"
+}
+
+test "a local address stays on this computer" {
+    for good in ["http://127.0.0.1:8787/v1", "http://localhost:8787/v1/", "http://127.0.0.1:8787"] {
+        assert (local_base(good) ?? "") == "http://127.0.0.1:8787/v1"
+    }
+    for bad in ["https://example.com/v1", "http://192.168.1.2:80/v1", "http://127.0.0.1:x/v1", "http://127.0.0.1:1@example.com/v1", "http://localhost.example.com:80", ""] {
+        assert (try local_base(bad)) == .Err(.BadAddress)
+    }
+}
