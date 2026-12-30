@@ -1,8 +1,8 @@
 # The design of the app
 
-How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Sign a new band", the first start and Settings. Not built yet: the song page, "Create music", "Add a member", the trash with Undo, and Claude or a local model as the writer.
+How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Sign a new band", the first start and Settings. Not built yet: the song page, "Create music", "Add a member", [All songs](#all-songs), adding files, the trash with Undo, and Claude or a local model as the writer.
 
-The owner approved the screens on 2026-12-30: roster, empty roster, new band, band page and song page in the [mockups](https://claude.ai/artifact/MMQU17NHLmFcXBWW6aHCzi), and "Create music", "Add a member", Settings and first start in [BloodLabel app screens](https://canva.link/zgy8wk7fzu3ikwv) (both private). Where they and this page differ, this page wins, see [Differences](#differences-from-the-approved-pictures). Every band, person and song in the pictures is a placeholder: **the app never shows sample data**.
+The owner approved the screens on 2026-12-30: roster, empty roster, new band, band page and song page in the [mockups](https://claude.ai/artifact/MMQU17NHLmFcXBWW6aHCzi), and "Create music", "Add a member", Settings and first start in [BloodLabel app screens](https://canva.link/zgy8wk7fzu3ikwv) (both private). The list of all songs and adding files were approved the same day in [the song list screens](https://claude.ai/artifact/NRKV5MuXrjgdRVncfMZLW3) (private), see [All songs](#all-songs). Where they and this page differ, this page wins, see [Differences](#differences-from-the-approved-pictures). Every band, person and song in the pictures is a placeholder: **the app never shows sample data**.
 
 ## Theme
 
@@ -174,6 +174,45 @@ Changes apply at once, there is no Save button. The groups "Connections" / "Verb
 - **Theme:** a dialog with a choice card per theme (name and four dots: `bg`, `panel`, `accent`, `text`) and the chips Dark / Light (Dunkel / Hell). It previews at once; Cancel goes back. `about` is English only, so do not show it.
 - **Missing folder:** choosing the folder that is missing never creates a label by itself. It asks first, with Cancel as the safe button. Without a desktop portal the field for the path starts empty.
 - **Folder:** ask first, because nothing is moved: "The old folder stays as it is. BloodLabel opens the new one." * / "Der alte Ordner bleibt, wie er ist. BloodLabel öffnet den neuen." **Sign out** needs no question, because nothing is lost. **Language** is a menu with "English" and "Deutsch".
+
+## All songs
+
+One list of every song, reached from the side bar and the top bar: "All songs" / "Alle Songs" below Label roster, with the number of songs. The row is the same on the page of a band (#9). Row, filter bar and icons that other apps can use come from BloodTheme (#109).
+
+- **Header:** tag "Songs", title "All your songs." / "Alle deine Songs.", one line with the count, and the main button "Add files" / "Dateien hinzufügen". The line reads "{n} songs, {m} with sound on this computer." / "{n} Songs, {m} davon mit Ton auf diesem Computer.", with filters on "{n} of {m} songs" / "{n} von {m} Songs" and the button "Clear filters" / "Filter zurücksetzen".
+- **Filters:** a search field "Search title or band" / "Titel oder Band suchen" (230 wide), then menus "Source" / "Herkunft", "Format", "Band" and "Status", each with "All" / "Alle" first, and the chip "Sound missing" / "Ton fehlt". A menu that filters is drawn like a chip that is on and shows the chosen value. All of them work together with the search.
+- **Columns:** button 42, title and "{band} · {status}", source 112 (icon and name), format tag 52, length 44, size 60, link 42, gaps `m`. Length and size are in `code`, right-aligned. Rows are 56 high with `line` between them; the playing one is `raised`. Only the list scrolls.
+- **Below 1100 wide:** the source is its icon only (the name in the tooltip), and the size is left out.
+- **Source icons:** our own drawings, not logos: a four-point spark for Suno, a grid of steps for FL Studio, a sheet with a note for an own file. They differ by shape, never by colour alone, and each has an accessible name.
+
+The button at the start of a row says what can be done with the sound:
+
+| Sound | Button | Second line |
+|---|---|---|
+| there | play or pause (`accent` while it is the current song). No download icon | band and status |
+| missing, from Suno | download icon | band and status |
+| loading | progress ring, not a button | Downloading, {p} % / Wird heruntergeladen, {p} % |
+| download failed | retry icon, edge `bad` | The download did not work. Check your internet. / Download hat nicht geklappt. Prüf dein Internet. (in `bad`; another reason gets its own sentence) |
+| missing, not from Suno | a dash, not a button | {band} · No sound file / {band} · Tondatei fehlt |
+
+- **Format and size** show only when the sound is there. An unknown length or size is a dash.
+- **Link:** only songs from Suno have it, "Open at Suno" / "Bei Suno öffnen". It opens the browser and never downloads.
+- **A download that costs a credit** asks first, in a dialog for questions: "Download for 1 credit?" / "Download für 1 Credit?", "Downloading “{title}” costs 1 of your {n} download credits." / "«{title}» herunterzuladen kostet 1 deiner {n} Download-Credits.", "As" / "Als" with the chips WAV (preselected) and MP3, [Cancel] [Download]. A free download starts at once, as WAV. If the answer to an earlier yes got lost, the question also says that the first credit may already be spent (`docs/suno.md`).
+
+### Adding files
+
+Files come in with "Add files" or by dropping them onto the window (#114). Nothing goes to the internet, and the originals stay as they are.
+
+- **While files are dragged over the window:** the page is darkened, with a dashed edge in `text`, "Drop here" / "Hier ablegen" and "BloodLabel copies the files. The originals stay where they are, and nothing goes to the internet." / "BloodLabel kopiert die Dateien. Die Originale bleiben, wo sie sind, und nichts geht ins Internet."
+- **Dialog** (700 wide) "Add songs" / "Songs hinzufügen", "Check the title, the band and what the song was made with." / "Prüf Titel, Band und womit der Song gemacht ist." Per file: a title field (from the file, if it has one), format, length and size below it, menus "Band" and "Made with" / "Gemacht mit" ("Own file" / "Eigene Datei" preselected, or "FL Studio"), and a button that leaves the file out. [Cancel] [Add {n} songs] / [Abbrechen] [{n} Songs hinzufügen].
+- **A file that cannot be added** is named in the dialog with the reason, edge `bad`: "{file} is not added: the app cannot play {format} yet. Use WAV or MP3." / "{file} wird nicht hinzugefügt: {format} kann die App noch nicht abspielen. Nimm WAV oder MP3." WAV and MP3 are what the player reads today; #115 decides about other formats.
+
+### Empty
+
+- **No songs:** dashed area like the empty roster, "No songs yet" / "Noch keine Songs", "Make music in Suno or FL Studio, or drag files from your computer into this window." / "Mach Musik in Suno oder FL Studio, oder zieh Dateien vom Computer in dieses Fenster.", [Add files]. No filter bar.
+- **No result:** "No song matches" / "Kein Song passt", "Nothing fits this search and these filters." / "Zu dieser Suche und diesen Filtern gibt es nichts.", [Clear filters].
+
+Status in German: Entwurf, In Arbeit, Fertig, Behalten, Veröffentlicht.
 
 ## Frame, empty states and messages
 
