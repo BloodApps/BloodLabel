@@ -470,3 +470,24 @@ test "token answers are read strictly" {
         assert (try read_tokens(text, before, 100)).err() == .Some(.BadAnswer)
     }
 }
+
+test "a renewal that Suno did but whose answer got lost signs out" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.expire_tokens()
+                // The fake replaces the refresh token at once, so the second try has an old one.
+                suno_fake.Fake.fault("token", .DropAfter)
+                assert stream_error() == .Some(.SignedOut)
+                assert asked("/auth/token") == 3
+                assert Suno.state() == .SignedOut { keyring: .None }
+                Suno.sign_in()?
+                assert Suno.try_stream("song-1")?.status == 200
+            }
+        }
+    }
+}

@@ -87,7 +87,8 @@ priv fn token_or_new(site: Site, mut h: Held, failed: Option<str>) -> str needs 
         t = other.clone()
     }
     if t.refresh.is_empty() { return sign_out_locally(site, mut h)? }
-    // A lost answer may be repeated: the server has the old refresh token until the new one is used.
+    // Trying again after a lost answer is a guess: nobody has checked whether Suno still takes the
+    // old refresh token then. If it does not, the answer is `Ended` and the user signs in again.
     let answer = renew_once(site, t) catch {
         Error.Lost | Error.TimedOut => renew_once(site, t)?,
         _ => ?,
