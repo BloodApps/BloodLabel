@@ -1,0 +1,433 @@
+namespace flstudio_fake
+
+// A fake FL Studio in memory, with the script and the line to it. Everything in it is invented. It
+// refuses what the real one would refuse, so a mistake in `flstudio` shows up here.
+
+/// Something that goes wrong once. An order is a message with a number; a hello is none.
+pub enum Fault {
+    /// The next order does not arrive.
+    LoseOrder,
+    /// The next message to FL Studio is refused with `Full`.
+    QueueFull,
+    /// The next order runs, and its answer does not arrive.
+    LoseAnswer,
+    /// The next order arrives, and once more after the one that follows it.
+    LateCopy,
+    /// The next order arrives only just before the one that follows it.
+    LateOrder,
+    /// FL Studio does nothing for this long, starting now. Messages wait.
+    Hang { ms: u64 },
+    /// The answer to the next order arrives in two pieces, the first with `at` bytes.
+    Split { at: u64 },
+    /// The answer to the next order loses its second half, but not its end.
+    Cut,
+    /// Another program sends this message to us, now.
+    Foreign { message: Vec<u8> },
+    /// The script starts again after the next order, which it does not answer.
+    ScriptRestarts,
+    /// The next call of this function fails, for example `mixer.setTrackVolume`.
+    Raises { call: str },
+}
+
+/// How FL Studio is from now on.
+pub enum Setting {
+    /// FL Studio waits for this long, for a dialog with this title. 0: not at all, and `window` is
+    /// just the window in front.
+    Waits { ms: u64, window: str },
+    /// The version of the scripting functions.
+    Api { version: u32 },
+    /// A mixer track. There are 500.
+    Track { index: u64, name: str, volume: f64 },
+    /// FL Studio looks at one message, and then not again for this long. 0: at all of them at once.
+    Idle { ms: u64 },
+    /// Every message to FL Studio comes back to us, too, as if somebody had connected our two ports.
+    Echo,
+}
+
+/// Something that the user does.
+pub enum Act {
+    /// Opens another project, whose name is then in the title of the window.
+    OpensProject { title: str },
+}
+
+/// A mixer track.
+pub struct Track { pub name: str, pub volume: f64 = 0.8, pub pan: f64 = 0.0, pub muted: bool = false }
+
+/// What a test can look at.
+pub struct World {
+    pub tracks: Vec<Track>
+    /// The title of the main window.
+    pub title: str
+    pub changed: bool
+    /// How many orders arrived at the script, repeated and refused ones, too.
+    pub orders: u64
+    /// The length of the longest message in either direction.
+    pub longest: u64
+    /// The highest byte between the first and the last of any message in either direction.
+    pub highest_byte: u8
+}
+
+/// The file name of our copy, which the title begins with.
+pub const PROJECT: str = "BloodLabel-00000001.flp"
+
+/// The address of the fake FL Studio, of another program that sends to us, and of ourselves.
+priv const FL: u32 = 0x8001
+priv const STRANGER: u32 = 0x8700
+priv const OURSELVES: u32 = 0x8000
+
+/// The fake FL Studio. It runs from the start, has the script and has our project open.
+pub shareable service Fake {
+    /// Lets something go wrong. Several faults of a kind meet one order after the other.
+    fn fault(what: Fault)
+    fn set(what: Setting)
+    fn user(what: Act)
+    /// Every function that ran, in order, for example `mixer.getTrackName(1)`.
+    fn calls() -> Vec<str>
+    fn world() -> World
+
+    /// For `Fake.Cable`: a message for FL Studio. False: the queue is full.
+    fn arrive(message: Vec<u8>) -> bool
+    /// For `Fake.Cable`: what happens next on our side.
+    fn next() -> Next
+}
+
+/// What `Fake.next` has.
+pub enum Next {
+    Message { heard: flstudio.Heard },
+    /// Nothing before this time of the clock.
+    Later { at_ns: u64 },
+    Nothing,
+}
+
+/// Everything in memory. Time comes from the clock, so tests with `std.sys.Clock.Test` do not wait.
+pub layer Fake.Live: Fake needs { std.sys.Clock } {
+    let state: std.sync.Mutex<State> = std.sync.Mutex.new(new_state())
+
+    fn fault(what: Fault) {
+        let now = std.sys.Clock.now()
+        state.with { mut s => match what {
+            .Hang { ms } => s.hangs_until = now + ms * 1_000_000,
+            .Foreign { message } => s.out.push(Piece { bytes: message.clone(), from: STRANGER, at_ns: now }),
+            _ => s.faults.push(what.clone()),
+        } }
+    }
+    fn set(what: Setting) {
+        let now = std.sys.Clock.now()
+        state.with { mut s => match what {
+            .Waits { ms, window } => {
+                s.fl.waits_until = now + ms * 1_000_000
+                s.fl.form = window.clone()
+            }
+            .Api { version } => s.fl.api = version,
+            .Track { index, name, volume } => s.fl.tracks[index] = Track { name: name.clone(), volume },
+            .Idle { ms } => s.idle_ms = ms,
+            .Echo => s.echoes = true,
+        } }
+    }
+    fn user(what: Act) {
+        state.with { mut s => match what { .OpensProject { title } => s.fl.title = "$title - FL Studio" } }
+    }
+    fn calls() -> Vec<str> { state.with { mut s => s.fl.calls.clone() } }
+    fn world() -> World {
+        state.with { mut s => World {
+            tracks: s.fl.tracks.clone(), title: s.fl.title.clone(), changed: s.fl.changed,
+            orders: s.orders, longest: s.longest, highest_byte: s.highest_byte,
+        } }
+    }
+    fn arrive(message: Vec<u8>) -> bool {
+        let now = std.sys.Clock.now()
+        state.with { mut s =>
+            if meets(mut s, { f => f is .QueueFull }) { return false }
+            note(mut s, message)
+            if s.echoes { s.out.push(Piece { bytes: message.clone(), from: OURSELVES, at_ns: now }) }
+            s.waiting.push(message.clone())
+            true
+        }
+    }
+    fn next() -> Next {
+        let now = std.sys.Clock.now()
+        state.with { mut s => next(mut s, now) }
+    }
+}
+
+/// The line to the fake, in place of the ALSA sequencer. Like that it keeps the order of messages
+/// and joins the pieces of one. All numbers share one line.
+pub layer Fake.Cable: flstudio.Midi needs { Fake, std.sys.Clock } {
+    // The numbers that were given out, and whether they are open.
+    let ports: std.sync.Mutex<Vec<bool>> = std.sync.Mutex.new([])
+
+    fn open() -> u64 fails { flstudio.MidiError } {
+        ports.with { mut p =>
+            p.push(true)
+            p.len()
+        }
+    }
+    fn send(id: u64, message: [u8]) fails { flstudio.MidiError } {
+        if message.len() > 2048 { fail .TooLong }
+        if !is_open(ports, id) { fail .Closed }
+        if !Fake.arrive(message.to_vec()) { fail .Full }
+    }
+    fn receive(id: u64, wait_ms: u32) -> Option<flstudio.Heard> fails { flstudio.MidiError } {
+        let end = std.sys.Clock.now() + wait_ms.to_u64() * 1_000_000
+        loop {
+            if !is_open(ports, id) { fail .Closed }
+            let until = match Fake.next() {
+                .Message { heard } => return .Some(heard.clone()),
+                .Later { at_ns } => std.num.min(at_ns, end),
+                .Nothing => end,
+            }
+            let now = std.sys.Clock.now()
+            if now >= end { return .None }
+            if until > now { std.sys.Clock.sleep(std.time.nanos(until - now)) }
+        }
+    }
+    fn listeners(id: u64) -> u32 fails { flstudio.MidiError } {
+        if !is_open(ports, id) { fail .Closed }
+        1
+    }
+    fn close(id: u64) { ports.with { mut p => if id > 0 && id <= p.len() { p[id - 1] = false } } }
+}
+
+priv fn is_open(ports: std.sync.Mutex<Vec<bool>>, id: u64) -> bool {
+    ports.with { mut p => id > 0 && id <= p.len() && p[id - 1] }
+}
+
+// --- What happens on the line ---
+
+/// Bytes on their way to us.
+priv struct Piece { bytes: Vec<u8>, from: u32, at_ns: u64 }
+
+priv struct State {
+    script: Script = Script {}
+    fl: Studio
+    faults: Vec<Fault> = []
+    // Messages that FL Studio has not taken yet.
+    waiting: Vec<Vec<u8>> = []
+    // Orders that arrive before or after the next one.
+    late_orders: Vec<Vec<u8>> = []
+    late_copies: Vec<Vec<u8>> = []
+    out: Vec<Piece> = []
+    // The start of a message in pieces.
+    begun: Vec<u8> = []
+    hangs_until: u64 = 0
+    idle_ms: u64 = 0
+    // Before this time of the clock it does not look at messages.
+    idle_at: u64 = 0
+    echoes: bool = false
+    orders: u64 = 0
+    longest: u64 = 0
+    highest_byte: u8 = 0
+}
+
+priv fn new_state() -> State { State { fl: new_studio() } }
+
+priv fn note(mut s: State, message: Vec<u8>) {
+    s.longest = std.num.max(s.longest, message.len())
+    if message.len() > 2 { for b in message.slice(1, message.len() - 1) { s.highest_byte = std.num.max(s.highest_byte, b) } }
+}
+
+/// Lets FL Studio work and returns what has arrived at our side.
+priv fn next(mut s: State, now: u64) -> Next {
+    if now >= s.hangs_until {
+        while idle(mut s, now) is .Some(answer) { reply(mut s, answer, now) }
+        let waiting = std.mem.take(mut s.waiting)
+        for message in waiting { handle(mut s, message, now) }
+    }
+    let taken: u64 = 0
+    let whole: Option<flstudio.Heard> = .None
+    while whole.is_none() && taken < s.out.len() && s.out[taken].at_ns <= now {
+        let piece = s.out[taken].clone()
+        taken += 1
+        // The same rules as in `midi.c`.
+        if piece.bytes.get_cloned(0) == .Some(0xF0) { s.begun = [] } else if s.begun.is_empty() { continue }
+        s.begun.append_copy(piece.bytes)
+        if s.begun[s.begun.len() - 1] == 0xF7 {
+            whole = .Some(flstudio.Heard { message: std.mem.take(mut s.begun), from: piece.from })
+        }
+    }
+    s.out = s.out.slice(taken, s.out.len())
+    if whole is .Some(heard) { return .Message { heard: heard.clone() } }
+    if s.out.len() > 0 { return .Later { at_ns: s.out[0].at_ns } }
+    if s.waiting.len() > 0 { return .Later { at_ns: s.hangs_until } }
+    if !s.script.waiting.is_empty() && s.idle_at > now { return .Later { at_ns: std.num.max(s.idle_at, s.hangs_until) } }
+    .Nothing
+}
+
+priv fn without(faults: Vec<Fault>, at: u64) -> Vec<Fault> {
+    let rest = faults.slice(0, at)
+    rest.append_move(faults.slice(at + 1, faults.len()))
+    rest
+}
+
+/// Whether a fault of this kind is waiting, and takes it away.
+priv fn meets(mut s: State, kind: Fault -> bool) -> bool {
+    for i in 0..s.faults.len() {
+        if kind(s.faults[i]) {
+            s.faults = without(s.faults, i)
+            return true
+        }
+    }
+    false
+}
+
+/// One message on its way to FL Studio, with the faults that meet it.
+priv fn handle(mut s: State, message: Vec<u8>, now: u64) {
+    if !is_order(message) { return give(mut s, message, now) }
+    if meets(mut s, { f => f is .LoseOrder }) { return () }
+    if meets(mut s, { f => f is .LateOrder }) {
+        s.late_orders.push(message.clone())
+        return ()
+    }
+    for order in std.mem.take(mut s.late_orders) { give(mut s, order, now) }
+    let copies = std.mem.take(mut s.late_copies)
+    if meets(mut s, { f => f is .LateCopy }) { s.late_copies.push(message.clone()) }
+    if meets(mut s, { f => f is .ScriptRestarts }) {
+        let _ = work(mut s, message, now)
+        s.script = Script {}
+    } else if meets(mut s, { f => f is .LoseAnswer }) {
+        let _ = work(mut s, message, now)
+    } else {
+        give(mut s, message, now)
+    }
+    for copy in copies { give(mut s, copy, now) }
+}
+
+priv fn is_order(message: Vec<u8>) -> bool {
+    let .Some(text) = flstudio.unframe(message) else { return false }
+    let v = std.json.Value.parse(text) ?? std.json.Value.Null
+    v.get_view("i") is .Some(i) && i.as_u64() != .Some(0)
+}
+
+/// Gives a message to the script and sends the answer.
+priv fn give(mut s: State, message: Vec<u8>, now: u64) {
+    if work(mut s, message, now) is .Some(answer) { reply(mut s, answer, now) }
+}
+
+priv fn reply(mut s: State, answer: Vec<u8>, now: u64) {
+    let order = is_order(answer)
+    note(mut s, answer)
+    if order && meets(mut s, { f => f is .Cut }) {
+        let cut = answer.slice(0, answer.len() / 2)
+        cut.push(0xF7)
+        s.out.push(Piece { bytes: cut, from: FL, at_ns: now })
+        return ()
+    }
+    if order {
+        for i in 0..s.faults.len() {
+            if s.faults[i] is .Split { at } {
+                s.faults = without(s.faults, i)
+                s.out.push(Piece { bytes: answer.slice(0, at), from: FL, at_ns: now })
+                s.out.push(Piece { bytes: answer.slice(at, answer.len()), from: FL, at_ns: now + 5_000_000 })
+                return ()
+            }
+        }
+    }
+    s.out.push(Piece { bytes: answer.clone(), from: FL, at_ns: now })
+}
+
+/// The script gets a message, and looks at it if FL Studio lets it.
+priv fn work(mut s: State, message: Vec<u8>, now: u64) -> Option<Vec<u8>> {
+    if is_order(message) { s.orders += 1 }
+    on_sysex(mut s.script, message, now / 1_000_000)
+    idle(mut s, now)
+}
+
+/// FL Studio gives the script a moment, if it is time for that. Returns what the script sends.
+priv fn idle(mut s: State, now: u64) -> Option<Vec<u8>> {
+    if s.script.waiting.is_empty() || now < s.idle_at { return .None }
+    s.idle_at = now + s.idle_ms * 1_000_000
+    s.fl.safe = now >= s.fl.waits_until
+    for i in 0..s.faults.len() {
+        if s.faults[i] is .Raises { call } {
+            s.fl.raises.push(call.clone())
+            s.faults = without(s.faults, i)
+            break
+        }
+    }
+    on_idle(mut s.script, mut s.fl, now / 1_000_000)
+}
+
+// --- FL Studio ---
+
+priv struct Studio {
+    tracks: Vec<Track>
+    title: str
+    form: str = "Example window"
+    api: u32 = 46
+    safe: bool = true
+    waits_until: u64 = 0
+    changed: bool = false
+    calls: Vec<str> = []
+    // Functions that fail the next time.
+    raises: Vec<str> = []
+}
+
+priv fn new_studio() -> Studio {
+    let tracks: Vec<Track> = [Track { name: "Master" }]
+    for i in 1..500 { tracks.push(Track { name: "Insert $i" }) }
+    Studio { tracks, title: "$PROJECT - FL Studio" }
+}
+
+/// An exception in Python, `TypeError: ...`.
+priv struct Raised { what: str }
+
+/// The value at `at`, after the name of the function.
+priv fn whole(c: std.json.Value, at: u64) -> u64 fails { Raised } {
+    if c.at_view(at) is .Some(v) && v.as_u64() is .Some(n) { return n }
+    fail Raised { what: "TypeError: an integer is required" }
+}
+
+priv fn number(c: std.json.Value, at: u64) -> f64 fails { Raised } {
+    if c.at_view(at) is .Some(v) && v.as_f64() is .Some(x) { return x }
+    fail Raised { what: "TypeError: must be real number" }
+}
+
+priv fn text(c: std.json.Value, at: u64) -> str fails { Raised } {
+    if c.at_view(at) is .Some(v) && v.as_str() is .Some(t) { return t.clone() }
+    fail Raised { what: "TypeError: must be str" }
+}
+
+/// `from_f64` would hide "not a number", which the script has to notice.
+priv fn float(x: f64) -> std.json.Value {
+    if std.f64.is_finite(x) { std.json.Value.from_f64(x) } else { .Number { value: std.json.Number { text: "NaN" } } }
+}
+
+/// Runs one function of FL Studio. `c` is its name and its values. The functions of the lists that
+/// are not here yet fail like a function that FL Studio does not have.
+priv fn run_function(mut fl: Studio, c: std.json.Value) -> std.json.Value fails { Raised } {
+    let name = text(c, 0)?
+    let shown: Vec<str> = []
+    for i in 1..c.len() { if c.at_view(i) is .Some(v) { shown.push(v.encode()) } }
+    fl.calls.push("$name(${std.text.join(shown, ", ")})")
+    if fl.raises.contains(name) {
+        fl.raises.retain { r => r != name }
+        fail Raised { what: "TypeError: Example failure" }
+    }
+    // The number of values that the function takes.
+    let takes: u64 = match name {
+        "mixer.getTrackCount" | "save" => 0,
+        "mixer.getTrackName" | "mixer.getTrackVolume" | "mixer.getTrackPan" | "mixer.isTrackMuted" => 1,
+        "mixer.setTrackName" | "mixer.setTrackVolume" | "mixer.setTrackPan" | "mixer.muteTrack" => 2,
+        _ => fail Raised { what: "AttributeError: the fake has no $name" },
+    }
+    if shown.len() != takes { fail Raised { what: "TypeError: wrong number of arguments" } }
+    if name == "mixer.getTrackCount" { return std.json.Value.from_u64(fl.tracks.len()) }
+    if name == "save" {
+        fl.changed = false
+        return .Null
+    }
+    let i = whole(c, 1)?
+    if i >= fl.tracks.len() { fail Raised { what: "TypeError: index out of range" } }
+    match name {
+        "mixer.getTrackName" => return .Str { value: fl.tracks[i].name.clone() },
+        "mixer.getTrackVolume" => return float(fl.tracks[i].volume),
+        "mixer.getTrackPan" => return float(fl.tracks[i].pan),
+        "mixer.isTrackMuted" => return std.json.Value.from_u64(if fl.tracks[i].muted { 1 } else { 0 }),
+        "mixer.setTrackName" => fl.tracks[i].name = text(c, 2)?,
+        "mixer.setTrackVolume" => fl.tracks[i].volume = number(c, 2)?,
+        "mixer.setTrackPan" => fl.tracks[i].pan = number(c, 2)?,
+        _ => fl.tracks[i].muted = whole(c, 2)? != 0,
+    }
+    fl.changed = true
+    .Null
+}

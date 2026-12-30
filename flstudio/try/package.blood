@@ -1,5 +1,6 @@
 Package {
     name: "flstudio_try"
-    caps: [.Env, .Stdio]
-    deps: [Dep { name: "flstudio", allow_ffi: true }]
+    // `.Clock` and `.Random` are only for `flstudio`.
+    caps: [.Clock, .Env, .Random, .Stdio]
+    deps: [Dep { name: "flstudio", allow_ffi: true, caps: [.Clock, .Random] }]
 }

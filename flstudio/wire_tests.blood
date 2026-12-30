@@ -1,0 +1,43 @@
+namespace flstudio
+
+test "a frame has a head, its length and an end" {
+    assert frame("{\"i\":0}")? == [0xF0, 0x7D, 0x42, 0x4C, 0x31, 0x30, 0x30, 0x30, 0x37, 0x7B, 0x22, 0x69, 0x22, 0x3A, 0x30, 0x7D, 0xF7]
+}
+
+test "only a whole frame of ours is read" {
+    let good = frame("{\"i\":12}")?
+    assert unframe(good) == .Some("{\"i\":12}")
+    assert unframe([]) is .None
+    assert unframe([0xF0, 0xF7]) is .None
+    // One byte less, without the end, twice, and for another protocol version.
+    let cut = good.slice(0, good.len() - 2)
+    cut.push(0xF7)
+    assert unframe(cut) is .None
+    assert unframe(good.slice(0, good.len() - 1)) is .None
+    let twice = good.clone()
+    twice.append_copy(good)
+    assert unframe(twice) is .None
+    let other = good.clone()
+    other[4] = 0x32
+    assert unframe(other) is .None
+    let high = good.clone()
+    high[10] = 0xE4
+    assert unframe(high) is .None
+}
+
+test "a frame has at most 2048 bytes" {
+    assert frame("\"${std.text.repeat("a", 2036)}\"")?.len() == 2048
+    assert (try frame("\"${std.text.repeat("a", 2037)}\"")) == .Err(.BadValue { field: "message" })
+}
+
+test "other characters than ASCII are written as numbers" {
+    let message = frame("\"Bäß 🎹\"")?
+    for byte in message.slice(1, message.len() - 1) { assert byte < 128 }
+    assert unframe(message) == .Some("\"B\\u00e4\\u00df \\ud83c\\udfb9\"")
+    assert std.json.decode<str>(unframe(message) ?? "")? == "Bäß 🎹"
+}
+
+test "the script has its name in the first line" {
+    assert SCRIPT.starts_with("# name=BloodLabel\n")
+    assert script_hash().len() == 64
+}
