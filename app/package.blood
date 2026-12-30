@@ -16,7 +16,8 @@ Package {
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "ui.doc", caps: [] }
         Dep { name: "ui.tokens", caps: [] }
-        Dep { name: "theme", source: .Git { url: "https://github.com/BloodApps/BloodTheme.git", rev: "9bdf56ef089fc6ec73a9bda39642d6d4a2f6ae71", path: "theme" } }
+        Dep { name: "theme" }
+        Dep { name: "controls", allow_ffi: true }
     ]
     // portal.c asks the desktop portal for a folder. It loads libdbus at run time.
     ffi: Ffi {
