@@ -399,3 +399,61 @@ test "a song forgotten while it is heard goes quiet and the player is idle" {
         unload(move module)
     } }
 }
+
+/// The largest step from one sample to the next on the same side.
+priv fn largest_step(samples: [i16]) -> u64 {
+    let worst: u64 = 0
+    for i in 2..samples.len() {
+        worst = std.num.max(worst, (samples[i].to_i64() - samples[i - 2].to_i64()).abs().to_u64())
+    }
+    worst
+}
+
+/// Overwrites all of a frame but its header.
+priv fn ruin(mut data: Vec<u8>, frame: u64) {
+    let starts = frames_of(data)
+    let end = if frame + 1 < starts.len() { starts[frame + 1] } else { data.len() }
+    for i in (starts[frame] + 4)..end { data[i] = 0xFF }
+}
+
+test "a frame the decoder rejects is damage, and its silence has no hard edge" {
+    provide { Decoder } {
+        for data in [stereo_44100(), mono_22050(), vbr_48000(), mono_8000()] {
+            let intact = whole(data)
+            assert intact.problem is .None
+            let count = frames_of(data).len()
+            for at in 2..(count - 1) {
+                let bad = data.clone()
+                ruin(mut bad, at)
+                let h = whole(bad)
+                assert h.problem == .Some(.Damaged)
+                assert h.samples.len() == intact.samples.len()
+                assert largest_step(h.samples) <= largest_step(intact.samples) * 5 / 4
+            }
+        }
+    }
+}
+
+test "a song cut at the front is not damaged" {
+    provide { Decoder } {
+        for data in [stereo_44100(), mono_22050(), vbr_48000(), mono_8000()] {
+            let starts = frames_of(data)
+            for from in 1..(starts.len() - 1) {
+                assert whole(data.view_of()[starts[from]..]).problem is .None
+                // A very short rest may be all about sound that is gone with the front.
+                let t = taken(data.slice(starts[from], data.len()))
+                if from < starts.len() / 2 { assert t.samples.len() > 0 }
+                assert t.problem == if t.samples.len() > 0 { .None } else { .Some(.NoSound) }
+            }
+        }
+    }
+}
+
+test "a file of which no frame can be decoded says that it has no sound" {
+    provide { Decoder } {
+        let data = stereo_44100()
+        for at in 0..frames_of(data).len() { ruin(mut data, at) }
+        let t = taken(move data)
+        assert t.samples.len() == 0 && t.problem == .Some(.NoSound)
+    }
+}

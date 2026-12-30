@@ -24,6 +24,8 @@ priv const MAX_TAG: u64 = 32 << 20
 priv const DECODER_DELAY: u64 = 529
 /// `sizeof(mp3dec_t)`, which mp3.c checks.
 priv const STATE_BYTES: u64 = 6668
+/// Samples for each channel over which sound goes to and from the silence of a rejected frame.
+priv const DECLICK: u64 = 256
 
 /// The first four bytes of a frame of MPEG-1, 2 or 2.5, layer III.
 @derive(Copy)
@@ -163,6 +165,16 @@ priv struct Mp3 {
     damaged: bool = false
     /// Much that is no music is in front of the song or behind it. The song itself is whole.
     wrapped: bool = false
+    /// A frame behind the first good one could not be decoded and is silence.
+    rejected: bool = false
+    /// A frame was decoded. Those rejected before it are counted until then: a song that was cut
+    /// at the front starts with some, and they are no damage.
+    good: bool = false
+    unheard: u64 = 0
+    /// The frame before was rejected, so the next good one fades in.
+    gap: bool = false
+    /// The last samples of the left and the right side.
+    last: [i16; 2] = [0, 0]
     state: Vec<u8>
     pcm: Vec<i16>
     /// Left and right alternating.
@@ -205,7 +217,7 @@ priv fn mp3_rate(m: Mp3) -> u32 {
 
 /// What was wrong with a song that could be read to its end.
 priv fn mp3_problem(m: Mp3) -> Option<Problem> {
-    if m.damaged || m.wrapped { .Some(.Damaged) } else if m.cut_off { .Some(.CutOff) } else { .None }
+    if m.damaged || m.wrapped || m.rejected { .Some(.Damaged) } else if m.cut_off { .Some(.CutOff) } else { .None }
 }
 
 /// The samples since the last call, left and right alternating.
@@ -346,11 +358,51 @@ priv fn Mp3.decode(mut m: Mp3, at: u64, h: Header) needs { Decoder } {
     for i in 0..2304 { m.pcm[i] = 0 }
     let out: [u32; 1] = [0]
     let got = Decoder.decode(mut m.state.items.slice_mut(0, STATE_BYTES), m.input.view_of()[at..(at + h.bytes)], mut m.pcm.items.slice_mut(0, 2304), mut out)
-    if got != h.samples.to_i64() || out[0].to_u64() != h.channels {
-        // Usually a frame that needs bytes of one that is missing. Silence keeps the time right.
-        for i in 0..2304 { m.pcm[i] = 0 }
-    }
+    let good = got == h.samples.to_i64() && out[0].to_u64() == h.channels
     m.frames += 1
+    if !good {
+        // Usually a frame that needs bytes of one that is missing. Silence keeps the time right.
+        m.gap = true
+        if !m.good {
+            m.unheard += 1
+            return
+        }
+        m.rejected = true
+        // The sound before goes to silence over a few milliseconds, to make no click.
+        for i in 0..h.samples {
+            for side in 0..h.channels {
+                let left_over = DECLICK - std.num.min(i + 1, DECLICK)
+                m.pcm[i * h.channels + side] = (m.last[side].to_i64() * left_over.to_i64() / DECLICK.to_i64()).to_i16()
+            }
+        }
+        m.push(h)
+        m.last = [0, 0]
+        return
+    }
+    if m.gap {
+        if !m.good {
+            // The silence in front of the first good frame keeps the time, too.
+            let sound = m.pcm.clone()
+            for i in 0..2304 { m.pcm[i] = 0 }
+            for _ in 0..m.unheard { m.push(h) }
+            for i in 0..2304 { m.pcm[i] = sound[i] }
+        }
+        for i in 0..DECLICK {
+            for side in 0..h.channels {
+                let n = i * h.channels + side
+                m.pcm[n] = (m.pcm[n].to_i64() * i.to_i64() / DECLICK.to_i64()).to_i16()
+            }
+        }
+        m.gap = false
+    }
+    m.good = true
+    m.push(h)
+    let end = (h.samples - 1) * h.channels
+    m.last = [m.pcm[end], m.pcm[end + h.channels - 1]]
+}
+
+/// Adds the frame in `pcm` to `ready`, without what is still to drop.
+priv fn Mp3.push(mut m: Mp3, h: Header) {
     let from = std.num.min(m.drop, h.samples)
     m.drop -= from
     for i in from..h.samples {
