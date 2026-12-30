@@ -467,3 +467,96 @@ test "a file of which no frame can be decoded says that it has no sound" {
         assert t.samples.len() == 0 && t.problem == .Some(.NoSound)
     }
 }
+
+/// `count` ruined frames of `stereo_44100` in front of its frames with sound.
+priv fn ruined_start(count: u64) -> Vec<u8> {
+    let data = stereo_44100()
+    let starts = frames_of(data)
+    let frame = data.slice(starts[3], starts[4])
+    for i in 4..frame.len() { frame[i] = 0xFF }
+    let both: Vec<u8> = []
+    for _ in 0..count { both.push_bytes(frame.view_of()) }
+    both.push_bytes(data.view_of()[starts[1]..])
+    both
+}
+
+test "more rejected frames at the start than a cut can leave are damage" {
+    provide { Decoder } {
+        assert whole(ruined_start(24)).problem is .None
+        let h = whole(ruined_start(100))
+        assert h.problem == .Some(.Damaged)
+        // Their silence keeps the time.
+        assert h.samples.len() == 2 * 1152 * (100 + frames_of(stereo_44100()).len() - 1)
+    }
+}
+
+test "thousands of rejected frames before a good one come step by step up to the limit" {
+    provide { Decoder } {
+        let data = ruined_start(5000)
+        let m = mp3_new(MAX_MP3_BYTES)
+        mp3_feed(mut m, data.view_of())?
+        mp3_finish(mut m)
+        let most: u64 = 0
+        while mp3_step(mut m)? is .Again {
+            most = std.num.max(most, mp3_take(mut m).len())
+        }
+        assert most <= 2 * 1152 * 40
+        // A stream that is still open notices its limit among them.
+        let i = intake_stream(100000)
+        let pages: Vec<Vec<i16>> = []
+        intake_feed(mut i, data.view_of()[0..(data.len() / 2)])
+        while intake_step(mut i, mut pages) is .Again {}
+        assert i.done && i.problem == .Some(.TooLong) && i.frames == 100000
+    }
+}
+
+test "behind an info frame no rejected frame can be from a cut" {
+    provide { Decoder } {
+        let data = stereo_44100()
+        let count = frames_of(data).len()
+        // The first frame with sound, and all but the last three.
+        let first = data.clone()
+        ruin(mut first, 1)
+        assert whole(first).problem == .Some(.Damaged)
+        assert whole(first).samples.len() == whole(data).samples.len()
+        for at in 1..(count - 3) { ruin(mut data, at) }
+        assert whole(data).problem == .Some(.Damaged)
+    }
+}
+
+/// The largest step in the first 32 frames of sound behind the first long silence.
+priv fn largest_step_back_from_silence(samples: [i16]) -> u64 {
+    let quiet: u64 = 0
+    for i in 0..(samples.len() / 2) {
+        if samples[2 * i] == 0 && samples[2 * i + 1] == 0 {
+            quiet += 1
+        } else if quiet >= 400 {
+            return largest_step(samples[(2 * i - 2)..std.num.min(2 * i + 64, samples.len())])
+        } else {
+            quiet = 0
+        }
+    }
+    0
+}
+
+test "a frame that only misses earlier sound data fades out and in" {
+    provide { Decoder } {
+        let found: u64 = 0
+        for data in [stereo_44100(), mono_22050(), vbr_48000(), mono_8000()] {
+            let intact = whole(data)
+            let starts = frames_of(data)
+            for at in 2..(starts.len() - 1) {
+                // The first bits behind the header say how far the frame reaches back.
+                let bad = data.clone()
+                bad[starts[at] + 4] = 0xFF
+                if header_at(data, starts[at]) is .Some(h) && h.mpeg1 { bad[starts[at] + 5] |= 0x80 }
+                let h = whole(bad)
+                if h.problem is .None { continue }
+                found += 1
+                assert h.problem == .Some(.Damaged) && h.samples.len() == intact.samples.len()
+                assert largest_step_back_from_silence(h.samples) <= largest_step(intact.samples) / 2
+            }
+        }
+        assert found > 0
+    }
+}

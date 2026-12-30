@@ -26,6 +26,9 @@ priv const DECODER_DELAY: u64 = 529
 priv const STATE_BYTES: u64 = 6668
 /// Samples for each channel over which sound goes to and from the silence of a rejected frame.
 priv const DECLICK: u64 = 256
+/// The most frames rejected in front of the first good one that are no damage. A song that was cut
+/// at the front needs some of them.
+priv const MAX_UNHEARD: u64 = 32
 
 /// The first four bytes of a frame of MPEG-1, 2 or 2.5, layer III.
 @derive(Copy)
@@ -165,11 +168,12 @@ priv struct Mp3 {
     damaged: bool = false
     /// Much that is no music is in front of the song or behind it. The song itself is whole.
     wrapped: bool = false
-    /// A frame behind the first good one could not be decoded and is silence.
+    /// A frame that is damaged could not be decoded and is silence.
     rejected: bool = false
-    /// A frame was decoded. Those rejected before it are counted until then: a song that was cut
-    /// at the front starts with some, and they are no damage.
-    good: bool = false
+    /// There was an information frame, so the song was not cut at the front.
+    informed: bool = false
+    /// Sound or its silence was given out. Until then rejected frames are only counted.
+    started: bool = false
     unheard: u64 = 0
     /// The frame before was rejected, so the next good one fades in.
     gap: bool = false
@@ -329,6 +333,7 @@ priv fn mp3_step(mut m: Mp3) -> Step needs { Decoder } fails { Problem } {
     if m.first is .None {
         m.first = .Some(h)
         if info_at(m.input.view_of()[(end - h.bytes)..end], h) is .Some(info) {
+            m.informed = true
             m.expected = info.frames
             if info.delay is .Some(delay) {
                 m.drop = delay.0 + DECODER_DELAY
@@ -363,7 +368,7 @@ priv fn Mp3.decode(mut m: Mp3, at: u64, h: Header) needs { Decoder } {
     if !good {
         // Usually a frame that needs bytes of one that is missing. Silence keeps the time right.
         m.gap = true
-        if !m.good {
+        if !m.started && !m.informed && m.unheard < MAX_UNHEARD {
             m.unheard += 1
             return
         }
@@ -375,12 +380,15 @@ priv fn Mp3.decode(mut m: Mp3, at: u64, h: Header) needs { Decoder } {
                 m.pcm[i * h.channels + side] = (m.last[side].to_i64() * left_over.to_i64() / DECLICK.to_i64()).to_i16()
             }
         }
-        m.push(h)
+        // With the frames that were only counted, if there are any: nothing was heard before them.
+        for _ in 0..(m.unheard + 1) { m.push(h) }
+        m.unheard = 0
+        m.started = true
         m.last = [0, 0]
         return
     }
     if m.gap {
-        if !m.good {
+        if !m.started {
             // The silence in front of the first good frame keeps the time, too.
             let sound = m.pcm.clone()
             for i in 0..2304 { m.pcm[i] = 0 }
@@ -395,7 +403,8 @@ priv fn Mp3.decode(mut m: Mp3, at: u64, h: Header) needs { Decoder } {
         }
         m.gap = false
     }
-    m.good = true
+    m.unheard = 0
+    m.started = true
     m.push(h)
     let end = (h.samples - 1) * h.channels
     m.last = [m.pcm[end], m.pcm[end + h.channels - 1]]
