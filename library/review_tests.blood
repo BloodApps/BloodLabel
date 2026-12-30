@@ -1,0 +1,164 @@
+namespace library
+
+// Cases that a review of the sources found: files that change, disappear or cannot be read.
+
+/// Says that every file is empty, as if another program had just replaced it.
+layer Shrunk: std.sys.Fs needs { std.sys.Fs } {
+    fn stat(path: str) -> std.sys.Stat fails { std.sys.IoError } {
+        let real = std.sys.Fs.stat(path)?
+        std.sys.Stat { kind: real.kind, len: 0, modified: real.modified, inode: real.inode }
+    }
+    fn stat_fd(fd: std.os.Fd) -> std.sys.Stat fails { std.sys.IoError } {
+        let real = std.sys.Fs.stat_fd(fd)?
+        std.sys.Stat { kind: real.kind, len: 0, modified: real.modified, inode: real.inode }
+    }
+    ..
+}
+
+test "a sound that shrinks while it is read does not stop the app" {
+    provide { std.sys.MemFs } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        std.sys.Fs.write("/sound", joined(id3(100), frame(stereo(), 16000)))?
+        let _ = lib.add_version(song, Version { source: .File }, "/sound")?
+        provide { Shrunk } {
+            let about = lib.about(song)
+            assert about.source == .Some(.File)
+        }
+    }
+}
+
+test "a number is never taken from a sound that is there" {
+    provide { std.sys.MemFs } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        let from = original("/in/a.wav", WAVE)?
+        // Too long to count from, so the next one would be the same every time.
+        by_hand("$HOME/versions/file-999999999999999999.wav", WAVE)?
+        let first = lib.add_version(song, own(), from)?.value.key()
+        std.sys.Fs.write(from, bytes("RIFF1234WAVEother"))?
+        let second = lib.add_version(song, own(), from)?.value.key()
+        assert first != second
+        assert holds_text("$HOME/versions/$first.wav", WAVE)
+        assert holds_text("$HOME/versions/$second.wav", "RIFF1234WAVEother")
+        assert keys(lib, song)?.len() == 2
+    }
+}
+
+test "the number of the chosen version is not given again" {
+    provide { std.sys.MemFs } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        let from = original("/in/a.wav", WAVE)?
+        let version = lib.add_version(song, own(), from)?
+        lib.choose(mut song, "file-1", [])?
+        let _ = lib.delete_version(version)?
+        // The user empties the trash.
+        std.sys.Fs.remove_tree("$HOME/versions/.trash")?
+        assert lib.add_version(song, own(), from)?.value.key() == "file-2"
+        // Also when the caller holds the song from before the choice.
+        assert lib.add_version(first_song()?, own(), from)?.value.key() == "file-3"
+    }
+}
+
+/// Refuses to open the download of a song.
+layer NoRights: std.sys.Fs needs { std.sys.Fs } {
+    fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
+        if path.ends_with("song.wav") { fail std.sys.IoError { kind: std.sys.IoKind.Denied, path: path.clone() } }
+        std.sys.Fs.open(path, how)?
+    }
+    ..
+}
+
+test "a sound that cannot be read leaves the rest of the song" {
+    provide { std.sys.MemFs } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        let _ = lib.create_version(song, Version { suno_id: SUNO, seconds: .Some(60) })?
+        lib.choose(mut song, SUNO, bytes(WAVE).view_of())?
+        provide { NoRights } {
+            let about = lib.about(song)
+            assert about.source == .Some(.Suno) && about.page == .Some("https://suno.com/song/$SUNO")
+            assert about.seconds == .Some(60)
+            assert about.sound == .Some(Sound { path: "$HOME/song.wav", format: .None, bytes: 15, seconds: .None })
+        }
+    }
+}
+
+test "a file in place of the versions folder" {
+    provide { std.sys.MemFs } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        std.sys.Fs.remove("$HOME/versions")?
+        by_hand("$HOME/versions", "mine")?
+        assert lib.about(song) == About { source: .None, page: .None, sound: .None, seconds: .None }
+    }
+}
+
+test "a linked versions folder is left alone" {
+    provide { std.sys.MemFs } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        let _ = lib.add_version(song, own(), original("/in/a.wav", WAVE)?)?
+        lib.choose(mut song, "file-1", [])?
+        std.sys.Fs.rename("$HOME/versions", "/elsewhere")?
+        std.sys.Fs.symlink("/elsewhere", "$HOME/versions")?
+        assert lib.sound(song)? == .None
+        assert lib.version_sound(song, "file-1")? == .None
+        assert lib.about(song).sound == .None
+        lib.choose(mut song, SUNO, [])?
+        assert lib.about(song).sound == .None
+    }
+}
+
+test "keys of version 2 in an old file stay what they were: unknown" {
+    provide { std.sys.MemFs } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        let file = "$HOME/versions/$SUNO.json"
+        by_hand(file, "{\"format\":1,\"suno_id\":\"$SUNO\",\"seconds\":187.4,\"source\":\"radio\",\"id\":\"x\"}")?
+        let listed = lib.versions(song)?
+        assert listed.problems.is_empty()
+        let version = listed.entries[0].clone()
+        assert version.value == Version { suno_id: SUNO }
+        version.value.rating = .Some(5)
+        lib.save(mut version)?
+        let text = std.sys.Fs.read_text(file)?
+        assert text.contains("\"format\": 1") && text.contains("\"seconds\": 187.4")
+        assert text.contains("\"source\": \"radio\"") && text.contains("\"id\": \"x\"")
+        assert lib.versions(song)?.entries[0].value.rating == .Some(5)
+    }
+}
+
+/// Fails to force the folder of the versions to the disk once the new version is in it.
+layer LateSyncFails: std.sys.Fs needs { std.sys.Fs } {
+    fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
+        if std.sys.Fs.exists("/l/A/songs/S/versions/file-1.json")? { fail std.sys.IoError { kind: std.sys.IoKind.Invalid, path: "" } }
+        std.sys.Fs.sync_dir_os(dir)?
+    }
+    ..
+}
+
+test "a version that is there is not reported as failed" {
+    provide { std.sys.MemFs } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        let from = original("/in/a.wav", WAVE)?
+        provide { LateSyncFails } { assert lib.add_version(song, own(), from)?.value.key() == "file-1" }
+        assert keys(lib, song)? == ["file-1"]
+        assert holds_text("$HOME/versions/file-1.wav", WAVE)
+    }
+}
+
+test "a version whose sound is a link is not half deleted" {
+    provide { std.sys.MemFs } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        let version = lib.add_version(song, own(), original("/in/a.wav", WAVE)?)?
+        std.sys.Fs.remove("$HOME/versions/file-1.wav")?
+        std.sys.Fs.symlink("/in/a.wav", "$HOME/versions/file-1.wav")?
+        assert try { let _ = lib.delete_version(version)?; false } catch { Error.Link { .. } => true, _ => ? }
+        assert keys(lib, song)? == ["file-1"]
+        assert lib.deleted_versions(song)?.is_empty()
+    }
+}

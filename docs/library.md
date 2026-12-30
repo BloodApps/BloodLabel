@@ -173,6 +173,10 @@ A version has one of three sources. The file has the name of the version's id, o
 
 An id has 1 to 100 letters without accents, digits, `-` or `_`. Ids that begin with `file-` or `fl-` are never from Suno, so the id in `chosen_version` alone says where to look for the sound.
 
+The app gives an id one number higher than it finds among the versions, their sounds, the trash and the chosen version.
+
+In a version file of format 1, `source` and `id` mean nothing, and a `seconds` that is no whole number is left as it is. Before format 2 they were unknown keys.
+
 A Suno version is only an id. Its sound is not kept here, because Suno allows keeping sound only from its own download. That download is the sound of the song, see below. The page of the version at Suno is `https://suno.com/song/<suno_id>`.
 
 Sound from FL Studio or from a file of the user belongs to the user. It is copied into `versions`, and the original is never changed.
@@ -183,7 +187,7 @@ Only the lyrics, exactly as written.
 
 ## Pictures and sound
 
-Pictures are PNG. The sound is WAV or MP3. The app checks only how the file begins. If both a `.wav` and an `.mp3` file of the same name exist, the `.wav` counts.
+Pictures are PNG. The sound is WAV or MP3. The app checks only how the file begins, so a WAV file in the RF64 form, for more than 4 GB, is refused. If both a `.wav` and an `.mp3` file of the same name exist, the `.wav` counts.
 
 `song.wav` or `song.mp3` is Suno's download and always belongs to `chosen_version`. When the user chooses another version, from any source, the app moves it into the `.trash` folder of the song. It is never deleted, because a download can cost money. Anyone who changes `chosen_version` by hand has to remove or replace it, too.
 
@@ -196,6 +200,7 @@ The sounds in `versions` stay where they are, whatever is chosen.
 - The source follows from the id, so it is known even when the version file is gone.
 - Format and length are read from the first bytes of the sound, not from its name. Nothing is stored for them, so a file that the user replaces by hand shows correctly.
 - The length of an MP3 file without a count of frames is worked out from its size and first bit rate. Files that change the bit rate and do not say how many frames they have show a wrong length.
+- A sound that is there but cannot be read is shown with its size only. A problem with one song never hides the others.
 - While there is no sound, the length is the `seconds` of the version, if the app noted it. For a Suno song it can note what Suno says.
 
 ## Folder names
@@ -242,6 +247,8 @@ Deleting moves the folder or file, complete, into the `.trash` folder next to it
 Choosing another version moves the replaced sound into `<song>/.trash/<number>/`. The app does not list it there, and the file does not say which version it belongs to.
 
 The highest number was deleted last. Undo moves it back. If the name is taken by then, an artist or song gets ` (2)`; a version with the same id is refused. Because the trash of an artist's songs lies in the artist's folder, undo still works after the artist was renamed.
+
+An app that knows only format 1 brings back only the `.json` file when it undoes the deletion of a version that has its own sound. The sound stays in the same numbered folder of the trash; move it back by hand.
 
 To undo by hand, move the folder back. Nothing empties the trash by itself. To free the space, delete the `.trash` folders in a file manager.
 

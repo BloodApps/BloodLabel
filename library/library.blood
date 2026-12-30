@@ -250,8 +250,12 @@ pub fn Library.add_version(lib: Library, song: Entry<Song>, move version: Versio
     let versions = versions_folder(song)
     ensure_dir(versions)?
     if is_link(versions)? { fail .Link { path: move versions } }
-    let prefix = own_prefix(version.source)
-    version.id = "$prefix${next_number(versions, prefix)?}"
+    // The chosen version counts too: its id stays in the song when the trash is emptied. Both the
+    // caller and the file know it.
+    let saved: Option<Entry<Song>> = try read_entry<Song>(song.file)
+    let chosen: Vec<str> = [song.value.chosen_version.clone() ?? ""]
+    if saved is .Some(found) { chosen.push(found.value.chosen_version.clone() ?? "") }
+    version.id = free_id(versions, own_prefix(version.source), chosen)?
     let file = "$versions/${version.id}.json"
     let bytes = std.bytes.of_str(to_text(file, version, std.json.Value.Null)?)
     // The sound comes first, so that a version never is there without it.
@@ -262,9 +266,15 @@ pub fn Library.add_version(lib: Library, song: Entry<Song>, move version: Versio
         replace(lib, file, .Some([]), bytes.view_of())?
     } catch {
         error => {
-            // The copy goes again, unless the version is there after all.
-            if !(std.sys.Fs.exists(file) ?? true) { discard(sound) }
-            fail error
+            // The copy goes again, if the version did not come.
+            if (try std.sys.Fs.exists(file)) == .Ok(false) {
+                discard(sound)
+                fail error
+            }
+            // Only the last step failed and the version is there: to report a failure would make
+            // the user add it twice.
+            let written: Option<Vec<u8>> = try read_file(file)
+            if written != .Some(bytes.clone()) { fail error }
         },
     }
     Entry { value: move version, file: move file, seen: move bytes }
@@ -278,6 +288,8 @@ pub fn Library.delete_version(lib: Library, version: Entry<Version>) -> Deleted 
     // What the file says counts, the caller can have changed `version.value`.
     let id = leaf(version.file)
     let versions = parent(version.file)
+    // Before anything moves, so that a version is not left half deleted.
+    if is_own_id(id) { check_sounds(versions, std.text.strip_suffix(id, ".json") catch { std.NotFound => id.clone() })? }
     let deleted = to_trash(version.file)?
     // Second, so that a version never is there without its sound.
     if is_own_id(id) { move_sounds(versions, parent(deleted.path), id)? }

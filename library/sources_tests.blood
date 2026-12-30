@@ -215,7 +215,8 @@ test "version files that cannot be used" {
         let song = library_with_song()?
         let lib = Library.open("/l")?
         let cases = [
-            ("file-1", r#"{"format":1,"id":"file-1","source":"file"}"#, "format"),
+            // In format 1 `id` and `source` are unknown keys, so there is no id at all.
+            ("file-1", r#"{"format":1,"id":"file-1","source":"file"}"#, "suno_id"),
             ("file-2", r#"{"format":2,"id":"file-2"}"#, "source"),
             ("file-3", r#"{"format":2,"id":"file-3","source":"suno"}"#, "source"),
             ("fl-1", r#"{"format":2,"id":"fl-1","source":"file"}"#, "id"),

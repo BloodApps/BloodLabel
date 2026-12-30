@@ -154,23 +154,34 @@ priv fn sound_at(base: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.
 /// The sound of a version that keeps its own. `id` comes from a caller or a file.
 priv fn own_sound(song: Entry<Song>, id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     // Nothing else may become a part of a path.
-    if !is_version_id(id) { return .None }
+    if !is_version_id(id) || is_link(versions_folder(song))? { return .None }
     sound_at("${versions_folder(song)}/$id")?
 }
 
 /// Moves the sound of the version whose file is `name` from one folder to another, if it is there.
-/// Never replaces one.
+/// Never replaces one, and moves nothing if `check_sounds` would fail.
 priv fn move_sounds(from: str, to: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
     let id = std.text.strip_suffix(name, ".json") catch { std.NotFound => name.clone() }
+    check_sounds(from, id)?
+    for extension in sound_extensions() {
+        if is_there("$to/$id$extension")? && is_there("$from/$id$extension")? {
+            fail .Exists { path: "$to/$id$extension" }
+        }
+    }
     for extension in sound_extensions() {
         let source = "$from/$id$extension"
-        if !is_there(source)? { continue }
-        let target = "$to/$id$extension"
-        if is_there(target)? { fail .Exists { path: move target } }
-        move_item(source, target)?
+        if is_there(source)? { move_item(source, "$to/$id$extension")? }
     }
     sync_dir(to)?
     sync_dir(from)?
+}
+
+/// Fails with `Link` or `Damaged` if something else than a file is in the place of a sound of the
+/// version `id` in the folder `dir`.
+priv fn check_sounds(dir: str, id: str) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    for extension in sound_extensions() {
+        let _ = is_there("$dir/$id$extension")?
+    }
 }
 
 /// The ending for a sound, from how it begins.

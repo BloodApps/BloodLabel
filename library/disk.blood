@@ -48,24 +48,42 @@ priv fn next_slot(dir: str) -> str needs { std.sys.Fs } fails { std.sys.IoError,
     }
 }
 
-/// A number for a new version with its own sound: higher than every one that the folder
-/// `versions` or its trash has in a name that begins with `prefix`, so that none is used again.
-priv fn next_number(versions: str, prefix: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+/// An id for a new version with its own sound, of `prefix` and a number. The number is higher than
+/// every one that the folder `versions`, its trash or the ids in `taken` have after `prefix`, so
+/// that none is used again. No file of that id is in the folder.
+priv fn free_id(versions: str, prefix: str, taken: Vec<str>) -> str needs { std.sys.Fs } fails { std.sys.IoError, Error } {
     let trash = "$versions/$TRASH"
     if is_link(trash)? { fail .Link { path: move trash } }
     let folders: Vec<str> = [versions.clone()]
     for item in list_or_empty(trash)? {
         if item.kind is .Dir { folders.push("$trash/${item.name}") }
     }
-    let last: u64 = 0
+    let names: Vec<str> = taken.clone()
     for folder in folders {
-        for item in list_or_empty(folder)? {
-            let rest = std.text.strip_prefix(item.name, prefix) catch { std.NotFound => continue }
-            let number = try { std.text.split_once(rest, ".")?.before.clone() } catch { std.NotFound => rest.clone() }
-            last = std.num.max(last, slot_number(number))
-        }
+        for item in list_or_empty(folder)? { names.push(item.name.clone()) }
     }
-    last + 1
+    let last: u64 = 0
+    for name in names { last = std.num.max(last, number_after(name, prefix)) }
+    // Counting misses numbers that are too long, and names that differ only in upper and lower
+    // case, which some disks take for one. So the place must be free, too.
+    loop (n: u64 = last + 1) {
+        let id = "$prefix$n"
+        if !has_files(versions, id)? { break id }
+        continue(n + 1)
+    }
+}
+
+/// The number in a name such as `file-7.wav` or `file-7`, 0 if it has none after `prefix`.
+priv fn number_after(name: str, prefix: str) -> u64 {
+    let rest = std.text.strip_prefix(name, prefix) catch { std.NotFound => return 0 }
+    slot_number(try { std.text.split_once(rest, ".")?.before.clone() } catch { std.NotFound => rest.clone() })
+}
+
+priv fn has_files(versions: str, id: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    for extension in [".json", ".wav", ".mp3"] {
+        if kind_of("$versions/$id$extension")?.is_some() { return true }
+    }
+    false
 }
 
 /// The first `len` bytes of a file, or all of a shorter one.

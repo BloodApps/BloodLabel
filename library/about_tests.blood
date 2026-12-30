@@ -66,7 +66,7 @@ priv fn measured(sound: Vec<u8>) -> Sound needs { std.sys.Fs } fails { std.sys.I
     let lib = Library.open("/l")?
     std.sys.Fs.write("/sound", sound)?
     let _ = lib.add_version(song, Version { source: .File }, "/sound")?
-    let about = lib.about(song)?
+    let about = lib.about(song)
     match about.sound {
         .Some(found) => found.clone(),
         .None => fail Error.Missing { path: "no sound" },
@@ -118,7 +118,7 @@ test "a sound that is not what its name says" {
         let song = library_with_song()?
         let lib = Library.open("/l")?
         by_hand("$HOME/song.wav", "some text")?
-        let about = lib.about(song)?
+        let about = lib.about(song)
         assert about.sound == .Some(Sound { path: "$HOME/song.wav", format: .None, bytes: 9, seconds: .None })
         assert about.source == .None && about.page == .None && about.seconds == .None
     }
@@ -128,7 +128,7 @@ test "a song without anything" {
     provide { std.sys.MemFs } {
         let song = library_with_song()?
         let lib = Library.open("/l")?
-        assert lib.about(song)? == About { source: .None, page: .None, sound: .None, seconds: .None }
+        assert lib.about(song) == About { source: .None, page: .None, sound: .None, seconds: .None }
     }
 }
 
@@ -139,14 +139,14 @@ test "a song from Suno, before and after the download" {
         let _ = lib.create_version(song, Version { suno_id: SUNO, seconds: .Some(168) })?
         let page: Option<str> = .Some("https://suno.com/song/$SUNO")
         // Nothing is chosen yet, the only version stands for the song.
-        assert lib.about(song)? == About { source: .Some(.Suno), page: page.clone(), sound: .None, seconds: .Some(168) }
+        assert lib.about(song) == About { source: .Some(.Suno), page: page.clone(), sound: .None, seconds: .Some(168) }
 
         lib.choose(mut song, SUNO, [])?
-        assert lib.about(song)? == About { source: .Some(.Suno), page: page.clone(), sound: .None, seconds: .Some(168) }
+        assert lib.about(song) == About { source: .Some(.Suno), page: page.clone(), sound: .None, seconds: .Some(168) }
 
         let download = riff(joined(fmt_chunk(100), chunk("data", zeros(16900))))
         lib.choose(mut song, SUNO, download.view_of())?
-        let about = lib.about(song)?
+        let about = lib.about(song)
         assert about.sound == .Some(Sound { path: "$HOME/song.wav", format: .Some(.Wav), bytes: download.len(), seconds: .Some(169) })
         // The file counts more than what was noted.
         assert about.seconds == .Some(169)
@@ -160,22 +160,22 @@ test "the chosen version stands for the song, else the last one" {
         let lib = Library.open("/l")?
         let _ = lib.create_version(song, Version { suno_id: "new", made_at: "2026-02-01T00:00:00Z", seconds: .Some(2) })?
         let _ = lib.create_version(song, Version { suno_id: "old", made_at: "2026-01-01T00:00:00Z", seconds: .Some(1) })?
-        assert lib.about(song)?.seconds == .Some(2)
+        assert lib.about(song).seconds == .Some(2)
         lib.choose(mut song, "old", [])?
-        assert lib.about(song)?.page == .Some("https://suno.com/song/old")
-        assert lib.about(song)?.seconds == .Some(1)
+        assert lib.about(song).page == .Some("https://suno.com/song/old")
+        assert lib.about(song).seconds == .Some(1)
 
         std.sys.Fs.write("/sound", frame(stereo(), 16000))?
         let added = lib.add_version(song, Version { source: .FlStudio }, "/sound")?
-        assert lib.about(song)?.source == .Some(.Suno)
+        assert lib.about(song).source == .Some(.Suno)
         lib.choose(mut song, "fl-1", [])?
-        let about = lib.about(song)?
+        let about = lib.about(song)
         assert about.source == .Some(.FlStudio) && about.page == .None && about.seconds == .Some(1)
         assert about.sound is .Some(sound) && sound.path == "$HOME/versions/fl-1.wav" || about.sound is .Some(other) && other.path == "$HOME/versions/fl-1.mp3"
 
         // The id still says where it was from when the version is gone.
         let _ = lib.delete_version(added)?
-        assert lib.about(song)? == About { source: .Some(.FlStudio), page: .None, sound: .None, seconds: .None }
+        assert lib.about(song) == About { source: .Some(.FlStudio), page: .None, sound: .None, seconds: .None }
     }
 }
 
@@ -184,7 +184,7 @@ test "a library from before sources" {
         let _ = library_with_song()?
         let lib = Library.open("/l")?
         by_hand("$HOME/song.json", "{\"format\":1,\"title\":\"S\",\"chosen_version\":\"$SUNO\"}")?
-        assert lib.about(first_song()?)? == About { source: .Some(.Suno), page: .Some("https://suno.com/song/$SUNO"), sound: .None, seconds: .None }
+        assert lib.about(first_song()?) == About { source: .Some(.Suno), page: .Some("https://suno.com/song/$SUNO"), sound: .None, seconds: .None }
     }
 }
 
@@ -194,9 +194,9 @@ test "an id from a file never leaves the song" {
         let lib = Library.open("/l")?
         by_hand("/l/A/songs/S/song.json", r#"{"format":1,"title":"S","chosen_version":"file-/../../../x"}"#)?
         by_hand("/l/x.wav", "RIFF1234WAVE")?
-        let about = lib.about(first_song()?)?
+        let about = lib.about(first_song()?)
         assert about.sound == .None && about.page == .None
         by_hand("/l/A/songs/S/song.json", r#"{"format":1,"title":"S","chosen_version":"a/../b?c"}"#)?
-        assert lib.about(first_song()?)?.page == .None
+        assert lib.about(first_song()?).page == .None
     }
 }
