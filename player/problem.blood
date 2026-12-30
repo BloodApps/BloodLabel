@@ -1,0 +1,42 @@
+namespace player
+
+/// Why a song does not play, or not all of it.
+@derive(Eq, Show)
+pub enum Problem {
+    /// The file is missing or may not be read. `detail` is the reason the system gave.
+    Unreadable { detail: str },
+    /// Neither MP3 nor WAV.
+    NotASong,
+    /// An MP3 with the rare "free format", which has no fixed bitrate.
+    FreeFormat,
+    /// The ID3 tag in front of an MP3 has a size that cannot be true.
+    BadTag,
+    /// A WAV file that is damaged, cut off or of a kind that cannot be read. `detail` says what.
+    BadWav { detail: str },
+    /// The sample rate or the number of channels changes inside the song. It ends there.
+    FormatChange,
+    /// More than 64 MiB of MP3 or 256 MiB of WAV.
+    TooLarge,
+    /// Longer than 20 minutes. An MP3 plays until there.
+    TooLong,
+    /// The file or stream stops before the song ends. What is there plays.
+    CutOff,
+    /// Parts were damaged and left out. The rest plays.
+    Damaged,
+}
+
+/// One English sentence for the user.
+pub fn Problem.text(p: Problem) -> str {
+    match p {
+        .Unreadable { detail } => "The file cannot be read: $detail.",
+        .NotASong => "This is neither an MP3 nor a WAV file.",
+        .FreeFormat => "This MP3 uses the free format, which is not supported.",
+        .BadTag => "The tag at the start of this MP3 is damaged.",
+        .BadWav { detail } => "This WAV file cannot be played: $detail.",
+        .FormatChange => "This MP3 changes its sample rate or channels in the middle, so it ends there.",
+        .TooLarge => "This file is too large for a song.",
+        .TooLong => "This song is longer than 20 minutes. The rest is left out.",
+        .CutOff => "This song is cut off: its end is missing.",
+        .Damaged => "Parts of this song are damaged and were left out.",
+    }
+}

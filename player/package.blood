@@ -1,0 +1,14 @@
+Package {
+    name: "player"
+    caps: []
+    // The tests write files, find the sound server, call `pactl` and start tasks.
+    test_caps: [.Fs, .Env, .Process, .Scheduler]
+    deps: [
+        Dep { name: "audio", source: .Blood, caps: [] }
+        Dep { name: "sound", allow_ffi: true, caps: [] }
+    ]
+    ffi: Ffi {
+        symbols: ["br_mp3_*"]
+        common: Link { c_sources: ["mp3.c"] }
+    }
+}
