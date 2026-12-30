@@ -1,6 +1,6 @@
 # The design of the app
 
-How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Sign a new band", the first start and Settings. Not built yet: the song page, "Create music", "Add a member", [All songs](#all-songs), adding files, the trash with Undo, and Claude or a local model as the writer.
+How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Sign a new band", the first start and Settings, with the choice of who writes the lyrics. Nothing writes lyrics yet. Not built yet: the song page, "Create music", "Add a member", [All songs](#all-songs), adding files and the trash with Undo.
 
 The owner approved the screens on 2026-12-30: roster, empty roster, new band, band page and song page in the [mockups](https://claude.ai/artifact/MMQU17NHLmFcXBWW6aHCzi), and "Create music", "Add a member", Settings and first start in [BloodLabel app screens](https://canva.link/zgy8wk7fzu3ikwv) (both private). The list of all songs and adding files were approved the same day in [the song list screens](https://claude.ai/artifact/NRKV5MuXrjgdRVncfMZLW3) (private), see [All songs](#all-songs). Where they and this page differ, this page wins, see [Differences](#differences-from-the-approved-pictures). Every band, person and song in the pictures is a placeholder: **the app never shows sample data**.
 
@@ -151,8 +151,8 @@ Shown until the user presses Finish or Skip. No tag. The side bar has only its n
 
 - Step 1 is done from the start, with `library.default_folder`. `ui` has no file dialog on Linux: use the desktop portal, and without it a dialog with a field for the path. The folder is created on Finish or Skip, not before.
 - Step 2 while waiting: button "Cancel", line "Waiting for your browser" * / "Warte auf deinen Browser". `SigningIn { opened: false }`: show the address with "Copy" * / "Kopieren". Signed in: no button, line "Connected." / "Verbunden.", and the line about Suno below disappears.
-- Step 3 is done as soon as the user picks a card. "I write them" is preselected. Claude and the local model open the fields described under Settings.
-- Finish is never disabled, but stays on the page and marks a field that is needed and empty. Skip keeps the folder and an existing sign-in, with "I write them". Without internet everything but step 2 works.
+- Step 3 is done as soon as the user picks a card. "I write them" is preselected. Claude and the local model open the fields described under [Writer](#settings). A typed key is stored on Finish.
+- Finish is never disabled, but stays on the page and marks a field that is needed and empty. Skip keeps the folder and an existing sign-in, with "I write them", and drops a typed key. Without internet everything but step 2 works.
 
 ## Settings
 
@@ -170,7 +170,10 @@ Changes apply at once, there is no Save button. The groups "Connections" / "Verb
 | Language | English or German [English ▾] | Sprache: Englisch oder Deutsch [Deutsch ▾] |
 | Label folder | {folder} [Change folder] | Label-Ordner: {folder} [Ordner ändern] |
 
-- **Writer:** the button names the current choice and opens a dialog with the three cards of the first start. Claude adds a hidden field "Your Claude key" * / "Dein Claude-Schlüssel" with "Kept in the keyring of this computer. Your request goes to Anthropic, which bills it." * / "Liegt im Schlüsselbund dieses Computers. Deine Anfrage geht an Anthropic und wird dort verrechnet." The local model adds "Address of the model" * / "Adresse des Modells" and accepts only addresses of this computer. Until `writer` (#7) exists, only "I write them" can be chosen.
+- **Writer:** the button names the current choice and opens a dialog with the three cards of the first start. The arrow keys choose, and the chosen card has its fields below it. **Done** takes over the choice, **Cancel** and Escape keep the old one.
+  - Claude: a hidden field "Your Claude key" * / "Dein Claude-Schlüssel" (dots only; paste works, copy and cut do not), with "Kept in the keyring of this computer. Your request goes to Anthropic, which bills it." * / "Liegt im Schlüsselbund dieses Computers. Deine Anfrage geht an Anthropic und wird dort verrechnet." A typed key is stored on Done. Below the field: whether a key is stored, with "Remove key" / "Schlüssel entfernen", which acts at once and asks no question. A locked or silent keyring is named there, with "Try again". Without a keyring the text says that the key lasts until the app closes. The key is never in the settings file, a message or a log.
+  - A model on this computer: "Address of the model" * / "Adresse des Modells", prefilled with BloodRunner's `http://127.0.0.1:8787/v1`. Only addresses of this computer are taken.
+  - Done and Finish mark a field that is needed and empty or wrong, and stay.
 - **Theme:** a dialog with a choice card per theme (name and four dots: `bg`, `panel`, `accent`, `text`) and the chips Dark / Light (Dunkel / Hell). It previews at once; Cancel goes back. `about` is English only, so do not show it.
 - **Missing folder:** choosing the folder that is missing never creates a label by itself. It asks first, with Cancel as the safe button. Without a desktop portal the field for the path starts empty.
 - **Folder:** ask first, because nothing is moved: "The old folder stays as it is. BloodLabel opens the new one." * / "Der alte Ordner bleibt, wie er ist. BloodLabel öffnet den neuen." **Sign out** needs no question, because nothing is lost. **Language** is a menu with "English" and "Deutsch".

@@ -61,10 +61,22 @@ priv fn App.reveal(s: App, mut w: ui.Scene<Msg>, spot: Spot, id: ui.Id) -> bool 
     let .Some(r) = w.rect_of(around) else { return false }
     // The focus ring needs some room, too.
     let more: f32 = if s.scroller_of(spot) is .PageScroll { 16.0 } else { 0.0 }
-    let above = p.y - more - r.y
-    let below = p.y + p.h + more - (r.y + r.h)
+    let (top, bottom) = s.with_fields(w, spot, p)
+    let above = top - more - r.y
+    let below = bottom + more - (r.y + r.h)
     let by = if above < 0.0 { above } else if below > 0.0 { std.f32.min(below, above) } else { 0.0 }
     std.f32.abs(by) > 0.5 && scroll(mut w, around, by)
+}
+
+// The room that a part wants to show. The fields of the writer come with the chosen card, and a
+// field comes with its name and what is said below it, as far as there is room.
+priv fn App.with_fields(s: App, w: ui.Scene<Msg>, spot: Spot, p: ui.Rect) -> (f32, f32) {
+    let (top, bottom) = (p.y, p.y + p.h)
+    let field = spot is .Key || spot is .Address
+    if !(field || spot is .KeyButton || spot == .Choice { ix: s.pen.way }) { return (top, bottom) }
+    let .Some(id) = s.id_of(.WriterFields) else { return (top, bottom) }
+    let .Some(f) = w.rect_of(id) else { return (top, bottom) }
+    (if field { std.f32.min(top, f.y) } else { top }, std.f32.max(bottom, f.y + f.h))
 }
 
 // Scrolls a list to a row that is not drawn. Says whether that is possible.
@@ -96,6 +108,15 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
     let size = ui.Size { w: 0.0, h: 0.0 }
     if s.id_of(s.focus) is .Some(id) { if w.rect_of(id) is .Some(r) { size = ui.Size { w: r.w, h: r.h } } }
     if size != s.focus_size { s.focus_size = size; changed = true }
+    // Fields that come or grow are brought into view, with the part that has the keyboard.
+    let fields: f32 = 0.0
+    if s.id_of(.WriterFields) is .Some(id) { if w.rect_of(id) is .Some(r) { fields = r.h } }
+    if fields != s.fields_high {
+        let near = s.focus is .Key || s.focus is .Address || s.focus is .KeyButton || s.focus == .Choice { ix: s.pen.way }
+        if fields > 0.0 && near && s.want is .None { let focus = s.focus; s.go_to(focus) }
+        s.fields_high = fields
+        changed = true
+    }
     // A message makes the page lower. What had the keyboard and was in view stays there.
     if s.id_of(.PageScroll) is .Some(id) { if w.rect_of(id) is .Some(r) {
         let old = r.y + s.page_high

@@ -1,0 +1,374 @@
+/// Who writes the lyrics: the choice at the first start and in its dialog, with the key for Claude
+/// and the address of the local model.
+///
+/// What is typed here counts only after `Finish` or `Done`. The key then goes to `writer`, which
+/// keeps it in the keyring. It is never in the settings, a message or a log.
+namespace app
+
+/// A key that is longer than this is none, and more is not taken into the field.
+priv const KEY_MOST: u64 = 600
+/// From one dot of the hidden key to the next.
+priv const DOT_STEP: f32 = 10.0
+
+/// What the field for the key has to say.
+@derive(Copy, Eq, Show)
+pub enum KeyWrong { No, Missing, Bad }
+
+/// What somebody does in the field for the key. The caret is always at the end.
+pub enum KeyEdit {
+    /// Types or pastes.
+    Put { text: str },
+    /// Deletes the last character, or everything if all is selected.
+    Back,
+    SelectAll,
+    Clear,
+}
+
+/// The choice as far as it is made.
+pub struct Pen {
+    /// 0 the user, 1 Claude, 2 a model on this computer.
+    pub way: u64 = 0
+    /// The key as far as it is typed. Never show it.
+    pub key: str = ""
+    pub all: bool = false
+    pub found: KeyState = .Unknown
+    pub wrong: KeyWrong = .No
+    pub address: ui.TextField = ui.TextField {}
+    pub address_wrong: bool = false
+}
+
+/// The place of a writer of the settings among the three.
+pub fn writer_ix(name: str) -> u64 { if name == "claude" { 1 } else if name == "local" { 2 } else { 0 } }
+
+priv fn writer_name(ix: u64) -> str { if ix == 1 { "claude" } else if ix == 2 { "local" } else { "me" } }
+
+/// The choice as the settings have it.
+pub fn Pen.of(settings: Settings) -> Pen {
+    let pen = Pen { way: writer_ix(settings.writer) }
+    pen.address.set(settings.local_address.clone())
+    pen
+}
+
+/// Whether `key` could be a key: no spaces and nothing but plain characters.
+pub fn could_be_key(key: str) -> bool {
+    if key.is_empty() || key.len() > 500 { return false }
+    for i in 0..key.len() { if key.byte(i) <= 32 || key.byte(i) >= 127 { return false } }
+    true
+}
+
+/// Whether the button beside the state of the key is there.
+pub fn KeyState.has_button(k: KeyState) -> bool { k is .Stored || k is .Stuck || k is .Locked || k is .Silent }
+
+/// The stops of the Tab key in the cards and their fields.
+pub fn App.writer_stops(s: App) -> Vec<Spot> {
+    let out: Vec<Spot> = [.Choice { ix: if s.focus is .Choice { ix } { ix } else { s.pen.way } }]
+    if s.pen.way == 1 {
+        out.push(.Key)
+        if s.pen.found.has_button() { out.push(.KeyButton) }
+    }
+    if s.pen.way == 2 { out.push(.Address) }
+    out
+}
+
+/// Starts the dialog with what the settings say.
+pub fn App.open_writer(mut s: App) {
+    s.pen = Pen.of(s.settings)
+    if s.pen.way == 1 { s.look_for_key() }
+}
+
+priv fn App.look_for_key(mut s: App) {
+    s.pen.found = .Looking
+    s.writer_jobs.push(.Check)
+}
+
+/// Takes the card at `ix`.
+pub fn App.choose_writer(mut s: App, ix: u64) {
+    if s.setup { s.chose_writer = true }
+    if ix == s.pen.way { return }
+    s.pen.way = ix
+    s.pen.wrong = .No
+    s.pen.address_wrong = false
+    // The keyring is asked only when Claude is meant.
+    if ix == 1 && !(s.pen.found is .Looking) { s.look_for_key() }
+}
+
+/// Takes over the choice for `Finish` or `Done`. Answers false, marks the field and goes there when
+/// a field that is needed is empty or wrong.
+pub fn App.take_writer(mut s: App) -> bool {
+    let way = s.pen.way
+    if way == 1 {
+        let key = s.pen.key.trim().clone()
+        // With a locked or silent keyring there may be a key, so an empty field is fine then.
+        let none = s.pen.found is .Missing || s.pen.found is .NoKeyring
+        s.pen.wrong = if !key.is_empty() && !could_be_key(key) { .Bad } else if key.is_empty() && none { .Missing } else { .No }
+        if !(s.pen.wrong is .No) { s.go_to(.Key); return false }
+        if !key.is_empty() { s.writer_jobs.push(.Keep { key: std.Redacted.new(move key) }) }
+    }
+    if way == 2 {
+        let address = s.pen.address.value.trim().clone()
+        if !is_local_address(address) {
+            s.pen.address_wrong = true
+            s.go_to(.Address)
+            return false
+        }
+        s.settings.local_address = move address
+    }
+    s.pen.key = ""
+    s.settings.writer = writer_name(way)
+    true
+}
+
+/// `Skip` at the first start: the user writes, and what was typed is dropped.
+pub fn App.skip_writer(mut s: App) {
+    s.pen.key = ""
+    s.settings.writer = "me"
+}
+
+/// Does what was done in the field for the key, also a paste from the clipboard. Only while Claude
+/// is chosen.
+pub fn App.edit_key(mut s: App, move edit: KeyEdit) {
+    if s.pen.way != 1 { return }
+    let all = s.pen.all
+    s.pen.all = false
+    match move edit {
+        .Put { text } => {
+            // A copied key often brings the end of its line.
+            let more = text.trim()
+            if more.is_empty() { s.pen.all = all; return }
+            if all { s.pen.key = "" }
+            if s.pen.key.len() + more.len() <= KEY_MOST { s.pen.key.push(more) }
+        }
+        .Back => if all { s.pen.key = "" } else if !s.pen.key.is_empty() {
+            let end = ui.doc.boundary(s.pen.key, s.pen.key.len() - 1, .Before)
+            s.pen.key = s.pen.key[0..end].clone()
+        },
+        .SelectAll => s.pen.all = !s.pen.key.is_empty()
+        .Clear => s.pen.key = ""
+    }
+    s.pen.wrong = .No
+}
+
+/// "Remove key", or "Try again" when the keyring could not say.
+pub fn App.press_key_button(mut s: App) {
+    if s.pen.way != 1 { return }
+    match s.pen.found {
+        .Stored | .Stuck => {
+            s.pen.found = .Looking
+            s.writer_jobs.push(.Forget)
+        }
+        .Locked | .Silent => s.look_for_key(),
+        _ => return,
+    }
+    // The button is gone until the keyring has answered.
+    s.go_to(.Key)
+}
+
+/// Takes over what the keyring said about the key.
+pub fn App.take_key(mut s: App, found: KeyState) {
+    s.pen.found = found
+    if found is .Stored && s.pen.wrong is .Missing { s.pen.wrong = .No }
+}
+
+/// Says in a message where the typed key went. `None`: it was not taken.
+pub fn App.key_kept(mut s: App, kept: Option<secrets.Kept>) {
+    let (kind, text): (NoteKind, Text) = match kept {
+        .None => (.Bad, .KeyNotSaved),
+        .Some(k) => match k {
+            .Keyring => (.Ok, .KeySaved),
+            .Memory { why } => (.Warn, if why is .Locked { .KeyOnlyLocked } else { .KeyOnlyMemory }),
+        },
+    }
+    if kept is .Some(_) { s.pen.found = .Stored }
+    let _ = s.notify(kind, s.say(text))
+}
+
+/// Takes over how the removal of the key went.
+pub fn App.key_forgotten(mut s: App, failed: Option<secrets.Error>) {
+    s.pen.found = match failed {
+        .None => .Missing,
+        // Without a keyring there is nothing that could still hold it.
+        .Some(why) => if key_state_of(why) is .NoKeyring { .NoKeyring } else { .Stuck },
+    }
+    // Where the card is not on the screen any more, a message has to say it.
+    if s.pen.found is .Stuck && !(s.setup || s.dialog == .Some(.Writer)) { let _ = s.notify(.Warn, s.say(.KeyStuck)) }
+}
+
+// The line under the field for the key, its colour, and the text of the button beside it.
+priv fn key_line(s: App) -> (str, u32, Option<Text>) {
+    let l = s.look
+    match s.pen.found {
+        .Unknown | .NoKeyring => ("", l.p.quiet, .None),
+        .Looking => (s.say(.KeyLooking), l.p.quiet, .None),
+        .Stored => (s.say(.KeyStored), l.p.text, .Some(.RemoveKey)),
+        .Missing => (s.say(.KeyNone), l.p.quiet, .None),
+        .Locked => (s.say(.KeyringLocked), l.p.warn, .Some(.TryAgain)),
+        .Silent => (s.say(.KeySilent), l.p.warn, .Some(.TryAgain)),
+        .Stuck => (s.say(.KeyStuck), l.p.warn, .Some(.RemoveKey)),
+    }
+}
+
+priv fn key_note(s: App) -> str {
+    if s.pen.found is .NoKeyring { "${s.say(.KeyNoKeyring)} ${s.say(.KeyBills)}" } else { s.say(.KeyNote) }
+}
+
+priv fn wrong_line(s: App) -> str {
+    if s.pen.way == 1 { return match s.pen.wrong { .No => "", .Missing => s.say(.KeyMissing), .Bad => s.say(.KeyBad) } }
+    if s.pen.address_wrong { s.say(.AddressWrong) } else { "" }
+}
+
+// The width left for the line about the key beside its icon and button.
+priv fn key_line_wide(mut v: ui.View<Msg>, s: App, wide: f32, button: Option<Text>) -> f32 {
+    let beside = if button is .Some(t) { button_wide(mut v, s, s.say(t)) + s.look.d.space.s.to_f32() } else { 0.0 }
+    let sign = if s.pen.found is .Missing || s.pen.found is .Looking { 0.0 } else { 16.0 + s.look.d.space.s.to_f32() }
+    std.f32.max(wide - beside - sign, 1.0)
+}
+
+priv fn lines_high(mut v: ui.View<Msg>, s: App, text: str, wide: f32) -> f32 {
+    let font = s.look.font(.Small, text)
+    font.line_height * std.num.min(break_lines(text, wide) { piece => v.measure_text(piece, font) }.len(), 4).to_f32()
+}
+
+// How wide the fields are in cards of `width`.
+priv fn fields_wide(s: App, width: f32) -> f32 { std.f32.max(width - s.look.d.space.m.to_f32() * 2.0, 1.0) }
+
+/// How much `writer_fields` adds below its card, with the gap above it.
+pub fn writer_fields_high(mut v: ui.View<Msg>, s: App, width: f32) -> f32 {
+    if s.pen.way == 0 { return 0.0 }
+    let l = s.look
+    let u = l.d.space.s.to_f32()
+    let wide = fields_wide(s, width)
+    let high = u + l.font(.Label, "").line_height + u + l.d.control_height.to_f32()
+    let wrong = wrong_line(s)
+    if !wrong.is_empty() { high += u + lines_high(mut v, s, wrong, wide) }
+    if s.pen.way == 2 { return high + u + lines_high(mut v, s, s.say(.AddressNote), wide) + u }
+    let (line, _, button) = key_line(s)
+    if !line.is_empty() {
+        let text = lines_high(mut v, s, line, key_line_wide(mut v, s, wide, button))
+        high += u + (if button is .Some(_) { std.f32.max(text, l.d.control_height.to_f32()) } else { text })
+    }
+    high + u + lines_high(mut v, s, key_note(s), wide) + u
+}
+
+/// The fields of the chosen card: the key for Claude, or the address of the local model.
+pub fn writer_fields(mut v: ui.View<Msg>, s: App, width: f32) {
+    if s.pen.way == 0 { return }
+    let l = s.look
+    let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
+    let wide = fields_wide(s, width)
+    v.col("fields", ui.Box { gap: u, pad: ui.Insets { left: m, top: 0.0, right: m, bottom: u } }) { mut v =>
+        mark(mut v, v.scope_id(), .WriterFields, "")
+        let name = s.say(if s.pen.way == 1 { .KeyName } else { .AddressName })
+        write(mut v, s, "label", name, .Label, l.p.text)
+        if s.pen.way == 1 { key_field(mut v, s, wide) } else { address_field(mut v, s, wide) }
+        let wrong = wrong_line(s)
+        if !wrong.is_empty() {
+            let _ = write_lines(mut v, "wrong", wrong, l.font(.Small, wrong), l.p.bad, wide, 4)
+            v.describe_live_polite()
+        }
+        if s.pen.way == 1 { key_status(mut v, s, wide) }
+        let note = if s.pen.way == 1 { key_note(s) } else { s.say(.AddressNote) }
+        let _ = write_lines(mut v, "note", note, l.font(.Small, note), l.p.quiet, wide, 4)
+    }
+}
+
+// What is stored, with a check mark or a sign, so that colour is not the only difference.
+priv fn key_status(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let (line, colour, button) = key_line(s)
+    if line.is_empty() { return }
+    let width = key_line_wide(mut v, s, wide, button)
+    v.row("state", ui.Box { align: .Center, gap: l.d.space.s.to_f32() }) { mut v =>
+        // Only a stored key and a warning have an icon.
+        if s.pen.found is .Stored { icon(mut v, "icon", .Check, 16.0, ink(colour)) }
+        else if colour == l.p.warn { icon(mut v, "icon", .Info, 16.0, ink(colour)) }
+        v.col("text", ui.Box { w: .Fixed(width) }) { mut v =>
+            let _ = write_lines(mut v, "line", line, l.font(.Small, line), colour, width, 4)
+            v.describe_live_polite()
+        }
+        if button is .Some(t) { button_of(mut v, s, t) }
+    }
+}
+
+priv fn button_of(mut v: ui.View<Msg>, s: App, text: Text) {
+    button(mut v, s, .KeyButton, "button", s.say(text), false)
+}
+
+// The hidden field: it shows a dot for each character and never gives the key away, also not to a
+// screen reader or the clipboard.
+priv fn key_field(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let high = l.d.control_height.to_f32()
+    let style = v.style(ui.Style { clip_children: true, ..field_style(s, .Key, !(s.pen.wrong is .No)) })
+    let count: u64 = 0
+    let i: u64 = 0
+    while i < s.pen.key.len() { i = ui.doc.boundary(s.pen.key, i + 1, .After); count += 1 }
+    let dots = std.num.min(count, std.f32.max((wide - 28.0) / DOT_STEP, 0.0).to_u64())
+    v.stack("key", ui.Box { w: .Fixed(wide), h: .Fixed(high) }) { mut v =>
+        focus_ring(mut v, s, .Key, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
+        v.stack("box", ui.Box { h: .Fill, style }) { mut v =>
+            if count == 0 {
+                v.col("hint", ui.Box { pad: ui.Insets.xy(12.0, 8.0) }) { mut v => write(mut v, s, "text", s.say(.KeyHint), .Text, l.p.quiet) }
+            }
+            let (all, focused) = (s.pen.all, s.focus == .Key)
+            let (text, marked) = (ink(l.p.text), ink(l.p.raised))
+            v.canvas_static("dots", ui.Size { w: 0.0, h: 0.0 }) { mut c =>
+                let middle = high / 2.0
+                if all { c.line(ui.canvas.Pt.new(10.0, middle), ui.canvas.Pt.new(14.0 + DOT_STEP * dots.to_f32(), middle), ui.canvas.StrokeStyle { width: 24.0, ink: marked }) }
+                for n in 0..dots { c.arc(ui.canvas.Pt.new(16.0 + DOT_STEP * n.to_f32(), middle), 1.75, 0.0, std.f32.PI * 2.0, ui.canvas.StrokeStyle { width: 3.5, ink: text }) }
+                if focused {
+                    let x = 12.5 + DOT_STEP * dots.to_f32()
+                    c.line(ui.canvas.Pt.new(x, middle - 9.0), ui.canvas.Pt.new(x, middle + 9.0), ui.canvas.StrokeStyle { width: 1.5, ink: text })
+                }
+            }
+        }
+        v.decorative()
+    }
+    v.describe_label(s.say(.KeyName))
+    let dialog = s.dialog is .Some(_)
+    v.on_input { move e => key_input(dialog, move e) }
+    mark(mut v, v.scope_id().child("key"), .Key, "")
+}
+
+/// What the mouse and the keyboard do in the field for the key. Enter presses `Done` in a dialog.
+/// Nothing copies or cuts.
+pub fn key_input(dialog: bool, move e: ui.InputEvent) -> ui.Reply<Msg> {
+    let cmd = e.mods.cmd
+    match move e.kind {
+        .Down { button: .Left, clicks } => if clicks > 1 { .Send(.KeyEdit { edit: .SelectAll }) } else { .Take },
+        .Text { text } => .Send(.KeyEdit { edit: .Put { text: text.clone() } }),
+        .Composing { text: _, caret: _ } => .Take,
+        .Key { key, repeat: _ } => match key {
+            .Backspace | .Delete => .Send(.KeyEdit { edit: if cmd { .Clear } else { .Back } }),
+            .Space => .Take,
+            .Left | .Right | .Up | .Down | .Home | .End => .Take,
+            .Enter => if dialog { .Send(.Press { spot: .Done }) } else { .Take },
+            .Char { ch } => {
+                if !cmd { return .Pass }
+                match ch {
+                    'a' => .Send(.KeyEdit { edit: .SelectAll }),
+                    'v' => .Send(.Clip { clip: .PasteKey, cut: false }),
+                    'c' | 'x' => .Take,
+                    _ => .Pass,
+                }
+            }
+            _ => .Pass,
+        },
+        _ => .Pass,
+    }
+}
+
+priv fn address_field(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let high = l.d.control_height.to_f32()
+    let f = s.pen.address
+    v.stack("address", ui.Box { w: .Fixed(wide), h: .Fixed(high) }) { mut v =>
+        v.rect("back", ui.Box { h: .Fill, style: v.style(field_style(s, .Address, s.pen.address_wrong)) })
+        v.decorative()
+        focus_ring(mut v, s, .Address, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
+        let text = v.style(ui.Style { font: l.font(.Text, f.value), color: .Some(ink(l.p.text)), caret_ink: .Some(ink(l.p.text)), pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+        v.text_field("input", "http://127.0.0.1:8787/v1", f, ui.FieldSpec { w: .Fixed(wide), h: .Fixed(high), font: .Some(l.font(.Text, f.value)), style: text }, |move change| Msg.AddressTyped { change })
+        if s.dialog is .Some(_) { v.on_key(.Enter, ui.Mods {}, .Press { spot: .Done }) }
+        v.describe_label(s.say(.AddressName))
+        mark(mut v, v.last_id(), .Address, "")
+    }
+}

@@ -1,7 +1,7 @@
 namespace app
 
 test "settings come back as they were written" {
-    let s = Settings { folder: "/users/x/Label", theme: "oxygen", mode: "light", language: "de", less_motion: true, landr: true }
+    let s = Settings { folder: "/users/x/Label", theme: "oxygen", mode: "light", language: "de", less_motion: true, landr: true, writer: "local", local_address: "http://127.0.0.1:9000/v1" }
     assert read_settings(s.to_text(), Settings {}) == .Some(s.clone())
     assert s.is_light() && s.tongue() == .German
 }
@@ -9,7 +9,7 @@ test "settings come back as they were written" {
 test "a missing or wrong value keeps the usual one, and unknown keys do no harm" {
     let base = Settings { folder: "/users/x/Music/BloodLabel" }
     assert read_settings("{}", base) == .Some(base.clone())
-    assert read_settings("{\"folder\":\"music\",\"mode\":\"pink\",\"language\":\"fr\",\"landr\":\"yes\",\"more\":1,\"writer\":\"claude\"}", base) == .Some(base.clone())
+    assert read_settings("{\"folder\":\"music\",\"mode\":\"pink\",\"language\":\"fr\",\"landr\":\"yes\",\"more\":1,\"writer\":\"robot\",\"local_address\":\"http://models.example:1/v1\"}", base) == .Some(base.clone())
     assert read_settings("", base) is .None && read_settings("[]", base) is .None && read_settings("{", base) is .None
 }
 

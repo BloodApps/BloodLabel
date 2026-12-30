@@ -17,8 +17,10 @@ pub struct Settings {
     pub language: str = "en"
     /// Only colours and fades move.
     pub less_motion: bool = false
-    /// Who writes the lyrics. Only `"me"` until the package `writer` is there.
+    /// Who writes the lyrics: `"me"`, `"claude"` or `"local"`. The key for Claude is never here.
     pub writer: str = "me"
+    /// Where the model on this computer is, see `is_local_address`.
+    pub local_address: str = "http://127.0.0.1:8787/v1"
     /// Puts the finished files in order for LANDR.
     pub landr: bool = false
 }
@@ -43,6 +45,8 @@ pub fn read_settings(text: str, base: Settings) -> Option<Settings> {
     if text_of(v, "theme") is .Some(id) { if !id.is_empty() { out.theme = move id } }
     if text_of(v, "mode") is .Some(mode) { if mode == "dark" || mode == "light" { out.mode = move mode } }
     if text_of(v, "language") is .Some(language) { if language == "en" || language == "de" { out.language = move language } }
+    if text_of(v, "writer") is .Some(who) { if who == "me" || who == "claude" || who == "local" { out.writer = move who } }
+    if text_of(v, "local_address") is .Some(address) { if is_local_address(address) { out.local_address = move address } }
     if flag_of(v, "less_motion") is .Some(on) { out.less_motion = on }
     if flag_of(v, "landr") is .Some(on) { out.landr = on }
     .Some(out)
@@ -56,6 +60,20 @@ priv fn text_of(v: std.json.Value, key: str) -> Option<str> {
 priv fn flag_of(v: std.json.Value, key: str) -> Option<bool> {
     let .Some(found) = v.get_view(key) else { return .None }
     found.as_bool()
+}
+
+/// Whether `address` is one of this computer that `writer` takes: `http://127.0.0.1:port` or
+/// `http://localhost:port`, with or without `/v1`.
+///
+/// The rule is that of `writer`, which does not make it public. A test compares the two.
+pub fn is_local_address(address: str) -> bool {
+    let text = address.trim().replace("http://localhost:", "http://127.0.0.1:")
+    while text.ends_with("/") { text = text[0..text.len() - 1].clone() }
+    if text.ends_with("/v1") { text = text[0..text.len() - 3].clone() }
+    let start = "http://127.0.0.1:"
+    if !text.starts_with(start) { return false }
+    let port = (try std.num.parse_u64(text[start.len()..text.len()].clone())).ok() ?? 0
+    port > 0 && port <= 65535
 }
 
 /// Where the settings are kept: below `XDG_CONFIG_HOME`, or `.config` in the home folder. "" when
