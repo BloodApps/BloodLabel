@@ -1,0 +1,174 @@
+namespace suno
+
+// The browser comes back to `http://127.0.0.1:<port>/callback` with the code. Any program and any
+// website can call that address, too, so only a request with our `state` ends the wait.
+
+/// What a true callback carries. `iss_promised`: the server said that it always names itself.
+priv struct Expected { state: str, issuer: str, iss_promised: bool }
+
+/// A request read strictly. `Strange` gets this status, and the wait goes on.
+priv enum Callback {
+    Strange { status: u16 },
+    Values { state: str, code: Option<str>, iss: Option<str>, refused: bool },
+}
+
+priv linear struct Caller { fd: std.os.Fd, got: std.bytes.Bytes, since_ns: u64 }
+
+priv enum Look { Waiting, Done, Code { code: str }, Refused }
+
+priv const MAX_CALLERS: u64 = 8
+priv const MAX_REQUEST: u64 = 8192
+priv const CALLER_NS: u64 = 5000000000
+
+/// Waits for the callback on `listener` and returns its code. Wrong requests get an answer and
+/// are forgotten.
+priv fn wait_for_code(listener: std.os.Fd, port: u16, expected: Expected, limit_ms: u32, stopped: () -> bool) -> std.Redacted<str> needs { std.sys.Net, std.sys.Clock } fails { Error } {
+    std.sys.Net.set_nonblocking(listener, true) catch { _ => fail .Offline }
+    let start = std.sys.Clock.now()
+    // Browsers open more connections than they use, so one silent caller must not hold up the rest.
+    let callers: Vec<Caller> = Vec.new_linear()
+    defer close_callers(move callers)
+    loop {
+        if stopped() { fail .Stopped }
+        let now = std.sys.Clock.now()
+        if now - start >= limit_ms.to_u64() * 1000000 { fail .SignInTimedOut }
+        loop {
+            match move (try std.sys.Net.accept_nonblocking(listener)) {
+                .Ok(fd) => {
+                    callers.push_linear(Caller { fd: move fd, got: std.bytes.Bytes.new(), since_ns: now })
+                    if callers.len() > MAX_CALLERS { drop_caller(mut callers, oldest(callers)) }
+                }
+                .Err(_) => break
+            }
+        }
+        let i = 0
+        while i < callers.len() {
+            match look(mut callers[i], port, expected) {
+                .Waiting => {
+                    if now - callers[i].since_ns < CALLER_NS { i += 1 } else { drop_caller(mut callers, i) }
+                }
+                .Done => drop_caller(mut callers, i),
+                .Refused => fail .SignInRefused,
+                .Code { code } => return std.Redacted.new(code.clone()),
+            }
+        }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+}
+
+priv fn close_caller(move c: Caller) needs { std.sys.Net } {
+    let Caller { fd, .. } = move c
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv fn close_callers(move callers: Vec<Caller>) needs { std.sys.Net } {
+    callers.drain_with { move c => close_caller(move c) }
+}
+
+priv fn drop_caller(mut callers: Vec<Caller>, i: u64) needs { std.sys.Net } {
+    match move (try callers.swap_remove(i)) {
+        .Ok(c) => close_caller(move c),
+        .Err(_) => {}
+    }
+}
+
+priv fn oldest(callers: Vec<Caller>) -> u64 {
+    let found = 0
+    for i in 0..callers.len() {
+        if callers[i].since_ns < callers[found].since_ns { found = i }
+    }
+    found
+}
+
+/// Reads what has arrived and answers a whole request.
+priv fn look(mut c: Caller, port: u16, expected: Expected) -> Look needs { std.sys.Net } {
+    loop {
+        let n = std.sys.Net.recv_upto(c.fd, mut c.got, 4096) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind == .WouldBlock { break }
+                return .Done
+            }
+        }
+        if n == 0 || c.got.len() > MAX_REQUEST { return .Done }
+    }
+    let text = std.text.from_utf8_lossy(c.got)
+    let end = text.find("\r\n\r\n") ?? { return .Waiting }
+    match judge(read_request(text[0..end].clone(), port), expected) {
+        .Err(status) => { answer_caller(c.fd, status, FAILED_PAGE); .Done }
+        .Ok(.Some(code)) => { answer_caller(c.fd, 200, DONE_PAGE); .Code { code: code.clone() } }
+        .Ok(.None) => { answer_caller(c.fd, 200, FAILED_PAGE); .Refused }
+    }
+}
+
+/// The code, `None` when the sign-in is over without one, or the status for a request to ignore.
+priv fn judge(callback: Callback, expected: Expected) -> Result<Option<str>, u16> {
+    match callback {
+        .Strange { status } => .Err(status),
+        .Values { state, code, iss, refused } => {
+            if !std.crypto.ct_eq(state, expected.state) { return .Err(400) }
+            if refused { return .Ok(.None) }
+            match iss {
+                .Some(name) => if name != expected.issuer { return .Ok(.None) },
+                .None => if expected.iss_promised { return .Ok(.None) },
+            }
+            if code is .Some(c) && !c.is_empty() { .Ok(.Some(c.clone())) } else { .Ok(.None) }
+        }
+    }
+}
+
+/// Reads the request line and the headers.
+priv fn read_request(head: str, port: u16) -> Callback {
+    let lines = head.split("\r\n")
+    let words = lines[0].split(" ")
+    if words.len() != 3 || words[0] != "GET" || !words[2].starts_with("HTTP/1.") { return .Strange { status: 400 } }
+    let hosts: u32 = 0
+    for i in 1..lines.len() {
+        let colon = lines[i].find(":") ?? continue()
+        if std.text.ascii_lower_str(lines[i][0..colon].clone()) != "host" { continue }
+        hosts += 1
+        // A page of another name that points to this computer has its own name here.
+        if lines[i][colon + 1..lines[i].len()].trim() != "127.0.0.1:$port" { return .Strange { status: 400 } }
+    }
+    if hosts != 1 { return .Strange { status: 400 } }
+    let target = words[1].clone()
+    let question = target.find("?") ?? target.len()
+    if target[0..question] != "/callback" { return .Strange { status: 404 } }
+    let query = if question < target.len() { target[question + 1..target.len()].clone() } else { "" }
+    let values = read_query(query) ?? { return .Strange { status: 400 } }
+    .Values {
+        state: values.lookup("state") ?? "", code: values.lookup("code"), iss: values.lookup("iss"),
+        refused: values.contains("error"),
+    }
+}
+
+/// `None` when a name comes twice or something is not encoded properly.
+priv fn read_query(query: str) -> Option<Map<str, str>> {
+    let values: Map<str, str> = Map.new()
+    for part in query.split("&") {
+        if part.is_empty() { continue }
+        let equals = part.find("=") ?? part.len()
+        let name = decode_value(part[0..equals].clone()) ?? { return .None }
+        let value = if equals < part.len() { decode_value(part[equals + 1..part.len()].clone()) ?? { return .None } } else { "" }
+        if values.contains(name) { return .None }
+        values.insert(name, value)
+    }
+    .Some(values)
+}
+
+priv fn decode_value(text: str) -> Option<str> {
+    let value = ""
+    std.enc.push_percent_decode_form(mut value, text) catch { std.Malformed { .. } => return .None }
+    .Some(value)
+}
+
+priv const DONE_PAGE: str = "<p>Die Anmeldung ist angekommen. Du kannst dieses Fenster schließen.</p><p>The sign-in has arrived. You can close this window.</p>"
+priv const FAILED_PAGE: str = "<p>Diese Anmeldung hat nicht geklappt. Versuche es in BloodLabel noch einmal.</p><p>This sign-in did not work. Try again in BloodLabel.</p>"
+
+/// Sends a fixed page. It never contains anything from the request.
+priv fn answer_caller(fd: std.os.Fd, status: u16, text: str) needs { std.sys.Net } {
+    let reason = if status == 200 { "OK" } else if status == 404 { "Not Found" } else { "Bad Request" }
+    let page = "<!doctype html><meta charset=\"utf-8\"><title>BloodLabel</title>$text"
+    let answer = "HTTP/1.1 $status $reason\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.len()}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\n\r\n$page"
+    std.sys.Net.send(fd, answer) ?? ()
+    std.sys.Net.shutdown_write(fd) ?? ()
+}

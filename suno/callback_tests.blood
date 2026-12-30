@@ -1,0 +1,186 @@
+namespace suno
+
+priv fn callback_listener() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+}
+
+/// The code, or why the wait ended.
+priv fn waited(l: std.os.Fd, port: u16, promised: bool, limit_ms: u32) -> Result<str, Error> needs { std.sys.Net, std.sys.Clock } {
+    try {
+        let code = wait_for_code(l, port, Expected { state: "S", issuer: "https://example.invalid", iss_promised: promised }, limit_ms, { => false })?
+        code.expose().to_owned()
+    }
+}
+
+/// Sends `text` on a new connection and returns the whole answer.
+priv fn send_text(port: u16, text: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, text)?
+    let got = std.bytes.Bytes.new()
+    while std.sys.Net.recv(fd, mut got)? > 0 {}
+    std.text.from_utf8_lossy(got)
+}
+
+priv fn visit(port: u16, target: str) -> str needs { std.sys.Net } fails { std.sys.IoError } {
+    send_text(port, "GET $target HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n")?
+}
+
+test "a callback with a wrong state is ignored and the right one still works" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let l = callback_listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (code, answers) = all {
+            waited(l, port, false, 3000),
+            [visit(port, "/callback?code=bad&state=T")?, visit(port, "/callback?code=bad")?, visit(port, "/callback?code=good%2B1&state=S")?]
+        }
+        assert answers[0].starts_with("HTTP/1.1 400 ")
+        assert answers[1].starts_with("HTTP/1.1 400 ")
+        assert answers[2].starts_with("HTTP/1.1 200 ")
+        assert code == .Ok("good+1")
+    }
+}
+
+test "doubled values, other paths, methods and hosts are refused" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let l = callback_listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let good = "/callback?code=a&state=S"
+        let texts = [
+            "GET /callback?code=a&code=b&state=S HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n",
+            "GET /callback?code=a&state=S&state=S HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n",
+            "GET /callback?code=a%ff&state=S HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n",
+            "GET /other?code=a&state=S HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n",
+            "GET /callback/?code=a&state=S HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n",
+            "GET http://127.0.0.1:$port/callback?code=a&state=S HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n",
+            "POST $good HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n",
+            "GET $good HTTP/1.1\r\nHost: evil.invalid\r\n\r\n",
+            "GET $good HTTP/1.1\r\nHost: localhost:$port\r\n\r\n",
+            "GET $good HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nHost: evil.invalid\r\n\r\n",
+            "GET $good HTTP/1.1\r\n\r\n",
+            "GET $good\r\nHost: 127.0.0.1:$port\r\n\r\n",
+            "\r\n\r\n",
+        ]
+        let (code, answers) = all {
+            waited(l, port, false, 4000),
+            {
+                let answers: Vec<str> = []
+                for text in texts { answers.push(send_text(port, text)?) }
+                let _ = visit(port, "/callback?code=last&state=S")?
+                answers
+            }
+        }
+        for answer in answers { assert answer.starts_with("HTTP/1.1 400 ") || answer.starts_with("HTTP/1.1 404 ") }
+        assert code == .Ok("last")
+    }
+}
+
+test "an error with a wrong state is ignored, with the right state it ends the sign-in" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let l = callback_listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (code, answers) = all {
+            waited(l, port, false, 3000),
+            [visit(port, "/callback?error=access_denied&state=T")?, visit(port, "/callback?error=access_denied&state=S")?]
+        }
+        assert answers[0].starts_with("HTTP/1.1 400 ")
+        assert answers[1].starts_with("HTTP/1.1 200 ")
+        assert code == .Err(.SignInRefused)
+        for target in ["/callback?state=S", "/callback?state=S&code=", "/callback?state=S&code=a&error=x"] {
+            let (none, _) = all { waited(l, port, false, 3000), visit(port, target)? }
+            assert none == .Err(.SignInRefused)
+        }
+    }
+}
+
+test "the callback must come from the server we asked" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let l = callback_listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (missing, _) = all { waited(l, port, true, 3000), visit(port, "/callback?code=a&state=S")? }
+        assert missing == .Err(.SignInRefused)
+        let (wrong, _) = all { waited(l, port, false, 3000), visit(port, "/callback?code=a&state=S&iss=https%3A%2F%2Fevil.invalid")? }
+        assert wrong == .Err(.SignInRefused)
+        let (right, _) = all { waited(l, port, true, 3000), visit(port, "/callback?code=a&state=S&iss=https%3A%2F%2Fexample.invalid")? }
+        assert right == .Ok("a")
+    }
+}
+
+test "silent and endless connections do not hold up the sign-in" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let l = callback_listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let start = std.perf.now_ns()
+        let (code, _) = all {
+            waited(l, port, false, 4000),
+            {
+                let open: Vec<std.os.Fd> = Vec.new_linear()
+                defer open.drain_with { move fd => std.sys.Net.close_quiet(move fd) }
+                // More than it looks at: the oldest has to go.
+                for _ in 0..9 { open.push_linear(std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?) }
+                let endless = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+                defer std.sys.Net.close_quiet(move endless)
+                std.sys.Net.send(endless, std.text.repeat("a", 9000)) ?? ()
+                let _ = visit(port, "/callback?code=a&state=S")?
+            }
+        }
+        assert code == .Ok("a")
+        assert std.perf.now_ns() - start < 1000000000
+    }
+}
+
+test "a request in two pieces is put together" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let l = callback_listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (code, _) = all {
+            waited(l, port, false, 3000),
+            {
+                let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+                defer std.sys.Net.close_quiet(move fd)
+                std.sys.Net.send(fd, "GET /callback?code=a&sta")?
+                pause(100)
+                std.sys.Net.send(fd, "te=S HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n")?
+                pause(100)
+            }
+        }
+        assert code == .Ok("a")
+    }
+}
+
+test "the page repeats nothing from the request" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        let l = callback_listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (_, answers) = all {
+            waited(l, port, false, 3000),
+            [visit(port, "/callback?error=%3Cscript%3Ex&state=T")?, visit(port, "/callback?error=%3Cscript%3Ex&state=S")?]
+        }
+        for answer in answers {
+            assert !answer.contains("script")
+            for line in ["Cache-Control: no-store", "Referrer-Policy: no-referrer", "Content-Security-Policy: default-src 'none'", "Connection: close"] {
+                assert answer.contains("\r\n$line\r\n")
+            }
+        }
+    }
+}
+
+test "the wait ends at its limit, and at once when stopped" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live } {
+        let l = callback_listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        assert waited(l, port, false, 100) == .Err(.SignInTimedOut)
+        let start = std.perf.now_ns()
+        let stopped = try wait_for_code(l, port, Expected { state: "S", issuer: "", iss_promised: false }, 5000, { => true })
+        assert stopped.err() == .Some(.Stopped)
+        assert std.perf.now_ns() - start < 500000000
+    }
+}
