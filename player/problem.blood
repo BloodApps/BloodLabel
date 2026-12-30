@@ -7,6 +7,8 @@ pub enum Problem {
     Unreadable { detail: str },
     /// Neither MP3 nor WAV.
     NotASong,
+    /// A WAV or MP3 that holds not one sample.
+    NoSound,
     /// An MP3 with the rare "free format", which has no fixed bitrate.
     FreeFormat,
     /// The ID3 tag in front of an MP3 has a size that cannot be true.
@@ -31,6 +33,7 @@ pub fn Problem.text(p: Problem) -> str {
     match p {
         .Unreadable { detail } => "The file cannot be read: $detail.",
         .NotASong => "This is neither an MP3 nor a WAV file.",
+        .NoSound => "There is no sound in this file.",
         .FreeFormat => "This MP3 uses the free format, which is not supported.",
         .BadTag => "The tag at the start of this MP3 is damaged.",
         .BadWav { detail } => "This WAV file cannot be played: $detail.",

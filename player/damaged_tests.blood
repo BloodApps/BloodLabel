@@ -89,6 +89,21 @@ test "a WAV whose sizes lie has a message" {
     }
 }
 
+test "a file without any sound says so" {
+    provide { Decoder } {
+        let wav = taken(riff(joined(fmt(1, 2, 44100, 4, 16).view_of(), sound_data(0).view_of()).view_of()))
+        assert wav.samples.len() == 0 && wav.problem == .Some(.NoSound)
+        // Only the frame with the information about the song, and it counts no other.
+        let data = stereo_44100()
+        let first = data.slice(0, frames_of(data)[1])
+        let count: u64 = 0
+        while !has(first, count, b"Info") { count += 1 }
+        for i in (count + 8)..(count + 12) { first[i] = 0 }
+        let mp3 = taken(move first)
+        assert mp3.samples.len() == 0 && mp3.problem == .Some(.NoSound)
+    }
+}
+
 test "odd sample rates and float samples that are far too loud are played or refused" {
     provide { Decoder } {
         for rate in [8000u64, 8001, 11025, 96000, 191999, 192000] {

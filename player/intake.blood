@@ -132,6 +132,7 @@ priv fn intake_step(mut i: Intake, mut pages: Vec<Vec<i16>>) -> Step needs { Dec
     } else {
         flush(mut i, mut pages)
         if i.cut_off && (i.problem is .None || i.frames == 0) { i.problem = .Some(.CutOff) }
+        if i.problem is .None && i.frames == 0 { i.problem = .Some(.NoSound) }
     }
     if i.page.len() > 0 { pages.push(std.mem.replace(mut i.page, [])) }
     i.wav = .None
