@@ -338,3 +338,30 @@ test "a new speaker starts with a fade" {
     assert mixer_position(m) == 8 * BLOCK
     assert hardest_edge(after.samples) <= SOFT / 2
 }
+
+test "a switch to a shorter version behind its end ends playback" {
+    let m = mixer_new()
+    add_counter(mut m, 1, 10)
+    add_counter(mut m, 2, 2)
+    let t = tape()
+    mixer_play(mut m, 1)
+    mixer_jump(mut m, 6 * PAGE)
+    t.run(mut m, 3)
+    mixer_switch(mut m, 2)
+    t.run(mut m, 3)
+    assert mixer_state(m) is .Ended
+    assert mixer_position(m) == 2 * PAGE
+    // Switching back goes on from there.
+    mixer_switch(mut m, 1)
+    t.run(mut m, 3)
+    assert mixer_state(m) is .Playing
+    assert mixer_position(m) > 2 * PAGE && mixer_position(m) < 3 * PAGE
+    // Paused, the position stays, and going on starts the shorter song again.
+    mixer_switch(mut m, 1)
+    mixer_jump(mut m, 6 * PAGE)
+    mixer_pause(mut m)
+    mixer_switch(mut m, 2)
+    assert mixer_state(m) is .Paused && mixer_position(m) == 6 * PAGE
+    mixer_resume(mut m)
+    assert mixer_position(m) == 0
+}

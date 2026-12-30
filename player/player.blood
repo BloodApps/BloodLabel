@@ -253,6 +253,12 @@ pub fn Player.set_volume(p: Player, volume: f32) {
 }
 
 /// Switches to another version at the same position, to compare them, playing or paused as before.
+///
+/// A version that is shorter than the position ends playback when it plays: the state is `Ended`
+/// and the position is its end, and switching back goes on from there. Paused, the position stays, but
+/// `Player.resume` then starts the shorter version from its beginning. A version that still loads
+/// waits until it is there, or ends when it turns out to be shorter. `Player.next_version` does
+/// the same.
 pub fn Player.switch_to(p: Player, song: Song) {
     p.tell(.Switch { song: song.id })
 }
