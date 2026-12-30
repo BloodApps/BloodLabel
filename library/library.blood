@@ -21,6 +21,10 @@ pub enum Error {
     Exists { path: str },
     /// A version id needs 1 to 100 characters: letters without accents, digits, `-` or `_`.
     BadVersionId,
+    /// The bytes do not begin like a PNG picture.
+    NotPng,
+    /// The bytes do not begin like a WAV or MP3 file.
+    UnknownSound,
 }
 
 /// Something read from the library. Change `value`, then save it.

@@ -54,3 +54,158 @@ test "lyrics that cannot be used" {
         assert std.sys.Fs.read_link(path)? == "/l/A/artist.json"
     }
 }
+
+priv const FOLDER: str = "/l/A/songs/S"
+
+/// Only the first bytes of a picture and of sounds, with something to tell them apart.
+priv fn png(rest: str) -> Vec<u8> {
+    let picture: Vec<u8> = [0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n']
+    picture.push_str(rest)
+    picture
+}
+priv fn wav(rest: str) -> Vec<u8> { bytes("RIFF1234WAVE$rest") }
+priv fn mp3(rest: str) -> Vec<u8> { bytes("ID3$rest") }
+
+test "pictures" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        let artist = first_artist()?
+        assert lib.picture(artist)?.is_none()
+        assert lib.cover(song)?.is_none()
+        lib.set_picture(artist, png("one").view_of())?
+        lib.set_cover(song, png("two").view_of())?
+        assert lib.picture(artist)? == .Some("/l/A/picture.png")
+        assert lib.cover(song)? == .Some("$FOLDER/cover.png")
+        assert std.sys.Fs.read("/l/A/picture.png")? == png("one")
+        assert std.sys.Fs.read("$FOLDER/cover.png")? == png("two")
+        lib.set_cover(song, png("three").view_of())?
+        assert std.sys.Fs.read("$FOLDER/cover.png")? == png("three")
+        for bad in [bytes("GIF89a"), [], png("")[0..7].to_vec()] {
+            assert try { lib.set_cover(song, bad.view_of())?; false } catch { Error.NotPng => true, _ => ? }
+            assert try { lib.set_picture(artist, bad.view_of())?; false } catch { Error.NotPng => true, _ => ? }
+        }
+        assert std.sys.Fs.read("$FOLDER/cover.png")? == png("three")
+        assert is_tidy()?
+    }
+}
+
+test "a picture that is a link" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        std.sys.Fs.write("/elsewhere.png", png("mine"))?
+        std.sys.Fs.symlink("/elsewhere.png", "$FOLDER/cover.png")?
+        assert lib.cover(song)?.is_none()
+        assert try { lib.set_cover(song, png("new").view_of())?; false } catch { Error.Link { .. } => true, _ => ? }
+        assert std.sys.Fs.read_link("$FOLDER/cover.png")? == "/elsewhere.png"
+    }
+}
+
+test "kinds of sound" {
+    assert sound_name(wav("").view_of())? == "song.wav"
+    assert sound_name(mp3("").view_of())? == "song.mp3"
+    let bare: Vec<u8> = [0xff, 0xfb, 0x90]
+    assert sound_name(bare.view_of())? == "song.mp3"
+    let aac: Vec<u8> = [0xff, 0xf1, 0x50]
+    let half: Vec<u8> = [0xff]
+    for bad in [aac, half, bytes("text"), bytes("RIFF1234AVI "), bytes("RIFF")] {
+        assert (try sound_name(bad.view_of())) is .Err(Error.UnknownSound)
+    }
+}
+
+test "choose a version" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        assert lib.sound(song)?.is_none()
+        lib.choose(mut song, "one", mp3("1").view_of())?
+        assert song.value.chosen_version == .Some("one")
+        assert lib.sound(song)? == .Some("$FOLDER/song.mp3")
+
+        song.value.state = .Kept
+        lib.choose(mut song, "two", wav("2").view_of())?
+        assert lib.sound(song)? == .Some("$FOLDER/song.wav")
+        assert std.sys.Fs.read("$FOLDER/song.wav")? == wav("2")
+        assert !std.sys.Fs.exists("$FOLDER/song.mp3")?
+        assert std.sys.Fs.list("$FOLDER/.trash")?.is_empty()
+        // Other changes are saved with it.
+        assert first_song()?.value == song.value
+        assert first_song()?.value.state is .Kept
+        assert first_song()?.value.chosen_version == .Some("two")
+
+        // Not downloaded, so there is no sound, and not that of another version.
+        lib.choose(mut song, "one", [])?
+        assert lib.sound(song)?.is_none()
+        lib.save(mut song)?
+        assert first_song()?.value.chosen_version == .Some("one")
+        assert is_tidy()?
+    }
+}
+
+test "choose the same version again" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        lib.choose(mut song, "one", mp3("1").view_of())?
+        song.value.state = .Ready
+        lib.choose(mut song, "one", [])?
+        assert std.sys.Fs.read("$FOLDER/song.mp3")? == mp3("1")
+        assert first_song()?.value.state is .Ready
+        lib.choose(mut song, "one", wav("1").view_of())?
+        assert lib.sound(song)? == .Some("$FOLDER/song.wav")
+        assert !std.sys.Fs.exists("$FOLDER/song.mp3")?
+    }
+}
+
+test "choose changes nothing when it is refused" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        lib.choose(mut song, "one", mp3("1").view_of())?
+        assert try { lib.choose(mut song, "two", bytes("text").view_of())?; false } catch { Error.UnknownSound => true, _ => ? }
+        assert song.value.chosen_version == .Some("one")
+        assert first_song()?.value.chosen_version == .Some("one")
+
+        let edited = r#"{"format":1,"title":"By hand","chosen_version":"one"}"#
+        by_hand("$FOLDER/song.json", edited)?
+        assert try { lib.choose(mut song, "two", wav("2").view_of())?; false } catch { Error.ChangedOnDisk { .. } => true, _ => ? }
+        assert song.value.chosen_version == .Some("one")
+        assert std.sys.Fs.read_text("$FOLDER/song.json")? == edited
+        assert std.sys.Fs.read("$FOLDER/song.mp3")? == mp3("1")
+        assert !std.sys.Fs.exists("$FOLDER/song.wav")?
+        assert is_tidy()?
+    }
+}
+
+test "choose keeps a link or folder in place of the sound" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        std.sys.Fs.write("/elsewhere.wav", wav("mine"))?
+        std.sys.Fs.symlink("/elsewhere.wav", "$FOLDER/song.wav")?
+        assert lib.sound(song)?.is_none()
+        assert try { lib.choose(mut song, "two", [])?; false } catch { Error.Link { .. } => true, _ => ? }
+        std.sys.Fs.remove("$FOLDER/song.wav")?
+        by_hand("$FOLDER/song.wav/mine.txt", "mine")?
+        assert lib.sound(song)?.is_none()
+        assert try { lib.choose(mut song, "two", [])?; false } catch { Error.Damaged { .. } => true, _ => ? }
+        assert std.sys.Fs.read_text("$FOLDER/song.wav/mine.txt")? == "mine"
+        assert first_song()?.value.chosen_version.is_none()
+    }
+}
+
+test "a sound placed by hand" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        by_hand("$FOLDER/song.mp3", "ID3")?
+        assert lib.sound(song)? == .Some("$FOLDER/song.mp3")
+        by_hand("$FOLDER/song.wav", "RIFF")?
+        assert lib.sound(song)? == .Some("$FOLDER/song.wav")
+        // Both make way for another version.
+        lib.choose(mut song, "two", [])?
+        assert lib.sound(song)?.is_none()
+        assert !std.sys.Fs.exists("$FOLDER/song.mp3")?
+    }
+}

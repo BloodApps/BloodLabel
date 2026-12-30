@@ -63,22 +63,30 @@ priv fn discard(path: str) needs { std.sys.Fs } {
     std.sys.Fs.remove_tree(path) catch { std.sys.IoError { kind, .. } => { let _ = kind } }
 }
 
-/// Whether `path` itself is a link. Nothing there is no link.
+/// What is at `path`, without following a link. `.None` means nothing.
+priv fn kind_of(path: str) -> Option<std.sys.FileKind> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { .Some(std.sys.Fs.stat(path)?.kind) } catch {
+        error => if error.kind == std.sys.IoKind.NotFound { .None } else { fail error },
+    }
+}
+
 priv fn is_link(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    try { std.sys.Fs.stat(path)?.kind is .Symlink } catch {
-        error => if error.kind == std.sys.IoKind.NotFound { false } else { fail error },
+    kind_of(path)? is .Some(std.sys.FileKind.Symlink)
+}
+
+/// Whether a file is at `path`. Fails for a link or a folder, which the package never touches.
+priv fn is_there(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    match kind_of(path)? {
+        .None => false,
+        .Some(.File) => true,
+        .Some(.Symlink) => fail .Link { path: path.clone() },
+        .Some(.Dir) | .Some(.Other) => fail .Damaged { path: path.clone(), detail: "not a file" },
     }
 }
 
 priv fn read_file(path: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
-    let kind = try { std.sys.Fs.stat(path)?.kind } catch {
-        error => if error.kind == std.sys.IoKind.NotFound { fail Error.Missing { path: path.clone() } } else { fail error },
-    }
-    match kind {
-        .File => std.sys.Fs.read(path)?,
-        .Symlink => fail .Link { path: path.clone() },
-        .Dir | .Other => fail .Damaged { path: path.clone(), detail: "not a file" },
-    }
+    if !is_there(path)? { fail .Missing { path: path.clone() } }
+    std.sys.Fs.read(path)?
 }
 
 /// Like `read_file`, but no file counts as an empty one.
@@ -167,6 +175,11 @@ priv fn to_trash(path: str) -> Deleted needs { std.sys.Fs } fails { std.sys.IoEr
     sync_dir(slot)?
     sync_dir(parent(path))?
     Deleted { name: name.clone(), path: "$slot/$name" }
+}
+
+/// Undoes a rename after a failure, which matters more than one in here.
+priv fn put_back(from: str, to: str) needs { std.sys.Fs } {
+    std.sys.Fs.rename(from, to) catch { std.sys.IoError { kind, .. } => { let _ = kind } }
 }
 
 /// What the trash in `dir` holds, the last deleted first.
