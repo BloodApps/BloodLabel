@@ -22,6 +22,8 @@ pub fn Library.lyrics(_lib: Library, song: Entry<Song>) -> Lyrics needs { std.sy
 /// Saves `lyrics` exactly as they are. Fails with `ChangedOnDisk` if somebody changed or deleted
 /// the file since it was read. After any failure the old text is still whole.
 pub fn Library.save_lyrics(lib: Library, mut lyrics: Lyrics) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
     let new = std.bytes.of_str(lyrics.text)
     update(lib, lyrics.file, mut lyrics.seen, move new)?
 }
@@ -34,6 +36,8 @@ pub fn Library.picture(_lib: Library, artist: Entry<Artist>) -> Option<str> need
 /// Sets or replaces the picture of the artist. `png` is a whole PNG file, of which only the first
 /// bytes are checked. Fails with `NotPng`, or with `Link` if the old picture is a link.
 pub fn Library.set_picture(lib: Library, artist: Entry<Artist>, png: [u8]) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
     set_png(lib, "${artist.folder()}/picture.png", png)?
 }
 
@@ -44,6 +48,8 @@ pub fn Library.cover(_lib: Library, song: Entry<Song>) -> Option<str> needs { st
 
 /// Sets or replaces the cover of the song, like `Library.set_picture`.
 pub fn Library.set_cover(lib: Library, song: Entry<Song>, png: [u8]) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
     set_png(lib, "${song.folder()}/cover.png", png)?
 }
 
@@ -68,7 +74,9 @@ pub fn Library.sound(_lib: Library, song: Entry<Song>) -> Option<str> needs { st
 /// may be missing: choose it again.
 pub fn Library.choose(lib: Library, mut song: Entry<Song>, suno_id: str, sound: [u8]) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
     let sound_file = if sound.is_empty() { "" } else { sound_name(sound)? }
-    if sound.is_empty() && song.value.chosen_version == .Some(suno_id.clone()) { return lib.save(mut song)? }
+    let lock = hold(lib)?
+    defer release(move lock)
+    if sound.is_empty() && song.value.chosen_version == .Some(suno_id.clone()) { return save_entry(lib, mut song)? }
     let folder = song.folder()
     // `song.value` changes only once the file has: a save after a failure must not pair the new
     // id with the old sound.

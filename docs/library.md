@@ -34,6 +34,7 @@ The library folder is never inside the source code repository.
       .trash/
   .trash/
   .bloodlabel-tmp/                unfinished writes, only the app uses it
+  .bloodlabel.lock                empty, keeps two running apps apart
 ```
 
 - A folder in `<library>` is an artist if it holds `artist.json`. A folder without `artist.json` but with a `songs` folder is reported as a problem. Other folders and files are ignored, so the library can share a folder with other things.
@@ -205,10 +206,11 @@ To undo by hand, move the folder back. Nothing empties the trash by itself. To f
 ## Crashes and a full disk
 
 - Everything new is first written completely into `.bloodlabel-tmp`, forced to the disk, and then moved to its place in one step. So a file holds either the old or the new content, and a new artist or song is there completely or not at all. A full disk is noticed before anything changes.
-- After a crash, `.bloodlabel-tmp` can hold leftovers. The app deletes this folder when it opens the library.
+- After a crash, `.bloodlabel-tmp` can hold leftovers. The app deletes this folder when it opens the library, unless another app is writing right now.
 - Renaming takes two steps. After a crash in between, the new name is saved and the folder still has the old one.
 - Choosing another version first moves the old sound to `<song>/.trash/<number>/`, and removes it from there once everything is done. After a crash in between, the song may have no sound, but never the sound of another version. The old sound is then still in that folder.
-- If the app runs twice, the second start can make a save in the first one fail with an error. Nothing saved is lost.
+- If the app runs twice, each change waits until the other app has finished its own. The apps lock `.bloodlabel.lock` for that. The system ends the lock when an app crashes, so a file that is still there blocks nothing. Do not delete it while the app runs.
+- Some network disks have no locks. There, leftovers in `.bloodlabel-tmp` stay until you delete them, and of two changes to the same file in the same instant one can be lost.
 
 Files are readable for all users of the computer (mode 0644), unless the folders above forbid it.
 

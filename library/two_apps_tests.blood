@@ -1,0 +1,95 @@
+namespace library
+
+/// Another app opens the library each time a staged file is complete.
+layer OpenWhileSaving: std.sys.Fs needs { std.sys.Fs } {
+    fn rename_os(from: std.path.OsPath, to: std.path.OsPath) fails { std.sys.IoError } {
+        std.sys.Fs.rename_os(from, to)?
+        let _ = Library.open("/l")?
+    }
+    ..
+}
+
+test "another app that starts does not disturb a write" {
+    provide { std.sys.MemFs, OpenWhileSaving } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        song.value.idea = "new"
+        lib.save(mut song)?
+        lib.choose(mut song, "one", mp3("1").view_of())?
+        lib.set_cover(song, png("one").view_of())?
+        let _ = lib.create_version(song, quiet())?
+        assert first_song()?.value == song.value
+        assert holds("$FOLDER/song.mp3", "ID31")
+        assert artist_names(lib)? == ["A"]
+        assert lib.artists()?.problems.is_empty()
+        assert version_ids(lib, song)? == [ID]
+    }
+}
+
+/// Whether the call asked for the lock. The disk in memory does not wait for it, but fails.
+@inline
+priv fn is_busy(kind: std.sys.IoKind) -> bool { kind == std.sys.IoKind.WouldBlock }
+
+test "every write waits for the other app" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        let artist = first_artist()?
+        let version = lib.create_version(song, quiet())?
+        let lyrics = lib.lyrics(song)?
+        let deleted = lib.delete_artist(lib.create_artist(mira())?)?
+        by_hand("/l/$STAGING/7/file", "of the other app")?
+        let .Some(other) = hold(lib)? else { fail std.NotFound {} }
+        defer release(.Some(move other))
+
+        assert try { lib.save(mut song)?; false } catch { std.sys.IoError { kind, .. } => is_busy(kind), _ => ? }
+        assert try { let _ = lib.create_artist(mira())?; false } catch { std.sys.IoError { kind, .. } => is_busy(kind), _ => ? }
+        assert try { let _ = lib.create_song(artist, boats())?; false } catch { std.sys.IoError { kind, .. } => is_busy(kind), _ => ? }
+        assert try { let _ = lib.create_version(song, Version { suno_id: "a" })?; false } catch { std.sys.IoError { kind, .. } => is_busy(kind), _ => ? }
+        assert try { lib.rename_artist(mut artist)?; false } catch { std.sys.IoError { kind, .. } => is_busy(kind), _ => ? }
+        assert try { lib.rename_song(mut song)?; false } catch { std.sys.IoError { kind, .. } => is_busy(kind), _ => ? }
+        assert try { let _ = lib.delete_artist(artist)?; false } catch { std.sys.IoError { kind, .. } => is_busy(kind), _ => ? }
+        assert try { let _ = lib.delete_song(song)?; false } catch { std.sys.IoError { kind, .. } => is_busy(kind), _ => ? }
+        assert try { let _ = lib.delete_version(version)?; false } catch { std.sys.IoError { kind, .. } => is_busy(kind), _ => ? }
+        assert try { lib.undo(deleted)?; false } catch { std.sys.IoError { kind, .. } => is_busy(kind), _ => ? }
+        assert try { lib.save_lyrics(mut lyrics)?; false } catch { std.sys.IoError { kind, .. } => is_busy(kind), _ => ? }
+        assert try { lib.set_picture(artist, png("").view_of())?; false } catch { std.sys.IoError { kind, .. } => is_busy(kind), _ => ? }
+        assert try { lib.set_cover(song, png("").view_of())?; false } catch { std.sys.IoError { kind, .. } => is_busy(kind), _ => ? }
+        assert try { lib.choose(mut song, "a", [])?; false } catch { std.sys.IoError { kind, .. } => is_busy(kind), _ => ? }
+
+        // Reading and opening do not wait, and opening leaves the unfinished write alone.
+        assert artist_names(Library.open("/l")?)? == ["A"]
+        assert holds("/l/$STAGING/7/file", "of the other app")
+    }
+}
+
+/// A disk without locks, such as some network disks.
+layer NoLocks: std.sys.Fs needs { std.sys.Fs } {
+    fn lock(_fd: std.os.Fd, _how: std.os.FlockMode) fails { std.sys.IoError } { fail std.sys.io_of(std.os.ENOTSUP, "") }
+    ..
+}
+
+test "a disk without locks" {
+    provide { std.sys.MemFs, NoLocks } {
+        let song = one_song()?
+        by_hand("/l/$STAGING/7/file", "maybe of another app")?
+        let lib = Library.open("/l")?
+        song.value.idea = "new"
+        lib.save(mut song)?
+        assert first_song()?.value == song.value
+        assert holds("/l/$STAGING/7/file", "maybe of another app")
+    }
+}
+
+test "the lock file is not part of the library" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        assert std.sys.Fs.exists("/l/.bloodlabel.lock")?
+        assert artist_names(lib)? == ["A"]
+        assert lib.artists()?.problems.is_empty()
+        lib.save(mut song)?
+        // It stays, or two apps could each lock a file of their own.
+        assert std.sys.Fs.exists("/l/.bloodlabel.lock")?
+    }
+}

@@ -8,6 +8,8 @@ namespace library
 priv const STAGING: str = ".bloodlabel-tmp"
 /// Holds what was deleted, in numbered folders.
 priv const TRASH: str = ".trash"
+/// `lock_path` makes `.bloodlabel.lock` of it. The file stays, or two apps could each lock another.
+priv const LOCK: str = "bloodlabel"
 
 priv fn parent(path: str) -> str { std.path.parent(path) ?? "" }
 
@@ -52,6 +54,39 @@ priv fn slot_number(name: str) -> u64 {
     if name.len() > 18 { return 0 }
     let n = std.num.parse_u64(name) ?? 0
     if "$n" == name { n } else { 0 }
+}
+
+/// Waits until no other app writes in this library, and keeps others waiting until `release`.
+/// The system also releases it when the app ends or crashes. Every public function that changes
+/// something holds it once, from its first check to its last step: a second `hold` in the same
+/// call would wait for ever. `.None` means that this disk has no locks. Then nobody cleans the
+/// staging folder, and slots still keep two writes apart, because creating a folder cannot
+/// succeed twice.
+priv fn hold(lib: Library) -> Option<std.sys.Fs.Lock> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { .Some(std.sys.Fs.lock_path("${lib.root}/$LOCK")?) } catch {
+        error => if has_no_locks(error.kind) { .None } else { fail error },
+    }
+}
+
+priv fn release(move lock: Option<std.sys.Fs.Lock>) needs { std.sys.Fs } {
+    match move lock {
+        .Some(held) => std.sys.Fs.Lock.release(move held),
+        .None => {},
+    }
+}
+
+priv fn has_no_locks(kind: std.sys.IoKind) -> bool {
+    // ENOLCK on Linux, from a network disk without a lock service. `std.os` does not name it.
+    let no_lock_service = std.sys.IoKind.Other { code: 37 }
+    kind == std.sys.io_of(std.os.ENOTSUP, "").kind || kind == std.sys.io_of(std.os.ENOSYS, "").kind || kind == no_lock_service
+}
+
+/// Removes what a crash left in the staging folder, but only if nobody can be writing there.
+/// Ignores failures: a library that cannot be written can still be read.
+priv fn clean_staging(root: str) needs { std.sys.Fs } {
+    let lock = std.sys.Fs.try_lock_path("$root/$LOCK") catch { std.sys.IoError { .. } => .None }
+    if lock.is_some() { discard("$root/$STAGING") }
+    release(move lock)
 }
 
 priv fn staging(lib: Library) -> str needs { std.sys.Fs } fails { std.sys.IoError, Error } {
