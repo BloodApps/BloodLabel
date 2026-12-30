@@ -2,7 +2,7 @@
 
 BloodLabel uses the user's own Suno account through [Suno's official MCP server](https://suno.com/mcp). It needs no key and spends the credits of the user's plan. Unofficial "Suno API" services and browser cookies are not used, because they risk the account.
 
-**State:** everything below works against a fake server. The real Suno has not been tried yet (#27).
+**State:** everything below works against a fake server. A test with the real Suno (#27) worked for sign-in, credits, plan, voices, making two songs and repeating that order without paying again. Playing inside the app does not work, and a download that costs a credit has not been tried.
 
 | Works against the fake server | Function of `suno.Suno` |
 |---|---|
@@ -13,7 +13,7 @@ BloodLabel uses the user's own Suno account through [Suno's official MCP server]
 | Follow songs | `wait`, `song` |
 | Download as MP3 or WAV, and spend a download credit only after a yes | `download`, `accept`, `save` |
 
-**Listening** is open until #27. `song_url` is a web page and not a sound file. Suno's tool descriptions name a stream address, and `try_stream` checks whether our sign-in may call it. If not, the app opens the song's page or downloads the song, which can cost a download credit.
+**Listening:** `song_url` is a web page and not a sound file. Suno's stream address answered our sign-in with 403, so the app cannot stream a song. It opens the song's page, or downloads the song, which can cost a download credit.
 
 ## Using it
 
@@ -44,7 +44,8 @@ A program provides `{ secrets.Host, suno.Curl, suno.Browser.System, suno.Suno.Li
 
 ## Not known yet
 
-Only the real test can show whether Suno accepts the registration and the callback address, which protocol version it speaks, and whether a repeated key really returns the first songs. The names of the credit fields in `account-usage` are not documented: `account` tries a few likely ones, and `None` means that it found nothing.
+- Whether a download that costs a credit works with Suno. The test stopped at the question.
+- Whether sign-out and renewing the token work with Suno.
 
 ## Limits from Suno's terms
 
