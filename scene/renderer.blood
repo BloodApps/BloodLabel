@@ -1,0 +1,111 @@
+/// Draws a `World` with our own wgpu pipelines into a texture that `ui` shows as an image.
+namespace scene
+
+/// The C side, `linux/scene_wgpu.c`. A negative result means that it did not work.
+pub extern service Gpu {
+    fn open(host: u64, mut name: [u8]) -> i64 = "br_scene_open"
+    fn software(id: i64) -> u32 = "br_scene_software"
+    fn mesh(id: i64, vertices: [f32], indices: [u32]) -> i64 = "br_scene_mesh"
+    fn texture(id: i64, rgba: [u8], w: u32, h: u32, levels: u32) -> i64 = "br_scene_texture"
+    fn resize(id: i64, w: u32, h: u32) -> i64 = "br_scene_resize"
+    fn render(id: i64, frame: [f32], draws: [f32], list: [u32]) -> i64 = "br_scene_render"
+    fn show(id: i64, slot: u32) -> i64 = "br_scene_show"
+    fn wait(id: i64) = "br_scene_wait"
+    fn read(id: i64, mut rgba: [u8]) -> i64 = "br_scene_read"
+    fn on_screen(host: u64) -> u32 = "br_scene_on_screen"
+    fn scale_milli(host: u64) -> u32 = "br_scene_scale_milli"
+    fn close(id: i64) = "br_scene_close"
+}
+
+/// Why there is no live 3D.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// The window has no graphics device, or this system has no renderer yet.
+    NoDevice,
+    /// The graphics device cannot build the pipelines, or cannot hold the meshes and pictures.
+    Unusable,
+}
+
+/// The live renderer of one world in one window. Close it before the window.
+pub struct Renderer {
+    priv id: i64
+    priv slot: u32
+    priv image: ui.ImageId
+    priv name: str
+    priv software: bool
+    pub width: u32 = 0u32
+    pub height: u32 = 0u32
+}
+
+/// Makes a renderer for the window `host` (`ui.Window.host_handle`) and uploads the meshes and
+/// pictures of `world`. `slot` is an external image slot of the window that nothing else uses.
+pub fn Renderer.open(host: u64, world: World, slot: u32) -> Renderer needs { Gpu } fails { Error } {
+    let .Some(external) = ui.ExternalSlot.new(slot) else { fail Error.Unusable }
+    let raw: Vec<u8> = Vec.filled(128, 0u8)
+    let id = Gpu.open(host, mut raw.slice_mut(0, 128))
+    if id == -1 { fail Error.NoDevice }
+    if id < 0 { fail Error.Unusable }
+    let length: u64 = 0
+    while length < raw.len() && raw[length] != 0u8 { length += 1 }
+    let name = std.text.from_utf8_slice(raw.view_of()[0..length]) ?? ""
+    for m in world.meshes {
+        if Gpu.mesh(id, m.vertices.view_of(), m.indices.view_of()) < 0 {
+            Gpu.close(id)
+            fail Error.Unusable
+        }
+    }
+    for p in world.pictures {
+        let (texels, levels) = p.mip_chain()
+        if Gpu.texture(id, texels.view_of(), p.w.to_u32(), p.h.to_u32(), levels) < 0 {
+            Gpu.close(id)
+            fail Error.Unusable
+        }
+    }
+    Renderer { id, slot, image: ui.ImageId.external(external), name, software: Gpu.software(id) == 1u32 }
+}
+
+/// What the graphics device calls itself.
+pub fn Renderer.adapter(r: Renderer) -> str { r.name.clone() }
+
+/// Whether the device is the processor pretending to be a graphics card.
+pub fn Renderer.software(r: Renderer) -> bool { r.software }
+
+/// The image an image box names to show the picture.
+pub fn Renderer.image(r: Renderer) -> ui.ImageId { r.image }
+
+/// Draws the world as `camera` sees it, `width` by `height` pixels. It returns when the work is
+/// handed to the graphics device, not when it is done. The window has to be drawn again afterwards.
+pub fn Renderer.draw(mut r: Renderer, world: World, camera: Orbit, width: u32, height: u32) needs { Gpu } fails { Error } {
+    if width != r.width || height != r.height {
+        r.width = 0
+        if Gpu.resize(r.id, width, height) < 0 { fail Error.Unusable }
+        if Gpu.show(r.id, r.slot) < 0 { fail Error.Unusable }
+        r.width = width
+        r.height = height
+    }
+    let p = world.pack(camera, width.to_f32() / height.to_f32())
+    if Gpu.render(r.id, p.frame.view_of(), p.draws.view_of(), p.list.view_of()) < 0 { fail Error.Unusable }
+}
+
+/// Waits until the graphics device has drawn everything, to measure how long that takes.
+pub fn Renderer.wait(r: Renderer) needs { Gpu } { Gpu.wait(r.id) }
+
+/// The last picture, copied out of the graphics memory. This is slow: it is for tests and for
+/// measuring. The window shows the picture without it.
+pub fn Renderer.read(r: Renderer) -> Picture needs { Gpu } fails { Error } {
+    let w = r.width.to_u64()
+    let h = r.height.to_u64()
+    let px: Vec<u8> = Vec.filled(w * h * 4, 0u8)
+    if Gpu.read(r.id, mut px.slice_mut(0, w * h * 4)) < 0 { fail Error.Unusable }
+    Picture { w, h, rgba: px }
+}
+
+/// Frees the pipelines, meshes and textures and takes the image out of the window.
+pub fn Renderer.close(r: Renderer) needs { Gpu } { Gpu.close(r.id) }
+
+/// Whether anything of the window can be seen. Drawing for a hidden or minimized window is waste.
+pub fn on_screen(host: u64) -> bool needs { Gpu } { Gpu.on_screen(host) == 1u32 }
+
+/// Pixels of the window for one logical point; 0 without a window. Unlike `ui.Window.pixel_size`
+/// this also answers for a window on the screen.
+pub fn pixel_scale(host: u64) -> f32 needs { Gpu } { Gpu.scale_milli(host).to_f32() / 1000.0 }

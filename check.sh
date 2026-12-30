@@ -15,6 +15,8 @@ done
 for manifest in $(find . -path ./build -prune -o -name package.blood -print); do
   grep -q '^    caps:' "$manifest" || { echo "${manifest#./} has no caps" >&2; exit 1; }
 done
+# scene/ compiles against its own copy of the header that ui-patch/ puts into ui.
+cmp ui-patch/files/linux/br_scene_host.h scene/linux/br_scene_host.h || { echo "The two copies of br_scene_host.h differ" >&2; exit 1; }
 # No package may use raw memory.
 if grep -rl --include='*.blood' --exclude-dir=build 'std\.Unsafe' .; then
   echo "std.Unsafe is not allowed" >&2; exit 1

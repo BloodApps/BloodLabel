@@ -1,0 +1,64 @@
+/// A camera that goes round what it looks at, turned with the mouse or the keyboard.
+namespace scene
+
+/// The camera: where it looks, from how far, and what is left of the last push.
+@derive(Copy)
+pub struct Orbit {
+    /// Around the y axis; 0 looks along -z.
+    pub yaw: f32 = 0.0
+    /// Above the floor.
+    pub pitch: f32 = 0.2
+    pub distance: f32 = 6.0
+    pub target: V3
+    /// Vertical angle of view.
+    pub fov: f32 = 0.6
+    /// Turning speed left over from a drag, in radians per second.
+    pub spin_yaw: f32 = 0.0
+    pub spin_pitch: f32 = 0.0
+}
+
+priv const LOWEST: f32 = 0.03
+priv const HIGHEST: f32 = 1.25
+
+/// Turns by the given angles. The camera never goes under the floor or over the top.
+pub fn Orbit.turn(mut c: Orbit, yaw: f32, pitch: f32) {
+    c.yaw = std.f32.rem_euclid(c.yaw + yaw, std.f32.TAU)
+    c.pitch = std.f32.clamp(c.pitch + pitch, LOWEST, HIGHEST)
+}
+
+/// Moves closer (`factor` below 1) or farther, within what still frames the scene.
+pub fn Orbit.zoom(mut c: Orbit, factor: f32) {
+    c.distance = std.f32.clamp(c.distance * factor, 3.2, 10.0)
+}
+
+/// Whether the camera still turns by itself after a drag.
+pub fn Orbit.moving(c: Orbit) -> bool {
+    std.f32.hypot(c.spin_yaw, c.spin_pitch) > 0.02
+}
+
+/// Lets a drag run out: turns on and slows down over `seconds`.
+pub fn Orbit.glide(mut c: Orbit, seconds: f32) {
+    if !c.moving() {
+        c.spin_yaw = 0.0
+        c.spin_pitch = 0.0
+        return
+    }
+    c.turn(c.spin_yaw * seconds, c.spin_pitch * seconds)
+    let keep = std.f32.exp(-seconds * 3.5)
+    c.spin_yaw *= keep
+    c.spin_pitch *= keep
+}
+
+/// Where the camera stands for a picture of the shape `aspect` (width by height). A narrow picture
+/// is seen from farther away, so nothing is cut off at the sides.
+pub fn Orbit.eye(c: Orbit, aspect: f32) -> V3 {
+    let far = c.distance * std.f32.max(1.0, 1.25 / std.f32.max(aspect, 0.4))
+    let (sy, cy) = std.f32.sin_cos(c.yaw)
+    let (sp, cp) = std.f32.sin_cos(c.pitch)
+    c.target.add(V3.new(sy * cp * far, sp * far, cy * cp * far))
+}
+
+/// The matrix from the world to the picture for that shape.
+pub fn Orbit.view_projection(c: Orbit, aspect: f32) -> M4 {
+    M4.perspective(c.fov, aspect, 0.1, 60.0).mul(M4.look_at(c.eye(aspect), c.target))
+}
