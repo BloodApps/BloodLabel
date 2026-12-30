@@ -30,9 +30,9 @@ pub const DIALOG_WIDE: f32 = 700.0
 pub const QUESTION_WIDE: f32 = 440.0
 /// The least room between a dialog and the window.
 pub const DIALOG_ROOM: f32 = 24.0
-/// Width of a message, and its distance to the window and the player bar.
+/// The widest message. Three stand beside each other, narrower if there is less room.
 pub const NOTE_WIDE: f32 = 340.0
-/// The distance of the messages to the edge of the window and to the player bar.
+/// The distance of the messages to the page above, the edge of the window and the player bar.
 pub const NOTE_ROOM: f32 = 16.0
 /// Width of the menu with the bands.
 pub const MENU_WIDE: f32 = 320.0
@@ -175,6 +175,15 @@ pub fn Look.accent_moved(l: Look, pressed: bool) -> u32 {
     let to = if contrast(l.p.accent, far) < 1.9 { l.p.on_accent } else { far }
     mix(l.p.accent, to, if pressed { 0.24 } else { 0.12 })
 }
+
+/// The normal and the less important text for `ground`, which is `side` or a mix with `raised`. Some
+/// themes have a dark side bar in light mode, where the texts of the bars cannot be read on `raised`.
+pub fn Look.bar_texts(l: Look, ground: u32) -> (u32, u32) {
+    if contrast(l.p.side_quiet, ground) >= contrast(l.p.quiet, ground) { (l.p.side_text, l.p.side_quiet) } else { (l.p.text, l.p.quiet) }
+}
+
+/// `colour` on a bar, or the text of the bar where `colour` cannot be read.
+pub fn Look.on_bar(l: Look, colour: u32) -> u32 { if contrast(colour, l.p.side) >= 4.5 { colour } else { l.p.side_text } }
 
 /// The fill and the text of a badge. `colour` is the first colour of a band.
 pub fn Look.badge(l: Look, colour: Option<u32>) -> (u32, u32) {

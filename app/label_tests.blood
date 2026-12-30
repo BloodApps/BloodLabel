@@ -15,7 +15,7 @@ test "a label is created with its first band and read again" {
         let .Signed { band } = perform(.Sign { folder: folder.clone(), create: true, artist: artist.clone() }) else { assert false; return }
         assert band.name == "Copper Lanterns" && band.genre == "Folk" && band.about == "Two voices." && band.colour == .Some(0x5fbf8a) && !band.solo
         assert band.people() == "Ada Example, Theo Sample"
-        assert perform(.Read { folder: folder.clone() }) == .Bands { bands: [band.clone()], unreadable: 0 }
+        assert perform(.Read { folder: folder.clone() }) == .Bands { bands: [band.clone()], unreadable: 0, songs: 0 }
         // The title of a song belongs to it, and a broken folder is counted.
         let lib = library.Library.open(folder)?
         let found = lib.artists()?
@@ -45,4 +45,19 @@ test "initials of a name" {
     assert initials("  zwölf   uhr ") == "ZU"
     assert initials("ähre") == "Ä"
     assert initials("  ") == "?" && initials("") == "?"
+}
+
+test "a damaged song is counted" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bl")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder = dir.join("l")?
+        let lib = library.Library.create(folder)?
+        let band = lib.create_artist(library.Artist { name: "Band A", kind: .Band })?
+        let song = lib.create_song(band, library.Song { title: "One" })?
+        let _ = lib.create_song(band, library.Song { title: "Two" })?
+        std.sys.write_text("${song.folder()}/song.json", "{ broken")?
+        let .Bands { bands, unreadable, songs } = perform(.Read { folder }) else { assert false; return }
+        assert bands.len() == 1 && bands[0].songs == ["Two"] && unreadable == 0 && songs == 1
+    }
 }

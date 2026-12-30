@@ -26,20 +26,41 @@ pub enum Job {
     Read { folder: str },
     /// Create a band, and the label folder first if `create` is true.
     Sign { folder: str, create: bool, artist: library.Artist },
+    /// Write the settings file.
+    Save { path: str, text: str },
+    /// The end of the first start: create the label folder, then write the settings file.
+    SetUp { folder: str, path: str, text: str },
+    /// Open another label folder, creating it if needed, then write the settings file.
+    Switch { folder: str, path: str, text: str },
     Quit,
 }
 
 /// What came out of a `Job`.
 @derive(Eq, Show)
 pub enum Answer {
-    /// The bands, and how many folders cannot be read.
-    Bands { bands: Vec<Band>, unreadable: u64 },
+    /// The bands, and how many folders of bands and how many songs cannot be read.
+    Bands { bands: Vec<Band>, unreadable: u64, songs: u64 },
     /// There is no folder at the place of the label.
     Missing,
     /// The folder is there but cannot be read.
     Broken,
     Signed { band: Band },
     NotSigned,
+    /// The settings file was written.
+    Saved,
+    /// It could not be written.
+    SaveFailed,
+    /// Whether the folder is there now, and the settings are written.
+    SetUp { made: bool, saved: bool },
+    Switched { folder: str, made: bool, saved: bool },
+    /// The state of Suno.
+    Suno { state: suno.State },
+    SignInEnded { state: suno.State, problem: Option<SignInProblem> },
+    /// Signed out. `stuck` says that the keyring did not remove the sign-in.
+    /// `unconfirmed` says that Suno did not confirm the end of the sign-in.
+    SignedOut { state: suno.State, stuck: bool, unconfirmed: bool },
+    /// The dialog for a folder was closed, or there is none.
+    Picked { picked: Picked },
 }
 
 /// Does jobs until `Job.Quit`. Runs on a task of its own.
@@ -62,27 +83,54 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Fs } {
             let opened = if create { try library.Library.create(folder) } else { try library.Library.open(folder) }
             let .Ok(lib) = move opened else { return .NotSigned }
             let made: Option<library.Entry<library.Artist>> = try lib.create_artist(move artist)
-            if made is .Some(entry) { .Signed { band: band_of(lib, entry) } } else { .NotSigned }
+            if made is .Some(entry) { .Signed { band: band_of(lib, entry).0 } } else { .NotSigned }
+        }
+        .Save { path, text } => if write_settings(path, text) { .Saved } else { .SaveFailed },
+        .SetUp { folder, path, text } => {
+            let (made, saved) = open_and_keep(folder, path, text)
+            .SetUp { made, saved }
+        }
+        .Switch { folder, path, text } => {
+            let (made, saved) = open_and_keep(folder, path, text)
+            .Switched { folder, made, saved }
         }
         .Quit => .NotSigned,
     }
 }
 
+// Creates the label folder if needed. The settings are written only when it is there; "" is no file.
+priv fn open_and_keep(folder: str, path: str, text: str) -> (bool, bool) needs { std.sys.Fs } {
+    let made: Option<library.Library> = try library.Library.create(folder)
+    if made is .None { return (false, false) }
+    (true, path.is_empty() || write_settings(path, text))
+}
+
 priv fn read(lib: library.Library) -> Answer needs { std.sys.Fs } {
     let .Ok(found) = try lib.artists() else { return .Broken }
     let bands: Vec<Band> = []
-    for entry in found.entries { bands.push(band_of(lib, entry)) }
-    .Bands { bands, unreadable: found.problems.len() }
+    let songs: u64 = 0
+    for entry in found.entries {
+        let (band, damaged) = band_of(lib, entry)
+        bands.push(band)
+        songs += damaged
+    }
+    .Bands { bands, unreadable: found.problems.len(), songs }
 }
 
-priv fn band_of(lib: library.Library, entry: library.Entry<library.Artist>) -> Band needs { std.sys.Fs } {
+// The band, and how many of its songs cannot be read.
+priv fn band_of(lib: library.Library, entry: library.Entry<library.Artist>) -> (Band, u64) needs { std.sys.Fs } {
     let a = entry.value
     let songs: Vec<str> = []
+    let damaged: u64 = 0
     match try lib.songs(entry) {
-        .Ok(found) => for song in found.entries { songs.push(song.value.title.clone()) },
-        .Err(_) => (),
+        .Ok(found) => {
+            for song in found.entries { songs.push(song.value.title.clone()) }
+            damaged = found.problems.len()
+        }
+        // Nobody knows how many songs are in a folder that cannot be read.
+        .Err(_) => damaged = 1,
     }
-    Band {
+    let band = Band {
         folder: entry.folder()
         name: a.name.clone()
         solo: a.kind is .Solo
@@ -92,6 +140,7 @@ priv fn band_of(lib: library.Library, entry: library.Entry<library.Artist>) -> B
         members: a.members.clone()
         songs
     }
+    (band, damaged)
 }
 
 /// Up to two letters for a badge: the first ones of the first and the last word.

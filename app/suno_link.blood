@@ -1,0 +1,92 @@
+/// The work with Suno, on a task of its own.
+///
+/// A sign-in waits for the user for up to 5 minutes, so the window never calls Suno itself: it
+/// puts a `SunoJob` into a queue, `suno_work` does it, and an `Answer` comes back.
+namespace app
+
+/// Something to do at Suno.
+@derive(Copy, Eq, Show)
+pub enum SunoJob {
+    /// Say whether somebody is signed in.
+    Check,
+    SignIn,
+    /// Stop a sign-in that waits.
+    Cancel,
+    SignOut,
+    Quit,
+}
+
+/// How a sign-in failed, as far as the user can act on it.
+@derive(Copy, Eq, Show)
+pub enum SignInProblem {
+    Offline,
+    TooLong,
+    Refused,
+    /// libcurl is not installed, or this system is not supported.
+    NoLibrary,
+    Other,
+}
+
+/// The problem to tell, or `None` when the user stopped the sign-in.
+pub fn sign_in_problem(e: suno.Error) -> Option<SignInProblem> {
+    match e {
+        .Stopped | .AlreadySigningIn => .None,
+        .Offline | .Tls | .TimedOut | .Lost => .Some(.Offline),
+        .SignInTimedOut => .Some(.TooLong),
+        .SignInRefused => .Some(.Refused),
+        .NoLibrary => .Some(.NoLibrary),
+        _ => .Some(.Other),
+    }
+}
+
+/// Does jobs until `SunoJob.Quit`. While a sign-in waits, `SunoJob.Cancel` and `SunoJob.Quit` end it.
+pub fn suno_work(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>) needs { suno.Suno, std.sys.Clock, std.tasks.Tasks } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { return }
+        match job {
+            .Check => { let _ = answers.try_send(.Suno { state: suno.Suno.state() }) }
+            .SignIn => if sign_in(jobs, answers) { return },
+            .SignOut => {
+                let signed_in = suno.Suno.state() is .SignedIn { kept: _ }
+                let gone = suno.Suno.sign_out()
+                let _ = answers.try_send(.SignedOut { state: suno.Suno.state(), stuck: gone.keyring is .Some(_), unconfirmed: signed_in && !gone.revoked })
+            }
+            .Cancel => (),
+            .Quit => return,
+        }
+    }
+}
+
+// Waits for the sign-in and passes on what there is to show. Says whether the app is closing.
+priv fn sign_in(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>) -> bool needs { suno.Suno, std.sys.Clock, std.tasks.Tasks } {
+    let done = std.sync.Atomic.new(false)
+    let quit = false
+    let problem: Option<SignInProblem> = .None
+    scope {
+        let waiting = fork {
+            let failed: Option<SignInProblem> = .None
+            try { suno.Suno.sign_in()? } catch { e => failed = sign_in_problem(e) }
+            done.store(true, .SeqCst)
+            failed
+        }
+        let cancelled = false
+        let shown: Option<suno.State> = .None
+        while !done.load(.SeqCst) {
+            while jobs.try_recv() is .Ok(job) {
+                if job is .Cancel { cancelled = true }
+                if job is .Quit { cancelled = true; quit = true }
+            }
+            // Again and again: a stop before the sign-in has begun would be lost.
+            if cancelled { suno.Suno.stop() }
+            let now = suno.Suno.state()
+            if now is .SigningIn { url: _, opened: _ } && !cancelled && shown != .Some(now.clone()) {
+                let _ = answers.try_send(.Suno { state: now.clone() })
+                shown = .Some(now.clone())
+            }
+            std.sys.Clock.sleep(std.time.millis(20))
+        }
+        problem = std.tasks.Task.join_ok(move waiting)
+    }
+    let _ = answers.try_send(.SignInEnded { state: suno.Suno.state(), problem })
+    quit
+}

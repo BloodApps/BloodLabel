@@ -23,7 +23,7 @@ priv fn song(mut v: ui.View<Msg>, s: App) {
         _ => (.Play, .Play),
     }
     if d.can_play() {
-        let b = Shape { w: .Fixed(high), h: high, fill: .Some(l.p.accent), hover: .Some(l.accent_moved(false)), press: .Some(l.accent_moved(true)), radius: high / 2.0, ring: l.p.side_text }
+        let b = Shape { w: .Fixed(high), h: high, fill: .Some(l.p.accent), hover: .Some(l.accent_moved(false)), press: .Some(l.accent_moved(true)), edge: if contrast(l.p.accent, l.p.side) < 3.0 { .Some(l.p.side_text) } else { .None }, edge_wide: l.d.line_width.to_f32(), radius: high / 2.0, ring: l.p.side_text }
         press_box(mut v, s, .Play, "play", s.say(what), s.say(what), b) { mut v => icon(mut v, "sign", sign, 16.0, ink(l.p.on_accent)) }
     }
     let title = if d.title.is_empty() { s.say(.Untitled) } else { d.title.clone() }
@@ -32,7 +32,9 @@ priv fn song(mut v: ui.View<Msg>, s: App) {
         let _ = write_cut(mut v, "band", d.band, l.tight(.Small, d.band), l.p.side_quiet, TITLE_WIDE)
     }
     if d.state is .Failed {
-        write(mut v, s, "problem", s.say(if d.problem is .Some(p) { problem_text(p) } else { .FileUnreadable }), .Small, l.p.bad)
+        let colour = l.on_bar(l.p.bad)
+        icon(mut v, "sign", .Info, 16.0, ink(colour))
+        write(mut v, s, "problem", s.say(if d.problem is .Some(p) { problem_text(p) } else { .FileUnreadable }), .Small, colour)
         v.describe_live_polite()
         return
     }
