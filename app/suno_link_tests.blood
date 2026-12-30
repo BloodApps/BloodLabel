@@ -27,7 +27,7 @@ test "signing in and out at the fake Suno" {
                     let _ = jobs.try_send(.SignIn)
                     assert outcome(answers) == .SignInEnded { state: .SignedIn { kept: .Keyring }, problem: .None }
                     let _ = jobs.try_send(.SignOut)
-                    assert outcome(answers) == .SignedOut { state: .SignedOut { keyring: .None }, stuck: false }
+                    assert outcome(answers) == .SignedOut { state: .SignedOut { keyring: .None }, stuck: false, unconfirmed: false }
                     let _ = jobs.try_send(.Quit)
                     std.tasks.Task.join_ok(move worker)
                 }

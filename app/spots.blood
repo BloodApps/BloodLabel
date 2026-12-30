@@ -174,7 +174,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             for spot in [Spot.Path, Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
             return out
         }
-        .Some(.FolderAsk) => {
+        .Some(.FolderAsk) | .Some(.FolderCreate) => {
             for spot in [Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
             return out
         }

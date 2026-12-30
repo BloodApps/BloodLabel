@@ -142,11 +142,19 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
         std.tasks.Task.join_ok(move playing)
     }
     p.close()
+    finish_saving(mut app, answers)
     std.sync.Channel.release(move jobs)
     std.sync.Channel.release(move answers)
     std.sync.Channel.release(move suno_jobs)
     std.sync.Channel.release(move folder_jobs)
     code
+}
+
+/// Writes what could not be written before the last answers were there. For the end of the app, when
+/// no task runs any more.
+pub fn finish_saving(mut s: App, answers: std.sync.Channel<Answer>) needs { std.sys.Fs } {
+    while answers.try_recv() is .Ok(answer) { s.answer(move answer) }
+    for job in move std.mem.replace(mut s.jobs, []) { if job is .Save { path, text } { let _ = write_settings(path, text) } }
 }
 
 /// Does what `on` wrote down, and takes over what the tasks answered. Says whether the window has to
@@ -204,11 +212,15 @@ pub fn prepare(mut s: App, mut w: ui.Scene<Msg>, mut sh: ui.Window, fonts: str) 
         w.invalidate()
     }
     if use_clipboard(mut s, sh) { w.invalidate() }
+    let font = s.look.font(.Text, "")
+    fit(mut s, mut w) { text => sh.measure_text(text, font.size_pt, font.face, "") }
+}
+
+/// Takes over the size of the window, and breaks the lines of the long field. New lines need a new
+/// picture. `measure` says how wide a piece of normal text is.
+pub fn fit(mut s: App, mut w: ui.Scene<Msg>, measure: |str| -> f32) {
     if s.size != w.vp() { s.size = w.vp(); w.invalidate() }
-    if s.dialog is .Some(.NewBand) {
-        let font = s.look.font(.Text, "")
-        s.draft.about.lay_out(s.about_wide()) { text => sh.measure_text(text, font.size_pt, font.face, "") }
-    }
+    if s.dialog is .Some(.NewBand) && s.draft.about.lay_out(s.about_wide(), measure) { w.invalidate() }
 }
 
 priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, suno_jobs: std.sync.Channel<SunoJob>, folder_jobs: std.sync.Channel<FolderJob>, p: player.Player, o: Options, fonts: str) -> u8 needs { ui.WindowHost, std.sys.Stdio } {
@@ -248,6 +260,10 @@ priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, ans
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 32u64)
             sh.poll_inputs_with(wait, mut into, mut w, mut app, ui.OutlineText {}, draw, on)
         }
+        // Closing asks first if a new band would be lost. A window whose desktop is gone takes no
+        // title any more, and nobody could answer there.
+        if !open && o.frames == 0 && sh.set_title(title()) { open = !app.may_close(); w.invalidate() }
+        if app.gone { open = false }
         if settle(mut app, mut w) { w.invalidate() }
     }
     // Closed before all frames were drawn.

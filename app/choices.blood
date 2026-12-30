@@ -10,11 +10,6 @@ priv const THEME_HIGH: f32 = 56.0
 /// Width of the menu with the languages.
 priv const TONGUES_WIDE: f32 = 200.0
 
-/// How wide a button with `text` is.
-priv fn button_wide(mut v: ui.View<Msg>, s: App, text: str) -> f32 {
-    std.f32.ceil(v.measure_text(text, s.look.font(.Label, text))) + s.look.d.space.m.to_f32() * 2.0 + 2.0
-}
-
 /// How many lines `text` takes in `width`.
 priv fn line_count(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) -> u64 {
     break_lines(text, width) { piece => v.measure_text(piece, font) }.len()
@@ -36,6 +31,8 @@ pub fn first_start(mut v: ui.View<Msg>, s: App, wide: f32) {
                 writer_step(mut v, s, inner)
             }
         }
+        // Above Skip and Finish, which stay where they are.
+        notes(mut v, s, wide)
         divider(mut v, "above footer", l.d.line_width.to_f32(), l.p.line)
         let skip = s.say(.SkipForNow)
         let finish = s.say(.Finish)
@@ -303,7 +300,7 @@ priv fn switch_row(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, name: str,
 
 priv fn language_button(mut v: ui.View<Msg>, s: App, text: str) {
     let l = s.look
-    let b = Shape { w: .Hug, h: l.d.control_height.to_f32(), fill: .Some(l.p.panel), hover: .Some(l.p.raised), edge: .Some(l.p.quiet), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0), gap: 8.0 }
+    let b = Shape { w: .Fixed(button_wide(mut v, s, text) + 24.0), h: l.d.control_height.to_f32(), fill: .Some(l.p.panel), hover: .Some(l.p.raised), edge: .Some(l.p.quiet), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0), gap: 8.0 }
     press_box(mut v, s, .LanguageMenu, "button", "${s.say(.LanguageName)}, $text", "", b) { mut v =>
         write(mut v, s, "text", text, .Label, l.p.text)
         icon(mut v, "down", .Down, 16.0, ink(l.p.text))
@@ -457,13 +454,13 @@ pub fn path_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     dialog_buttons(mut v, s, s.say(.UseFolder), pad)
 }
 
-/// The question before another folder is opened.
-pub fn folder_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+/// The questions before another folder is opened, and before a label is created where one is missing.
+pub fn folder_dialog(mut v: ui.View<Msg>, s: App, title: Text, line: Text, action: Text, wide: f32, pad: f32) {
     let l = s.look
-    dialog_head(mut v, s, s.say(.FolderAsk), s.say(.FolderAskLine), wide, pad)
+    dialog_head(mut v, s, s.say(title), s.say(line), wide, pad)
     v.col("which", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
         let folder = short_folder(s.picked, s.home)
         let _ = write_lines(mut v, "folder", folder, l.font(.Label, folder), l.p.text, wide, 3)
     }
-    dialog_buttons(mut v, s, s.say(.ChangeFolder), pad)
+    dialog_buttons(mut v, s, s.say(action), pad)
 }

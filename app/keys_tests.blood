@@ -10,24 +10,43 @@ struct Desk {
 
 priv fn desk(size: ui.Size) -> Desk { Desk { w: ui.Scene.open<Msg>(1024, size.w, size.h), sh: ui.FakeShell {}, now: 1_000_000_000 } }
 
-/// Some pictures, as the loop in main.blood draws them.
-priv fn Desk.turn(mut d: Desk, mut s: App) {
+/// Some turns of the loop in main.blood. Like there, a new picture comes only when something asks
+/// for it, so a change that asks for none stays invisible here, too.
+priv fn Desk.run(mut d: Desk, mut s: App) {
     for _i in 0..5u64 {
         d.now += 100_000_000
-        let _ = s.tick(d.now)
-        s.size = d.w.vp()
-        if s.dialog is .Some(.NewBand) { s.draft.about.lay_out(s.about_wide(), |text| text.len().to_f32() * 7.0) }
-        d.w.invalidate()
+        let moving = s.tick(d.now)
+        fit(mut s, mut d.w, |text| text.len().to_f32() * 7.0)
+        if moving { d.w.invalidate() }
         let _ = d.w.step_with(s, mut d.sh, ui.OutlineText {}, draw)
-        let _ = settle(mut s, mut d.w)
+        if settle(mut s, mut d.w) { d.w.invalidate() }
     }
 }
 
-/// Like the loop, this settles before the next picture, too, when the old one is still there.
+/// The same after the test changed the state itself, as an answer from a task does.
+priv fn Desk.turn(mut d: Desk, mut s: App) {
+    d.w.invalidate()
+    d.run(mut s)
+}
+
+/// Input from the user. Like the loop, this settles before the next picture, too.
 priv fn Desk.send(mut d: Desk, mut s: App, move ev: ui.Input) {
     d.w.input_with(mut s, ev, draw, on)
-    let _ = settle(mut s, mut d.w)
-    d.turn(mut s)
+    if settle(mut s, mut d.w) { d.w.invalidate() }
+    d.run(mut s)
+}
+
+/// The texts in the last picture and where they are.
+priv fn texts_of(w: ui.Scene<Msg>) -> Vec<(str, ui.Rect)> {
+    let out: Vec<(str, ui.Rect)> = []
+    let decl = w.slab.v.decl
+    for i in 0..decl.len() {
+        if !(decl.kind[i] is .Text) { continue }
+        let at = decl.text_at[i].to_u64()
+        let text: Option<str> = try std.text.from_utf8_slice(decl.bytes.view_of()[at..at + decl.text_len[i].to_u64()])
+        if w.rect_of(decl.id[i]) is .Some(r) { out.push((text ?? "", r)) }
+    }
+    out
 }
 priv fn Desk.key(mut d: Desk, mut s: App, move key: ui.KeyIn) { d.send(mut s, .Key { key }) }
 priv fn Desk.shift(mut d: Desk, mut s: App, move key: ui.KeyIn) { d.send(mut s, .Key { key, mods: ui.Mods { shift: true } }) }
@@ -50,7 +69,7 @@ priv fn some_bands(n: u64) -> Vec<Band> {
 priv fn label(n: u64) -> App {
     let s = App.new(.English, "/l", "/home/x", false, 0)
     s.jobs = []
-    s.answer(if n == 0 { .Missing } else { .Bands { bands: some_bands(n), unreadable: 0 } })
+    s.answer(if n == 0 { .Missing } else { .Bands { bands: some_bands(n), unreadable: 0, songs: 0 } })
     s
 }
 
@@ -649,4 +668,290 @@ test "first start, settings and their dialogs fit every size, language, theme an
             }
         }
     }
+}
+
+/// Where `spot` is in the window.
+priv fn whole(d: Desk, s: App, spot: Spot) -> ui.Rect {
+    if s.id_of(spot) is .Some(id) { if d.w.rect_of(id) is .Some(r) { return r } }
+    assert false
+    ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+test "what is typed about the band shows without anything else asking for a picture" {
+    let s = label(0)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    d.ctrl(mut s, .Char { ch: 'n' })
+    d.key(mut s, .Tab)
+    d.key(mut s, .Tab)
+    assert s.focus == .About
+    for text in ["Two", "Two voices", "Two voices, one fire"] {
+        d.ctrl(mut s, .Char { ch: 'a' })
+        d.send(mut s, .Commit { text: text.clone() })
+        let found = false
+        for (shown, _) in texts_of(d.w) { if shown == text { found = true } }
+        assert found
+    }
+}
+
+test "the lines of the long field never lie on each other, and scrolled ones are gone" {
+    let s = label(0)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    d.ctrl(mut s, .Char { ch: 'n' })
+    d.key(mut s, .Tab)
+    d.key(mut s, .Tab)
+    for i in 0..7u64 {
+        if i > 0 { d.key(mut s, .Enter) }
+        d.send(mut s, .Commit { text: "Line $i" })
+        let field = whole(d, s, .About)
+        let tops: Vec<f32> = []
+        for (text, r) in texts_of(d.w) {
+            if !text.starts_with("Line ") { continue }
+            assert r.y >= field.y && r.y + r.h <= field.y + field.h
+            for top in tops { assert std.f32.abs(top - r.y) >= r.h - 0.5 }
+            tops.push(r.y)
+        }
+        assert tops.len() == std.num.min(i + 1, 3)
+    }
+}
+
+/// The part of `spot` that can be seen: what its page scrolls away does not count.
+priv fn seen_rect(d: Desk, s: App, spot: Spot) -> Option<ui.Rect> {
+    let r = d.w.rect_of(s.id_of(spot)?)?
+    if !(s.scroller_of(spot) is .PageScroll) { return .Some(r) }
+    let page = d.w.rect_of(s.id_of(.PageScroll)?)?
+    let (top, bottom) = (std.f32.max(r.y, page.y), std.f32.min(r.y + r.h, page.y + page.h))
+    if bottom <= top { .None } else { .Some(ui.Rect { x: r.x, y: top, w: r.w, h: bottom - top }) }
+}
+
+priv fn apart(a: ui.Rect, b: ui.Rect) -> bool { a.x + a.w <= b.x || b.x + b.w <= a.x || a.y + a.h <= b.y || b.y + b.h <= a.y }
+
+test "messages lie on no control, and a click on one reaches nothing else" {
+    for size in SIZES {
+        for t in theme.all() {
+            for which in 0..3u64 {
+                let s = if which == 0 { new_user(.German) } else { in_settings(.German) }
+                if which == 2 { s.page = .Roster }
+                s.look = Look.of(t.id, false)
+                let d = desk(size)
+                d.turn(mut s)
+                let finish = seen_rect(d, s, .Finish)
+                for text in [Text.KeyringMemory, .SettingsNotSaved, .SunoOffline] { let _ = s.notify(.Warn, s.say(text)) }
+                d.turn(mut s)
+                // Skip and Finish stay where they are, and the page keeps some room.
+                assert seen_rect(d, s, .Finish) == finish
+                assert whole(d, s, .PageScroll).h >= 150.0
+                for note in s.notes.clone() {
+                    let box = whole(d, s, .Note { id: note.id })
+                    assert box.x >= 0.0 && box.x + box.w <= size.w && box.y + box.h <= size.h - PLAYER_HIGH
+                    for stop in s.stops() {
+                        if stop.spot is .Hide { id: _ } { continue }
+                        if seen_rect(d, s, stop.spot) is .Some(r) { assert apart(r, box) }
+                    }
+                    let (x, y) = (box.x + box.w / 2.0, box.y + box.h / 2.0)
+                    d.send(mut s, .Move { x, y })
+                    d.send(mut s, .Down { x, y })
+                    d.send(mut s, .Up { x, y })
+                    assert s.jobs.is_empty() && s.folder_jobs.is_empty() && s.dialog is .None && !s.finishing && s.notes.len() == 3
+                }
+            }
+        }
+    }
+}
+
+test "a control with the keyboard stays in view when a message comes" {
+    let s = in_settings(.German)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    s.by_key = true
+    s.go_to(.ChangeFolder)
+    d.turn(mut s)
+    assert seen_rect(d, s, .ChangeFolder) == .Some(whole(d, s, .ChangeFolder))
+    let _ = s.notify(.Bad, s.say(.FolderNotMade))
+    d.turn(mut s)
+    d.run(mut s)
+    assert seen_rect(d, s, .ChangeFolder) == .Some(whole(d, s, .ChangeFolder))
+}
+
+test "a message that leaves by itself waits while the mouse is on it" {
+    let s = label(1)
+    let id = s.notify(.Ok, "Copper Lanterns is signed.")
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    let r = whole(d, s, .Note { id })
+    d.send(mut s, .Move { x: r.x + 60.0, y: r.y + 10.0 })
+    for _i in 0..20u64 { d.run(mut s) }
+    assert s.notes.len() == 1
+    d.send(mut s, .Move { x: 5.0, y: 5.0 })
+    for _i in 0..20u64 { d.run(mut s) }
+    assert s.notes.is_empty()
+}
+
+test "the same message stands there once" {
+    let s = new_user(.English)
+    for _i in 0..3u64 { tell(mut s, .Press { spot: .Suno }); s.answer(.SignInEnded { state: .SignedOut { keyring: .None }, problem: .Some(.Offline) }) }
+    assert s.notes.len() == 1
+}
+
+test "closing a message at the first start keeps the keyboard on a stop" {
+    let s = new_user(.English)
+    let d = desk(WINDOW_MIN)
+    let id = s.notify(.Bad, "No connection.")
+    d.turn(mut s)
+    s.by_key = true
+    s.go_to(.Hide { id })
+    d.turn(mut s)
+    d.key(mut s, .Enter)
+    assert s.notes.is_empty() && s.focus == .ChangeFolder && d.w.focused() == (s.id_of(.ChangeFolder) ?? ui.Id.none())
+}
+
+/// What the settings file holds after the jobs ran in their order.
+priv fn last_saved(s: App) -> Settings {
+    let last = ""
+    for job in s.jobs { match job { .Switch { folder: _, path: _, text } => last = text.clone(), .Save { path: _, text } => last = text.clone(), _ => () } }
+    read_settings(last, Settings {}) ?? Settings {}
+}
+
+test "a setting changed while a folder opens keeps the new folder, and is saved" {
+    for made in [true, false] {
+        let s = in_settings(.English)
+        s.settings.folder = "/l"
+        s.answer(.Picked { picked: .Folder { path: "/data/label" } })
+        tell(mut s, .Press { spot: .Done })
+        tell(mut s, .Press { spot: .Landr })
+        // Until the folder is there, nobody knows which one belongs into the file.
+        assert s.jobs.len() == 1
+        s.answer(.Switched { folder: "/data/label", made, saved: made })
+        assert s.folder == (if made { "/data/label" } else { "/l" })
+        assert last_saved(s).folder == s.folder && last_saved(s).landr
+    }
+}
+
+test "a setting that waits for a folder is still written at the end" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bl")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let s = in_settings(.English)
+        s.config = dir.join("settings.json")?
+        s.answer(.Picked { picked: .Folder { path: "/data/label" } })
+        tell(mut s, .Press { spot: .Done })
+        tell(mut s, .Press { spot: .Landr })
+        s.jobs = []
+        let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+        let _ = answers.try_send(.Switched { folder: "/data/label", made: true, saved: true })
+        finish_saving(mut s, answers)
+        std.sync.Channel.release(move answers)
+        let kept = read_settings(std.sys.Fs.read_text(s.config)?, Settings {}) ?? Settings {}
+        assert kept.landr && kept.folder == "/data/label"
+    }
+}
+
+test "Enter does not create a label where one is missing" {
+    let s = label(1)
+    s.home = "/users/x"
+    s.folder = "/users/x/drive/label"
+    s.answer(.Missing)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    d.click(mut s, .ChangeFolder)
+    s.answer(.Picked { picked: .Unavailable })
+    d.turn(mut s)
+    // The missing folder is not filled in, so Enter asks for a path.
+    d.key(mut s, .Enter)
+    d.key(mut s, .Enter)
+    assert s.dialog == .Some(.FolderPath) && s.path_wrong && s.jobs.is_empty()
+    // Typed by hand, it is asked about, and the safe button has the keyboard.
+    s.path.set("~/drive/label/")
+    d.key(mut s, .Enter)
+    assert s.dialog == .Some(.FolderCreate) && s.focus == .Cancel && s.jobs.is_empty()
+    d.key(mut s, .Enter)
+    assert s.dialog is .None && s.jobs.is_empty()
+    s.answer(.Picked { picked: .Folder { path: "/users/x/drive/label" } })
+    d.turn(mut s)
+    d.key(mut s, .Tab)
+    d.key(mut s, .Enter)
+    assert s.dialog is .None && s.jobs.len() == 1 && s.jobs[0] is .Switch { folder: _, path: _, text: _ }
+}
+
+test "a folder picked while a dialog of the app is open waits for its turn" {
+    for picked in [Picked.Folder { path: "/data/label" }, .Unavailable] {
+        let s = in_settings(.English)
+        let d = desk(WINDOW_MIN)
+        d.turn(mut s)
+        tell(mut s, .Press { spot: .ChangeFolder })
+        tell(mut s, .Press { spot: .ThemeChange })
+        s.answer(.Picked { picked: picked.clone() })
+        assert s.dialog == .Some(.Theme)
+        tell(mut s, .Press { spot: .Cancel })
+        assert s.dialog == .Some(if picked is .Unavailable { .FolderPath } else { .FolderAsk })
+        d.turn(mut s)
+        d.key(mut s, .Escape)
+        assert s.dialog is .None
+    }
+    // The first start ends with the folder that was shown, then comes the question.
+    let s = new_user(.English)
+    tell(mut s, .Press { spot: .ChangeFolder })
+    tell(mut s, .Press { spot: .Finish })
+    s.answer(.Picked { picked: .Folder { path: "/data/label" } })
+    assert s.folder == "/users/x/Music/BloodLabel"
+    s.answer(.SetUp { made: true, saved: true })
+    assert s.dialog == .Some(.FolderAsk) && s.picked == "/data/label"
+}
+
+test "closing the window asks before a new band is lost" {
+    let s = label(0)
+    assert s.may_close()
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.ctrl(mut s, .Char { ch: 'n' })
+    assert s.may_close() && s.dialog == .Some(.NewBand)
+    d.send(mut s, .Commit { text: "A" })
+    assert !s.may_close() && s.dialog == .Some(.Discard)
+    // Closing again does not get past the question.
+    assert !s.may_close() && s.dialog == .Some(.Discard)
+    d.turn(mut s)
+    d.key(mut s, .Enter)
+    assert s.dialog == .Some(.NewBand) && s.draft.name.value == "A" && !s.gone
+    // Discarding after Escape only closes the dialog, after closing the window it closes that, too.
+    d.key(mut s, .Escape)
+    tell(mut s, .Press { spot: .Discard })
+    assert s.dialog is .None && !s.gone && s.may_close()
+    d.turn(mut s)
+    d.ctrl(mut s, .Char { ch: 'n' })
+    d.send(mut s, .Commit { text: "A" })
+    assert !s.may_close()
+    tell(mut s, .Press { spot: .Discard })
+    assert s.gone
+}
+
+test "closing the window while a band is saved waits for the disk" {
+    for signed in [true, false] {
+        let s = label(0)
+        tell(mut s, .NewBand)
+        s.draft.name.set("A")
+        tell(mut s, .Press { spot: .Sign })
+        assert !s.may_close() && s.dialog == .Some(.NewBand)
+        s.answer(if signed { .Signed { band: Band { folder: "/l/A", name: "A" } } } else { .NotSigned })
+        // What was not saved is still there, with the reason.
+        assert s.gone == signed && s.draft.failed == !signed && (s.dialog is .None) == signed
+    }
+}
+
+/// Whether the text `want` is in the picture.
+priv fn shows(d: Desk, s: App, want: Text) -> bool {
+    // A long title has several lines.
+    for (text, _) in texts_of(d.w) { if text.replace("\n", " ") == s.say(want) { return true } }
+    false
+}
+
+test "a folder that cannot be read is not called missing" {
+    let s = label(0)
+    let d = desk(WINDOW)
+    s.label = .Broken
+    d.turn(mut s)
+    assert shows(d, s, .FolderTitleUnreadable) && !shows(d, s, .FolderTitle)
+    s.label = .Missing
+    d.turn(mut s)
+    assert shows(d, s, .FolderTitle) && !shows(d, s, .FolderTitleUnreadable)
 }

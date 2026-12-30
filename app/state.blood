@@ -32,6 +32,8 @@ pub enum Dialog {
     FolderPath,
     /// Asks before another folder is opened.
     FolderAsk,
+    /// Asks before an empty label is created where the missing one was.
+    FolderCreate,
 }
 
 /// Whether the bands were read.
@@ -210,6 +212,16 @@ pub struct App {
     pub picking: bool = false
     /// The folder that the question before opening it is about.
     pub picked: str = ""
+    /// What the dialog of the system answered while a dialog of the app was open. Its turn comes
+    /// when that one closes.
+    priv later: Option<Picked> = .None
+    /// How many other folders are being opened, and whether a choice waits to be saved until then.
+    priv switching: u64 = 0
+    priv keep_later: bool = false
+    /// The user closed the window while a new band was not saved.
+    priv closing: bool = false
+    /// The window may close now.
+    pub gone: bool = false
     /// The path as far as it is typed, and whether it is not a whole one.
     pub path: ui.TextField = ui.TextField {}
     pub path_wrong: bool = false
@@ -228,6 +240,8 @@ pub struct App {
     pub folder_jobs: Vec<FolderJob> = []
 
     pub notes: Vec<Note> = []
+    /// The message under the mouse.
+    pub on_note: Option<u64> = .None
     priv next_note: u64 = 1
     pub deck: Deck = Deck {}
     priv speaker_note: Option<u64> = .None
@@ -252,6 +266,8 @@ pub struct App {
     /// The size of the part with the focus, for the ring.
     pub focus_size: ui.Size = ui.Size { w: 0.0, h: 0.0 }
     pub scrolls: Scrolls = Scrolls {}
+    /// How high the part of the page that scrolls was in the last picture.
+    pub page_high: f32 = 0.0
 
     /// The focus should go here. The loop does it once the part is on the screen.
     pub want: Option<Spot> = .None
@@ -340,7 +356,7 @@ pub fn App.tick(mut s: App, now_ns: u64) -> bool {
     s.movement.tick(now_ns)
     let before = s.notes.len()
     for i in 0..s.notes.len() {
-        if !s.notes[i].stays() && !(s.hover == Spot.Note { id: s.notes[i].id }) { s.notes[i].left_ns -= std.num.min(passed, s.notes[i].left_ns) }
+        if !s.notes[i].stays() && s.on_note != .Some(s.notes[i].id) { s.notes[i].left_ns -= std.num.min(passed, s.notes[i].left_ns) }
     }
     s.notes.retain(|n| n.stays() || n.left_ns > 0)
     if s.notes.len() != before { s.make_room() }
@@ -354,8 +370,17 @@ pub fn App.is_flowing(s: App) -> bool {
 
 priv fn App.make_room(mut s: App) { s.room_until_ns = s.movement.now_ns + s.move_ms().to_u64() * 1_000_000 }
 
-/// Shows a message. At most three are there, and the oldest gives way.
+/// Shows a message. At most three are there, and the oldest gives way. A message that is still there
+/// is not shown twice: it fades in again.
 pub fn App.notify(mut s: App, kind: NoteKind, move text: str) -> u64 {
+    for i in 0..s.notes.len() {
+        if s.notes[i].kind != kind || s.notes[i].text != text { continue }
+        let id = s.notes[i].id
+        s.notes[i].left_ns = NOTE_MS * 1_000_000
+        s.movement.go(.Note { id }, .Open, 0.0, 0.0, 0)
+        s.movement.go(.Note { id }, .Open, 0.0, 1.0, s.look.d.motion.open_ms)
+        return id
+    }
     let id = s.next_note
     s.next_note += 1
     if s.notes.len() >= 3 { let oldest = s.notes[0].id; s.notes.retain(|n| n.id != oldest) }
@@ -376,7 +401,7 @@ priv fn App.hide_note(mut s: App, id: u64) {
     // The next message that can be closed, else the one before, else the page.
     let next: Spot = .Nothing
     for i in 0..s.notes.len() { if s.notes[i].stays() && (i <= at || next is .Nothing) { next = .Hide { id: s.notes[i].id } } }
-    s.go_to(if next is .Nothing { .Roster } else { next })
+    s.go_to(if !(next is .Nothing) { next } else if s.setup { .ChangeFolder } else { .Roster })
 }
 
 /// Sends the focus to `spot`.
@@ -401,7 +426,8 @@ priv fn App.show(mut s: App, move page: Page) {
 
 /// Opens the dialog for a new band.
 priv fn App.open_new_band(mut s: App) {
-    if !s.can_sign() || s.dialog is .Some(_) { return }
+    // While another folder opens, the band would land in the old one.
+    if !s.can_sign() || s.dialog is .Some(_) || s.switching > 0 { return }
     s.back = if s.menu { .BandsMenu } else { s.focus }
     s.menu = false
     s.draft = Draft { about: Area.new() }
@@ -418,12 +444,27 @@ priv fn App.open_dialog(mut s: App, dialog: Dialog) {
 priv fn App.close_dialog(mut s: App) {
     s.dialog = .None
     s.go_back()
+    if std.mem.replace(mut s.later, .None) is .Some(picked) { s.take_picked(move picked) }
 }
+
+/// The user closes the window. Answers whether it may close now. If a new band would be lost, the
+/// question comes first, and `App.gone` says when the window may go.
+pub fn App.may_close(mut s: App) -> bool {
+    let writing = s.dialog == .Some(.NewBand)
+    if !writing && s.dialog != .Some(.Discard) { return true }
+    if !s.draft.saving && s.draft.is_empty() { return true }
+    s.closing = true
+    if writing { s.leave_new_band() }
+    false
+}
+
+/// Whether nothing is written that could be lost.
+pub fn Draft.is_empty(d: Draft) -> bool { d.name.value.trim().is_empty() && d.about.text().trim().is_empty() }
 
 /// Cancel and Escape: asks first if text would be lost.
 priv fn App.leave_new_band(mut s: App) {
     if s.draft.saving { return }
-    if s.draft.name.value.trim().is_empty() && s.draft.about.text().trim().is_empty() { s.close_dialog(); return }
+    if s.draft.is_empty() { s.close_dialog(); return }
     s.inside = s.focus
     s.open_dialog(.Discard)
     s.go_to(.KeepWriting)
@@ -456,11 +497,12 @@ priv fn App.read(mut s: App) {
 /// Takes what came back from the disk.
 pub fn App.answer(mut s: App, move a: Answer) {
     match move a {
-        .Bands { bands, unreadable } => {
+        .Bands { bands, unreadable, songs } => {
             s.bands = move bands
             s.label = .Ready
             s.known = true
             if unreadable > 0 { let _ = s.notify(.Warn, s.language.count(.UnreadableOne, .UnreadableMany, unreadable)) }
+            if songs > 0 { let _ = s.notify(.Warn, s.language.count(.UnreadableSongOne, .UnreadableSongMany, songs)) }
         }
         .Missing => {
             s.bands = []
@@ -477,6 +519,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.show(.Band { folder })
             if s.dialog is .Some(_) { s.close_dialog() }
             let _ = s.notify(.Ok, move text)
+            if s.closing { s.gone = true }
         }
         .Suno { state } => {
             if state is .SignedOut { keyring: .Some(.Locked) } { let _ = s.notify(.Warn, s.say(.KeyringLocked)) }
@@ -498,37 +541,34 @@ pub fn App.answer(mut s: App, move a: Answer) {
             if state is .SignedOut { keyring: .Some(.Locked) } { let _ = s.notify(.Warn, s.say(.KeyringLocked)) }
             s.take_suno(move state)
         }
-        .SignedOut { state, stuck } => {
+        .SignedOut { state, stuck, unconfirmed } => {
+            if unconfirmed { let _ = s.notify(.Warn, s.say(.SignOutUnconfirmed)) }
             if stuck { let _ = s.notify(.Warn, s.say(.KeyringStuck)) }
             s.take_suno(move state)
         }
         .Picked { picked } => {
             s.picking = false
-            match move picked {
-                .Folder { path } => s.take_folder(move path),
-                .Nothing => (),
-                .Unavailable => {
-                    s.path = ui.TextField {}
-                    s.path.set(short_folder(s.folder, s.home))
-                    s.path_wrong = false
-                    s.open_form(.FolderPath, .Path)
-                }
-            }
+            if s.dialog is .Some(_) || s.finishing { s.later = .Some(picked) } else { s.take_picked(move picked) }
         }
         .SetUp { made, saved } => {
             s.finishing = false
-            if !made { let _ = s.notify(.Bad, s.say(.FolderNotMade)); return }
-            if !saved { let _ = s.notify(.Warn, s.say(.SettingsNotSaved)) }
-            s.setup = false
-            s.known = true
-            s.show(.Roster)
-            s.read()
-            s.go_to(.Roster)
+            let later = std.mem.replace(mut s.later, .None)
+            if made {
+                if !saved { let _ = s.notify(.Warn, s.say(.SettingsNotSaved)) }
+                s.setup = false
+                s.known = true
+                s.show(.Roster)
+                s.read()
+                s.go_to(.Roster)
+            } else { let _ = s.notify(.Bad, s.say(.FolderNotMade)) }
+            if later is .Some(picked) { s.take_picked(move picked) }
         }
         .Switched { folder, made, saved } => {
+            s.switching -= std.num.min(s.switching, 1)
+            if made { s.settings.folder = folder.clone() }
+            if s.keep_later && s.switching == 0 { s.keep_later = false; s.keep() }
             if !made { let _ = s.notify(.Bad, s.say(.FolderNotMade)); return }
             if !saved { let _ = s.notify(.Warn, s.say(.SettingsNotSaved)) }
-            s.settings.folder = folder.clone()
             s.folder = move folder
             s.known = true
             s.bands = []
@@ -543,6 +583,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .NotSigned => {
             s.draft.saving = false
             s.draft.failed = true
+            s.closing = false
             // The question may have come up meanwhile. The form has the reason.
             if s.dialog is .Some(.Discard) { s.dialog = .Some(.NewBand); s.go_to(.Sign) }
         }
@@ -595,6 +636,8 @@ priv fn App.seek(mut s: App, ms: u64) {
 // Writes the settings file. Before the first start is done there is none.
 priv fn App.keep(mut s: App) {
     if s.setup || s.config.is_empty() { return }
+    // The file must not get the old folder back.
+    if s.switching > 0 { s.keep_later = true; return }
     s.jobs.push(.Save { path: s.config.clone(), text: s.settings.to_text() })
 }
 
@@ -617,7 +660,8 @@ priv fn App.press_suno(mut s: App) {
 
 priv fn App.open_form(mut s: App, dialog: Dialog, first: Spot) {
     if s.dialog is .Some(_) { return }
-    s.back = s.focus
+    s.back = if s.menu { .BandsMenu } else if s.tongues { .LanguageMenu } else { s.focus }
+    s.menu = false
     s.tongues = false
     s.open_dialog(dialog)
     s.go_to(first)
@@ -642,6 +686,23 @@ priv fn App.preview(mut s: App, spot: Spot) {
     s.apply_look()
 }
 
+// What the dialog of the system answered. No dialog of the app is open.
+priv fn App.take_picked(mut s: App, move picked: Picked) {
+    match move picked {
+        .Folder { path } => s.take_folder(move path),
+        .Nothing => (),
+        .Unavailable => {
+            s.path = ui.TextField {}
+            // A missing folder is not offered again, because Enter would then create it.
+            if !s.is_lost() { s.path.set(short_folder(s.folder, s.home)) }
+            s.path_wrong = false
+            s.open_form(.FolderPath, .Path)
+        }
+    }
+}
+
+priv fn App.is_lost(s: App) -> bool { s.label is .Missing || s.label is .Broken }
+
 // Opens the folder that was chosen, after a question if a working label is left behind.
 priv fn App.take_folder(mut s: App, move folder: str) {
     if s.setup {
@@ -649,9 +710,12 @@ priv fn App.take_folder(mut s: App, move folder: str) {
         s.folder = move folder
         return
     }
-    let lost = s.label is .Missing || s.label is .Broken
-    if folder == s.folder && !lost { return }
-    if lost { s.open_folder(move folder); return }
+    if std.path.normalize(folder) == std.path.normalize(s.folder) {
+        if s.label is .Missing { s.picked = move folder; s.open_form(.FolderCreate, .Cancel) }
+        else if s.label is .Broken { s.read() }
+        return
+    }
+    if s.is_lost() { s.open_folder(move folder); return }
     s.picked = move folder
     s.open_form(.FolderAsk, .Cancel)
 }
@@ -659,6 +723,7 @@ priv fn App.take_folder(mut s: App, move folder: str) {
 priv fn App.open_folder(mut s: App, move folder: str) {
     let settings = s.settings.clone()
     settings.folder = folder.clone()
+    s.switching += 1
     s.jobs.push(.Switch { folder, path: s.config.clone(), text: settings.to_text() })
 }
 
@@ -678,7 +743,7 @@ priv fn App.done(mut s: App) {
             .Some(folder) => { s.close_dialog(); s.take_folder(folder) }
             .None => { s.path_wrong = true; s.go_to(.Path) }
         },
-        .Some(.FolderAsk) => {
+        .Some(.FolderAsk) | .Some(.FolderCreate) => {
             let folder = std.mem.replace(mut s.picked, "")
             s.close_dialog()
             s.open_folder(move folder)
@@ -696,7 +761,7 @@ priv fn App.cancel(mut s: App) {
             s.apply_look()
             s.close_dialog()
         }
-        .Some(.Writer) | .Some(.FolderPath) | .Some(.FolderAsk) => s.close_dialog(),
+        .Some(.Writer) | .Some(.FolderPath) | .Some(.FolderAsk) | .Some(.FolderCreate) => s.close_dialog(),
         _ => (),
     }
 }
@@ -774,8 +839,8 @@ priv fn App.act(mut s: App, spot: Spot) {
         },
         .Cancel => s.cancel(),
         .Sign => if s.dialog is .Some(.NewBand) { s.sign() },
-        .KeepWriting => if s.dialog is .Some(.Discard) { s.open_dialog(.NewBand); s.go_to(s.inside) },
-        .Discard => if s.dialog is .Some(.Discard) { s.close_dialog() },
+        .KeepWriting => if s.dialog is .Some(.Discard) { s.closing = false; s.open_dialog(.NewBand); s.go_to(s.inside) },
+        .Discard => if s.dialog is .Some(.Discard) { s.close_dialog(); if s.closing { s.gone = true } },
         _ => (),
     }
 }

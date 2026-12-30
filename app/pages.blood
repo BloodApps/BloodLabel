@@ -31,9 +31,11 @@ pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
 pub fn header(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str, line: str, action: Option<Text>) {
     let l = s.look
     let (u, m, gap) = (l.d.space.s.to_f32(), l.d.space.m.to_f32(), l.d.space.l.to_f32())
-    let reach = if action is .Some(t) { v.measure_text(s.say(t), l.font(.Label, "")) + m * 2.0 + 2.0 } else { 0.0 }
-    let beside = reach > 0.0 && wide - reach - gap >= 480.0
-    let text = std.f32.min(if beside { wide - reach - gap } else { wide }, TEXT_WIDE)
+    let reach = if action is .Some(t) { button_wide(mut v, s, s.say(t)) } else { 0.0 }
+    // The gap comes twice: on both sides of the empty room between text and button.
+    let room = wide - reach - gap * 2.0
+    let beside = reach > 0.0 && room >= 480.0
+    let text = std.f32.min(if beside { room } else { wide }, TEXT_WIDE)
     v.col("header", ui.Box { w: .Fixed(wide), gap: m }) { mut v =>
         v.row("row", ui.Box { align: .End, gap }) { mut v =>
             v.col("words", ui.Box { w: .Fixed(text), gap: u }) { mut v =>
@@ -154,7 +156,8 @@ priv fn add_card(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
     let l = s.look
     let b = Shape { w: .Fixed(wide), h: high, hover: .Some(l.p.panel), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text }
     v.stack("add card", ui.Box { w: .Fixed(wide), h: .Fixed(high) }) { mut v =>
-        press_box(mut v, s, .AddCard, "add", s.say(.SignNewBand), "", b) { mut v => write(mut v, s, "text", s.say(.AddBand), .Label, l.p.quiet) }
+        let text = add_text(mut v, s, wide - l.d.space.m.to_f32() * 2.0)
+        press_box(mut v, s, .AddCard, "add", s.say(.SignNewBand), "", b) { mut v => write(mut v, s, "text", text, .Label, l.p.quiet) }
         dashes(mut v, s, wide, high)
     }
 }
@@ -263,7 +266,7 @@ priv fn member_row(mut v: ui.View<Msg>, s: App, i: u64, p: library.Person, wide:
 priv fn lost_folder(mut v: ui.View<Msg>, s: App, wide: f32) {
     let folder = short_folder(s.folder, s.home)
     let line = s.language.fill(if s.label is .Broken { .FolderUnreadable } else { .FolderLine }, "folder", folder)
-    header(mut v, s, wide, "", s.say(.FolderTitle), line, .None)
+    header(mut v, s, wide, "", s.say(if s.label is .Broken { .FolderTitleUnreadable } else { .FolderTitle }), line, .None)
     v.row("buttons", ui.Box { gap: s.look.d.space.m.to_f32() }) { mut v =>
         button(mut v, s, .TryAgain, "again", s.say(.TryAgain), true)
         button(mut v, s, .ChangeFolder, "change", s.say(.ChangeFolder), false)

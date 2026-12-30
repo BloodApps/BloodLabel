@@ -196,11 +196,12 @@ pub fn Line.nearest(l: Line, x: f32) -> u64 {
 }
 
 /// Breaks the text into lines at most `width` wide, if the text or the width changed. `measure`
-/// says how wide a piece of text is.
-pub fn Area.lay_out(mut a: Area, width: f32, measure: |str| -> f32) {
-    if a.laid is .Some((rev, wide)) && rev == a.doc.rev() && wide == width { return }
+/// says how wide a piece of text is. Answers whether there are new lines, which have to be drawn.
+pub fn Area.lay_out(mut a: Area, width: f32, measure: |str| -> f32) -> bool {
+    if a.laid is .Some((rev, wide)) && rev == a.doc.rev() && wide == width { return false }
     a.lines = break_lines(a.text(), width, measure)
     a.laid = .Some((a.doc.rev(), width))
+    true
 }
 
 /// The lines of `text`: it breaks at line ends, before a word that does not fit, and inside a word

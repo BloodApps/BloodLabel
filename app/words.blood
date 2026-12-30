@@ -21,6 +21,7 @@ pub enum Text {
     NoBands,
     Bands,
     AddBand,
+    AddBandShort,
     Settings,
     MembersOne,
     MembersMany,
@@ -68,6 +69,7 @@ pub enum Text {
     Untitled,
     // The page without a folder.
     FolderTitle,
+    FolderTitleUnreadable,
     FolderLine,
     TryAgain,
     // First start.
@@ -126,6 +128,9 @@ pub enum Text {
     // Choosing a folder.
     FolderAsk,
     FolderAskLine,
+    FolderCreate,
+    FolderCreateLine,
+    CreateLabel,
     PathTitle,
     PathLine,
     PathName,
@@ -143,6 +148,7 @@ pub enum Text {
     KeyringLocked,
     KeyringMemory,
     KeyringStuck,
+    SignOutUnconfirmed,
     // The page of a band with Suno.
     NoSongs,
     // Player bar.
@@ -157,6 +163,8 @@ pub enum Text {
     NoSpeaker,
     UnreadableOne,
     UnreadableMany,
+    UnreadableSongOne,
+    UnreadableSongMany,
     FolderUnreadable,
     Hide,
     Messages,
@@ -186,6 +194,7 @@ pub fn Text.both(t: Text) -> (str, str) {
         .NoBands => ("No bands yet", "Noch keine Bands"),
         .Bands => ("Bands", "Bands"),
         .AddBand => ("+ Sign a new band", "+ Band unter Vertrag nehmen"),
+        .AddBandShort => ("+ New band", "+ Neue Band"),
         .Settings => ("Settings", "Einstellungen"),
         .MembersOne => ("1 member", "1 Mitglied"),
         .MembersMany => ("{n} members", "{n} Mitglieder"),
@@ -242,6 +251,7 @@ pub fn Text.both(t: Text) -> (str, str) {
         .Untitled => ("Untitled", "Ohne Titel"),
 
         .FolderTitle => ("Your label folder is missing.", "Dein Label-Ordner fehlt."),
+        .FolderTitleUnreadable => ("Your label folder cannot be read.", "Dein Label-Ordner lässt sich nicht lesen."),
         .FolderLine => ("It was at {folder}. Is the drive connected?", "Er lag in {folder}. Ist das Laufwerk angeschlossen?"),
         .TryAgain => ("Try again", "Nochmal versuchen"),
 
@@ -315,6 +325,12 @@ pub fn Text.both(t: Text) -> (str, str) {
             "The old folder stays as it is. BloodLabel opens the new one.",
             "Der alte Ordner bleibt, wie er ist. BloodLabel öffnet den neuen.",
         ),
+        .FolderCreate => ("Create an empty label here?", "Hier ein leeres Label anlegen?"),
+        .FolderCreateLine => (
+            "Your label was in this folder, and the folder is missing. If it is on a drive, cancel and connect the drive first.",
+            "In diesem Ordner lag dein Label, und der Ordner fehlt. Liegt er auf einem Laufwerk, brich ab und verbinde es zuerst.",
+        ),
+        .CreateLabel => ("Create label", "Label anlegen"),
         .PathTitle => ("Label folder", "Label-Ordner"),
         .PathLine => ("Type the path of the folder. A missing folder is created.", "Gib den Pfad zum Ordner ein. Ein fehlender Ordner wird angelegt."),
         .PathName => ("Path", "Pfad"),
@@ -353,6 +369,10 @@ pub fn Text.both(t: Text) -> (str, str) {
             "Your keyring still holds the sign-in. Unlock it, then sign out again.",
             "Dein Schlüsselbund behält die Anmeldung noch. Entsperr ihn und melde dich nochmal ab.",
         ),
+        .SignOutUnconfirmed => (
+            "You are signed out here, but Suno did not confirm it. To be sure, end the access of BloodLabel in your Suno account, too.",
+            "Du bist hier abgemeldet, aber Suno hat es nicht bestätigt. Beende zur Sicherheit auch in deinem Suno-Konto den Zugriff von BloodLabel.",
+        ),
         .NoSongs => ("No songs yet. An idea is enough.", "Noch keine Songs. Eine Idee reicht."),
 
         .PlayerIdle => ("Press play on any song to start. Nothing plays until you do.", "Drück bei einem Song auf Play. Vorher spielt nichts."),
@@ -372,9 +392,17 @@ pub fn Text.both(t: Text) -> (str, str) {
             "{n} folders in your label cannot be read. They were left as they are.",
             "{n} Ordner in deinem Label lassen sich nicht lesen. Sie bleiben, wie sie sind.",
         ),
+        .UnreadableSongOne => (
+            "One song in your label cannot be read. Its files were left as they are.",
+            "Ein Song in deinem Label lässt sich nicht lesen. Seine Dateien bleiben, wie sie sind.",
+        ),
+        .UnreadableSongMany => (
+            "{n} songs in your label cannot be read. Their files were left as they are.",
+            "{n} Songs in deinem Label lassen sich nicht lesen. Ihre Dateien bleiben, wie sie sind.",
+        ),
         .FolderUnreadable => (
-            "Your label folder cannot be read. Check that you may open {folder}, then try again.",
-            "Dein Label-Ordner lässt sich nicht lesen. Prüf, ob du {folder} öffnen darfst, und versuch es nochmal.",
+            "It is at {folder}. Check that you may open it, then try again.",
+            "Er liegt in {folder}. Prüf, ob du ihn öffnen darfst, und versuch es nochmal.",
         ),
         .Hide => ("Hide message", "Meldung ausblenden"),
         .Messages => ("Messages", "Meldungen"),

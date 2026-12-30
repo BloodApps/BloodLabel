@@ -47,8 +47,9 @@ pub fn suno_work(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answ
             .Check => { let _ = answers.try_send(.Suno { state: suno.Suno.state() }) }
             .SignIn => if sign_in(jobs, answers) { return },
             .SignOut => {
+                let signed_in = suno.Suno.state() is .SignedIn { kept: _ }
                 let gone = suno.Suno.sign_out()
-                let _ = answers.try_send(.SignedOut { state: suno.Suno.state(), stuck: gone.keyring is .Some(_) })
+                let _ = answers.try_send(.SignedOut { state: suno.Suno.state(), stuck: gone.keyring is .Some(_), unconfirmed: signed_in && !gone.revoked })
             }
             .Cancel => (),
             .Quit => return,

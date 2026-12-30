@@ -96,6 +96,17 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
     let size = ui.Size { w: 0.0, h: 0.0 }
     if s.id_of(s.focus) is .Some(id) { if w.rect_of(id) is .Some(r) { size = ui.Size { w: r.w, h: r.h } } }
     if size != s.focus_size { s.focus_size = size; changed = true }
+    // A message makes the page lower. What had the keyboard and was in view stays there.
+    if s.id_of(.PageScroll) is .Some(id) { if w.rect_of(id) is .Some(r) {
+        let old = r.y + s.page_high
+        if r.h != s.page_high {
+            if s.want is .None && s.scroller_of(s.focus) is .PageScroll { if s.id_of(s.focus) is .Some(part) { if w.rect_of(part) is .Some(p) {
+                if p.y + p.h <= old && p.y + p.h > r.y + r.h { let focus = s.focus; s.go_to(focus) }
+            } } }
+            s.page_high = r.h
+            changed = true
+        }
+    } }
     let press = s.spot_of(w.pressed())
     if press != s.press {
         if !(s.press is .Nothing) { s.movement.go(s.press, .Press, 0.0, 0.0, d.press_ms) }
@@ -110,6 +121,14 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
         s.hover = hover
         s.hover_since_ns = s.movement.now_ns
         changed = true
+    }
+    // `ui` knows only of parts that can be pressed under the mouse, and a message is none.
+    s.on_note = .None
+    if w.eph.pointer is .Hovers {
+        let (x, y) = (w.eph.pointer_x, w.eph.pointer_y)
+        for part in s.seen { if part.spot is .Note { id } { if w.rect_of(part.id) is .Some(r) {
+            if x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h { s.on_note = .Some(id) }
+        } } }
     }
     // The tooltip of the part under the mouse after a moment, or of the one the keyboard is on.
     let long = s.movement.now_ns >= s.hover_since_ns + TIP_AFTER_MS * 1_000_000

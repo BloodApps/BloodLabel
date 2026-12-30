@@ -29,14 +29,43 @@ test "texts can be read in every theme and both modes" {
     for t in theme.all() {
         for light in [false, true] {
             let l = Look.of(t.id, light)
-            for (text, ground) in [(l.p.text, l.p.bg), (l.p.text, l.p.panel), (l.p.text, l.p.raised), (l.p.quiet, l.p.bg), (l.p.quiet, l.p.panel), (l.p.side_text, l.p.side), (l.p.side_quiet, l.p.side), (l.p.accent_text, l.p.bg), (l.p.bad, l.p.panel), (l.p.on_accent, l.p.accent), (l.p.on_accent, l.accent_moved(false)), (l.p.on_accent, l.accent_moved(true))] {
-                assert contrast(text, ground) >= 4.5
+            let grounds = [l.p.bg, l.p.panel, l.p.raised]
+            for ground in grounds {
+                assert contrast(l.p.text, ground) >= 4.5
+                assert contrast(l.p.quiet, ground) >= 4.5
+            }
+            for ground in [l.p.bg, l.p.panel] {
+                assert contrast(l.p.accent_text, ground) >= 4.5
+                assert contrast(l.p.bad, ground) >= 4.5
+            }
+            for ground in [l.p.accent, l.accent_moved(false), l.accent_moved(true)] { assert contrast(l.p.on_accent, ground) >= 4.5 }
+            // The bars, and an item in them that is chosen or under the mouse.
+            assert contrast(l.p.side_text, l.p.side) >= 4.5 && contrast(l.p.side_quiet, l.p.side) >= 4.5
+            assert contrast(l.on_bar(l.p.bad), l.p.side) >= 4.5
+            for ground in [l.p.side, l.p.raised] {
+                let (text, quiet) = l.bar_texts(ground)
+                assert contrast(text, ground) >= 4.5 && contrast(quiet, ground) >= 4.5
             }
             // The initials on the colour of a band, whatever it is.
             for band in [0u32, 0xffffff, 0x777777, 0x5fbf8a, 0xe0483e] {
                 let (fill, text) = l.badge(.Some(band))
                 assert fill == band && contrast(text, fill) >= 4.5
             }
+        }
+    }
+}
+
+test "marks and edges can be told from what lies around them in every theme and both modes" {
+    for t in theme.all() {
+        for light in [false, true] {
+            let l = Look.of(t.id, light)
+            // The rings, the edges of what can be pressed, and the signs of messages and steps.
+            for mark in [l.p.accent_text, l.p.quiet] { assert contrast(mark, l.p.bg) >= 3.0 && contrast(mark, l.p.panel) >= 3.0 && contrast(mark, l.p.raised) >= 3.0 }
+            for sign in [l.p.ok, l.p.warn, l.p.bad] { assert contrast(sign, l.p.bg) >= 3.0 && contrast(sign, l.p.panel) >= 3.0 }
+            // The check mark on a step that is done.
+            assert contrast(l.p.bg, l.p.ok) >= 3.0
+            // The play button, by its colour or by its edge.
+            assert contrast(l.p.accent, l.p.side) >= 3.0 || contrast(l.p.side_text, l.p.side) >= 3.0
         }
     }
 }

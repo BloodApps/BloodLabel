@@ -1,0 +1,113 @@
+/// The app drawn with the real fonts of every theme, which are wider or narrower than those of Vein.
+/// It needs a system that can draw without a window; elsewhere these tests check nothing.
+namespace app
+
+/// Whether `spot` is a button or an item with a short text of the app, which must stand on one line.
+priv fn is_labelled(spot: Spot) -> bool {
+    match spot {
+        .Roster | .BandsMenu | .AddBand | .Settings | .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain => true,
+        .ChangeFolder | .Suno | .CopyAddress | .SkipSetup | .Finish | .Writer | .ThemeChange | .LanguageMenu | .LanguageItem { ix: _ } => true,
+        .Genre { ix: _ } | .Cancel | .Sign | .KeepWriting | .Discard | .ThemeCard { ix: _ } | .Mode { ix: _ } | .Done => true,
+        _ => false,
+    }
+}
+
+/// Draws `s` and says what is wrong with its buttons.
+priv fn faults(mut s: App, mut sh: ui.Window, size: ui.Size, name: str) -> Vec<str> needs { ui.WindowHost } {
+    let w = ui.Scene.open<Msg>(1024, size.w, size.h)
+    s.restyle = true
+    let now = s.movement.now_ns
+    for _i in 0..4u64 {
+        now += 600_000_000
+        let _ = s.tick(now)
+        prepare(mut s, mut w, mut sh, "app/fonts")
+        w.invalidate()
+        let _ = w.step_host_with(s, mut sh, draw)
+        let _ = settle(mut s, mut w)
+    }
+    let out: Vec<str> = []
+    let decl = w.slab.v.decl
+    let parts: Vec<(Spot, ui.Rect)> = []
+    for part in s.seen {
+        if !is_labelled(part.spot) { continue }
+        let (.Some(node), .Some(box)) = (decl.find(part.id), w.rect_of(part.id)) else { continue }
+        if box.x < 8.0 || box.x + box.w > size.w - 8.0 { out.push("$name: ${part.spot} reaches the edge of the window, ${box.x} + ${box.w}") }
+        for i in node.to_u64()..decl.end[node.to_u64()].to_u64() {
+            if !(decl.kind[i] is .Text) { continue }
+            let at = decl.text_at[i].to_u64()
+            let text: Option<str> = try std.text.from_utf8_slice(decl.bytes.view_of()[at..at + decl.text_len[i].to_u64()])
+            let .Some(r) = w.rect_of(decl.id[i]) else { continue }
+            let font = decl.font[i]
+            let shown = text ?? ""
+            if r.h > font.line_height * 1.5 { out.push("$name: '$shown' in ${part.spot} wraps") }
+            if shown.ends_with("…") { out.push("$name: '$shown' in ${part.spot} is cut") }
+            if r.x < box.x || r.x + sh.measure_text(shown, font.size_pt, font.face, "") > box.x + box.w + 0.5 { out.push("$name: '$shown' in ${part.spot} is wider than its part") }
+        }
+        for (other, there) in parts {
+            // An open menu or dialog lies above the page.
+            if s.dialog is .Some(_) || s.menu || s.tongues || part.spot.scroller() != other.scroller() { continue }
+            if box.x + box.w > there.x + 0.5 && there.x + there.w > box.x + 0.5 && box.y + box.h > there.y + 0.5 && there.y + there.h > box.y + 0.5 { out.push("$name: ${part.spot} lies on $other") }
+        }
+        parts.push((part.spot, box))
+    }
+    // The name of the app stands on one line and in its place.
+    for i in 0..decl.len() {
+        if !(decl.kind[i] is .Text) || decl.text_len[i].to_u64() != title().len() { continue }
+        let at = decl.text_at[i].to_u64()
+        let text: Option<str> = try std.text.from_utf8_slice(decl.bytes.view_of()[at..at + title().len()])
+        if text != .Some(title()) { continue }
+        let .Some(r) = w.rect_of(decl.id[i]) else { continue }
+        let end = if s.is_wide() { SIDE_WIDE - s.look.d.space.m.to_f32() } else if w.rect_of(s.id_of(.Roster) ?? ui.Id.none()) is .Some(next) { next.x } else { 0.0 }
+        if r.h > decl.font[i].line_height * 1.5 || r.x + sh.measure_text("${title()}.", decl.font[i].size_pt, decl.font[i].face, "") > end { out.push("$name: the name of the app does not fit") }
+    }
+    out
+}
+
+test "no button and not the name of the app wraps or is cut, in every theme, language and size" {
+    provide { ui.WindowHost } {
+        let out: Vec<str> = []
+        for size in [WINDOW_MIN, ui.Size { w: SIDE_FROM, h: 700.0 }, WINDOW] {
+            let sh = ui.Window.open(size.w, size.h, title(), .Dark, .Headless {})
+            if !sh.is_open() { return }
+            defer sh.close()
+            for t in theme.all() {
+                for language in [Language.English, .German] {
+                    let here = "${t.id} $language ${size.w}"
+                    let s = App.new(language, "/users/x/Music/BloodLabel", "/users/x", false, 1)
+                    s.settings.theme = t.id.clone()
+                    s.use_settings(s.settings.clone())
+                    s.start_setup()
+                    s.signing = true
+                    s.suno = .SigningIn { url: "https://suno.example/a-long-address-to-sign-in-with", opened: false }
+                    out.append_move(faults(mut s, mut sh, size, "$here first start"))
+                    s.setup = false
+                    s.signing = false
+                    s.suno = .SignedOut { keyring: .None }
+                    out.append_move(faults(mut s, mut sh, size, "$here empty roster"))
+                    s.page = .Settings
+                    out.append_move(faults(mut s, mut sh, size, "$here settings"))
+                    s.tongues = true
+                    out.append_move(faults(mut s, mut sh, size, "$here languages"))
+                    s.tongues = false
+                    s.draft.failed = true
+                    s.draft.name_missing = true
+                    for dialog in [Dialog.NewBand, .Discard, .Theme, .Writer, .FolderPath, .FolderAsk, .FolderCreate] {
+                        s.dialog = .Some(dialog)
+                        out.append_move(faults(mut s, mut sh, size, "$here $dialog"))
+                    }
+                    s.dialog = .None
+                    s.page = .Roster
+                    s.label = .Missing
+                    out.append_move(faults(mut s, mut sh, size, "$here missing folder"))
+                    s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Ada" }, Band { folder: "/l/b", name: "Bo" }], unreadable: 1, songs: 1 })
+                    out.append_move(faults(mut s, mut sh, size, "$here roster"))
+                    s.page = .Band { folder: "/l/a" }
+                    out.append_move(faults(mut s, mut sh, size, "$here band"))
+                }
+            }
+        }
+        let all = ""
+        for fault in out { all = "$all$fault\n" }
+        assert all == ""
+    }
+}
