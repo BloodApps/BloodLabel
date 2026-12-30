@@ -1,24 +1,40 @@
 namespace library
 
-/// The version of the file format, see "Changing the format" in docs/library.md.
-priv const FORMAT: u64 = 1
+// The versions of the file format, see "Changing the format" in docs/library.md. A file has
+// format 2 only if it is the version file of a source that format 1 does not know.
+
+/// The highest format that the file `path` may have.
+priv fn highest_format(path: str) -> u64 {
+    let name = leaf(path)
+    if leaf(parent(path)) == "versions" && name != "artist.json" && name != "song.json" { 2 } else { 1 }
+}
+
+/// Keys that a file of format 1 does not have, while the value says nothing.
+priv fn says_nothing(key: str, value: std.json.Value) -> bool {
+    let text = value.as_str() ?? "?"
+    ((key == "suno_id" || key == "id") && text == "") || (key == "source" && text == "suno")
+}
 
 /// The text of a file that holds `value`. `old` is the file as it was read, or `.Null`: its
 /// unknown top-level keys and the order of its keys stay. Fails with `Damaged` when `from_text`
 /// would refuse the text, so the package never writes a file that it cannot read.
 priv fn to_text<T: std.Json>(path: str, value: T, old: std.json.Value) -> str fails { Error } {
-    let new = parsed(path, std.bytes.of_str(std.json.encode(value)).view_of())?
-    let members: Vec<str> = ["\"format\":$FORMAT"]
+    let new = written(path, value)?
+    let other_source = new.get_view("source") is .Some(source) && !says_nothing("source", source.clone())
+    let format: u64 = if other_source { 2 } else { 1 }
+    let members: Vec<str> = ["\"format\":$format"]
     if old is .Object { keys, values } {
         for i in 0..keys.len() {
             if keys[i] == "format" { continue }
-            let text = if new.get_view(keys[i]) is .Some(changed) { changed.encode() } else { values[i].encode() }
+            // An old `seconds` that is no length was never read, so nothing replaces it.
+            let unread = keys[i] == "seconds" && !is_length(values[i])
+            let text = if new.get_view(keys[i]) is .Some(changed) && !says_nothing(keys[i], changed.clone()) && !(unread && changed.is_null()) { changed.encode() } else { values[i].encode() }
             members.push("${std.json.encode(keys[i])}:$text")
         }
     }
     if new is .Object { keys, values } {
         for i in 0..keys.len() {
-            if old.get_view(keys[i]).is_none() {
+            if old.get_view(keys[i]).is_none() && !says_nothing(keys[i], values[i].clone()) {
                 members.push("${std.json.encode(keys[i])}:${values[i].encode()}")
             }
         }
@@ -36,7 +52,7 @@ priv fn from_text<T: std.Json>(path: str, bytes: [u8]) -> T fails { Error } {
     // First of all, because a newer file may look different.
     let format = if all.get_view("format") is .Some(number) { number.as_u64() ?? 0 } else { 0 }
     if format == 0 { fail .Damaged { path: path.clone(), detail: "field `format`: expected a whole number from 1" } }
-    if format > FORMAT { fail .Newer { path: path.clone(), format } }
+    if format > highest_format(path) { fail .Newer { path: path.clone(), format } }
     if all is .Object { keys, .. } {
         let seen: Set<str> = Set.new()
         for i in 0..keys.len() {
@@ -45,9 +61,11 @@ priv fn from_text<T: std.Json>(path: str, bytes: [u8]) -> T fails { Error } {
             }
         }
     }
-    let value = std.json.decode_bytes<T>(bytes) catch { bad => fail damaged(path, bad, bytes) }
+    // A version file of format 1 can hold anything under the keys that format 2 gave a meaning.
+    let read = if format == 1 && highest_format(path) == 2 { without_unknown(all, bytes) } else { copied(bytes) }
+    let value = std.json.decode_bytes<T>(read.view_of()) catch { bad => fail damaged(path, bad, read.view_of()) }
     // What the types alone do not say. Only keys that `T` has count, others can hold anything.
-    let known = parsed(path, std.bytes.of_str(std.json.encode(value)).view_of())?
+    let known = written(path, value)?
     if known.get_view("settings") is .Some(settings) && !settings.is_object() {
         fail .Damaged { path: path.clone(), detail: "field `settings`: expected an object" }
     }
@@ -55,7 +73,62 @@ priv fn from_text<T: std.Json>(path: str, bytes: [u8]) -> T fails { Error } {
         let stars = rating.as_u64() ?? 0
         if stars < 1 || stars > 5 { fail .Damaged { path: path.clone(), detail: "field `rating`: expected 1 to 5 or null" } }
     }
+    if format == 2 && known.get_view("source").is_some() { check_source(path, known)? }
     value
+}
+
+/// Whether the ids of a version file of format 2 fit its source.
+priv fn check_source(path: str, known: std.json.Value) fails { Error } {
+    let source = text_of(known, "source")
+    let wrong = if source == "suno" {
+        "field `source`: expected \"fl_studio\" or \"file\" in format 2"
+    } else if !text_of(known, "suno_id").is_empty() {
+        "field `suno_id`: only versions from Suno have one"
+    } else if !text_of(known, "id").starts_with(own_prefix(if source == "file" { .File } else { .FlStudio })) {
+        "field `id`: expected `file-` for an own file and `fl-` for FL Studio in front"
+    } else {
+        ""
+    }
+    if !wrong.is_empty() { fail .Damaged { path: path.clone(), detail: wrong.clone() } }
+}
+
+/// The text of a version file of format 1 without what says nothing there: `source`, `id` and a
+/// `seconds` that is no length. `bytes` as they are if it holds none of them.
+priv fn without_unknown(all: std.json.Value, bytes: [u8]) -> Vec<u8> {
+    let members: Vec<str> = []
+    let left_out = false
+    if all is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] == "source" || keys[i] == "id" || (keys[i] == "seconds" && !is_length(values[i])) {
+                left_out = true
+            } else {
+                members.push("${std.json.encode(keys[i])}:${values[i].encode()}")
+            }
+        }
+    }
+    if left_out { std.bytes.of_str("{${std.text.join(members, ",")}}") } else { copied(bytes) }
+}
+
+priv fn copied(bytes: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for byte in bytes { out.push(byte) }
+    out
+}
+
+/// Whether `value` can be the `seconds` of a version.
+priv fn is_length(value: std.json.Value) -> bool {
+    if value.is_null() { return true }
+    if value.as_u64() is .Some(number) { number <= 0xffff_ffffu64 } else { false }
+}
+
+/// The text at `key`, empty if there is none.
+priv fn text_of(object: std.json.Value, key: str) -> str {
+    if object.get_view(key) is .Some(value) { value.as_str() ?? "" } else { "" }
+}
+
+/// What the app holds for `value`, as JSON.
+priv fn written<T: std.Json>(path: str, value: T) -> std.json.Value fails { Error } {
+    parsed(path, std.bytes.of_str(std.json.encode(value)).view_of())?
 }
 
 /// Any JSON.

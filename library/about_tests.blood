@@ -1,0 +1,202 @@
+namespace library
+
+// What a list shows about a song. Every sound here is only a header and silence.
+
+priv fn zeros(len: u64) -> Vec<u8> { Vec.filled<u8>(len, 0) }
+
+priv fn joined(a: Vec<u8>, b: Vec<u8>) -> Vec<u8> {
+    let out = a.clone()
+    for byte in b { out.push(byte) }
+    out
+}
+
+priv fn little(number: u32) -> Vec<u8> {
+    [(number & 0xff).to_u8(), ((number >> 8) & 0xff).to_u8(), ((number >> 16) & 0xff).to_u8(), (number >> 24).to_u8()]
+}
+
+priv fn big(number: u32) -> Vec<u8> {
+    [(number >> 24).to_u8(), ((number >> 16) & 0xff).to_u8(), ((number >> 8) & 0xff).to_u8(), (number & 0xff).to_u8()]
+}
+
+/// One chunk of a WAV file, padded to an even length.
+priv fn chunk(name: str, body: Vec<u8>) -> Vec<u8> {
+    let out = bytes(name)
+    for byte in little(body.len().to_u32()) { out.push(byte) }
+    for byte in body { out.push(byte) }
+    if body.len() % 2 == 1 { out.push(0) }
+    out
+}
+
+/// A `fmt ` chunk, of which only the bytes per second matter here.
+priv fn fmt_chunk(per_second: u32) -> Vec<u8> {
+    let body: Vec<u8> = [1, 0, 1, 0]
+    chunk("fmt ", joined(joined(body, little(per_second)), joined(little(per_second), [1, 0, 8, 0])))
+}
+
+priv fn riff(chunks: Vec<u8>) -> Vec<u8> {
+    joined(joined(bytes("RIFF"), little(chunks.len().to_u32() + 4)), joined(bytes("WAVE"), chunks))
+}
+
+/// The header of an MP3 frame, followed by silence up to `len` bytes in all.
+priv fn frame(header: Vec<u8>, len: u64) -> Vec<u8> { joined(header, zeros(len - header.len())) }
+
+/// An ID3 tag with `len` bytes of content, such as a cover picture.
+priv fn id3(len: u32) -> Vec<u8> {
+    let start: Vec<u8> = ['I', 'D', '3', 4, 0, 0]
+    let size: Vec<u8> = [((len >> 21) & 0x7f).to_u8(), ((len >> 14) & 0x7f).to_u8(), ((len >> 7) & 0x7f).to_u8(), (len & 0x7f).to_u8()]
+    joined(joined(start, size), Vec.filled<u8>(len.to_u64(), 0xff))
+}
+
+/// A first frame that says how many frames there are, `side` bytes after its header.
+priv fn counted(header: Vec<u8>, side: u64, name: str, frames: u32) -> Vec<u8> {
+    let out = joined(header, zeros(side))
+    let tag = joined(joined(bytes(name), big(1)), big(frames))
+    frame(joined(out, tag), 1000)
+}
+
+/// MPEG 1, layer 3, 128 kbit/s, 44100 Hz, stereo.
+priv fn stereo() -> Vec<u8> { [0xff, 0xfb, 0x90, 0x00] }
+
+/// MPEG 2, layer 3, 64 kbit/s, 22050 Hz, mono.
+priv fn mono() -> Vec<u8> { [0xff, 0xf3, 0x80, 0xc0] }
+
+/// What `about` says about a sound that the user added.
+priv fn measured(sound: Vec<u8>) -> Sound needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let song = library_with_song()?
+    let lib = Library.open("/l")?
+    std.sys.Fs.write("/sound", sound)?
+    let _ = lib.add_version(song, Version { source: .File }, "/sound")?
+    let about = lib.about(song)
+    match about.sound {
+        .Some(found) => found.clone(),
+        .None => fail Error.Missing { path: "no sound" },
+    }
+}
+
+priv fn says(sound: Vec<u8>, format: SoundFormat, seconds: Option<u32>) -> bool {
+    provide { std.sys.MemFs } {
+        let measure: Option<Sound> = try measured(sound)
+        match measure {
+            .Some(found) => {
+                let right = found.format == .Some(format) && found.seconds == seconds && found.bytes == sound.len()
+                if !right { let _ = dbg("${found.format} ${found.seconds} ${found.bytes}") }
+                right
+            },
+            .None => false,
+        }
+    }
+}
+
+test "the length of a WAV file" {
+    assert says(riff(joined(fmt_chunk(100), chunk("data", zeros(249)))), .Wav, .Some(2))
+    // Half a second counts as a whole one.
+    assert says(riff(joined(fmt_chunk(100), chunk("data", zeros(250)))), .Wav, .Some(3))
+    // Other chunks come first, also of an odd length.
+    let noted = joined(chunk("LIST", zeros(2001)), fmt_chunk(10))
+    assert says(riff(joined(noted, chunk("data", zeros(70)))), .Wav, .Some(7))
+    // A file that was cut off is as long as what is left of it.
+    let cut = riff(joined(fmt_chunk(100), joined(bytes("data"), joined(little(1000000), zeros(400)))))
+    assert says(cut, .Wav, .Some(4))
+    assert says(riff(chunk("data", zeros(100))), .Wav, .None)
+    assert says(riff(fmt_chunk(100)), .Wav, .None)
+    assert says(riff([]), .Wav, .None)
+}
+
+test "the length of an MP3 file" {
+    // Without a count of frames, the size and the bit rate say it.
+    assert says(frame(stereo(), 48000), .Mp3, .Some(3))
+    // The tag in front does not count, even with bytes in it that look like a frame.
+    assert says(joined(id3(5000), frame(stereo(), 32000)), .Mp3, .Some(2))
+    assert says(counted(stereo(), 32, "Xing", 3000), .Mp3, .Some(78))
+    assert says(joined(id3(300), counted(mono(), 9, "Info", 1000)), .Mp3, .Some(26))
+    assert says(joined(id3(10), zeros(5000)), .Mp3, .None)
+    assert says(id3(10), .Mp3, .None)
+}
+
+test "a sound that is not what its name says" {
+    provide { std.sys.MemFs } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        by_hand("$HOME/song.wav", "some text")?
+        let about = lib.about(song)
+        assert about.sound == .Some(Sound { path: "$HOME/song.wav", format: .None, bytes: 9, seconds: .None })
+        assert about.source == .None && about.page == .None && about.seconds == .None
+    }
+}
+
+test "a song without anything" {
+    provide { std.sys.MemFs } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        assert lib.about(song) == About { source: .None, page: .None, sound: .None, seconds: .None }
+    }
+}
+
+test "a song from Suno, before and after the download" {
+    provide { std.sys.MemFs } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        let _ = lib.create_version(song, Version { suno_id: SUNO, seconds: .Some(168) })?
+        let page: Option<str> = .Some("https://suno.com/song/$SUNO")
+        // Nothing is chosen yet, the only version stands for the song.
+        assert lib.about(song) == About { source: .Some(.Suno), page: page.clone(), sound: .None, seconds: .Some(168) }
+
+        lib.choose(mut song, SUNO, [])?
+        assert lib.about(song) == About { source: .Some(.Suno), page: page.clone(), sound: .None, seconds: .Some(168) }
+
+        let download = riff(joined(fmt_chunk(100), chunk("data", zeros(16900))))
+        lib.choose(mut song, SUNO, download.view_of())?
+        let about = lib.about(song)
+        assert about.sound == .Some(Sound { path: "$HOME/song.wav", format: .Some(.Wav), bytes: download.len(), seconds: .Some(169) })
+        // The file counts more than what was noted.
+        assert about.seconds == .Some(169)
+        assert about.source == .Some(.Suno) && about.page == page
+    }
+}
+
+test "the chosen version stands for the song, else the last one" {
+    provide { std.sys.MemFs } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        let _ = lib.create_version(song, Version { suno_id: "new", made_at: "2026-02-01T00:00:00Z", seconds: .Some(2) })?
+        let _ = lib.create_version(song, Version { suno_id: "old", made_at: "2026-01-01T00:00:00Z", seconds: .Some(1) })?
+        assert lib.about(song).seconds == .Some(2)
+        lib.choose(mut song, "old", [])?
+        assert lib.about(song).page == .Some("https://suno.com/song/old")
+        assert lib.about(song).seconds == .Some(1)
+
+        std.sys.Fs.write("/sound", frame(stereo(), 16000))?
+        let added = lib.add_version(song, Version { source: .FlStudio }, "/sound")?
+        assert lib.about(song).source == .Some(.Suno)
+        lib.choose(mut song, "fl-1", [])?
+        let about = lib.about(song)
+        assert about.source == .Some(.FlStudio) && about.page == .None && about.seconds == .Some(1)
+        assert about.sound is .Some(sound) && sound.path == "$HOME/versions/fl-1.wav" || about.sound is .Some(other) && other.path == "$HOME/versions/fl-1.mp3"
+
+        // The id still says where it was from when the version is gone.
+        let _ = lib.delete_version(added)?
+        assert lib.about(song) == About { source: .Some(.FlStudio), page: .None, sound: .None, seconds: .None }
+    }
+}
+
+test "a library from before sources" {
+    provide { std.sys.MemFs } {
+        let _ = library_with_song()?
+        let lib = Library.open("/l")?
+        by_hand("$HOME/song.json", "{\"format\":1,\"title\":\"S\",\"chosen_version\":\"$SUNO\"}")?
+        assert lib.about(first_song()?) == About { source: .Some(.Suno), page: .Some("https://suno.com/song/$SUNO"), sound: .None, seconds: .None }
+    }
+}
+
+test "an id from a file never leaves the song" {
+    provide { std.sys.MemFs } {
+        let _ = library_with_song()?
+        let lib = Library.open("/l")?
+        by_hand("/l/A/songs/S/song.json", r#"{"format":1,"title":"S","chosen_version":"file-/../../../x"}"#)?
+        by_hand("/l/x.wav", "RIFF1234WAVE")?
+        let about = lib.about(first_song()?)
+        assert about.sound == .None && about.page == .None
+        by_hand("/l/A/songs/S/song.json", r#"{"format":1,"title":"S","chosen_version":"a/../b?c"}"#)?
+        assert lib.about(first_song()?).page == .None
+    }
+}

@@ -51,7 +51,8 @@ priv const VERSION_TEXT: str = r##"{
   "suno_id": "11111111-2222-4333-8444-555555555555",
   "name": "The quiet one",
   "made_at": "2026-01-31T18:00:00Z",
-  "rating": 4
+  "rating": 4,
+  "seconds": 187
 }
 "##
 

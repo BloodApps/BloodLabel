@@ -1,0 +1,253 @@
+namespace library
+
+// What a list shows about a song, without reading whole sound files.
+
+/// The kind of a sound file.
+@derive(Copy, Eq, Show)
+pub enum SoundFormat {
+    Wav,
+    Mp3,
+}
+
+/// A sound file on the computer.
+@derive(Eq, Show)
+pub struct Sound {
+    pub path: str,
+    /// Read from how the file begins, not from its name. `.None` if it is neither WAV nor MP3.
+    pub format: Option<SoundFormat>,
+    /// The size of the file.
+    pub bytes: u64,
+    /// The length that the file itself says, or `.None` if it cannot be told.
+    pub seconds: Option<u32>,
+}
+
+/// What a list shows about a song besides its title.
+///
+/// It goes by the version that stands for the song: the chosen one, or the last one of
+/// `Library.versions` while none is chosen.
+@derive(Eq, Show)
+pub struct About {
+    /// `.None` for a song without a version, unless one is chosen.
+    pub source: Option<Source>,
+    /// The page at Suno, for a song from there.
+    pub page: Option<str>,
+    /// `.None` while the sound is not on the computer.
+    pub sound: Option<Sound>,
+    /// From the sound, or else from what the version noted. So a list can show it before the
+    /// download.
+    pub seconds: Option<u32>,
+}
+
+/// Reads what a list shows about `song`. It opens a few small files and the first bytes of the
+/// sound, so it is quick enough for a list of many songs. It never fails, so that one song cannot
+/// hide the others: what cannot be read counts as not known. `versions` reports the problems of
+/// the version files.
+pub fn Library.about(lib: Library, song: Entry<Song>) -> About needs { std.sys.Fs } {
+    let chosen = song.value.chosen_version.clone()
+    let version = match chosen {
+        .Some(id) => version_of(song, id),
+        .None => last_version(lib, song),
+    }
+    let id = chosen ?? if version is .Some(found) { found.key() } else { "" }
+    let source: Option<Source> = if id.is_empty() {
+        .None
+    } else if id.starts_with(own_prefix(.File)) {
+        .Some(.File)
+    } else if id.starts_with(own_prefix(.FlStudio)) {
+        .Some(.FlStudio)
+    } else {
+        // Also without a version file: before format 2 every chosen version was from Suno.
+        .Some(.Suno)
+    }
+    // Only an id may become a part of an address.
+    let page: Option<str> = if source == .Some(.Suno) && is_version_id(id) { Version { suno_id: id.clone() }.page() } else { .None }
+    let path: Option<Option<str>> = try sound_of(song, id)
+    let sound: Option<Sound> = if path is .Some(at) && at is .Some(found) { look_at(found) } else { .None }
+    let noted: Option<u32> = if version is .Some(found) { found.seconds } else { .None }
+    let measured: Option<u32> = if sound is .Some(found) { found.seconds } else { .None }
+    let seconds: Option<u32> = if measured.is_some() { measured } else { noted }
+    About { source, page, sound: move sound, seconds }
+}
+
+/// Where the sound of the version `id` is, or the download if no version with its own sound
+/// stands for the song.
+priv fn sound_of(song: Entry<Song>, id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if is_own_id(id) { return own_sound(song, id)? }
+    sound_at("${song.folder()}/song")?
+}
+
+/// The version `id` of the song, if its file can be used.
+priv fn version_of(song: Entry<Song>, id: str) -> Option<Version> needs { std.sys.Fs } {
+    let folder = versions_folder(song)
+    if !is_version_id(id) || (try is_link(folder)) != .Ok(false) { return .None }
+    let read: Option<Entry<Version>> = try read_entry<Version>("$folder/$id.json")
+    match read {
+        .Some(entry) => if entry.value.key() == id { .Some(entry.value.clone()) } else { .None },
+        .None => .None,
+    }
+}
+
+priv fn last_version(lib: Library, song: Entry<Song>) -> Option<Version> needs { std.sys.Fs } {
+    let listing: Option<Listing<Version>> = try lib.versions(song)
+    match listing {
+        .Some(found) => if found.entries.is_empty() { .None } else { .Some(found.entries[found.entries.len() - 1].value.clone()) },
+        .None => .None,
+    }
+}
+
+/// What the file `path` says about itself. A file that is there but cannot be read has only its
+/// size.
+priv fn look_at(path: str) -> Option<Sound> needs { std.sys.Fs } {
+    let read: Option<Sound> = try measure(path)
+    if read.is_some() { return read }
+    let there: Option<std.sys.Stat> = try std.sys.Fs.stat(path)
+    match there {
+        .Some(found) => .Some(Sound { path: path.clone(), format: .None, bytes: found.len, seconds: .None }),
+        .None => .None,
+    }
+}
+
+priv fn measure(path: str) -> Sound needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move file)
+    // Of the open file: the path can name another one by now.
+    let size = std.sys.Fs.stat_fd(file)?.len
+    let start = peek(file, 0, 12)?
+    let format: Option<SoundFormat> = match try sound_extension(start.view_of()) {
+        .Ok(extension) => .Some(if extension == ".wav" { .Wav } else { .Mp3 }),
+        .Err(_) => .None,
+    }
+    let seconds: Option<u32> = match format {
+        .Some(.Wav) => wav_seconds(file, size)?,
+        .Some(.Mp3) => mp3_seconds(file, size)?,
+        .None => .None,
+    }
+    Sound { path: path.clone(), format, bytes: size, seconds }
+}
+
+/// Up to `len` bytes of the file from `at`.
+priv fn peek(file: std.os.Fd, at: u64, len: u64) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let bytes = std.bytes.Bytes.new()
+    let _ = std.sys.Fs.read_at(file, at, len, mut bytes)?
+    let out: Vec<u8> = []
+    for byte in bytes.view_of() { out.push(byte) }
+    out
+}
+
+/// The number that the bytes spell, the first one the highest.
+priv fn number(bytes: [u8]) -> u64 {
+    let sum: u64 = 0
+    for byte in bytes { sum = sum * 256 + byte.to_u64() }
+    sum
+}
+
+/// The number that the bytes spell, the first one the lowest, as in WAV files.
+priv fn little_number(bytes: [u8]) -> u64 {
+    let sum: u64 = 0
+    let worth: u64 = 1
+    for byte in bytes {
+        sum += byte.to_u64() * worth
+        worth *= 256
+    }
+    sum
+}
+
+/// `amount / per_second` in whole seconds, rounded.
+priv fn rounded(amount: u64, per_second: u64) -> Option<u32> {
+    if per_second == 0 { return .None }
+    // A broken file must not stop the app with a number that does not fit.
+    .Some(std.num.min((amount + per_second / 2) / per_second, 0xffff_ffffu64).to_u32())
+}
+
+/// A WAV file is a row of chunks: the `fmt ` chunk says how many bytes are a second, and the
+/// `data` chunk holds them.
+priv fn wav_seconds(file: std.os.Fd, size: u64) -> Option<u32> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at: u64 = 12
+    let per_second: u64 = 0
+    // A real file has a handful of chunks. A broken one must not keep the list waiting.
+    for _ in 0..64 {
+        let head = peek(file, at, 8)?
+        if head.len() < 8 { break }
+        let name = head[0..4]
+        let len = little_number(head[4..8])
+        if name == std.bytes.of_str("fmt ").view_of() {
+            let body = peek(file, at + 8, 12)?
+            if body.len() == 12 { per_second = little_number(body[8..12]) }
+        } else if name == std.bytes.of_str("data").view_of() {
+            // A file that was cut off, or written as a stream, says more than it holds.
+            return rounded(std.num.min(len, size - std.num.min(size, at + 8)), per_second)
+        }
+        at += 8 + len + len % 2
+    }
+    .None
+}
+
+/// What the header of an MP3 frame says.
+@derive(Copy)
+priv struct Frame {
+    /// In thousands of bits per second.
+    rate: u64,
+    /// Samples per second.
+    hertz: u64,
+    /// Samples in one frame.
+    samples: u64,
+    /// The bytes between the header and the count of frames, if there is one.
+    side: u64,
+}
+
+/// The header of a frame of MP3, or `.None` if `bytes` do not begin with one.
+priv fn frame_header(bytes: [u8]) -> Option<Frame> {
+    if bytes.len() < 4 || bytes[0] != 0xff || bytes[1] & 0xe0 != 0xe0 { return .None }
+    let version = (bytes[1] >> 3) & 3
+    let layer = (bytes[1] >> 1) & 3
+    let rate_at = (bytes[2] >> 4).to_u64()
+    let hertz_at = ((bytes[2] >> 2) & 3).to_u64()
+    // Version 1 is not used, layer 1 means "layer 3", and the last indexes say nothing.
+    if version == 1 || layer != 1 || rate_at == 0 || rate_at == 15 || hertz_at == 3 { return .None }
+    let mono = bytes[3] >> 6 == 3
+    let one = version == 3
+    let rates: Vec<u64> = if one {
+        [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+    } else {
+        [0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+    }
+    let hertz: Vec<u64> = [44100, 48000, 32000]
+    // MPEG 2 has half the rates of MPEG 1, MPEG 2.5 a quarter.
+    let part: u64 = if one { 1 } else if version == 2 { 2 } else { 4 }
+    let side: u64 = if one { if mono { 17 } else { 32 } } else if mono { 9 } else { 17 }
+    .Some(Frame { rate: rates[rate_at], hertz: hertz[hertz_at] / part, samples: if one { 1152 } else { 576 }, side })
+}
+
+/// The count of frames that the first one holds, if it does. Without it only files with one bit
+/// rate all through can be measured.
+priv fn frame_count(start: [u8], side: u64) -> Option<u64> {
+    let at = 4 + side
+    if start.len() < at + 12 { return .None }
+    let name = start[at..at + 4]
+    if name != std.bytes.of_str("Xing").view_of() && name != std.bytes.of_str("Info").view_of() { return .None }
+    // The first flag says that the count follows.
+    if start[at + 7] & 1 == 0 { return .None }
+    .Some(number(start[at + 8..at + 12]))
+}
+
+priv fn mp3_seconds(file: std.os.Fd, size: u64) -> Option<u32> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let tag = peek(file, 0, 10)?
+    let begin: u64 = 0
+    if tag.len() == 10 && tag[0..3] == std.bytes.of_str("ID3").view_of() {
+        // Seven bits of each byte, and ten more for a footer.
+        for byte in tag[6..10] { begin = begin * 128 + (byte & 0x7f).to_u64() }
+        begin += if tag[5] & 0x10 != 0 { 20 } else { 10 }
+    }
+    let window = peek(file, begin, 4096)?
+    for i in 0..window.len() {
+        if frame_header(window[i..window.len()]) is .Some(frame) {
+            if frame_count(window[i..window.len()], frame.side) is .Some(frames) {
+                return rounded(frames * frame.samples, frame.hertz)
+            }
+            // The file can have been cut while it was read.
+            if size < begin + i { return .None }
+            return rounded((size - begin - i) * 8, frame.rate * 1000)
+        }
+    }
+    .None
+}

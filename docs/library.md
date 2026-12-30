@@ -2,7 +2,7 @@
 
 The package `library` keeps artists, songs and versions in plain folders on the user's disk. Other programs can read them, and the user can edit them by hand.
 
-This page describes format version 1. Where it says "the app", it means the app through this package.
+This page describes format versions 1 and 2. Version 2 is only for the version files of songs that are not from Suno. Where it says "the app", it means the app through this package.
 
 ## Where it is
 
@@ -28,7 +28,8 @@ The library folder is never inside the source code repository.
         cover.png                 optional
         song.wav or song.mp3      optional, the sound of the chosen version
         versions/
-          <Suno id>.json          one small file per version, no sound
+          <id>.json               one small file per version
+          <id>.wav or <id>.mp3    the sound of a version from FL Studio or an own file
           .trash/                 see "Trash"
         .trash/                   sounds of versions that were chosen before
       .trash/
@@ -44,7 +45,7 @@ The library folder is never inside the source code repository.
 
 ## Text files
 
-All text is UTF-8 without a byte order mark. The `.json` files are indented and end with a new line. Each holds `format`, the version of its format, now `1`.
+All text is UTF-8 without a byte order mark. The `.json` files are indented and end with a new line. Each holds `format`, the version of its format: `1`, or `2` for a version file that is not from Suno.
 
 A key without "required" can be missing and then has the default. A value of the wrong type makes the file damaged.
 
@@ -95,7 +96,7 @@ A key without "required" can be missing and then has the default. A value of the
 | `style` | the style prompt for Suno | `""` |
 | `model` | the Suno model, empty for Suno's default | `""` |
 | `settings` | object with other settings for Suno, stored as they are | `{}` |
-| `chosen_version` | `suno_id` of the version to keep, or `null` | `null` |
+| `chosen_version` | id of the version to keep, from any source, or `null` | `null` |
 | `credits` | list of `{"name": "...", "role": "..."}` | `[]` |
 | `ai_use` | who made `lyrics`, `music` and `voice`: `"human"`, `"ai"`, `"both"` or `null` for unknown | all `null` |
 
@@ -126,15 +127,26 @@ A key without "required" can be missing and then has the default. A value of the
 }
 ```
 
-### `versions/<Suno id>.json`
+### `versions/<id>.json`
+
+A version has one of three sources. The file has the name of the version's id, otherwise it is reported as damaged.
+
+| Source | `source` | The id | Where the sound is |
+|---|---|---|---|
+| Suno | not written | `suno_id`, the id of the song at Suno | `song.wav` or `song.mp3` of the song, only for the chosen version |
+| FL Studio | `"fl_studio"` | `id`, `fl-1`, `fl-2` and so on | `versions/<id>.wav` or `.mp3`, for every version |
+| Own file | `"file"` | `id`, `file-1`, `file-2` and so on | `versions/<id>.wav` or `.mp3`, for every version |
 
 | Key | Value | Default |
 |---|---|---|
-| `format` | `1` | required |
-| `suno_id` | the id of the song at Suno | required |
+| `format` | `1` for Suno, `2` for the other sources | required |
+| `suno_id` | Suno only: the id of the song at Suno | required for Suno |
+| `id` | other sources only: the id of the version, made by the app | required for them |
+| `source` | `"fl_studio"` or `"file"`, missing for Suno | |
 | `name` | a name the user gave, may be empty | `""` |
-| `made_at` | when Suno made it, such as `"2026-01-31T18:00:00Z"` | `""` |
+| `made_at` | when it was made, such as `"2026-01-31T18:00:00Z"` | `""` |
 | `rating` | `1` to `5`, or `null` for not rated | `null` |
+| `seconds` | how long it is, in whole seconds, or `null` for unknown | `null` |
 
 ```json
 {
@@ -142,11 +154,32 @@ A key without "required" can be missing and then has the default. A value of the
   "suno_id": "11111111-2222-4333-8444-555555555555",
   "name": "The quiet one",
   "made_at": "2026-01-31T18:00:00Z",
-  "rating": 4
+  "rating": 4,
+  "seconds": 187
 }
 ```
 
-A version is only an id. Its sound is never saved here, because Suno allows keeping sound only from its own download. An id has 1 to 100 letters without accents, digits, `-` or `_`. The file must have the name of its `suno_id`, otherwise it is reported as damaged.
+```json
+{
+  "format": 2,
+  "id": "file-1",
+  "source": "file",
+  "name": "Kitchen recording",
+  "made_at": "",
+  "rating": null,
+  "seconds": null
+}
+```
+
+An id has 1 to 100 letters without accents, digits, `-` or `_`. Ids that begin with `file-` or `fl-` are never from Suno, so the id in `chosen_version` alone says where to look for the sound.
+
+The app gives an id one number higher than it finds among the versions, their sounds, the trash and the chosen version.
+
+In a version file of format 1, `source` and `id` mean nothing, and a `seconds` that is no whole number is left as it is. Before format 2 they were unknown keys.
+
+A Suno version is only an id. Its sound is not kept here, because Suno allows keeping sound only from its own download. That download is the sound of the song, see below. The page of the version at Suno is `https://suno.com/song/<suno_id>`.
+
+Sound from FL Studio or from a file of the user belongs to the user. It is copied into `versions`, and the original is never changed.
 
 ### `lyrics.txt`
 
@@ -154,9 +187,21 @@ Only the lyrics, exactly as written.
 
 ## Pictures and sound
 
-Pictures are PNG. The sound is WAV or MP3, whichever Suno's download gave. The app checks only how the file begins. If both `song.wav` and `song.mp3` exist, `song.wav` counts.
+Pictures are PNG. The sound is WAV or MP3. The app checks only how the file begins, so a WAV file in the RF64 form, for more than 4 GB, is refused. If both a `.wav` and an `.mp3` file of the same name exist, the `.wav` counts.
 
-The sound always belongs to `chosen_version`. When the user chooses another version, the app moves the sound of the old one into the `.trash` folder of the song. It is never deleted, because a download can cost money. Anyone who changes `chosen_version` by hand has to remove or replace the sound, too.
+`song.wav` or `song.mp3` is Suno's download and always belongs to `chosen_version`. When the user chooses another version, from any source, the app moves it into the `.trash` folder of the song. It is never deleted, because a download can cost money. Anyone who changes `chosen_version` by hand has to remove or replace it, too.
+
+The sounds in `versions` stay where they are, whatever is chosen.
+
+## What a list shows
+
+`Library.about` tells for each song where it comes from, whether its sound is on the computer, and the format, length and size of it. It goes by the chosen version, or by the last one of the list of versions while none is chosen.
+
+- The source follows from the id, so it is known even when the version file is gone.
+- Format and length are read from the first bytes of the sound, not from its name. Nothing is stored for them, so a file that the user replaces by hand shows correctly.
+- The length of an MP3 file without a count of frames is worked out from its size and first bit rate. Files that change the bit rate and do not say how many frames they have show a wrong length.
+- A sound that is there but cannot be read is shown with its size only. A problem with one song never hides the others.
+- While there is no sound, the length is the `seconds` of the version, if the app noted it. For a Suno song it can note what Suno says.
 
 ## Folder names
 
@@ -197,11 +242,13 @@ Deleting moves the folder or file, complete, into the `.trash` folder next to it
 
 - an artist into `<library>/.trash/<number>/`
 - a song into `<artist>/songs/.trash/<number>/`
-- a version into `<song>/versions/.trash/<number>/`
+- a version into `<song>/versions/.trash/<number>/`, a version from FL Studio or an own file together with its sound
 
 Choosing another version moves the replaced sound into `<song>/.trash/<number>/`. The app does not list it there, and the file does not say which version it belongs to.
 
 The highest number was deleted last. Undo moves it back. If the name is taken by then, an artist or song gets ` (2)`; a version with the same id is refused. Because the trash of an artist's songs lies in the artist's folder, undo still works after the artist was renamed.
+
+An app that knows only format 1 brings back only the `.json` file when it undoes the deletion of a version that has its own sound. The sound stays in the same numbered folder of the trash; move it back by hand.
 
 To undo by hand, move the folder back. Nothing empties the trash by itself. To free the space, delete the `.trash` folders in a file manager.
 
@@ -210,6 +257,7 @@ To undo by hand, move the folder back. Nothing empties the trash by itself. To f
 - Everything new is first written completely into `.bloodlabel-tmp`, forced to the disk, and then moved to its place in one step. So a file holds either the old or the new content, and a new artist or song is there completely or not at all. A full disk is noticed before anything changes.
 - After a crash, `.bloodlabel-tmp` can hold leftovers. The app deletes this folder when it opens the library, unless another app is writing right now.
 - Renaming takes two steps. After a crash in between, the new name is saved and the folder still has the old one.
+- A new version with sound puts the sound in place first and its `.json` file second. Deleting moves the `.json` file first. After a crash in between, a sound can lie in `versions` without a version. The app does not show it, and never gives its number to another version.
 - Choosing another version first moves the old sound to `<song>/.trash/<number>/`, where it stays. After a crash in between, the song may have no sound, but never the sound of another version.
 - If the app runs twice, each change waits until the other app has finished its own. The apps lock `.bloodlabel.lock` for that. The system ends the lock when an app crashes, so a file that is still there blocks nothing. Do not delete it while the app runs.
 - Some network disks have no locks. There, leftovers in `.bloodlabel-tmp` stay until you delete them, and of two changes to the same file in the same instant one can be lost.
@@ -220,3 +268,5 @@ Files are readable for all users of the computer (mode 0644), unless the folders
 
 - A new key at the top level that may be missing does not raise `format`. Older apps keep it.
 - Anything else does: a new key in `members`, `credits` or `ai_use`, a new allowed value, or a new meaning. Older apps then report the file as Newer and leave it alone.
+
+Version 2 added versions from FL Studio and own files. Only their version files have it, so a library with Suno songs alone is still in version 1, and nothing had to be converted. An app that knows only version 1 reports the new files as Newer. It reads a `chosen_version` such as `file-1`, finds no sound for it, and can lose nothing.
