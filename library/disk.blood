@@ -60,9 +60,8 @@ priv fn next_number(versions: str, prefix: str) -> u64 needs { std.sys.Fs } fail
     let last: u64 = 0
     for folder in folders {
         for item in list_or_empty(folder)? {
-            if !item.name.starts_with(prefix) { continue }
-            let rest = std.text.strip_prefix(item.name, prefix) catch { _ => "" }
-            let number = try { std.text.split_once(rest, ".")?.before.clone() } catch { _ => rest.clone() }
+            let rest = std.text.strip_prefix(item.name, prefix) catch { std.NotFound => continue }
+            let number = try { std.text.split_once(rest, ".")?.before.clone() } catch { std.NotFound => rest.clone() }
             last = std.num.max(last, slot_number(number))
         }
     }

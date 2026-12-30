@@ -161,7 +161,7 @@ priv fn own_sound(song: Entry<Song>, id: str) -> Option<str> needs { std.sys.Fs 
 /// Moves the sound of the version whose file is `name` from one folder to another, if it is there.
 /// Never replaces one.
 priv fn move_sounds(from: str, to: str, name: str) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
-    let id = std.text.strip_suffix(name, ".json") catch { _ => name.clone() }
+    let id = std.text.strip_suffix(name, ".json") catch { std.NotFound => name.clone() }
     for extension in sound_extensions() {
         let source = "$from/$id$extension"
         if !is_there(source)? { continue }

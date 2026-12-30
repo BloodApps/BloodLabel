@@ -189,6 +189,15 @@ Pictures are PNG. The sound is WAV or MP3. The app checks only how the file begi
 
 The sounds in `versions` stay where they are, whatever is chosen.
 
+## What a list shows
+
+`Library.about` tells for each song where it comes from, whether its sound is on the computer, and the format, length and size of it. It goes by the chosen version, or by the last one of the list of versions while none is chosen.
+
+- The source follows from the id, so it is known even when the version file is gone.
+- Format and length are read from the first bytes of the sound, not from its name. Nothing is stored for them, so a file that the user replaces by hand shows correctly.
+- The length of an MP3 file without a count of frames is worked out from its size and first bit rate. Files that change the bit rate and do not say how many frames they have show a wrong length.
+- While there is no sound, the length is the `seconds` of the version, if the app noted it. For a Suno song it can note what Suno says.
+
 ## Folder names
 
 The name of an artist or the title of a song is in the `.json` file. The folder name is made from it and is only a label:
