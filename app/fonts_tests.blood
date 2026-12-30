@@ -95,7 +95,7 @@ test "no button and not the name of the app wraps or is cut, in every theme, lan
                         s.dialog = .Some(dialog)
                         out.append_move(faults(mut s, mut sh, size, "$here $dialog"))
                     }
-                    for (way, found) in [(1u64, KeyState.Stored), (1, .Locked), (1, .Stuck), (2, .Unknown)] {
+                    for (way, found) in [(1u64, KeyState.Stored), (1, .Locked), (1, .Stuck), (1, .InMemory), (2, .Unknown)] {
                         s.dialog = .Some(.Writer)
                         s.pen.way = way
                         s.pen.found = found

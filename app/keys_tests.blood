@@ -664,6 +664,9 @@ test "a stored key is removed, and a keyring that keeps it is told" {
     assert s.focus == .KeyButton
     d.key(mut s, .Enter)
     assert s.writer_jobs[1] is .Forget && s.focus == .Key
+    // Done does not take Claude while the keyring is still removing the key.
+    d.click(mut s, .Done)
+    assert s.dialog == .Some(.Writer) && s.pen.wrong is .Wait && s.focus == .Key && shows(d, s, .KeyWait)
     s.answer(.KeyForgotten { failed: .Some(.Locked) })
     d.turn(mut s)
     assert shows(d, s, .KeyStuck) && s.id_of(.KeyButton) is .Some(_)
@@ -741,16 +744,105 @@ test "at the first start Finish marks a missing key, takes a typed one, and Skip
         d.send(mut s, .Commit { text: KEY })
         assert hidden(d, s)
         d.click(mut s, if skip { .SkipSetup } else { .Finish })
+        // The key goes to the keyring only when the first start is over.
+        assert keeps(s) == 0
         let .SetUp { folder: _, path: _, text } = s.jobs.pop()? else { assert false; return }
         let .Some(read) = read_settings(text, Settings {}) else { assert false; return }
         assert read.writer == (if skip { "me" } else { "claude" })
+        s.answer(.SetUp { made: true, saved: true })
         assert !text.contains(KEY) && keeps(s) == (if skip { 0 } else { 1 }) && s.pen.key.is_empty()
     }
 }
 
+test "a key that the keyring refused is not shown as stored, also after opening again" {
+    let s = in_settings(.English)
+    s.settings.writer = "claude"
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    open_writer_dialog(mut d, mut s)
+    s.answer(.KeyFound { found: .Missing })
+    s.edit_key(.Put { text: KEY })
+    d.turn(mut s)
+    d.click(mut s, .Done)
+    s.answer(.KeyKept { kept: .Some(.Memory { why: .Locked }) })
+    open_writer_dialog(mut d, mut s)
+    s.answer(.KeyFound { found: .InMemory })
+    d.turn(mut s)
+    assert shows(d, s, .KeyInMemory) && !shows(d, s, .KeyStored) && !shows(d, s, .KeyNote) && s.id_of(.KeyButton) is .Some(_)
+    d.click(mut s, .Done)
+    assert s.dialog is .None
+}
+
+test "Done and Finish wait while the keyring is asked" {
+    for setup in [false, true] {
+        let s = if setup { new_user(.English) } else { in_settings(.English) }
+        let d = desk(WINDOW_MIN)
+        d.turn(mut s)
+        if !setup { open_writer_dialog(mut d, mut s) }
+        // At the first start the card may lie below the part of the page that shows.
+        tell(mut s, .Press { spot: .Choice { ix: 1 } })
+        d.turn(mut s)
+        d.click(mut s, if setup { .Finish } else { .Done })
+        assert s.pen.wrong is .Wait
+        assert s.focus == .Key
+        assert s.jobs.is_empty()
+        assert shows(d, s, .KeyWait)
+        assert setup == s.setup && (setup || s.dialog == .Some(.Writer))
+        s.answer(.KeyFound { found: .Stored })
+        assert s.pen.wrong is .No
+        d.turn(mut s)
+        d.click(mut s, if setup { .Finish } else { .Done })
+        if setup { assert s.jobs.len() == 1 && s.finishing } else { assert s.dialog is .None }
+    }
+}
+
+test "only one check of the keyring waits, however often the dialog is opened" {
+    let s = in_settings(.English)
+    s.settings.writer = "claude"
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    for _i in 0..4u64 {
+        open_writer_dialog(mut d, mut s)
+        d.key(mut s, .Up)
+        d.key(mut s, .Down)
+        d.key(mut s, .Escape)
+    }
+    assert s.writer_jobs.len() == 1 && s.writer_jobs[0] is .Check
+    s.answer(.KeyFound { found: .Stored })
+    open_writer_dialog(mut d, mut s)
+    assert s.writer_jobs.len() == 2
+}
+
+test "Skip after a Finish that failed stores no key" {
+    let s = new_user(.English)
+    tell(mut s, .Press { spot: .Choice { ix: 1 } })
+    s.answer(.KeyFound { found: .Missing })
+    s.edit_key(.Put { text: KEY })
+    tell(mut s, .Press { spot: .Finish })
+    s.answer(.SetUp { made: false, saved: false })
+    assert s.setup && keeps(s) == 0 && s.pen.key == KEY
+    tell(mut s, .Press { spot: .SkipSetup })
+    s.answer(.SetUp { made: true, saved: true })
+    assert !s.setup && keeps(s) == 0 && s.pen.key.is_empty() && s.settings.writer == "me"
+}
+
+test "a paste that is too long for a key is marked" {
+    let s = in_settings(.English)
+    s.settings.writer = "claude"
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    open_writer_dialog(mut d, mut s)
+    s.answer(.KeyFound { found: .Stored })
+    s.edit_key(.Put { text: std.text.repeat("x", 4000) })
+    d.turn(mut s)
+    assert s.pen.wrong is .Bad && s.pen.key.len() <= 600 && shows(d, s, .KeyBad)
+    d.click(mut s, .Done)
+    assert s.dialog == .Some(.Writer) && s.writer_jobs.len() == 1
+}
+
 test "the fields of every way can be reached at the smallest window in both languages" {
     for language in [Language.English, .German] {
-        for found in [KeyState.Stored, .Locked, .NoKeyring] {
+        for found in [KeyState.Stored, .InMemory, .Locked, .NoKeyring] {
             for setup in [true, false] {
                 let s = if setup { new_user(language) } else { in_settings(language) }
                 let d = desk(WINDOW_MIN)

@@ -100,6 +100,8 @@ pub enum Text {
     KeyLooking,
     KeyNone,
     KeyStored,
+    KeyInMemory,
+    KeyWait,
     KeyStuck,
     KeySilent,
     RemoveKey,
@@ -310,6 +312,11 @@ pub fn Text.both(t: Text) -> (str, str) {
         .KeyLooking => ("Looking for a stored key", "Suche einen gespeicherten Schlüssel"),
         .KeyNone => ("No key is stored.", "Es ist kein Schlüssel gespeichert."),
         .KeyStored => ("A key is stored. Paste a new one to replace it.", "Ein Schlüssel ist gespeichert. Ein neuer ersetzt ihn."),
+        .KeyInMemory => (
+            "A key is kept in memory only. It lasts until you close BloodLabel.",
+            "Ein Schlüssel liegt nur im Arbeitsspeicher. Er bleibt, bis du BloodLabel schliesst.",
+        ),
+        .KeyWait => ("Still asking your keyring. Wait a moment, then try again.", "Der Schlüsselbund wird noch gefragt. Warte kurz und versuch es nochmal."),
         .KeyStuck => (
             "Your keyring still holds the key. Unlock it, then remove it again.",
             "Dein Schlüsselbund behält den Schlüssel noch. Entsperr ihn und entfern ihn nochmal.",

@@ -212,6 +212,8 @@ pub struct App {
     /// Who writes the lyrics, as far as it is chosen at the first start or in the dialog.
     pub pen: Pen = Pen {}
     pub writer_jobs: Vec<WriterJob> = []
+    /// A `WriterJob.Check` has not been answered yet.
+    pub checking: bool = false
     /// What Suno last said.
     pub suno: suno.State = .SignedOut { keyring: .None }
     /// A sign-in was asked for and has not ended.
@@ -566,6 +568,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
             let later = std.mem.replace(mut s.later, .None)
             if made {
                 if !saved { let _ = s.notify(.Warn, s.say(.SettingsNotSaved)) }
+                s.send_key()
                 s.setup = false
                 s.known = true
                 s.show(.Roster)
@@ -752,7 +755,7 @@ priv fn App.finish_setup(mut s: App) {
 priv fn App.done(mut s: App) {
     match s.dialog {
         .Some(.Theme) => { s.keep(); s.close_dialog() }
-        .Some(.Writer) => if s.take_writer() { s.keep(); s.close_dialog() },
+        .Some(.Writer) => if s.take_writer() { s.send_key(); s.keep(); s.close_dialog() },
         .Some(.FolderPath) => match typed_folder(s.path.value, s.home) {
             .Some(folder) => { s.close_dialog(); s.take_folder(folder) }
             .None => { s.path_wrong = true; s.go_to(.Path) }

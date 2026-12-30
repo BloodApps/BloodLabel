@@ -23,6 +23,8 @@ pub enum KeyState {
     /// The keyring is asked.
     Looking,
     Stored,
+    /// The keyring refused the key, so it is kept only until the app closes.
+    InMemory,
     Missing,
     /// The keyring is locked, so there may be a key.
     Locked,
@@ -43,23 +45,31 @@ pub fn key_state_of(why: secrets.Error) -> KeyState {
     }
 }
 
-/// Does jobs until `WriterJob.Quit`.
-pub fn writer_work(jobs: std.sync.Channel<WriterJob>, answers: std.sync.Channel<Answer>) needs { writer.Writer } {
+/// Does jobs until `WriterJob.Quit`. Once `closing` is true, nobody waits for what a `Check` finds,
+/// so those that are still waiting are dropped. `Keep` and `Forget` are still done.
+pub fn writer_work(jobs: std.sync.Channel<WriterJob>, answers: std.sync.Channel<Answer>, closing: std.sync.Atomic<bool>) needs { writer.Writer } {
+    // `writer` finds a key that only lasts as long as the app like any other, so this remembers it.
+    let in_memory = false
     loop {
         let .Ok(job) = try jobs.recv() else { return }
         match move job {
             .Check => {
+                if closing.load(.SeqCst) { continue }
                 let found: KeyState = KeyState.Silent
                 try { found = if writer.Writer.has_key()? { .Stored } else { .Missing } } catch { e => if e is .Keyring { why } { found = key_state_of(why) } }
+                if found is .Stored && in_memory { found = .InMemory }
                 let _ = answers.try_send(.KeyFound { found })
             }
             .Keep { key } => {
                 let kept: Option<secrets.Kept> = .None
                 try { kept = .Some(writer.Writer.keep_key(key)?) } catch { e => if e is .BadKey { kept = .None } }
+                if kept is .Some(k) { in_memory = !(k is .Keyring) }
                 let _ = answers.try_send(.KeyKept { kept })
             }
             .Forget => {
                 let failed: Option<secrets.Error> = .None
+                // It is gone from memory, also when the keyring keeps an older one.
+                in_memory = false
                 try { writer.Writer.forget_key()? } catch { e => failed = .Some(if e is .Keyring { why } { why } else { .Failed }) }
                 let _ = answers.try_send(.KeyForgotten { failed })
             }

@@ -12,7 +12,13 @@ priv const DOT_STEP: f32 = 10.0
 
 /// What the field for the key has to say.
 @derive(Copy, Eq, Show)
-pub enum KeyWrong { No, Missing, Bad }
+pub enum KeyWrong {
+    No,
+    Missing,
+    Bad,
+    /// The keyring has not answered yet, so nobody knows whether a key is needed.
+    Wait,
+}
 
 /// What somebody does in the field for the key. The caret is always at the end.
 pub enum KeyEdit {
@@ -57,7 +63,7 @@ pub fn could_be_key(key: str) -> bool {
 }
 
 /// Whether the button beside the state of the key is there.
-pub fn KeyState.has_button(k: KeyState) -> bool { k is .Stored || k is .Stuck || k is .Locked || k is .Silent }
+pub fn KeyState.has_button(k: KeyState) -> bool { k is .Stored || k is .InMemory || k is .Stuck || k is .Locked || k is .Silent }
 
 /// The stops of the Tab key in the cards and their fields.
 pub fn App.writer_stops(s: App) -> Vec<Spot> {
@@ -76,8 +82,11 @@ pub fn App.open_writer(mut s: App) {
     if s.pen.way == 1 { s.look_for_key() }
 }
 
+// At most one `Check` waits at a time: its answer serves whoever asked meanwhile.
 priv fn App.look_for_key(mut s: App) {
     s.pen.found = .Looking
+    if s.checking { return }
+    s.checking = true
     s.writer_jobs.push(.Check)
 }
 
@@ -93,16 +102,17 @@ pub fn App.choose_writer(mut s: App, ix: u64) {
 }
 
 /// Takes over the choice for `Finish` or `Done`. Answers false, marks the field and goes there when
-/// a field that is needed is empty or wrong.
+/// a field that is needed is empty or wrong. A typed key stays in the field until `send_key`.
 pub fn App.take_writer(mut s: App) -> bool {
     let way = s.pen.way
     if way == 1 {
         let key = s.pen.key.trim().clone()
         // With a locked or silent keyring there may be a key, so an empty field is fine then.
         let none = s.pen.found is .Missing || s.pen.found is .NoKeyring
-        s.pen.wrong = if !key.is_empty() && !could_be_key(key) { .Bad } else if key.is_empty() && none { .Missing } else { .No }
+        let waiting = s.pen.found is .Unknown || s.pen.found is .Looking
+        s.pen.wrong = if !key.is_empty() { if could_be_key(key) { .No } else { .Bad } } else if none { .Missing } else if waiting { .Wait } else { .No }
+        if s.pen.found is .Unknown { s.look_for_key() }
         if !(s.pen.wrong is .No) { s.go_to(.Key); return false }
-        if !key.is_empty() { s.writer_jobs.push(.Keep { key: std.Redacted.new(move key) }) }
     }
     if way == 2 {
         let address = s.pen.address.value.trim().clone()
@@ -113,9 +123,17 @@ pub fn App.take_writer(mut s: App) -> bool {
         }
         s.settings.local_address = move address
     }
-    s.pen.key = ""
+    if way != 1 { s.pen.key = "" }
     s.settings.writer = writer_name(way)
     true
+}
+
+/// Sends the typed key to be kept, once the choice counts: after `Done`, or when the first start
+/// is over. Before that, `Skip` can still drop it.
+pub fn App.send_key(mut s: App) {
+    let key = s.pen.key.trim().clone()
+    s.pen.key = ""
+    if s.settings.writer == "claude" && !key.is_empty() { s.writer_jobs.push(.Keep { key: std.Redacted.new(move key) }) }
 }
 
 /// `Skip` at the first start: the user writes, and what was typed is dropped.
@@ -125,9 +143,9 @@ pub fn App.skip_writer(mut s: App) {
 }
 
 /// Does what was done in the field for the key, also a paste from the clipboard. Only while Claude
-/// is chosen.
+/// is chosen, and not while the first start is being finished.
 pub fn App.edit_key(mut s: App, move edit: KeyEdit) {
-    if s.pen.way != 1 { return }
+    if s.pen.way != 1 || s.finishing { return }
     let all = s.pen.all
     s.pen.all = false
     match move edit {
@@ -136,7 +154,14 @@ pub fn App.edit_key(mut s: App, move edit: KeyEdit) {
             let more = text.trim()
             if more.is_empty() { s.pen.all = all; return }
             if all { s.pen.key = "" }
-            if s.pen.key.len() + more.len() <= KEY_MOST { s.pen.key.push(more) }
+            s.pen.key.push(more)
+            if s.pen.key.len() > KEY_MOST {
+                // What is left is still too long to be a key, and is marked at once.
+                let end = ui.doc.boundary(s.pen.key, KEY_MOST, .Before)
+                s.pen.key = s.pen.key[0..end].clone()
+                s.pen.wrong = .Bad
+                return
+            }
         }
         .Back => if all { s.pen.key = "" } else if !s.pen.key.is_empty() {
             let end = ui.doc.boundary(s.pen.key, s.pen.key.len() - 1, .Before)
@@ -152,7 +177,7 @@ pub fn App.edit_key(mut s: App, move edit: KeyEdit) {
 pub fn App.press_key_button(mut s: App) {
     if s.pen.way != 1 { return }
     match s.pen.found {
-        .Stored | .Stuck => {
+        .Stored | .InMemory | .Stuck => {
             s.pen.found = .Looking
             s.writer_jobs.push(.Forget)
         }
@@ -165,8 +190,9 @@ pub fn App.press_key_button(mut s: App) {
 
 /// Takes over what the keyring said about the key.
 pub fn App.take_key(mut s: App, found: KeyState) {
+    s.checking = false
     s.pen.found = found
-    if found is .Stored && s.pen.wrong is .Missing { s.pen.wrong = .No }
+    if s.pen.wrong is .Wait || (s.pen.wrong is .Missing && (found is .Stored || found is .InMemory)) { s.pen.wrong = .No }
 }
 
 /// Says in a message where the typed key went. `None`: it was not taken.
@@ -178,12 +204,13 @@ pub fn App.key_kept(mut s: App, kept: Option<secrets.Kept>) {
             .Memory { why } => (.Warn, if why is .Locked { .KeyOnlyLocked } else { .KeyOnlyMemory }),
         },
     }
-    if kept is .Some(_) { s.pen.found = .Stored }
+    if kept is .Some(k) { s.pen.found = if k is .Keyring { .Stored } else { .InMemory } }
     let _ = s.notify(kind, s.say(text))
 }
 
 /// Takes over how the removal of the key went.
 pub fn App.key_forgotten(mut s: App, failed: Option<secrets.Error>) {
+    if s.pen.wrong is .Wait { s.pen.wrong = .No }
     s.pen.found = match failed {
         .None => .Missing,
         // Without a keyring there is nothing that could still hold it.
@@ -200,6 +227,7 @@ priv fn key_line(s: App) -> (str, u32, Option<Text>) {
         .Unknown | .NoKeyring => ("", l.p.quiet, .None),
         .Looking => (s.say(.KeyLooking), l.p.quiet, .None),
         .Stored => (s.say(.KeyStored), l.p.text, .Some(.RemoveKey)),
+        .InMemory => (s.say(.KeyInMemory), l.p.warn, .Some(.RemoveKey)),
         .Missing => (s.say(.KeyNone), l.p.quiet, .None),
         .Locked => (s.say(.KeyringLocked), l.p.warn, .Some(.TryAgain)),
         .Silent => (s.say(.KeySilent), l.p.warn, .Some(.TryAgain)),
@@ -208,11 +236,16 @@ priv fn key_line(s: App) -> (str, u32, Option<Text>) {
 }
 
 priv fn key_note(s: App) -> str {
-    if s.pen.found is .NoKeyring { "${s.say(.KeyNoKeyring)} ${s.say(.KeyBills)}" } else { s.say(.KeyNote) }
+    match s.pen.found {
+        .NoKeyring => "${s.say(.KeyNoKeyring)} ${s.say(.KeyBills)}",
+        // The line above says where the key is.
+        .InMemory => s.say(.KeyBills),
+        _ => s.say(.KeyNote),
+    }
 }
 
 priv fn wrong_line(s: App) -> str {
-    if s.pen.way == 1 { return match s.pen.wrong { .No => "", .Missing => s.say(.KeyMissing), .Bad => s.say(.KeyBad) } }
+    if s.pen.way == 1 { return match s.pen.wrong { .No => "", .Missing => s.say(.KeyMissing), .Bad => s.say(.KeyBad), .Wait => s.say(.KeyWait) } }
     if s.pen.address_wrong { s.say(.AddressWrong) } else { "" }
 }
 

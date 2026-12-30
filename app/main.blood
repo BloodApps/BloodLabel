@@ -113,7 +113,6 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
         std.sys.Stdio.eprintln("Cannot open a window. On Linux this needs Vulkan and Wayland or X11.")
         return 1
     }
-    defer sh.close()
     app.look.load_fonts(mut sh, fonts)
     let p = player.Player.new("")
     let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded()
@@ -122,13 +121,17 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
     let folder_jobs: std.sync.Channel<FolderJob> = std.sync.Channel.unbounded()
     let writer_jobs: std.sync.Channel<WriterJob> = std.sync.Channel.unbounded()
     let code: u8 = 0
+    let closing = std.sync.Atomic.new(false)
     scope {
         let playing = fork { p.run() }
         let working = fork { work(jobs, answers) }
         let connecting = fork { suno_work(suno_jobs, answers) }
         let choosing = fork { folder_work(folder_jobs, answers) }
-        let writing = fork { writer_work(writer_jobs, answers) }
+        let writing = fork { writer_work(writer_jobs, answers, closing) }
         code = window(mut sh, mut app, jobs, answers, suno_jobs, folder_jobs, writer_jobs, p, o, fonts)
+        // Gone at once: a task may still wait for the keyring.
+        sh.close()
+        closing.store(true, .SeqCst)
         // What was chosen last is still written.
         for job in move std.mem.replace(mut app.jobs, []) { let _ = jobs.try_send(move job) }
         let _ = jobs.try_send(.Quit)
