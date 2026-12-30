@@ -1,0 +1,45 @@
+# Architecture
+
+BloodLabel is a desktop app in Blood. Each part is a package with its own `package.blood`.
+
+## Packages
+
+`caps` lists what a package may access: files (`.Fs`), the network (`.Net`), other programs (`.Process`), the environment and arguments (`.Env`), the terminal (`.Stdio`), the time (`.Clock`), random numbers (`.Random`) and background tasks (`.Scheduler`). `[]` means nothing.
+
+The caps of planned packages are a first proposal. The task that creates a package sets them, as narrow as it can, and updates this table.
+
+| Package | State | Task | What it is for | `caps` |
+|---|---|---|---|---|
+| `window` | exists | #2 | The program and its window, empty so far | `[.Env, .Stdio]` |
+| `sound` | exists | #2 | Plays and records sound | `[]`, tests also `[.Env, .Process, .Scheduler]` |
+| `suno` | planned | #3 | Talks to Suno's MCP server, signs in through the system browser | `[.Net, .Process, .Clock, .Random]` |
+| `secrets` | planned | #3 | Keeps tokens and keys in the system keyring | `[]`, reaches the keyring through C |
+| `scene` | planned | #4 | Draws 3D scenes in the window | `[]` |
+| `library` | planned | #5 | Stores artists, songs and versions in the user's data folder | `[.Fs, .Random]` |
+| `player` | planned | #6 | Plays songs, gives loudness and spectrum | `[.Fs, .Scheduler]` |
+| `writer` | planned | #7 | Suggests artists, lyrics and style prompts, through Claude or a local model | `[.Net, .Clock]` |
+| `app` | planned | #8 | The app itself: frame, pages and settings. Connects the other packages | everything its packages need |
+| `landr` | only if built | #13 | Mastering through LANDR's API | `[.Net]` |
+
+The other tasks add no package:
+
+| Task | What it does | Where |
+|---|---|---|
+| #9 | Create and manage bands and artists | `app` |
+| #10 | Make a new song step by step | `app`, small additions in `library` and `suno` |
+| #11 | 3D scenes move with the music | `scene`, `app` |
+| #12 | Prepare a release for LANDR or another distributor | `app`, `library` |
+| #13 | Master songs with LANDR, optional | `app`, `library`, maybe `landr` |
+| #14 | Package the app for Linux and test it as a whole | build scripts, `docs/` |
+
+## Rules
+
+- `caps` does not limit C code, or access that a caller passes in. `secrets`, `sound` and `scene` can do more through C than their `caps` say.
+- A package without a `caps` line may access everything. `check.sh` fails in that case.
+- A package that uses another one must itself have the caps that the other one passes on.
+- No package uses raw memory (`std.Unsafe`). `check.sh` refuses it.
+- The app ships empty. User data goes to the user's data folder, never into the repository.
+
+## The window library
+
+`ui.sh` downloads Blood's window library `ui` at a fixed commit, applies `ui-patch/` and puts it into `build/deps/`. `window` allows its C code with `allow_ffi: true`.

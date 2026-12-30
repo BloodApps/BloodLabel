@@ -1,0 +1,749 @@
+namespace sound
+
+// Device tests need a sound server and `pactl`. Without them they pass without doing anything,
+// and `check.sh` says so. They only play into null sinks that they load and unload themselves.
+// `check.sh` sets:
+//   BR_SOUND_REQUIRE  there is a server, so a test that cannot reach it fails
+//   BR_SOUND_PRIVATE  the server is its own, so a test may change the default device
+//   BR_SOUND_ALONE    nothing else uses the server, so a test may use up its streams
+//   BR_SOUND_KILL_PID the server is only for the tests that kill and freeze it
+
+priv fn env(name: str) -> str needs { std.sys.Env } {
+    std.sys.Env.var(name) ?? ""
+}
+
+/// Runs `pactl` and returns what it printed.
+priv fn pactl(move args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let command = std.sys.command("pactl")
+    command.args = move args
+    let out = std.sys.Process.run(command)?
+    out.stdout.trim()
+}
+
+priv fn server_runs() -> bool needs { std.sys.Env, std.sys.Process } {
+    if env("BR_SOUND_KILL_PID") != "" {
+        return false
+    }
+    let found = try { let _ = pactl(["info"])?; true } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => false }
+    assert found || env("BR_SOUND_REQUIRE") == ""
+    found
+}
+
+/// A null sink, and a microphone that hears what the sink plays.
+priv struct Rig {
+    sink: str,
+    mic: str,
+    sink_module: str,
+    mic_module: str,
+}
+
+priv fn Rig.load(label: str) -> Rig needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    Rig.load_with(label, [])?
+}
+
+priv fn Rig.load_with(label: str, sink_options: Vec<str>) -> Rig needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let tag = "br_${label}_${std.sys.Process.pid()}"
+    let sink = "${tag}_sink"
+    let mic = "${tag}_mic"
+    let args: Vec<str> = ["load-module", "module-null-sink", "sink_name=$sink", "sink_properties=device.description=$tag"]
+    for option in sink_options {
+        args.push(option.clone())
+    }
+    let sink_module = pactl(move args)?
+    let mic_module = pactl(["load-module", "module-remap-source", "master=$sink.monitor", "source_name=$mic", "source_properties=device.description=${tag}_mic"])?
+    Rig { sink, mic, sink_module, mic_module }
+}
+
+priv fn unload(move module: str) needs { std.sys.Process } {
+    // A device that is already gone is fine, and `check.sh` removes the ones left behind.
+    try { let _ = pactl(["unload-module", move module])? } catch {
+        std.sys.IoError { kind, .. } => { let _ = dbg("$kind") },
+        std.sys.Nonzero { .. } => { let _ = dbg("pactl could not unload a module") },
+    }
+}
+
+priv fn Rig.remove(r: Rig) needs { std.sys.Process } {
+    unload(r.mic_module.clone())
+    unload(r.sink_module.clone())
+}
+
+priv fn speech() -> Format {
+    Format { rate: 16000, channels: 1 }
+}
+
+/// A square wave of 1000 Hz at 16 kHz.
+priv fn tone(samples: u64) -> Vec<i16> {
+    let out: Vec<i16> = Vec.with_capacity(samples)
+    for i in 0..samples {
+        out.push(if i % 16 < 8 { 12000 } else { -12000 })
+    }
+    out
+}
+
+priv fn loudness(samples: [i16]) -> u64 {
+    let sum: u64 = 0
+    for i in 0..samples.len() {
+        let v = samples[i].to_i64()
+        sum += (if v < 0 { -v } else { v }).to_u64()
+    }
+    sum / samples.len()
+}
+
+/// How often the signal goes from below zero to above, for each second of loud sound.
+priv fn frequency(samples: [i16]) -> u64 {
+    let rises: u64 = 0
+    let loud: u64 = 0
+    for i in 1..samples.len() {
+        if samples[i] > 2000 || samples[i] < -2000 {
+            loud += 1
+        }
+        if samples[i - 1] < 0 && samples[i] >= 0 && samples[i] > 2000 {
+            rises += 1
+        }
+    }
+    if loud == 0 { 0 } else { rises * 16000 / loud }
+}
+
+priv fn silence(samples: u64) -> Vec<i16> {
+    Vec.filled<i16>(samples, 0)
+}
+
+priv fn record(r: Recording, samples: u64) -> Vec<i16> needs { Native } fails { Error } {
+    let buffer = silence(samples)
+    let n = r.read(mut buffer.items.slice_mut(0, samples))?
+    assert n == samples
+    buffer
+}
+
+/// `record` for a place that may not leave early: silence if it fails.
+priv fn listen(r: Recording, samples: u64) -> Vec<i16> needs { Native } {
+    try { record(r, samples)? } catch { e => { let _ = dbg("$e"); silence(samples) } }
+}
+
+priv fn kill(pid: u64, signal: i32) needs { std.sys.Process } {
+    let sent = try { std.sys.Process.kill(pid, signal)?; true } catch { e => { let _ = dbg("$e"); false } }
+    assert sent
+}
+
+priv fn ms_since(start: u64) -> u64 {
+    (std.perf.now_ns() - start) / 1000000
+}
+
+priv fn pause(ms: u64) needs { std.tasks.Tasks } {
+    std.tasks.sleep(std.time.millis(ms.to_i64())) ?? ()
+}
+
+test "a format without a rate or a channel is refused" {
+    provide { Native } {
+        assert (try Playback.open(Format { rate: 0, channels: 1 }, "")) is .Err(.BadFormat)
+        assert (try Recording.open(Format { rate: 16000, channels: 0 }, "")) is .Err(.BadFormat)
+    }
+}
+
+@target(os: "macos")
+test "macOS says that sound is not supported yet" {
+    provide { Native } {
+        unsupported()
+    }
+}
+
+@target(os: "windows")
+test "Windows says that sound is not supported yet" {
+    provide { Native } {
+        unsupported()
+    }
+}
+
+priv fn unsupported() needs { Native } {
+    assert (try devices(.Output)) is .Err(.Unsupported)
+    assert (try Playback.open(speech(), "")) is .Err(.Unsupported)
+    assert (try Recording.open(speech(), "")) is .Err(.Unsupported)
+    let p = Playback { id: 1, channels: 1 }
+    assert (try p.write(silence(1).view_of())) is .Err(.Unsupported)
+    assert (try p.drain()) is .Err(.Unsupported)
+    p.stop()
+    p.close()
+}
+
+/// `check.sh` also runs this one with `PULSE_SERVER` pointing nowhere.
+@target(os: "linux")
+test "no sound server gives an error, not a crash" {
+    provide { Native } { provide { std.sys.Host } {
+        if env("PULSE_SERVER") == "unix:/nonexistent" {
+            assert (try devices(.Output)) is .Err(.NoServer)
+            assert (try Playback.open(speech(), "")) is .Err(.NoServer)
+            assert (try Recording.open(speech(), "")) is .Err(.NoServer)
+        } else {
+            assert env("PULSE_SERVER") != "unix:/nonexistent"
+        }
+    } }
+}
+
+@target(os: "linux")
+test "a closed or unknown stream is harmless" {
+    provide { Native } {
+        let p = Playback { id: 999999, channels: 1 }
+        assert (try p.write(silence(16).view_of())) is .Err(.Closed)
+        assert (try p.drain()) is .Err(.Closed)
+        p.stop()
+        p.close()
+        let r = Recording { id: 0, channels: 1 }
+        let buffer = silence(16)
+        assert (try r.read(mut buffer.items.slice_mut(0, 16))) is .Err(.Closed)
+    }
+}
+
+@target(os: "linux")
+test "lists the devices with their names, without monitors" {
+    provide { Native } { provide { std.sys.Host } {
+        if server_runs() {
+            let rig = Rig.load("list")?
+            let outputs = devices(.Output)?
+            let inputs = devices(.Input)?
+            rig.remove()
+            let found: u64 = 0
+            let defaults: u64 = 0
+            for d in outputs {
+                if d.id == rig.sink {
+                    found += 1
+                    assert d.name.starts_with("br_list_")
+                }
+                if d.is_default { defaults += 1 }
+            }
+            assert found == 1
+            assert defaults == 1
+            let mics: u64 = 0
+            for d in inputs {
+                assert !d.id.ends_with(".monitor")
+                if d.id == rig.mic { mics += 1 }
+            }
+            assert mics == 1
+        }
+    } }
+}
+
+@target(os: "linux")
+test "an unknown device is refused" {
+    provide { Native } { provide { std.sys.Host } {
+        if server_runs() {
+            assert (try Playback.open(speech(), "br_no_such_device")) is .Err(.NoDevice)
+            assert (try Recording.open(speech(), "br_no_such_device")) is .Err(.NoDevice)
+        }
+    } }
+}
+
+@target(os: "linux")
+test "played sound arrives at the chosen output and nowhere else" {
+    provide { Native } { provide { std.sys.Host } {
+        if server_runs() {
+            let chosen = Rig.load("chosen")?
+            let other = Rig.load("other")?
+            let here = Recording.open(speech(), "${chosen.sink}.monitor")?
+            let there = Recording.open(speech(), "${other.sink}.monitor")?
+            let p = Playback.open(speech(), chosen.sink)?
+            p.write(tone(8000).view_of())?
+            p.drain()?
+            let heard = record(here, 12000)?
+            let elsewhere = record(there, 12000)?
+            p.close()
+            here.close()
+            there.close()
+            chosen.remove()
+            other.remove()
+            let f = frequency(heard.view_of())
+            let _ = dbg("heard: loudness ${loudness(heard.view_of())}, ${f} Hz; other sink: ${loudness(elsewhere.view_of())}")
+            assert f > 950 && f < 1050
+            // Half a second of the 12000 square wave within three quarters of a second.
+            assert loudness(heard.view_of()) > 6000
+            assert loudness(elsewhere.view_of()) < 10
+        }
+    } }
+}
+
+/// A signal of 30 ms is shorter than the buffer of the device, and must be heard all the same.
+@target(os: "linux")
+test "a short stereo signal keeps its sides and is played to the end" {
+    provide { Native } { provide { std.sys.Host } {
+        if server_runs() {
+            // A null sink hands its monitor sound ahead of time, and what a new stream mixes into
+            // that later would be missing there, though a speaker plays it. So: no mixing later.
+            let rig = Rig.load_with("stereo", ["norewinds=1"])?
+            let format = Format { rate: 48000, channels: 2 }
+            let monitor = Recording.open(format, "${rig.sink}.monitor")?
+            let p = Playback.open(format, rig.sink)?
+            // 1440 frames: a signal on the left, nothing on the right.
+            let signal: Vec<i16> = Vec.with_capacity(2880)
+            for i in 0..1440 {
+                signal.push(if i % 48 < 24 { 12000 } else { -12000 })
+                signal.push(0)
+            }
+            assert (try p.write(signal.view_of()[0..3])) is .Err(.BadFormat)
+            p.write(signal.view_of())?
+            p.drain()?
+            let heard = record(monitor, 48000)?
+            p.close()
+            monitor.close()
+            rig.remove()
+            let left: u64 = 0
+            let right: u64 = 0
+            for i in 0..heard.len() / 2 {
+                if heard[2 * i] > 6000 || heard[2 * i] < -6000 { left += 1 }
+                if heard[2 * i + 1] > 100 || heard[2 * i + 1] < -100 { right += 1 }
+            }
+            let _ = dbg("short stereo signal: $left of 1440 frames on the left, $right on the right")
+            // Resampling to the rate of the sink softens a few edges.
+            assert left > 1400 && left < 1500
+            assert right == 0
+        }
+    } }
+}
+
+/// A sink that hands on exactly what it gets: mono, 48 kHz, and all of it to its monitor.
+priv fn exact() -> Vec<str> {
+    ["norewinds=1", "format=s16le", "rate=48000", "channels=1"]
+}
+
+priv fn full_rate() -> Format {
+    Format { rate: 48000, channels: 1 }
+}
+
+/// Writes `signal` without `drain` and returns how many loud samples the monitor then hears.
+priv fn heard_of(p: Playback, monitor: str, signal: Vec<i16>) -> u64 needs { Native, std.tasks.Tasks } fails { Error } {
+    let r = Recording.open(full_rate(), monitor)?
+    let loud: u64 = 0
+    scope {
+        let reader = fork {
+            let buffer = silence(96000)
+            let n = r.read(mut buffer.items.slice_mut(0, 96000)) ?? 0
+            let count: u64 = 0
+            for i in 0..n {
+                if buffer[i] > 6000 || buffer[i] < -6000 { count += 1 }
+            }
+            count
+        }
+        pause(100)
+        let sent = try p.write(signal.view_of())
+        assert sent is .Ok(_)
+        pause(400)
+        r.stop()
+        loud = std.tasks.Task.join_ok(move reader)
+    }
+    r.close()
+    loud
+}
+
+@target(os: "linux")
+test "a short sound is heard without drain, also after a pause" {
+    provide { Native } { provide { std.tasks.PoolTasks } { provide { std.sys.Host } {
+        if server_runs() {
+            let rig = Rig.load_with("short", exact())?
+            let monitor = "${rig.sink}.monitor"
+            let p = Playback.open(full_rate(), rig.sink)?
+            // 30 ms each.
+            // PipeWire holds back what does not fill one of its processing periods, at most 1024
+            // samples here, until more sound or `drain` comes. PulseAudio plays all of it.
+            let info = pactl(["info"])?
+            let held: u64 = if info.contains("on PipeWire") { 1024 } else { 0 }
+            let first = heard_of(p, monitor, tone(1440))?
+            let second = heard_of(p, monitor, tone(1440))?
+            p.close()
+            rig.remove()
+            let _ = dbg("short sounds without drain: $first and $second of 1440 samples")
+            assert first + held >= 1440
+            assert second + held >= 1440
+        }
+    } } }
+}
+
+/// Every value once: a sample that is lost, repeated or moved shows.
+@target(os: "linux")
+test "every sample arrives once and in order" {
+    provide { Native } { provide { std.sys.Host } {
+        if server_runs() {
+            let rig = Rig.load_with("order", exact())?
+            let monitor = Recording.open(full_rate(), "${rig.sink}.monitor")?
+            let p = Playback.open(full_rate(), rig.sink)?
+            let ramp: Vec<i16> = Vec.with_capacity(30000)
+            let value: i16 = 0
+            for i in 0..30000 {
+                value += 1
+                ramp.push(value)
+            }
+            // One part far longer than the buffer of the device, and odd sizes after it.
+            p.write(ramp.view_of()[0..20011])?
+            p.write(ramp.view_of()[20011..20014])?
+            p.write(ramp.view_of()[20014..30000])?
+            p.drain()?
+            // Read in odd sizes that do not fit the pieces the server sends.
+            let heard: Vec<i16> = Vec.with_capacity(48500)
+            while heard.len() < 48000 {
+                let chunk = record(monitor, 97)?
+                for i in 0..97 {
+                    heard.push(chunk[i])
+                }
+            }
+            p.close()
+            monitor.close()
+            rig.remove()
+            let start: u64 = 0
+            while start < heard.len() && heard[start] == 0 {
+                start += 1
+            }
+            let good: u64 = 0
+            let expected: i16 = 0
+            while good < 30000 && start + good < heard.len() {
+                expected += 1
+                if heard[start + good] != expected { break }
+                good += 1
+            }
+            let _ = dbg("in order: $good of 30000 samples")
+            assert good == 30000
+        }
+    } }
+}
+
+priv fn write_times(p: Playback, times: u64) needs { Native } fails { Error } {
+    for i in 0..times {
+        p.write(tone(1600).view_of())?
+    }
+}
+
+@target(os: "linux")
+test "two drains at once, and a drain while another task writes, leave the stream usable" {
+    provide { Native } { provide { std.tasks.PoolTasks } { provide { std.sys.Host } {
+        if server_runs() {
+            let rig = Rig.load("drains")?
+            let p = Playback.open(speech(), rig.sink)?
+            p.write(tone(8000).view_of())?
+            scope {
+                let start = std.perf.now_ns()
+                let other = fork { try p.drain() }
+                let mine = try p.drain()
+                let theirs = std.tasks.Task.join_ok(move other)
+                let _ = dbg("two drains: ${ms_since(start)} ms, ${mine.err()} and ${theirs.err()}")
+                assert mine is .Ok(_)
+                assert theirs is .Ok(_)
+                assert ms_since(start) < 3000
+            }
+            p.write(tone(1600).view_of())?
+            p.drain()?
+            scope {
+                // Two seconds of sound.
+                let writer = fork { try write_times(p, 20) }
+                pause(300)
+                let start = std.perf.now_ns()
+                let drained = try p.drain()
+                let wrote = std.tasks.Task.join_ok(move writer)
+                let _ = dbg("drain while writing: ${ms_since(start)} ms, ${drained.err()} and ${wrote.err()}")
+                assert drained is .Ok(_)
+                assert wrote is .Ok(_)
+                assert ms_since(start) < 5000
+            }
+            p.write(tone(1600).view_of())?
+            p.drain()?
+            p.close()
+            rig.remove()
+        }
+    } } }
+}
+
+test "each error number of the C side has its error" {
+    assert (try check(-8)) is .Err(.PermissionDenied)
+    assert (try check(-9)) is .Err(.TooManyStreams)
+}
+
+@target(os: "linux")
+test "too many streams are refused as such, not as a missing server" {
+    provide { Native } { provide { std.sys.Host } {
+        if env("BR_SOUND_ALONE") != "" {
+            let open: Vec<Playback> = []
+            let refused: Option<Error> = .None
+            while refused.is_none() && open.len() < 100 {
+                match try Playback.open(speech(), "") {
+                    .Ok(p) => open.push(p),
+                    .Err(e) => { refused = .Some(e) },
+                }
+            }
+            let _ = dbg("opened ${open.len()} streams, then $refused")
+            assert refused is .Some(.TooManyStreams)
+            assert open.len() == 32
+            assert (try devices(.Output)) is .Ok(_)
+            for p in open {
+                p.close()
+            }
+            let again = Playback.open(speech(), "")?
+            again.close()
+        } else {
+            assert env("BR_SOUND_ALONE") == ""
+        }
+    } }
+}
+
+@target(os: "linux")
+test "records from the chosen microphone" {
+    provide { Native } { provide { std.sys.Host } {
+        if server_runs() {
+            let rig = Rig.load("record")?
+            let r = Recording.open(speech(), rig.mic)?
+            let p = Playback.open(speech(), rig.sink)?
+            p.write(tone(8000).view_of())?
+            let heard = record(r, 12000)?
+            p.close()
+            r.close()
+            rig.remove()
+            let f = frequency(heard.view_of())
+            let _ = dbg("microphone: loudness ${loudness(heard.view_of())}, ${f} Hz")
+            assert f > 950 && f < 1050
+            assert loudness(heard.view_of()) > 4000
+        }
+    } }
+}
+
+@target(os: "linux")
+test "stop silences the device at once and wakes a waiting write" {
+    provide { Native } { provide { std.tasks.PoolTasks } { provide { std.sys.Host } {
+        if server_runs() {
+            let rig = Rig.load("stop")?
+            let monitor = Recording.open(speech(), "${rig.sink}.monitor")?
+            let p = Playback.open(speech(), rig.sink)?
+            // Ten seconds: the write waits for almost all of that time.
+            let long = tone(160000)
+            scope {
+                let writer = fork { try p.write(long.view_of()) }
+                // Listen until the tone has played for half a second.
+                let heard: u64 = 0
+                let chunks: u64 = 0
+                while heard < 50 && chunks < 300 {
+                    let chunk = listen(monitor, 160)
+                    if loudness(chunk.view_of()) > 6000 { heard += 1 }
+                    chunks += 1
+                }
+                assert heard == 50
+                let start = std.perf.now_ns()
+                p.stop()
+                let result = std.tasks.Task.join_ok(move writer)
+                let woken = ms_since(start)
+                // Silent for 100 ms in a row means the tone has ended.
+                let quiet: u64 = 0
+                let silent_after: u64 = 0
+                let more: u64 = 0
+                while quiet < 10 && more < 300 {
+                    let chunk = listen(monitor, 160)
+                    if loudness(chunk.view_of()) < 100 {
+                        if quiet == 0 { silent_after = ms_since(start) }
+                        quiet += 1
+                    } else {
+                        quiet = 0
+                    }
+                    more += 1
+                }
+                let _ = dbg("stop: write returned after ${woken} ms, device silent after ${silent_after} ms")
+                assert result is .Err(.Stopped)
+                assert woken < 100
+                assert quiet == 10
+                // Less than the 100 ms that the device has buffered, which stop must drop.
+                assert silent_after < 60
+            }
+            assert (try p.write(long.view_of())) is .Err(.Stopped)
+            assert (try p.drain()) is .Err(.Stopped)
+            p.close()
+            assert (try p.drain()) is .Err(.Closed)
+            monitor.close()
+            rig.remove()
+        }
+    } } }
+}
+
+@target(os: "linux")
+test "stop wakes a waiting read and a waiting drain" {
+    provide { Native } { provide { std.tasks.PoolTasks } { provide { std.sys.Host } {
+        if server_runs() {
+            let rig = Rig.load("wake")?
+            // The rig's microphone delivers sound only while something plays into it.
+            let r = Recording.open(speech(), rig.mic)?
+            let feed = Playback.open(speech(), rig.sink)?
+            scope {
+                let reader = fork {
+                    let buffer = silence(160000)
+                    try r.read(mut buffer.items.slice_mut(0, 160000))
+                }
+                let fed = try feed.write(tone(8000).view_of())
+                assert fed is .Ok(_)
+                let start = std.perf.now_ns()
+                r.stop()
+                let result = std.tasks.Task.join_ok(move reader)
+                let woken = ms_since(start)
+                let got = result.ok() ?? 0
+                let _ = dbg("stop: read returned after ${woken} ms with $got samples")
+                assert got > 0 && got < 160000
+                assert woken < 100
+            }
+            assert (try record(r, 160)) is .Err(.Stopped)
+            r.close()
+
+            let p = Playback.open(speech(), rig.sink)?
+            // Closing without `drain` drops what is buffered.
+            p.write(tone(1500).view_of())?
+            p.close()
+            let q = Playback.open(speech(), rig.sink)?
+            scope {
+                let writer = fork {
+                    try { q.write(tone(1500).view_of())?; loop { q.drain()?; q.write(tone(1500).view_of())? } } catch { e => e }
+                }
+                pause(300)
+                let start = std.perf.now_ns()
+                q.stop()
+                let ended = std.tasks.Task.join_ok(move writer)
+                let woken = ms_since(start)
+                let _ = dbg("stop: drain returned after ${woken} ms")
+                assert ended == .Stopped
+                assert woken < 100
+            }
+            q.close()
+            feed.close()
+            rig.remove()
+        }
+    } } }
+}
+
+@target(os: "linux")
+test "unplugging the chosen output while playing ends the stream" {
+    provide { Native } { provide { std.tasks.PoolTasks } { provide { std.sys.Host } {
+        if server_runs() {
+            let rig = Rig.load("unplug_out")?
+            let p = Playback.open(speech(), rig.sink)?
+            let long = tone(160000)
+            scope {
+                let writer = fork { try p.write(long.view_of()) }
+                pause(300)
+                rig.remove()
+                assert std.tasks.Task.join_ok(move writer) is .Err(.Disconnected)
+            }
+            assert (try p.drain()) is .Err(.Disconnected)
+            p.stop()
+            p.close()
+            assert (try Playback.open(speech(), rig.sink)) is .Err(.NoDevice)
+        }
+    } } }
+}
+
+@target(os: "linux")
+test "unplugging the chosen microphone while recording ends the stream" {
+    provide { Native } { provide { std.tasks.PoolTasks } { provide { std.sys.Host } {
+        if server_runs() {
+            let rig = Rig.load("unplug_in")?
+            let r = Recording.open(speech(), rig.mic)?
+            let feed = Playback.open(speech(), rig.sink)?
+            scope {
+                let reader = fork {
+                    let buffer = silence(160000)
+                    try r.read(mut buffer.items.slice_mut(0, 160000))
+                }
+                let fed = try feed.write(tone(8000).view_of())
+                assert fed is .Ok(_)
+                rig.remove()
+                let got = std.tasks.Task.join_ok(move reader).ok() ?? 0
+                let _ = dbg("unplugged microphone: the waiting read returned $got samples")
+                assert got > 0 && got < 160000
+            }
+            feed.close()
+            assert (try record(r, 160)) is .Err(.Disconnected)
+            r.close()
+        }
+    } } }
+}
+
+@target(os: "linux")
+test "the default output moves on when its device is unplugged" {
+    provide { Native } { provide { std.sys.Host } {
+        if server_runs() && env("BR_SOUND_PRIVATE") != "" {
+            let before = pactl(["get-default-sink"])?
+            let rig = Rig.load("follow")?
+            let _ = pactl(["set-default-sink", rig.sink.clone()])?
+            let p = Playback.open(speech(), "")?
+            p.write(tone(4000).view_of())?
+            let base = Recording.open(speech(), "$before.monitor")?
+            let _ = pactl(["set-default-sink", before.clone()])?
+            rig.remove()
+            p.write(tone(8000).view_of())?
+            p.drain()?
+            let heard = record(base, 12000)?
+            p.close()
+            base.close()
+            let _ = dbg("default output after unplug: loudness ${loudness(heard.view_of())} on $before")
+            assert loudness(heard.view_of()) > 4000
+        }
+    } }
+}
+
+/// Alone on its own server: it has no microphone, and the test freezes and kills it.
+@target(os: "linux")
+test "a frozen or killed server does not hang or crash the app" {
+    provide { Native } { provide { std.tasks.PoolTasks } { provide { std.sys.Host } {
+        let server = env("BR_SOUND_KILL_PID")
+        if server != "" {
+            let pid = std.num.parse_u64(server)?
+            // Only a monitor is left to record from, and that is no microphone.
+            assert (try Recording.open(speech(), "")) is .Err(.NoDevice)
+
+            // The only microphone is unplugged while recording from the default device.
+            let mic_module = pactl(["load-module", "module-remap-source", "master=br_kill.monitor", "source_name=br_kill_mic"])?
+            let _ = pactl(["set-default-source", "br_kill_mic"])?
+            let heard = Recording.open(speech(), "")?
+            unload(move mic_module)
+            // It may first hand over the little that it had heard.
+            let buffer = silence(160000)
+            let first = try heard.read(mut buffer.items.slice_mut(0, 160000))
+            if first is .Ok(n) {
+                assert n < 160000
+            }
+            assert (try record(heard, 160)) is .Err(.Disconnected)
+            heard.close()
+
+            let long = tone(160000)
+            let frozen = Playback.open(speech(), "")?
+            scope {
+                let writer = fork { try frozen.write(long.view_of()) }
+                pause(300)
+                kill(pid, 19)
+                defer kill(pid, 18)
+                pause(300)
+                let start = std.perf.now_ns()
+                frozen.stop()
+                assert std.tasks.Task.join_ok(move writer) is .Err(.Stopped)
+                frozen.close()
+                let _ = dbg("frozen server: stop and close took ${ms_since(start)} ms")
+                assert ms_since(start) < 500
+                let opening = std.perf.now_ns()
+                assert (try Playback.open(speech(), "")) is .Err(.NoServer)
+                let _ = dbg("frozen server: open gave up after ${ms_since(opening)} ms")
+                assert ms_since(opening) < 8000
+            }
+
+            let p = Playback.open(speech(), "")?
+            let r = Recording.open(speech(), "br_kill.monitor")?
+            // The monitor of an idle null sink takes seconds to hand over its first sound.
+            let _ = record(r, 1600)?
+            scope {
+                let writer = fork { try p.write(long.view_of()) }
+                let reader = fork {
+                    let buffer = silence(160000)
+                    try r.read(mut buffer.items.slice_mut(0, 160000))
+                }
+                pause(300)
+                kill(pid, 9)
+                assert std.tasks.Task.join_ok(move writer) is .Err(.Disconnected)
+                let got = std.tasks.Task.join_ok(move reader).ok() ?? 0
+                assert got > 0 && got < 160000
+            }
+            assert (try record(r, 160)) is .Err(.Disconnected)
+            assert (try p.drain()) is .Err(.Disconnected)
+            p.close()
+            r.close()
+            assert (try Playback.open(speech(), "")) is .Err(.NoServer)
+            assert (try devices(.Output)) is .Err(.NoServer)
+        } else {
+            assert env("BR_SOUND_KILL_PID") == ""
+        }
+    } } }
+}

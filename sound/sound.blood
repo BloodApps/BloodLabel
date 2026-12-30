@@ -1,0 +1,196 @@
+namespace sound
+
+/// The C side. Its functions may be called from several tasks at once: `stop` has to reach a
+/// `write` or `read` that blocks another task. A negative result is an error, see `check`.
+pub shareable extern service Native {
+    fn open(direction: i32, device: [u8], rate: u32, channels: u32) -> i64 = "br_sound_open"
+    fn write(id: u64, samples: [i16]) -> i64 = "br_sound_write"
+    fn read(id: u64, mut samples: [i16]) -> i64 = "br_sound_read"
+    fn drain(id: u64) -> i64 = "br_sound_drain"
+    fn stop(id: u64) = "br_sound_stop"
+    fn close(id: u64) = "br_sound_close"
+    fn list(direction: i32, mut out: [u8]) -> i64 = "br_sound_list"
+}
+
+@derive(Copy, Eq, Show)
+pub enum Direction {
+    Output,
+    Input,
+}
+
+/// A speaker, headset or microphone of the computer.
+pub struct Device {
+    /// Stays the same when the device is unplugged and plugged in again. Only for this computer
+    /// and system: PulseAudio and PipeWire names here, endpoint ids on Windows, UIDs on macOS.
+    pub id: str,
+    /// The name a user knows.
+    pub name: str,
+    /// The device the system uses when the user chose none.
+    pub is_default: bool,
+}
+
+/// Samples are signed 16-bit numbers. One or two channels, at 1000 to 192000 samples a second;
+/// the system converts to what the device uses. With two channels they alternate, left first.
+@derive(Copy, Eq, Show)
+pub struct Format {
+    pub rate: u32,
+    pub channels: u32,
+}
+
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// This system has no sound support yet: Windows and macOS.
+    Unsupported,
+    /// There is no sound server, or the library to talk to it is missing.
+    NoServer,
+    /// The chosen device does not exist, or there is no microphone at all.
+    NoDevice,
+    /// The device or the sound server went away. Close the stream and open a new one.
+    Disconnected,
+    /// `stop` ended this stream.
+    Stopped,
+    /// This stream was closed before.
+    Closed,
+    /// The system does not let this app use the device or the sound server, for example through
+    /// a privacy setting for the microphone.
+    PermissionDenied,
+    /// The app has as many streams open as it may. Close one first.
+    TooManyStreams,
+    /// A rate or channel count the system cannot use, or half a frame of samples.
+    BadFormat,
+    /// The sound system refused, with its own error number.
+    Failed { code: i64 },
+}
+
+/// An open way to a speaker. Copies name the same stream, so another task can `stop` it.
+/// Close it once; calls on a closed stream fail with `Closed`.
+@derive(Copy)
+pub struct Playback {
+    priv id: u64,
+    priv channels: u32,
+}
+
+/// An open way from a microphone. See `Playback` for copies and closing.
+@derive(Copy)
+pub struct Recording {
+    priv id: u64,
+    priv channels: u32,
+}
+
+priv fn check(result: i64) -> u64 fails { Error } {
+    if result >= 0 {
+        return result.to_u64()
+    }
+    match result {
+        x if x == -1 => fail .Unsupported,
+        x if x == -2 => fail .NoServer,
+        x if x == -3 => fail .NoDevice,
+        x if x == -4 => fail .Disconnected,
+        x if x == -5 => fail .Stopped,
+        x if x == -6 => fail .Closed,
+        x if x == -7 => fail .BadFormat,
+        x if x == -8 => fail .PermissionDenied,
+        x if x == -9 => fail .TooManyStreams,
+        _ => fail .Failed { code: -100 - result },
+    }
+}
+
+priv fn code(direction: Direction) -> i32 {
+    match direction {
+        .Output => 0,
+        .Input => 1,
+    }
+}
+
+priv fn open(direction: Direction, format: Format, device: str) -> u64 needs { Native } fails { Error } {
+    if format.rate == 0 || format.channels == 0 {
+        fail .BadFormat
+    }
+    let id = std.bytes.of_str(device)
+    check(Native.open(code(direction), id.view_of(), format.rate, format.channels))?
+}
+
+/// The devices of one direction that the system has now.
+pub fn devices(direction: Direction) -> Vec<Device> needs { Native } fails { Error } {
+    let buffer = Vec.filled<u8>(4096, 0)
+    loop {
+        let length = check(Native.list(code(direction), mut buffer.items.slice_mut(0, buffer.len())))?
+        if length <= buffer.len() {
+            break parse(buffer.view_of()[0..length])
+        }
+        buffer = Vec.filled<u8>(length, 0)
+    }
+}
+
+/// One line for each device: id, name and `1` for the default, with tabs between them.
+priv fn parse(list: [u8]) -> Vec<Device> {
+    let found: Vec<Device> = []
+    let text = std.text.from_utf8_slice(list) ?? ""
+    for line in text.lines() {
+        let fields = line.split("\t")
+        if fields.len() == 3 {
+            let id = fields.get_cloned(0) ?? ""
+            let name = fields.get_cloned(1) ?? ""
+            let is_default = (fields.get_cloned(2) ?? "") == "1"
+            found.push(Device { id, name, is_default })
+        }
+    }
+    found
+}
+
+/// Opens `device`, a `Device.id`, or with `""` the default device. A chosen device that goes
+/// away ends the stream with `Disconnected`. The default device follows the system.
+pub fn Playback.open(format: Format, device: str) -> Playback needs { Native } fails { Error } {
+    Playback { id: open(.Output, format, device)?, channels: format.channels }
+}
+
+/// Hands `samples` to the device. Waits while its buffer of about 100 ms is full. Playing starts
+/// without `drain`, but PipeWire holds back an end that does not fill one of its processing
+/// periods (about 20 ms) until more sound or `drain` comes. So `drain` after the last `write`.
+pub fn Playback.write(p: Playback, samples: [i16]) needs { Native } fails { Error } {
+    if samples.len() % p.channels.to_u64() != 0 {
+        fail .BadFormat
+    }
+    let _ = check(Native.write(p.id, samples))?
+}
+
+/// Waits until everything written has been played, also what another task writes meanwhile.
+pub fn Playback.drain(p: Playback) needs { Native } fails { Error } {
+    let _ = check(Native.drain(p.id))?
+}
+
+/// Silences the stream at once and drops what is still buffered. A `write` or `drain` that
+/// waits in another task fails with `Stopped`, and so does every later one.
+pub fn Playback.stop(p: Playback) needs { Native } {
+    Native.stop(p.id)
+}
+
+/// Stops and frees the stream. Call `drain` first to hear the end.
+pub fn Playback.close(p: Playback) needs { Native } {
+    Native.close(p.id)
+}
+
+/// Like `Playback.open`, for a microphone.
+pub fn Recording.open(format: Format, device: str) -> Recording needs { Native } fails { Error } {
+    Recording { id: open(.Input, format, device)?, channels: format.channels }
+}
+
+/// Waits for sound and fills `samples`. Returns how many it wrote, which is less than the
+/// length only when `stop` or the loss of the device ended the wait. The next call says which.
+pub fn Recording.read(r: Recording, mut samples: [i16]) -> u64 needs { Native } fails { Error } {
+    if samples.len() % r.channels.to_u64() != 0 {
+        fail .BadFormat
+    }
+    check(Native.read(r.id, mut samples))?
+}
+
+/// Ends the recording at once. A `read` that waits in another task returns what it has, or
+/// fails with `Stopped`.
+pub fn Recording.stop(r: Recording) needs { Native } {
+    Native.stop(r.id)
+}
+
+/// Stops and frees the stream.
+pub fn Recording.close(r: Recording) needs { Native } {
+    Native.close(r.id)
+}

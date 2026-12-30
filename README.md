@@ -1,2 +1,63 @@
-# bloodlabel
-Working title. A desktop app to create bands and artists and to make songs with your own Suno account.
+# BloodLabel
+
+BloodLabel is a desktop app that works like a small record label of your own: you create bands and artists, write their songs and make the music with your own Suno account, which is required. Mastering and release preparation with LANDR are planned as optional extras.
+
+It ships empty: no artists, songs, keys or account data come with it. Your data belongs in a data folder on your computer, never in this repository.
+
+**What works today:** a window opens, and it is empty. Everything else is planned, see [docs/architecture.md](docs/architecture.md).
+
+BloodLabel is written in [Blood](https://blood-lang.org/) ([source](https://github.com/anomalyco/blood)). Another language is also called Blood (`jkindrix/blood`), and its documentation does not apply here. Blood is early pre-alpha, so the version is pinned in `workspace.blood`.
+
+## Build
+
+Linux x64 first. Windows and macOS are not part of this version. You need a CPU with AVX2, a Vulkan driver and these packages:
+
+| Distribution | Command |
+|---|---|
+| Ubuntu 24.04 | `sudo apt install git curl unzip pkg-config clang-19 lld-19 mesa-vulkan-drivers libwayland-dev libxcb1-dev libxcb-randr0-dev libxcb-imdkit-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libfribidi-dev` |
+| Arch, CachyOS | `sudo pacman -S --needed git curl unzip pkgconf clang lld wayland libxcb xcb-imdkit libxkbcommon freetype2 harfbuzz fontconfig fribidi`, and the Vulkan driver for your card |
+
+Only `xcb-imdkit` may be missing: then the window has no input methods on X11.
+
+```sh
+blood=$(./setup.sh)                  # compiler, window library and wgpu-native, into build/
+export PATH="$blood:$PATH"
+export BLOOD_CC="$PWD/build/cc/clang"
+blood build window.main -o build/bin/window
+build/bin/window
+```
+
+## Check
+
+One command runs everything:
+
+```sh
+./check.sh
+```
+
+It type-checks, lints, tests, builds the program and opens the window. For the full run on hidden desktops and private sound servers, also install:
+
+| Distribution | Command |
+|---|---|
+| Ubuntu 24.04 | `sudo apt install xvfb xauth weston pulseaudio pulseaudio-utils fonts-inter fonts-noto-core fonts-wqy-microhei fonts-noto-color-emoji` |
+| Arch, CachyOS | `sudo pacman -S --needed xorg-server-xvfb xorg-xauth weston pulseaudio noto-fonts noto-fonts-cjk noto-fonts-emoji` |
+
+Without `xvfb` and `weston`, the window shows up on your desktop for a moment. Without `pulseaudio`, some or all sound device tests are skipped, and `check.sh` says so.
+
+## Security and private data
+
+Keys, tokens, account data, e-mail addresses, paths from your home folder and real artists or songs never go into the repository. Tests use invented examples only.
+
+## Layout
+
+| Folder | What it is |
+|---|---|
+| `window/` | The program and its window |
+| `sound/` | Plays and records sound through PulseAudio or PipeWire |
+| `ui-patch/` | Our Linux patch of Blood's window library `ui` |
+
+`setup.sh`, `ui.sh`, `ui-patch/`, `check.sh` and `sound/` come from [BloodRunner](https://github.com/BloodApps/BloodRunner) (MIT). Its `docs/window.md` explains the patch.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The window library `ui` and its patch have their own licence, see [ui-patch/LICENSE-ui](ui-patch/LICENSE-ui).

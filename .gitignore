@@ -1,0 +1,36 @@
+# Builds and downloads of setup.sh
+/build/
+
+# Audio and video files: songs never belong in the repository
+*.[wW][aA][vV]
+*.[mM][pP]3
+*.[fF][lL][aA][cC]
+*.[oO][gG][gG]
+*.[oO][pP][uU][sS]
+*.[mM]4[aA]
+*.[aA][aA][cC]
+*.[aA][iI][fF]
+*.[aA][iI][fF][fF]
+*.[wW][mM][aA]
+*.[mM][iI][dD]
+*.[mM][iI][dD][iI]
+*.[wW][eE][bB][mM]
+*.[mM][pP]4
+
+# Data folders: the app keeps user data outside the repository
+data/
+BloodLabel/
+*.db
+*.sqlite*
+
+# Secrets
+.env
+.env.*
+*.pem
+*.key
+client_secret*.json
+credentials*.json
+token*.json
+
+*.log
+*.part
