@@ -65,10 +65,11 @@ priv struct Job {
 @derive(Copy)
 priv struct Control { request: Option<u64>, stopped: bool, input: u64, output: u64 }
 
-priv struct Jobs { made: u64, idle: Map<u64, Job>, control: Map<u64, Control>, opus: str }
+/// `keys` counts the changes of the key, `opus` belongs to the current one.
+priv struct Jobs { made: u64, idle: Map<u64, Job>, control: Map<u64, Control>, opus: str, keys: u64 }
 
 priv fn new_jobs() -> std.sync.Mutex<Jobs> {
-    std.sync.Mutex.new(Jobs { made: 0, idle: Map.new(), control: Map.new(), opus: "" })
+    std.sync.Mutex.new(Jobs { made: 0, idle: Map.new(), control: Map.new(), opus: "", keys: 0 })
 }
 
 /// Asks Claude or a local model through `suno.Transport`, the libcurl of the system.
@@ -78,7 +79,7 @@ pub layer Writer.Live(claude: Site): Writer needs { suno.Transport, secrets.Secr
     fn keep_key(key: std.Redacted<str>) -> secrets.Kept fails { Error } {
         if !usable_key(key.expose().to_owned()) { fail .BadKey }
         // Another account may offer other models.
-        jobs.with { mut j => j.opus = "" }
+        jobs.with { mut j => forget_model(mut j) }
         secrets.Secrets.keep(ACCOUNT, key)
     }
 
@@ -88,15 +89,15 @@ pub layer Writer.Live(claude: Site): Writer needs { suno.Transport, secrets.Secr
     }
 
     fn forget_key() fails { Error } {
-        jobs.with { mut j => j.opus = "" }
+        jobs.with { mut j => forget_model(mut j) }
         secrets.Secrets.forget(ACCOUNT) catch { why => fail .Keyring { why } }
     }
 
     fn models(way: Way) -> Vec<str> fails { Error } {
         match way {
             .Hand => fail .ByHand,
-            .Claude { .. } => claude_models(claude)?.map { m => m.0.clone() },
-            .Local { address, .. } => local_models(local_base(address)?)?,
+            .Claude { .. } => claude_models(claude, jobs, .None)?.map { m => m.0.clone() },
+            .Local { address, .. } => local_models(jobs, .None, local_base(address)?)?,
         }
     }
 
@@ -119,13 +120,17 @@ pub layer Writer.Live(claude: Site): Writer needs { suno.Transport, secrets.Secr
         // A failed job stays closed: its request is ended here, and `next` finds it no more.
         errdefer drop_request(jobs, job, work)
         if stopped(jobs, job) { fail .Stopped }
-        if work.now.is_none() { start(claude, jobs, job, mut work)? }
         // Closing a request from `stop` looks like a lost connection.
+        if work.now.is_none() {
+            start(claude, jobs, job, mut work) catch { e => fail (if stopped(jobs, job) { Error.Stopped } else { e }) }
+        }
         let step = advance(jobs, job, mut work) catch { e => fail (if stopped(jobs, job) { Error.Stopped } else { e }) }
+        // A finished job is not kept: another `next` would send it all again.
         if step is .Done(_) {
             drop_request(jobs, job, work)
+        } else {
+            jobs.with { mut j => if j.control.contains(job) { j.idle.insert(job, move work) } }
         }
-        jobs.with { mut j => if j.control.contains(job) { j.idle.insert(job, move work) } }
         step
     }
 
@@ -152,11 +157,25 @@ pub layer Writer.Live(claude: Site): Writer needs { suno.Transport, secrets.Secr
     }
 }
 
+priv fn forget_model(mut j: Jobs) {
+    j.opus = ""
+    j.keys += 1
+}
+
 priv fn mark_stopped(mut j: Jobs, job: u64) -> Option<u64> {
     let .Some(c) = j.control.lookup(job) else { return .None }
     let request = c.request
     j.control.insert(job, Control { request: .None, stopped: true, input: c.input, output: c.output })
     request
+}
+
+/// Lets `stop` find the request that the job waits for. `false`: the job is stopped already.
+priv fn track(jobs: std.sync.Mutex<Jobs>, job: u64, request: u64) -> bool {
+    jobs.with { mut j =>
+        let c = j.control.lookup(job) ?? Control { request: .None, stopped: true, input: 0, output: 0 }
+        if !c.stopped { j.control.insert(job, Control { request: .Some(request), stopped: false, input: c.input, output: c.output }) }
+        !c.stopped
+    }
 }
 
 priv fn stopped(jobs: std.sync.Mutex<Jobs>, job: u64) -> bool {
@@ -178,13 +197,13 @@ priv fn start(claude: Site, jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job)
     let request = match work.way.clone() {
         .Claude { model } => {
             let key = stored_key()?
-            if work.model.is_empty() { work.model = if model.is_empty() { newest_opus(claude, jobs)? } else { model.clone() } }
+            if work.model.is_empty() { work.model = if model.is_empty() { newest_opus(claude, jobs, .Some(job))? } else { model.clone() } }
             claude_request(claude, key, work.model, work.prompt)
         }
         .Local { address, model } => {
             let base = local_base(address)?
             if work.model.is_empty() {
-                work.model = if model.is_empty() { first_of(local_models(base)?)? } else { model.clone() }
+                work.model = if model.is_empty() { first_of(local_models(jobs, .Some(job), base)?)? } else { model.clone() }
             }
             local_request(base, work.model, work.prompt)
         }
@@ -193,12 +212,7 @@ priv fn start(claude: Site, jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job)
     if stopped(jobs, job) { fail .Stopped }
     let id = suno.Transport.open(request) catch { e => fail transport_failed(e) }
     errdefer suno.Transport.close(id)
-    let late = jobs.with { mut j =>
-        let c = j.control.lookup(job) ?? Control { request: .None, stopped: true, input: 0, output: 0 }
-        if !c.stopped { j.control.insert(job, Control { request: .Some(id), stopped: false, input: c.input, output: c.output }) }
-        c.stopped
-    }
-    if late { fail .Stopped }
+    if !track(jobs, job, id) { fail .Stopped }
     let head = suno.Transport.head(id) catch { e => fail transport_failed(e) }
     if head.status != 200 { fail error_answer(id, head) }
     work.attempts += 1
@@ -253,7 +267,7 @@ priv fn read_on(jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job, mut attempt
             if !claude && !attempt.stop.is_empty() { return .None }
             fail .Lost
         }
-        attempt.waiting = feed(mut attempt.lines, buffer.view_of()[0..n])
+        attempt.waiting = feed(mut attempt.lines, buffer.view_of()[0..n])?
         attempt.done = 0
     }
 }

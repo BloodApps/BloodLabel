@@ -25,6 +25,11 @@ test "lengths count characters, and each limit has its problem" {
 test "a style must describe the sound and point at nobody" {
     assert check_style("folk in the style of Mira Muster") == [.NamesAnArtist { words: "in the style of" }]
     assert check_style("Klingt wie eine Hafenkneipe") == [.NamesAnArtist { words: "klingt wie" }]
+    assert check_style("Mira Muster type beat") == [.NamesAnArtist { words: "type beat" }]
+    assert check_style("À la Mira") == [.NamesAnArtist { words: "À la" }]
+    assert check_voice("sounds like Mira Muster") == [.NamesAnArtist { words: "sounds like" }]
+    assert check_style("salsa la playa, warm brass") == []
+    assert check_title("Here it is:\n\nPaper") == [.NotOneLine { field: .Title }]
 }
 
 test "the parts of lyrics join to the lyrics again" {
@@ -36,6 +41,37 @@ test "the parts of lyrics join to the lyrics again" {
     }
     let parts = sections(LYRICS)
     assert parts.len() == 3 && parts[1].mark == "[Chorus]" && parts[1].text == "[Chorus]\nSail on, sail on\n\n"
+}
+
+test "an artist that lacks a part is reported" {
+    let .Some(found) = judge(.Artist { words: "x", language: "" }, "Name: A\nBio: b\nStyle: s\nVoice: v") else { assert false; return }
+    assert found.1 == [.Missing { part: "kind" }, .Missing { part: "writing rules" }]
+    let .Some(band) = judge(.Artist { words: "x", language: "" }, "Name: A\nKind: band\nBio: b\nStyle: s\nVoice: v\nRule: r") else { assert false; return }
+    assert band.1 == [.Missing { part: "members" }]
+}
+
+test "the places of changed parts are those of the new lyrics" {
+    let .Some(found) = change_of(.None, "=== 1 ===\n[Verse 1]\nA\n\n[Bridge]\nB\n=== 3 ===\nC") else { assert false; return }
+    let .Changed { sections: places, .. } = found.0 else { assert false; return }
+    assert places == [0, 1, 3]
+}
+
+test "no count of a server overflows, and a fallback counts every attempt" {
+    let huge = "{\"usage\":{\"prompt_tokens\":18446744073709551615,\"completion_tokens\":1}}"
+    let e = local_event(huge) ?? Event {}
+    assert e.input == .Some(1000000000)
+    let delta = "{\"type\":\"message_delta\",\"usage\":{\"output_tokens\":2,\"iterations\":[{\"input_tokens\":10,\"output_tokens\":3},{\"input_tokens\":10,\"output_tokens\":2}]}}"
+    let d = claude_event(delta) ?? Event {}
+    assert d.input == .Some(20) && d.output == .Some(5)
+    let turn = claude_event("{\"type\":\"content_block_start\",\"content_block\":{\"type\":\"fallback\",\"to\":{\"model\":\"claude-opus-8\"}}}") ?? Event {}
+    assert turn.model == "claude-opus-8"
+}
+
+test "a line without an end is refused" {
+    let lines = Lines { line: std.bytes.Bytes.new() }
+    let chunk = Vec.filled<u8>(600000, 'x')
+    assert (try feed(mut lines, chunk.view_of())).is_ok()
+    assert (try feed(mut lines, chunk.view_of())) == .Err(.BadAnswer)
 }
 
 priv fn change_of(wish_section: Option<u64>, answer: str) -> Option<(Output, Vec<Problem>)> {

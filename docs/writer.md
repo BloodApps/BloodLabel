@@ -37,10 +37,11 @@ A change never touches what it was not asked to: the lyrics are cut into parts a
 
 | Text | Rule |
 |---|---|
-| Title | not empty, at most 256 characters |
-| Style | not empty, at most 1,000 characters, no "in the style of" and the like |
+| Title | not empty, one line, at most 256 characters |
+| Style | not empty, one line, at most 1,000 characters, no "in the style of", "type beat" and the like |
 | Lyrics | not empty, at most 5,000 characters, at least one section mark |
-| Voice of an artist | at most 1,000 characters |
+| Voice of an artist | the same as the style |
+| Suggested artist | has a kind and writing rules, and members if it is a band |
 
 An answer that breaks a rule, has the wrong form or is cut off is written once more. If it still breaks a rule, `Done` lists the problems; if it cannot be read, the job fails.
 

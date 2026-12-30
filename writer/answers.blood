@@ -55,6 +55,13 @@ priv fn read_artist(answer: str) -> Option<ArtistIdea> {
     .Some(move found)
 }
 
+priv fn has_kind(answer: str) -> bool {
+    visible(answer).lines().any { line =>
+        let kind = std.text.ascii_lower_str(labelled(line, "Kind") ?? "")
+        kind == "band" || kind == "solo"
+    }
+}
+
 priv fn read_song(answer: str) -> Option<SongIdea> {
     let found = SongIdea {}
     let in_lyrics = false
@@ -109,8 +116,10 @@ priv fn judge(ask: Ask, answer: str) -> Option<(Output, Vec<Problem>)> {
         .Artist { .. } => {
             let .Some(artist) = read_artist(answer) else { return .None }
             let problems = check_style(artist.style)
-            if artist.voice.is_empty() { problems.push(.Empty { field: .Voice }) }
-            if length(artist.voice) > STYLE_MAX { problems.push(.TooLong { field: .Voice, length: length(artist.voice), max: STYLE_MAX }) }
+            for p in check_voice(artist.voice) { problems.push(p.clone()) }
+            if !has_kind(answer) { problems.push(.Missing { part: "kind" }) }
+            if artist.band && artist.members.is_empty() { problems.push(.Missing { part: "members" }) }
+            if artist.writing_rules.is_empty() { problems.push(.Missing { part: "writing rules" }) }
             .Some((.Artist(artist.clone()), problems))
         }
         .Song { .. } => {
@@ -122,18 +131,39 @@ priv fn judge(ask: Ask, answer: str) -> Option<(Output, Vec<Problem>)> {
             let parts = sections(lyrics)
             let .Some(changes) = read_changes(answer, parts.len(), section) else { return .None }
             let whole = ""
-            let places: Vec<u64> = []
+            // Where each new text starts and ends in the new lyrics.
+            let new: Vec<(u64, u64)> = []
             for i in 0..parts.len() {
                 let text = parts[i].text.clone()
+                let changed = false
                 for change in changes {
                     if change.0 == i {
                         text = replaced(parts[i], change.1)
-                        places.push(i)
+                        changed = true
                     }
                 }
                 // A part that was last has no line end of its own.
                 if !whole.is_empty() && !whole.ends_with("\n") { whole.push("\n") }
+                if changed { new.push((whole.len(), whole.len() + text.len())) }
+                if changed { new.push((whole.len(), whole.len() + text.len())) }
                 whole.push(text)
+            }
+            // One new text may hold several parts, which moves those behind it.
+            let places: Vec<u64> = []
+            let after = sections(whole)
+            let at: u64 = 0
+            for i in 0..after.len() {
+                if new.any({ span => at >= span.0 && at < span.1 }) { places.push(i) }
+                at += after[i].text.len()
+            }
+            // One new text may hold several parts, which moves those behind it.
+            // Where each new text starts and ends in the new lyrics.
+            let new: Vec<(u64, u64)> = []
+            let after = sections(whole)
+            let at: u64 = 0
+            for i in 0..after.len() {
+                if new.any({ span => at >= span.0 && at < span.1 }) { places.push(i) }
+                at += after[i].text.len()
             }
             let problems = check_lyrics(whole)
             .Some((.Changed { lyrics: whole, sections: places }, problems))
@@ -144,15 +174,10 @@ priv fn judge(ask: Ask, answer: str) -> Option<(Output, Vec<Problem>)> {
             let problems = match field {
                 .Title => check_title(text),
                 .Style => check_style(text),
-                _ => voice_or_bio(field, text),
+                .Voice => check_voice(text),
+                _ => [],
             }
             .Some((.Text(text), problems))
         }
     }
-}
-
-priv fn voice_or_bio(field: Field, text: str) -> Vec<Problem> {
-    let found: Vec<Problem> = []
-    if field == .Voice && length(text) > STYLE_MAX { found.push(.TooLong { field, length: length(text), max: STYLE_MAX }) }
-    found
 }

@@ -348,3 +348,35 @@ test "stop ends a job while its answer arrives" {
         }
     }
 }
+
+test "stop ends a job while the list of models loads, and a finished job sends nothing again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None) } {
+        let listener = listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let replies: Vec<str> = ["HOLD", claude_answer(["New title"], "end_turn")]
+        scope {
+            let server = fork { try serve(listener, replies) }
+            provide { Writer.Live(Site.local(port)) } {
+                keep()
+                let job = begin(.Claude { model: "" }, song_ask())
+                let start = std.sys.Clock.now()
+                let (result, _) = all {
+                    try Writer.next(job),
+                    stop_soon(job),
+                }
+                assert result == .Err(.Stopped)
+                assert std.sys.Clock.now() - start < 3000000000
+                Writer.close(job)
+
+                let done = begin(.Claude { model: "claude-opus-8" }, .Rewrite { field: .Title, text: "Old", wish: "newer", language: "" })
+                assert (try Writer.next(done)) == .Ok(.Text("New title"))
+                assert (try Writer.next(done)).is_ok()
+                assert (try Writer.next(done)) == .Err(.UnknownJob)
+                Writer.close(done)
+            }
+            let seen = (std.tasks.Task.join(move server)?)?
+            assert seen.len() == 2
+        }
+    }
+}

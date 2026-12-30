@@ -44,9 +44,10 @@ priv fn local_base(address: str) -> str fails { Error } {
 }
 
 /// A whole answer of at most 1 MiB, such as a list of models.
-priv fn fetch(request: suno.Request) -> std.json.Value needs { suno.Transport } fails { Error } {
+priv fn fetch(jobs: std.sync.Mutex<Jobs>, job: Option<u64>, request: suno.Request) -> std.json.Value needs { suno.Transport } fails { Error } {
     let id = suno.Transport.open(request) catch { e => fail transport_failed(e) }
     defer suno.Transport.close(id)
+    if job is .Some(n) && !track(jobs, n, id) { fail .Stopped }
     let head = suno.Transport.head(id) catch { e => fail transport_failed(e) }
     if head.status != 200 { fail error_answer(id, head) }
     let body = rest(id) catch { e => fail transport_failed(e) }
@@ -82,18 +83,18 @@ priv fn listed(v: std.json.Value) -> Vec<std.json.Value> {
 }
 
 /// Every model of the account with the date it came out.
-priv fn claude_models(site: Site) -> Vec<(str, str)> needs { suno.Transport, secrets.Secrets } fails { Error } {
+priv fn claude_models(site: Site, jobs: std.sync.Mutex<Jobs>, job: Option<u64>) -> Vec<(str, str)> needs { suno.Transport, secrets.Secrets } fails { Error } {
     let key = stored_key()?
-    let v = fetch(suno.Request { url: "${site.url}/v1/models?limit=1000", plain: site.plain, headers: claude_headers(key), total_ms: 30000 })?
+    let v = fetch(jobs, job, suno.Request { url: "${site.url}/v1/models?limit=1000", plain: site.plain, headers: claude_headers(key), total_ms: 30000 })?
     listed(v).map { m => (text_of(m, "id"), text_of(m, "created_at")) }
 }
 
-priv fn newest_opus(site: Site, jobs: std.sync.Mutex<Jobs>) -> str needs { suno.Transport, secrets.Secrets } fails { Error } {
-    let known = jobs.with { mut j => j.opus.clone() }
+priv fn newest_opus(site: Site, jobs: std.sync.Mutex<Jobs>, job: Option<u64>) -> str needs { suno.Transport, secrets.Secrets } fails { Error } {
+    let (known, keys) = jobs.with { mut j => (j.opus.clone(), j.keys) }
     if !known.is_empty() { return known }
     let best = ""
     let date = ""
-    for m in claude_models(site)? {
+    for m in claude_models(site, jobs, job)? {
         // The dates have one form, so the later one is also the greater text.
         if m.0.starts_with("claude-opus-") && (best.is_empty() || later(m.1, date)) {
             best = m.0.clone()
@@ -101,7 +102,7 @@ priv fn newest_opus(site: Site, jobs: std.sync.Mutex<Jobs>) -> str needs { suno.
         }
     }
     if best.is_empty() { fail .NoModel }
-    jobs.with { mut j => j.opus = best.clone() }
+    jobs.with { mut j => if j.keys == keys { j.opus = best.clone() } }
     best
 }
 
@@ -112,8 +113,8 @@ priv fn later(a: str, b: str) -> bool {
     a.len() > b.len()
 }
 
-priv fn local_models(base: str) -> Vec<str> needs { suno.Transport } fails { Error } {
-    let v = fetch(suno.Request { url: "$base/models", plain: true, total_ms: 30000 })?
+priv fn local_models(jobs: std.sync.Mutex<Jobs>, job: Option<u64>, base: str) -> Vec<str> needs { suno.Transport } fails { Error } {
+    let v = fetch(jobs, job, suno.Request { url: "$base/models", plain: true, total_ms: 30000 })?
     // BloodRunner also lists models that are not downloaded yet.
     let found: Vec<str> = []
     for m in listed(v) {

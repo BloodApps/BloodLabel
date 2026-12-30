@@ -13,8 +13,13 @@ pub enum Problem {
     TooLong { field: Field, length: u64, max: u64 },
     /// Lyrics without a mark such as `[Verse]` or `[Chorus]` on a line of its own.
     NoSections,
-    /// The style points at a real artist ("in the style of"), which makes Suno refuse the song.
+    /// The style or voice points at a real artist ("in the style of"), which makes Suno refuse
+    /// the song.
     NamesAnArtist { words: str },
+    /// A title, style or voice of more than one line.
+    NotOneLine { field: Field },
+    /// A suggested artist lacks its kind, members or writing rules.
+    Missing { part: str },
 }
 
 /// The number of characters.
@@ -28,16 +33,43 @@ pub fn length(text: str) -> u64 {
     n
 }
 
-pub fn check_title(title: str) -> Vec<Problem> { sized(title, .Title, TITLE_MAX) }
+pub fn check_title(title: str) -> Vec<Problem> { one_line(title, .Title, TITLE_MAX) }
 
 /// This finds only the usual ways to point at an artist, not every name.
-pub fn check_style(style: str) -> Vec<Problem> {
-    let found = sized(style, .Style, STYLE_MAX)
-    let low = std.text.ascii_lower_str(style)
-    let phrases: Vec<str> = ["in the style of", "sounds like", "sounding like", "a la ", "à la ", "im stil von", "klingt wie", "so wie die band"]
+pub fn check_style(style: str) -> Vec<Problem> { described(style, .Style) }
+
+pub fn check_voice(voice: str) -> Vec<Problem> { described(voice, .Voice) }
+
+/// A prompt that describes a sound.
+priv fn described(text: str, field: Field) -> Vec<Problem> {
+    let found = one_line(text, field, STYLE_MAX)
+    let low = std.text.ascii_lower_str(text)
+    // `À` stays as it is above, so both ways to write it are listed.
+    let phrases: Vec<str> = ["in the style of", "sounds like", "sounding like", "type beat", "a la", "à la", "À la", "im stil von", "klingt wie", "so wie die band"]
     for phrase in phrases {
-        if low.contains(phrase) { found.push(.NamesAnArtist { words: phrase.trim().clone() }) }
+        if has_words(low, phrase) { found.push(.NamesAnArtist { words: phrase.clone() }) }
     }
+    found
+}
+
+/// Whether `words` stand in `text` on their own, not as the end or start of other words, as
+/// "a la" does in "salsa la playa".
+priv fn has_words(text: str, words: str) -> bool {
+    let from: u64 = 0
+    loop {
+        let at = text.find_from(words, from) ?? { return false }
+        let end = at + words.len()
+        if (at == 0 || !is_letter(text.byte(at - 1))) && (end == text.len() || !is_letter(text.byte(end))) { return true }
+        from = end
+    }
+}
+
+/// An ASCII letter, or a byte of a letter beyond ASCII.
+priv fn is_letter(b: u8) -> bool { (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b >= 128 }
+
+priv fn one_line(text: str, field: Field, max: u64) -> Vec<Problem> {
+    let found = sized(text, field, max)
+    if text.trim().contains("\n") { found.push(.NotOneLine { field }) }
     found
 }
 
@@ -69,7 +101,9 @@ pub fn describe(p: Problem) -> str {
         .Empty { field } => "the ${name_of(field)} is empty",
         .TooLong { field, length, max } => "the ${name_of(field)} has $length characters, at most $max are allowed",
         .NoSections => "the lyrics have no section marks such as [Verse] and [Chorus] on their own lines",
-        .NamesAnArtist { words } => "the style says \"$words\": describe the sound itself and name no artist",
+        .NamesAnArtist { words } => "it says \"$words\": describe the sound itself and name no artist",
+        .NotOneLine { field } => "the ${name_of(field)} must be one line, without any explanation",
+        .Missing { part } => "the $part is missing",
     }
 }
 
