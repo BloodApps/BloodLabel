@@ -137,7 +137,95 @@ test "numbered slots" {
         std.sys.Fs.make_dir_all("/d/t/names are fine")?
         assert next_slot("/d/t")? == "/d/t/10"
         // Only one level, or a deleted artist folder would come back without its file.
-        assert (try next_slot("/missing/t")) is .Err(std.sys.IoError { .. })
+        assert try { let _ = next_slot("/missing/t")?; false } catch { std.sys.IoError { .. } => true, _ => ? }
         assert !std.sys.Fs.exists("/missing")?
+    }
+}
+
+/// Every rename works but reports an error, as a network disk does when its answer gets lost.
+layer LostAnswer: std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        std.sys.Fs.rename(from, to)?
+        fail std.sys.io_of(std.os.EIO, to)
+    }
+    ..
+}
+
+/// Every rename fails and does nothing.
+layer NoRename: std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } { fail std.sys.io_of(std.os.EIO, to) }
+    ..
+}
+
+test "a move that works but reports an error loses nothing" {
+    provide { std.sys.MemFs, LostAnswer } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        by_hand("$FOLDER/mine.txt", "mine")?
+        let deleted = lib.delete_song(song)?
+        assert std.sys.Fs.read_text("/l/A/songs/.trash/1/S/mine.txt")? == "mine"
+        lib.undo(deleted)?
+        assert std.sys.Fs.read_text("$FOLDER/mine.txt")? == "mine"
+        let version = lib.create_version(song, quiet())?
+        lib.undo(lib.delete_version(version)?)?
+        assert version_ids(lib, song)? == [ID]
+        lib.choose(mut song, "one", mp3("1").view_of())?
+        lib.choose(mut song, "two", wav("2").view_of())?
+        assert first_song()?.value == song.value
+        assert holds("$FOLDER/song.wav", "RIFF1234WAVE2")
+        assert !std.sys.Fs.exists("$FOLDER/song.mp3")?
+        song.value.title = "T"
+        lib.rename_song(mut song)?
+        assert song.folder() == "/l/A/songs/T"
+        assert std.sys.Fs.read_text("/l/A/songs/T/mine.txt")? == "mine"
+    }
+}
+
+test "a delete that fails leaves the artist in place" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        provide { NoRename } {
+            assert try { let _ = lib.delete_artist(artist)?; false } catch { std.sys.IoError { .. } => true, _ => ? }
+        }
+        assert artist_names(lib)? == ["Mira Muster"]
+        assert std.sys.Fs.list("/l/.trash")?.is_empty()
+    }
+}
+
+test "a trash that is a link is refused" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        by_hand("/elsewhere/1/X/artist.json", r#"{"format":1,"name":"X"}"#)?
+        std.sys.Fs.symlink("/elsewhere", "/l/.trash")?
+        assert try { let _ = lib.delete_artist(artist)?; false } catch { Error.Link { path } => path == "/l/.trash", _ => ? }
+        assert try { let _ = lib.deleted_artists()?; false } catch { Error.Link { .. } => true, _ => ? }
+        assert try { lib.undo(Deleted { name: "X", path: "/l/.trash/1/X" })?; false } catch { Error.Link { .. } => true, _ => ? }
+        assert artist_names(lib)? == ["Mira Muster"]
+        assert std.sys.Fs.list("/elsewhere")?.len() == 1
+        assert std.sys.Fs.exists("/elsewhere/1/X/artist.json")?
+    }
+}
+
+/// Like `LostAnswer`, and then the disk does not even say what is there.
+layer NoAnswer: std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        std.sys.Fs.rename(from, to)?
+        fail std.sys.io_of(std.os.EIO, to)
+    }
+    fn exists(path: str) -> bool fails { std.sys.IoError } { fail std.sys.io_of(std.os.EIO, path) }
+    ..
+}
+
+test "a delete with an unknown end keeps the only copy" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        provide { NoAnswer } {
+            assert try { let _ = lib.delete_artist(artist)?; false } catch { std.sys.IoError { .. } => true, _ => ? }
+        }
+        lib.undo(lib.deleted_artists()?[0])?
+        assert artist_names(lib)? == ["Mira Muster"]
     }
 }

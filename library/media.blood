@@ -94,11 +94,11 @@ pub fn Library.choose(lib: Library, mut song: Entry<Song>, suno_id: str, sound: 
     try {
         if !old.is_empty() {
             sync_dir(parent(aside))?
-            for name in old { std.sys.Fs.rename("$folder/$name", "$aside/$name")? }
+            for name in old { move_item("$folder/$name", "$aside/$name")? }
             sync_dir(aside)?
             sync_dir(folder)?
         }
-        std.sys.Fs.rename("$slot/song.json", song.file)?
+        move_item("$slot/song.json", song.file)?
     } catch {
         error => {
             for name in old { put_back("$aside/$name", "$folder/$name") }
@@ -110,7 +110,7 @@ pub fn Library.choose(lib: Library, mut song: Entry<Song>, suno_id: str, sound: 
     song.seen = move bytes
     sync_dir(folder)?
     if !sound.is_empty() {
-        std.sys.Fs.rename("$slot/sound", "$folder/$sound_file")?
+        move_item("$slot/sound", "$folder/$sound_file")?
         sync_dir(folder)?
     }
     if !old.is_empty() { discard(aside) }
