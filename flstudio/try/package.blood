@@ -1,0 +1,5 @@
+Package {
+    name: "flstudio_try"
+    caps: [.Env, .Stdio]
+    deps: [Dep { name: "flstudio", allow_ffi: true }]
+}

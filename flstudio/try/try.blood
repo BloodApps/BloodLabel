@@ -1,0 +1,53 @@
+namespace flstudio_try
+
+// Tries the parts of `flstudio` on this computer. `midi` needs no FL Studio: two clients of this
+// program send each other messages through the ALSA sequencer.
+
+/// Returns 0 when all went well or was skipped, 1 when something was wrong and 2 for wrong arguments.
+pub fn main() -> u8 {
+    provide { std.sys.Host, flstudio.Alsa } {
+        let words = std.os.args()
+        if words.is_empty() || (words.len() == 1 && words[0] == "midi") {
+            return try { midi()?; 0 } catch {
+                flstudio.MidiError.NoLibrary | flstudio.MidiError.NoSequencer => { say("Skipped: there is no ALSA sequencer here"); 0 }
+                Wrong { what } => { std.sys.Stdio.eprintln("flstudio_try: wrong: $what"); 1 }
+                e => { std.sys.Stdio.eprintln("flstudio_try: $e"); 1 }
+            }
+        }
+        std.sys.Stdio.eprintln("Usage: flstudio_try [midi]    sends messages there and back through the ALSA sequencer")
+        2
+    }
+}
+
+priv struct Wrong { what: str }
+
+priv fn say(text: str) needs { std.sys.Stdio } { std.sys.Stdio.write_out("$text\n") ?? () }
+
+/// A SysEx message of `length` bytes.
+priv fn example(length: u64) -> Vec<u8> {
+    let message = Vec.filled<u8>(length, 0x11)
+    message[0] = 0xF0
+    message[length - 1] = 0xF7
+    message
+}
+
+priv fn midi() needs { flstudio.Midi, flstudio.MidiNative, std.sys.Stdio } fails { flstudio.MidiError, Wrong } {
+    let a = flstudio.Midi.open()?
+    defer flstudio.Midi.close(a)
+    let b = flstudio.Midi.open()?
+    defer flstudio.Midi.close(b)
+    if flstudio.MidiNative.connect(a, b) != 0 { fail Wrong { what: "the two clients cannot be connected" } }
+    for length in [16u64, 1024, 2048] {
+        pass(a, b, length)?
+        pass(b, a, length)?
+        say("$length bytes went there and back")
+    }
+}
+
+/// Sends one message and compares what arrives.
+priv fn pass(from: u64, to: u64, length: u64) needs { flstudio.Midi } fails { flstudio.MidiError, Wrong } {
+    let message = example(length)
+    flstudio.Midi.send(from, message)?
+    let .Some(heard) = flstudio.Midi.receive(to, 2000)? else { fail Wrong { what: "$length bytes got lost" } }
+    if heard.message != message { fail Wrong { what: "$length bytes arrived changed" } }
+}

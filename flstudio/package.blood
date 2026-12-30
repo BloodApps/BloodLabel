@@ -1,0 +1,11 @@
+Package {
+    name: "flstudio"
+    caps: []
+    // The round trip runs only where the environment says so, and needs two tasks.
+    test_caps: [.Env, .Scheduler]
+    ffi: Ffi {
+        symbols: ["bl_midi_*"]
+        common: Link { c_sources: ["midi.c"] }
+        linux: Link { libs: ["dl", "pthread"] }
+    }
+}

@@ -1,0 +1,85 @@
+namespace flstudio
+
+/// The C side of `Midi.Alsa`. A negative result is an error, see `check_midi`. Several tasks may
+/// call it at once, but only one should wait in `receive` for the same number.
+pub shareable extern service MidiNative {
+    fn open() -> i64 = "bl_midi_open"
+    fn send(id: u64, message: [u8]) -> i64 = "bl_midi_send"
+    /// The length of the message, or 0 when nothing came. `out` needs room for 4096 bytes.
+    fn receive(id: u64, wait_ms: u32, mut out: [u8], mut from: u32) -> i64 = "bl_midi_receive"
+    fn listeners(id: u64) -> i64 = "bl_midi_listeners"
+    fn close(id: u64) = "bl_midi_close"
+    /// Lets two clients of this process hear each other, so that a test needs no FL Studio. 0: done.
+    fn connect(a: u64, b: u64) -> i64 = "bl_midi_connect"
+}
+
+/// Why a message could not be sent or received.
+@derive(Copy, Eq, Show)
+pub enum MidiError {
+    /// `libasound.so.2` is not installed, or this is not Linux.
+    NoLibrary,
+    /// The system has no ALSA sequencer, or does not let this app use it.
+    NoSequencer,
+    /// The message has more than 2048 bytes. Nothing was sent.
+    TooLong,
+    /// The queue of a receiver is full, so it did not get the message.
+    Full,
+    /// This number is not open, or was closed while `receive` waited.
+    Closed,
+    /// The system refused, with its own error number.
+    Failed { code: i64 },
+}
+
+/// One SysEx message that arrived, from `F0` to `F7`.
+pub struct Heard {
+    pub message: Vec<u8>
+    /// Which port sent it, as the system says. A program cannot choose another program's address.
+    pub from: u32
+}
+
+/// Our own MIDI ports: a client named `BloodLabel` with the ports `to FL`, which others can only
+/// listen to, and `from FL`, which others can only send to.
+pub shareable service Midi {
+    /// Makes both ports and returns their number, which is never used again. `close` must follow.
+    fn open() -> u64 fails { MidiError }
+    /// Sends one message of at most 2048 bytes to everybody who listens. The bytes are not checked.
+    /// Does not wait, and succeeds also when nobody listens, see `listeners`.
+    fn send(id: u64, message: [u8]) fails { MidiError }
+    /// The next whole SysEx message. `None`: nothing came within `wait_ms`. Messages above 4096
+    /// bytes and unfinished ones are dropped, and so is everything that is not SysEx.
+    fn receive(id: u64, wait_ms: u32) -> Option<Heard> fails { MidiError }
+    /// How many programs listen to `to FL`. 0: FL Studio has not opened it.
+    fn listeners(id: u64) -> u32 fails { MidiError }
+    /// Removes the ports. A `receive` that waits fails with `Closed`. Unknown numbers do nothing.
+    fn close(id: u64)
+}
+
+/// Uses the ALSA sequencer of the system. Programs provide it as `Alsa`.
+pub layer Midi.Alsa: Midi needs { MidiNative } {
+    fn open() -> u64 fails { MidiError } { check_midi(MidiNative.open())? }
+    fn send(id: u64, message: [u8]) fails { MidiError } { let _ = check_midi(MidiNative.send(id, message))? }
+    fn receive(id: u64, wait_ms: u32) -> Option<Heard> fails { MidiError } {
+        let buffer = Vec.filled<u8>(4096, 0)
+        let from: u32 = 0
+        let length = check_midi(MidiNative.receive(id, wait_ms, mut buffer.items.slice_mut(0, buffer.len()), mut from))?
+        if length == 0 { return .None }
+        .Some(Heard { message: buffer.slice(0, length), from })
+    }
+    fn listeners(id: u64) -> u32 fails { MidiError } { check_midi(MidiNative.listeners(id))?.to_u32() }
+    fn close(id: u64) { MidiNative.close(id) }
+}
+
+/// What a program provides to use the ALSA sequencer.
+pub bundle Alsa = { MidiNative, Midi.Alsa }
+
+priv fn check_midi(result: i64) -> u64 fails { MidiError } {
+    if result >= 0 { return result.to_u64() }
+    match result {
+        x if x == -1 => fail .NoLibrary,
+        x if x == -2 => fail .NoSequencer,
+        x if x == -3 => fail .TooLong,
+        x if x == -4 => fail .Full,
+        x if x == -5 => fail .Closed,
+        _ => fail .Failed { code: -100 - result },
+    }
+}
