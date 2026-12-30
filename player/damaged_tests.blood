@@ -1,0 +1,215 @@
+namespace player
+
+// Bad data from the internet: cut off, lying about its sizes, of another kind, or arriving
+// slowly and broken. Every case ends with a message, never with a trap.
+
+/// A RIFF chunk with its header and padding. `claimed` is the size the header says.
+priv fn chunk(id: str, body: [u8], claimed: u64) -> Vec<u8> {
+    let c = std.bytes.of_str(id)
+    for shift in [0u64, 8, 16, 24] { c.push(((claimed >> shift) & 0xFF).to_u8()) }
+    c.push_bytes(body)
+    if body.len() % 2 == 1 { c.push(0) }
+    c
+}
+
+priv fn riff(chunks: [u8]) -> Vec<u8> {
+    let body = std.bytes.of_str("WAVE")
+    body.push_bytes(chunks)
+    chunk("RIFF", body.view_of(), body.len())
+}
+
+/// The body of a `fmt ` chunk.
+priv fn fmt_body(code: u64, channels: u64, rate: u64, align: u64, bits: u64) -> Vec<u8> {
+    let f: Vec<u8> = []
+    for part in [(code, 2u64), (channels, 2), (rate, 4), (rate * align, 4), (align, 2), (bits, 2)] {
+        for i in 0..part.1 { f.push(((part.0 >> (8 * i)) & 0xFF).to_u8()) }
+    }
+    f
+}
+
+priv fn fmt(code: u64, channels: u64, rate: u64, align: u64, bits: u64) -> Vec<u8> {
+    chunk("fmt ", fmt_body(code, channels, rate, align, bits).view_of(), 16)
+}
+
+priv fn sound_data(bytes: u64) -> Vec<u8> {
+    chunk("data", Vec.filled<u8>(bytes, 0).view_of(), bytes)
+}
+
+priv fn limited(move data: Vec<u8>, max_frames: u64) -> Taken needs { Decoder } {
+    let i = intake_file(move data, max_frames)
+    drain(mut i)
+}
+
+/// Every problem has a sentence for the user.
+priv fn has_message(problem: Option<Problem>) -> bool {
+    if problem is .Some(p) { p.text().ends_with(".") } else { false }
+}
+
+test "an MP3 cut off at any byte has a message and plays no more than there is" {
+    provide { Decoder } {
+        for data in [stereo_44100(), joined(tag(100, true), vbr_48000())] {
+            let all = whole(data).samples.len()
+            let starts = frames_of(data.view_of()[(if data[0] == 'I' { 120 } else { 0 })..])
+            // Without its last frame a file looks complete: some encoders count one frame less.
+            let last = (if data[0] == 'I' { 120u64 } else { 0 }) + starts[starts.len() - 1]
+            for n in 0..data.len() {
+                let h = whole(data.view_of()[0..n])
+                assert h.samples.len() <= all
+                if n < last { assert has_message(h.problem) }
+            }
+        }
+    }
+}
+
+test "a WAV cut off at any byte has a message" {
+    provide { Decoder } {
+        let data = tone_wav(100, 44100)
+        for n in 0..data.len() {
+            let t = taken(data.slice(0, n))
+            assert has_message(t.problem) && t.samples.len() == 0
+        }
+    }
+}
+
+test "a WAV whose sizes lie has a message" {
+    provide { Decoder } {
+        let good = riff(joined(fmt(1, 1, 8000, 2, 16).view_of(), sound_data(200).view_of()).view_of())
+        assert taken(good.clone()).problem is .None
+        // The sizes of RIFF, `fmt ` and `data`.
+        for at in [4u64, 16, 40] {
+            for claimed in [0u64, 1, 3, 1000000, 0x7FFFFFFF, 0xFFFFFFFE, 0xFFFFFFFF] {
+                let data = good.clone()
+                data.put_u32_le(at, claimed.to_u32())
+                let t = taken(move data)
+                // A smaller `data` is a shorter song, and no message can know better.
+                assert t.samples.len() <= 2 * 600
+                if claimed > 200 && !(at == 4 && claimed == 0xFFFFFFFF) { assert has_message(t.problem) }
+            }
+        }
+    }
+}
+
+test "odd sample rates and float samples that are far too loud are played or refused" {
+    provide { Decoder } {
+        for rate in [8000u64, 8001, 11025, 96000, 191999, 192000] {
+            let data = riff(joined(fmt(1, 1, rate, 2, 16).view_of(), sound_data(rate / 10 * 2).view_of()).view_of())
+            let t = taken(move data)
+            assert t.problem is .None
+            assert t.samples.len() + 40 > 9600 && t.samples.len() < 9600 + 40
+        }
+        for rate in [0u64, 7999, 192001, 0xFFFFFFFF] {
+            let data = riff(joined(fmt(1, 1, rate, 2, 16).view_of(), sound_data(200).view_of()).view_of())
+            assert has_message(taken(move data).problem)
+        }
+        // The largest float there is, 100 times with alternating sign, and then infinity.
+        for word in [0x7F7FFFFFu32, 0xFF7FFFFF, 0x7F800000, 0x7FC00000] {
+            let body: Vec<u8> = []
+            for i in 0..100 {
+                let x = if i % 2 == 0 { word } else { word ^ 0x80000000 }
+                for shift in [0u32, 8, 16, 24] { body.push(((x >> shift) & 0xFF).to_u8()) }
+            }
+            let data = riff(joined(fmt(3, 1, 44100, 4, 32).view_of(), chunk("data", body.view_of(), 400).view_of()).view_of())
+            let t = taken(move data)
+            assert t.samples.len() > 0 || has_message(t.problem)
+        }
+    }
+}
+
+test "garbage and other kinds of files are refused" {
+    provide { Decoder } {
+        for start in ["", "R", "RIF", "RIFF\x04\x00\x00\x00AVI ", "fLaC", "OggS", "PK\x03\x04", "<!DOCTYPE html>", "{\"error\":429}"] {
+            let data = std.bytes.of_str(start)
+            let t = taken(data.clone())
+            assert has_message(t.problem) && t.samples.len() == 0
+            data.push_bytes(Vec.filled<u8>(100000, 0).view_of())
+            assert has_message(taken(move data).problem)
+        }
+    }
+}
+
+test "a free format frame in the middle is damage" {
+    provide { Decoder } {
+        let data = stereo_44100()
+        let at = frames_of(data)[9]
+        data[at + 2] = data[at + 2] & 0x0F
+        assert whole(data).problem == .Some(.Damaged)
+    }
+}
+
+test "a stream that goes over a limit plays up to there" {
+    provide { Decoder } {
+        let long = intake_stream(10000)
+        intake_feed(mut long, stereo_44100().view_of())
+        let t = drain(mut long)
+        assert t.problem == .Some(.TooLong) && t.samples.len() == 2 * 10000
+        let large = Intake { mp3: mp3_new(3000), page: [], max_frames: MAX_FRAMES }
+        let data = stereo_44100()
+        let pages: Vec<Vec<i16>> = []
+        intake_feed(mut large, data.view_of()[0..2500])
+        while intake_step(mut large, mut pages) is .Again {}
+        intake_feed(mut large, data.view_of()[2500..])
+        let cut = drain(mut large)
+        assert cut.problem == .Some(.TooLarge)
+        assert pages.len() > 0 || cut.samples.len() > 0
+    }
+}
+
+test "a song can be forgotten while it loads or plays" {
+    provide { Decoder, sound.Native, std.tasks.PoolTasks } { provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("br_player")?
+        defer remove(move dir)
+        let path = write_level(dir, "a.wav", 480000, LEVEL)?
+        let p = Player.new("br_no_such_device")
+        let data = stereo_44100()
+        scope {
+            let running = fork { p.run() }
+            for round in 0..20 {
+                let file = p.load_file(path)
+                let stream = p.open_stream()
+                p.feed(stream, data.slice(0, 2500))
+                p.play(if round % 2 == 0 { file } else { stream })
+                if round % 3 == 0 { sleep_ms(3) }
+                p.forget(file)
+                p.forget(stream)
+                p.forget(stream)
+                // Calls for a forgotten song do nothing.
+                p.feed(stream, data.slice(2500, data.len()))
+                p.finish(stream)
+                p.cut_off(stream)
+                p.play(file)
+                p.switch_to(stream)
+                assert p.song_info(file) is .None && p.song_info(stream) is .None
+            }
+            assert soon(p) { m => m.state is .Idle && m.song is .None }
+            p.quit()
+            p.quit()
+            std.tasks.Task.join_ok(move running)
+        }
+        p.close()
+    } }
+}
+
+@target(os: "linux")
+test "a song forgotten while it is heard goes quiet and the player is idle" {
+    provide { Decoder, sound.Native, std.tasks.PoolTasks } { provide { std.sys.Host } {
+        if !server_runs() { return }
+        let sink = sink_name("forget")
+        let module = load_sink(sink)?
+        let dir = std.r#test.TempDir.with_prefix("br_player")?
+        defer remove(move dir)
+        let path = write_level(dir, "a.wav", 480000, LEVEL)?
+        let p = Player.new(sink)
+        scope {
+            let running = fork { p.run() }
+            let song = p.load_file(path)
+            p.play(song)
+            assert soon(p) { m => m.position_ms > 100 }
+            p.forget(song)
+            assert soon(p) { m => m.state is .Idle && m.song is .None }
+            p.quit()
+            std.tasks.Task.join_ok(move running)
+        }
+        p.close()
+        unload(move module)
+    } }
+}
