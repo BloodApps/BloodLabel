@@ -125,9 +125,20 @@ on_both_desktops() {
 for program in $programs; do
   out="build/bin/$program$exe"
   blood build "$program.main" -o "$out"
-  if [ "$program" != window ]; then limited "$out" </dev/null
-  elif has xvfb-run weston; then on_both_desktops "$out"
+  case "$program" in
+    window) ;;
+    # scene/ has no renderer outside Linux yet, so there it is only built.
+    scene.example) [ "$(uname -s)" = Linux ] || continue ;;
+    *) limited "$out" </dev/null; continue ;;
+  esac
+  if has xvfb-run weston; then on_both_desktops "$out"
   elif [ "$(uname -s)" = Linux ] && [ -n "${CI:-}" -o -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then echo "Cannot test the window: install xvfb and weston, or run this on a desktop" >&2; exit 1
   else limited "$out" --check; fi
+  if [ "$program" = scene.example ] && has xvfb-run; then
+    echo "Without a graphics driver:"
+    said=$(WAYLAND_DISPLAY= VK_ICD_FILENAMES=/nonexistent VK_DRIVER_FILES=/nonexistent limited xvfb-run -a -s "-screen 0 1280x800x24" "$out" --check 2>&1) || { echo "$said" >&2; exit 1; }
+    echo "$said"
+    case "$said" in *"the still picture was on the screen"*) ;; *) echo "FAIL: no still picture without a graphics driver" >&2; exit 1 ;; esac
+  fi
 done
 echo "All checks passed"
