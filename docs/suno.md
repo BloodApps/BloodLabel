@@ -13,7 +13,7 @@ BloodLabel uses the user's own Suno account through [Suno's official MCP server]
 | Follow songs | `wait`, `song` |
 | Download as MP3 or WAV, and spend a download credit only after a yes | `download`, `accept`, `save` |
 
-**Listening:** `song_url` is a web page and not a sound file. Suno's stream address answered our sign-in with 403, so the app cannot stream a song. It opens the song's page, or downloads the song, which can cost a download credit.
+**Listening:** `song_url` is a web page and not a sound file. Suno's stream address answered our sign-in with 403, so the app cannot stream a song. To listen, the app opens the song's page in the browser, which the owner chose on 2026-12-30 over downloading first. Downloading stays an extra and can cost a download credit.
 
 ## Using it
 
