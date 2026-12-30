@@ -92,6 +92,9 @@ case "$sound" in
   skipped) echo "Sound: device tests SKIPPED (they need Linux, pactl and a sound server or pulseaudio)" ;;
 esac
 
+# The keyring tests of secrets/ get private, throwaway keyrings.
+./secrets/check.sh
+
 # Only a build compiles the C code and links, so build and run every `main`.
 # `blood map` prints "// file - namespace" above each one.
 programs=$(blood map '*.main' --kind fn | tr -d '\r' | sed -n 's|^// .* ||p')
