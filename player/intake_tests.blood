@@ -1,0 +1,151 @@
+namespace player
+
+/// A song as the mixer gets it: 48000 frames a second, left and right alternating.
+priv struct Taken {
+    samples: Vec<i16>
+    problem: Option<Problem>
+}
+
+priv fn drain(mut i: Intake) -> Taken needs { Decoder } {
+    let pages: Vec<Vec<i16>> = []
+    while !(intake_step(mut i, mut pages) is .Done) {}
+    let samples: Vec<i16> = []
+    for n in 0..pages.len() {
+        assert pages[n].len() == 2 * PAGE || (n + 1 == pages.len() && pages[n].len() > 0)
+        samples.append_copy(pages[n])
+    }
+    Taken { samples, problem: i.problem.clone() }
+}
+
+priv fn taken(move data: Vec<u8>) -> Taken needs { Decoder } {
+    let i = intake_file(move data, MAX_FRAMES)
+    drain(mut i)
+}
+
+/// Mono, 440 Hz at half of full scale.
+priv fn tone_wav(frames: u64, rate: u32) -> Vec<u8> {
+    let samples: Vec<i16> = []
+    for i in 0..frames {
+        let x = std.f64.sin(2.0 * std.f64.PI * 440.0 * i.to_f64() / rate.to_f64())
+        samples.push(std.f64.round(16384.0 * x).to_i16())
+    }
+    audio.encode_wav_pcm16(samples.view_of(), rate, 1) ?? []
+}
+
+priv fn as_heard(t: Taken) -> Heard {
+    Heard { samples: t.samples.clone(), rate: RATE, problem: .None }
+}
+
+test "a WAV at 48000 Hz arrives sample by sample, mono on both sides" {
+    provide { Decoder } {
+        let ramp: Vec<i16> = []
+        for i in 0..11000 { ramp.push((i.to_i64() * 5 - 27500).to_i16()) }
+        let t = taken(audio.encode_wav_pcm16(ramp.view_of(), RATE, 1)?)
+        assert t.problem is .None
+        assert t.samples.len() == 22000
+        for i in 0..11000 {
+            assert t.samples[2 * i] == ramp[i]
+            assert t.samples[2 * i + 1] == ramp[i]
+        }
+    }
+}
+
+test "songs with other sample rates keep their length and their pitch" {
+    provide { Decoder } {
+        let wav = taken(tone_wav(22050, 44100))
+        assert wav.problem is .None
+        assert wav.samples.len() == 2 * 24000
+        assert error_of(as_heard(wav), 0, 440.0, 0.5) < 0.001
+        let mp3 = taken(stereo_44100())
+        assert mp3.problem is .None
+        assert mp3.samples.len() == 2 * 24000
+        assert error_of(as_heard(mp3), 0, 440.0, 0.5) < MP3_ERROR
+        assert error_of(as_heard(mp3), 1, 880.0, 0.25) < MP3_ERROR
+        assert taken(mono_8000()).samples.len() == 2 * 24000
+    }
+}
+
+test "a stream gives the same sound as the file" {
+    provide { Decoder } {
+        let data = stereo_44100()
+        let i = intake_stream(MAX_FRAMES)
+        let pages: Vec<Vec<i16>> = []
+        let at: u64 = 0
+        while at < data.len() {
+            let end = std.num.min(data.len(), at + 313)
+            intake_feed(mut i, data.view_of()[at..end])
+            at = end
+            while intake_step(mut i, mut pages) is .Again {}
+        }
+        // Heard while it loads.
+        assert pages.len() >= 3
+        intake_finish(mut i)
+        while intake_step(mut i, mut pages) is .Again {}
+        let samples: Vec<i16> = []
+        for page in pages { samples.append_copy(page) }
+        assert i.problem is .None
+        assert samples == taken(stereo_44100()).samples
+    }
+}
+
+test "a stream that breaks off plays what came" {
+    provide { Decoder } {
+        let i = intake_stream(MAX_FRAMES)
+        intake_feed(mut i, stereo_44100().view_of()[0..3000])
+        intake_cut_off(mut i)
+        let t = drain(mut i)
+        assert t.problem == .Some(.CutOff)
+        assert t.samples.len() > 2 * 12000
+        // Before the first frame, too.
+        let nothing = intake_stream(MAX_FRAMES)
+        intake_cut_off(mut nothing)
+        assert drain(mut nothing).problem == .Some(.CutOff)
+    }
+}
+
+priv fn is_bad_wav(t: Taken) -> bool {
+    if t.problem is .Some(p) { p.text().starts_with("This WAV file cannot be played: ") } else { false }
+}
+
+test "a damaged or cut-off WAV is refused with a reason" {
+    provide { Decoder } {
+        let cut = tone_wav(5000, 44100)
+        cut.truncate(5001)
+        let t = taken(move cut)
+        assert is_bad_wav(t)
+        assert t.samples.len() == 0
+        assert is_bad_wav(taken(std.bytes.of_str("RIFF")))
+        let fast = tone_wav(5000, 44100)
+        fast.put_u32_le(24, 4000000)
+        assert is_bad_wav(taken(move fast))
+    }
+}
+
+test "a song that is too long ends at the limit" {
+    provide { Decoder } {
+        let wav = intake_file(tone_wav(9000, RATE), 8000)
+        let refused = drain(mut wav)
+        assert refused.problem == .Some(.TooLong)
+        let mp3 = intake_file(stereo_44100(), 10000)
+        let t = drain(mut mp3)
+        assert t.problem == .Some(.TooLong)
+        assert t.samples.len() == 2 * 10000
+    }
+}
+
+test "changed bytes in a WAV never stop the program" (seed: u64) {
+    provide { Decoder } {
+        let state = seed * 104729 + 1
+        for _ in 0..60 {
+            let data = tone_wav(300, 44100)
+            for _ in 0..3 {
+                state = (state * 1103515245 + 12345) % 2147483648
+                let at = state / 16 % 60
+                state = (state * 1103515245 + 12345) % 2147483648
+                data[at] = (state / 256 % 256).to_u8()
+            }
+            let i = intake_file(move data, 100000)
+            assert drain(mut i).samples.len() <= 200000
+        }
+    }
+}
