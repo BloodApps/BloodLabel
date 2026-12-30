@@ -1,0 +1,75 @@
+namespace flstudio
+
+/// An installed FL Studio, see `find`.
+@derive(Eq, Show)
+pub struct Place {
+    /// The path of `FL64.exe`.
+    pub exe: str
+    /// The Wine prefix it is installed in: the folder that has `drive_c`.
+    pub prefix: str
+    /// The program that runs it, a name or a path. `find` always says `wine`, which the system
+    /// looks up. An FL Studio of Bottles, Lutris or Proton needs the `wine` of that program, because
+    /// another one would convert the prefix.
+    pub wine: str
+}
+
+/// The FL Studios on this computer. `home` is the user's home folder and `wineprefix` the value of
+/// the variable `WINEPREFIX`, or "". `chosen` is what the user picked, or "": a Wine prefix or the
+/// path of an `FL64.exe`. If it is not empty, only this place counts, and an empty list means that
+/// no FL Studio is there. Otherwise this looks into `wineprefix`, `~/.wine` and the folders in
+/// `~/.local/share/wineprefixes`. Folders that cannot be read count as empty.
+pub fn find(home: str, wineprefix: str, chosen: str) -> Vec<Place> needs { std.sys.Fs } {
+    if !chosen.is_empty() {
+        let places = in_prefix(chosen)
+        return if places.is_empty() { at_exe(chosen) } else { move places }
+    }
+    let prefixes: Vec<str> = []
+    if !wineprefix.is_empty() { prefixes.push(wineprefix.clone()) }
+    if !home.is_empty() {
+        prefixes.push("$home/.wine")
+        let more = "$home/.local/share/wineprefixes"
+        for entry in std.sys.Fs.list(more) ?? [] { prefixes.push("$more/${entry.name}") }
+    }
+    let places: Vec<Place> = []
+    for prefix in prefixes {
+        for place in in_prefix(prefix) { if !places.contains(place) { places.push(place.clone()) } }
+    }
+    places
+}
+
+/// The FL Studios at the usual place in this prefix. The paths have no symbolic link in the part
+/// before `drive_c`, so the same prefix always has the same name.
+priv fn in_prefix(path: str) -> Vec<Place> needs { std.sys.Fs } {
+    if !path.starts_with("/") { return [] }
+    let .Ok(prefix) = try std.sys.Fs.resolve(path) else { return [] }
+    let folder = "$prefix/drive_c/Program Files/Image-Line"
+    let places: Vec<Place> = []
+    for entry in std.sys.Fs.list(folder) ?? [] {
+        let exe = "$folder/${entry.name}/FL64.exe"
+        if entry.name.starts_with("FL Studio") && is_file(exe) { places.push(Place { exe, prefix: prefix.clone(), wine: "wine" }) }
+    }
+    places.sort_by { a, b => a.exe.cmp(b.exe) }
+    places
+}
+
+/// The FL Studio with this program file, if it is in a prefix.
+priv fn at_exe(path: str) -> Vec<Place> needs { std.sys.Fs } {
+    if !path.starts_with("/") || !path.ends_with("/FL64.exe") || !is_file(path) { return [] }
+    // A link in between can hide the prefix.
+    for whole in [path.clone(), std.sys.Fs.resolve(path) ?? ""] {
+        let .Ok(at) = try whole.find("/drive_c/") else { continue }
+        let inside = whole[at..whole.len()].clone()
+        let .Ok(prefix) = try std.sys.Fs.resolve(whole[0..at].clone()) else { continue }
+        // `FL64.exe` directly in `drive_c` has no program folder, whose name has the version.
+        if inside != "/drive_c/FL64.exe" { return [Place { exe: "$prefix$inside", prefix, wine: "wine" }] }
+    }
+    []
+}
+
+/// Whether a file is there, also behind a link.
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path)) {
+        .Ok(stat) => stat.kind == .File
+        .Err(_) => false
+    }
+}
