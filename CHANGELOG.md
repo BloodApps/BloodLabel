@@ -4,6 +4,7 @@
 
 ### Added
 
+- A page with all songs of all bands. Each row shows what the song was made with (Suno, FL Studio or your own file), its format, length and size, and plays it. You can search by title or band and filter by source, format, band, status and missing sound. The page of a band has the same rows.
 - A first start in three steps (label folder, Suno, who writes the lyrics), where Suno can be skipped, and a Settings page with Suno sign-in and sign-out, LANDR (off), theme, less motion, language and the label folder. Your choices are kept in your config folder. So far only you can write the lyrics.
 - The app has its look and its first pages: a roster with a card for each band, a page for each band, and a player bar. New bands are signed in a dialog and stored in your music folder. Everything works with the keyboard, in English and German. Closing the window asks before a half-written band is lost, and songs that cannot be read are counted in a message.
 - On a computer with two graphics chips, the window uses the strong one.

@@ -15,6 +15,8 @@ pub const GENRES: [str; 6] = ["Pop", "Rock", "Electronic", "Folk", "Jazz", "Synt
 pub enum Page {
     Roster,
     Band { folder: str },
+    /// Every song of the label.
+    Songs,
     Settings,
 }
 
@@ -89,6 +91,8 @@ pub struct Deck {
     pub state: player.State = .Idle
     pub title: str = ""
     pub band: str = ""
+    /// The file of the song, so that its row can show that it plays.
+    pub path: str = ""
     pub position_ms: u64 = 0
     /// How much is loaded, and whether that is all.
     pub loaded_ms: u64 = 0
@@ -108,7 +112,7 @@ pub fn Deck.shown_ms(d: Deck) -> u64 { if d.state is .Ended { 0 } else { std.num
 /// What the player has to do.
 @derive(Eq, Show)
 pub enum Order {
-    /// Loads and plays a song from a file. No page does this yet.
+    /// Loads and plays a song from a file.
     Play { path: str, title: str, band: str },
     Pause,
     Resume,
@@ -147,6 +151,10 @@ pub enum Msg {
     Seek { ms: u64 },
     SeekBy { ms: i64 },
     PathTyped { change: ui.FieldChange },
+    /// The search, a menu or a switch of the list of songs.
+    Filter { action: controls.FilterAction },
+    /// A button of the row of a song.
+    Row { folder: str, action: controls.RowAction },
     /// Never sent. It says which part of the picture is which, see `mark`.
     Here { part: Seen },
 }
@@ -189,6 +197,11 @@ pub struct App {
     pub last_band: u64 = 0
 
     pub page: Page = .Roster
+    /// What the list of all songs is searched and filtered by.
+    pub filter: Filter = Filter {}
+    /// The open menu of the filter bar, and where its button is.
+    pub open_filter: Option<u64> = .None
+    pub filter_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     pub dialog: Option<Dialog> = .None
     /// The menu with the bands is open.
     pub menu: bool = false
@@ -420,6 +433,7 @@ priv fn App.go_back(mut s: App) {
 priv fn App.show(mut s: App, move page: Page) {
     s.menu = false
     s.tongues = false
+    s.open_filter = .None
     s.page = move page
     if s.open_band() is .Some(ix) { s.last_band = ix }
 }
@@ -770,6 +784,11 @@ priv fn App.cancel(mut s: App) {
 priv fn App.act(mut s: App, spot: Spot) {
     match spot {
         .Roster => if !s.setup { s.show(.Roster) },
+        .AllSongs => if !s.setup { s.show(.Songs) },
+        .ClearFilters | .ClearFiltersHere => {
+            s.filter = Filter {}
+            s.go_to(.Search)
+        }
         .Settings => if !s.setup { s.show(.Settings) },
         .Band { ix } | .OpenBand { ix } => if ix < s.bands.len() {
             s.show(.Band { folder: s.bands[ix].folder.clone() })
@@ -864,7 +883,8 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             match s.dialog {
                 .Some(.Discard) => s.act(.KeepWriting),
                 .Some(_) => s.cancel(),
-                .None => if s.menu { s.menu = false; s.go_to(.BandsMenu) } else if s.tongues { s.tongues = false; s.go_to(.LanguageMenu) },
+                .None => if s.menu { s.menu = false; s.go_to(.BandsMenu) } else if s.tongues { s.tongues = false; s.go_to(.LanguageMenu) }
+                    else if s.open_filter is .Some(_) { s.close_filter() },
             }
         }
         .NewBand => { s.by_key = true; s.open_new_band() }
@@ -890,7 +910,60 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             let at = s.deck.shown_ms().to_i64() + ms
             s.seek(if at < 0 { 0 } else { at.to_u64() })
         }
+        .Filter { action } => s.take_filter(action),
+        .Row { folder, action } => s.take_row(folder, action),
         .Here { part: _ } => (),
     }
     move cmds
+}
+
+priv fn App.close_filter(mut s: App) {
+    let .Some(menu) = s.open_filter else { return }
+    s.open_filter = .None
+    s.go_to(.FilterChip { ix: menu })
+}
+
+priv fn App.take_filter(mut s: App, action: controls.FilterAction) {
+    match action {
+        .Search { text } => { s.filter.search = text.clone(); s.turn_to_top() }
+        .Open { menu } => if s.open_filter == .Some(menu) { s.close_filter() } else {
+            s.open_filter = .Some(menu)
+            s.filter_at = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+            s.go_to(.FilterItem { ix: s.chosen_line(menu) })
+        },
+        .Close => s.close_filter(),
+        .Pick { menu, option } => { s.pick(menu, option); s.close_filter(); s.turn_to_top() }
+        .Toggle { toggle: _ } => { s.filter.missing = !s.filter.missing; s.turn_to_top() }
+        .Step { down } => if s.open_filter is .Some(menu) {
+            s.by_key = true
+            let at = if s.focus is .FilterItem { ix } { ix } else { s.chosen_line(menu) }
+            let last = s.menu_lines(menu) - 1
+            s.go_to(.FilterItem { ix: if down { std.num.min(at + 1, last) } else if at > 0 { at - 1 } else { 0 } })
+        },
+    }
+}
+
+// A list that changed starts at its top again.
+priv fn App.turn_to_top(mut s: App) {
+    if s.scrolls.page > 0.0 { s.turn_by = -s.scrolls.page }
+}
+
+priv fn App.take_row(mut s: App, folder: str, action: controls.RowAction) {
+    let found: Option<(str, str, str)> = .None
+    for b in s.bands {
+        for t in b.songs {
+            if t.folder != folder { continue }
+            if t.about.sound is .Some(sound) { found = .Some((sound.path.clone(), s.song_title(t.title), b.name.clone())) }
+        }
+    }
+    // The song or its sound is gone since the picture.
+    let .Some((path, title, band)) = found else { return }
+    match action {
+        .Play => if s.deck.path == path && s.deck.state is .Paused { s.orders.push(.Resume) } else {
+            s.orders.push(.Play { path, title, band })
+        },
+        .Pause => s.orders.push(.Pause),
+        // Downloading and opening the song at Suno come with #112.
+        .Download | .Open | .Wait => (),
+    }
 }

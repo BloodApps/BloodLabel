@@ -169,7 +169,7 @@ pub fn exchange(mut s: App, jobs: std.sync.Channel<Job>, answers: std.sync.Chann
                 if playing is .Some(old) { p.forget(old) }
                 let song = p.load_file(path)
                 playing = .Some(song)
-                s.deck = Deck { state: .Waiting, title, band }
+                s.deck = Deck { state: .Waiting, title, band, path: path.clone() }
                 p.play(song)
             }
             .Pause => p.pause(),

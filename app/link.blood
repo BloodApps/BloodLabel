@@ -75,6 +75,8 @@ priv fn App.uncover(mut s: App, mut w: ui.Scene<Msg>, spot: Spot) -> bool {
         .MenuBand { ix } => (s.look.d.control_height.to_f32() * ix.to_f32(), s.scrolls.menu),
         .OpenBand { ix } => (s.card_top(ix), s.scrolls.page),
         .AddCard => (s.card_top(s.bands.len()), s.scrolls.page),
+        // On the page of a band the rows begin further down, and `reveal` does the rest.
+        .Song { ix } => (song_top(ix) + (if s.page is .Songs { 0.0 } else { BAND_ROWS_TOP }), s.scrolls.page),
         _ => return false,
     }
     scroll(mut w, id, y - at)
@@ -134,6 +136,7 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
     let long = s.movement.now_ns >= s.hover_since_ns + TIP_AFTER_MS * 1_000_000
     let over = if !(s.press is .Nothing) { Spot.Nothing } else if long && !(s.hover is .Nothing) { s.hover } else if s.by_key && s.hover is .Nothing { s.focus } else { Spot.Nothing }
     let tip: Option<(str, ui.Rect)> = .None
+    if s.open_filter is .Some(menu) { if s.id_of(.FilterChip { ix: menu }) is .Some(id) { if w.rect_of(id) is .Some(r) { if r != s.filter_at { s.filter_at = r; changed = true } } } }
     if s.id_of(.LanguageMenu) is .Some(id) { if w.rect_of(id) is .Some(r) { if r != s.anchor { s.anchor = r; changed = true } } }
     let text = s.tip_of(over)
     if !text.is_empty() { if s.id_of(over) is .Some(id) { if w.rect_of(id) is .Some(r) { tip = .Some((text, r)) } } }

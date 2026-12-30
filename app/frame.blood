@@ -5,7 +5,7 @@ namespace app
 pub fn draw(s: App, mut v: ui.View<Msg>) {
     let l = s.look
     v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.bg)) }) }) { mut v =>
-        if s.dialog is .None && !s.menu && !s.tongues { shortcuts(mut v, s) }
+        if s.dialog is .None && !s.menu && !s.tongues && s.open_filter is .None { shortcuts(mut v, s) }
         v.col("frame", ui.Box { h: .Fill }) { mut v =>
             if s.is_wide() {
                 v.row("over", ui.Box { h: .Fill }) { mut v =>
@@ -20,6 +20,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
         }
         if s.menu { band_menu(mut v, s) }
         if s.tongues { language_menu(mut v, s) }
+        if s.open_filter is .Some(_) && s.dialog is .None { filter_layer(mut v, s) }
         if s.dialog is .Some(which) { dialog(mut v, s, which) }
         if s.tip is .Some((text, at)) { tooltip(mut v, s, text, at) }
     }
@@ -151,6 +152,24 @@ priv fn roster_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing, inner: f32) {
     if on { v.describe(ui.SELECTED, "") }
 }
 
+/// "12 songs" for the side bar, or nothing while that is not known.
+priv fn song_count_line(s: App) -> str {
+    if s.setup || !(s.label is .Ready) { return "" }
+    let n = counted(s.bands).0
+    if n == 0 { s.say(.NoSongsTitle) } else { s.language.count(.SongOne, .SongMany, n) }
+}
+
+priv fn songs_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing, inner: f32) {
+    let off = s.setup
+    let on = !off && s.page is .Songs
+    let count = song_count_line(s)
+    let b = Shape { w, off, hover: .Some(if off { s.look.p.side } else { s.look.p.raised }), ..nav_shape(s, TWO_LINES, on) }
+    press_box(mut v, s, .AllSongs, "all songs", "${s.say(.AllSongs)}, $count", "", b) { mut v =>
+        let _ = two_lines(mut v, s, s.say(.AllSongs), count, inner, nav_texts(s, .AllSongs, on, off))
+    }
+    if on { v.describe(ui.SELECTED, "") }
+}
+
 priv fn add_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing, text: str) {
     let l = s.look
     let off = !s.can_sign()
@@ -173,7 +192,7 @@ pub fn App.side_step(s: App) -> f32 { TWO_LINES + s.look.d.space.s.to_f32() }
 /// How high the list of bands in the side bar is.
 pub fn App.side_list_high(s: App) -> f32 {
     let u = s.look.d.space.s.to_f32()
-    let around = s.look.d.space.m.to_f32() * 2.0 + s.look.font(.Title, "").line_height + u * 2.0 + u + TWO_LINES + u
+    let around = s.look.d.space.m.to_f32() * 2.0 + s.look.font(.Title, "").line_height + u * 2.0 + u + TWO_LINES * 2.0 + u * 2.0
         + s.look.font(.SmallLabel, "").line_height + u + u + s.look.d.control_height.to_f32() * 2.0 + u * 2.0 + RING_ROOM
     std.f32.max(std.f32.min(s.side_step() * s.bands.len().to_f32(), s.size.h - PLAYER_HIGH - around), s.side_step())
 }
@@ -188,6 +207,7 @@ priv fn side_bar(mut v: ui.View<Msg>, s: App) {
         v.col("items", ui.Box { h: .Fill, gap: u, pad: ui.Insets.xy(0.0, m) }) { mut v =>
             v.row("top", ui.Box { pad: ui.Insets.xy(m + u, u) }) { mut v => brand(mut v, s, brand_font(mut v, s, inner - u * 2.0)) }
             v.row("first", ui.Box { pad: side }) { mut v => roster_item(mut v, s, .Fill, inner - u * 2.0) }
+            v.row("songs", ui.Box { pad: side }) { mut v => songs_item(mut v, s, .Fill, inner - u * 2.0) }
             if !s.bands.is_empty() {
                 v.row("heading", ui.Box { pad: ui.Insets { left: m + u, top: u, right: m, bottom: 0.0 } }) { mut v => write(mut v, s, "text", s.say(.Bands), .SmallLabel, l.p.side_quiet) }
                 band_list(mut v, s, inner)
@@ -242,6 +262,7 @@ struct TopFit {
     /// Where the button with the bands begins.
     menu_at: f32
     roster: f32
+    songs: f32
     menu: f32
     add: str
     settings: f32
@@ -252,15 +273,16 @@ priv fn top_fit(mut v: ui.View<Msg>, s: App) -> TopFit {
     let l = s.look
     let (u, edge) = (l.d.space.s.to_f32(), l.d.space.l.to_f32())
     let roster = std.f32.ceil(std.f32.max(v.measure_text(s.say(.LabelRoster), l.tight(.Label, "")), v.measure_text(count_line(s), l.tight(.Small, "")))) + 2.0
+    let songs = std.f32.ceil(std.f32.max(v.measure_text(s.say(.AllSongs), l.tight(.Label, "")), v.measure_text(song_count_line(s), l.tight(.Small, "")))) + 2.0
     let menu = button_wide(mut v, s, s.say(.Bands)) + 24.0
     let settings = button_wide(mut v, s, s.say(.Settings))
     // Everything but the name and the button for a new band.
-    let rest = edge * 2.0 + u * 6.0 + roster + u * 2.0 + (if s.bands.is_empty() { 0.0 } else { menu + u }) + settings
+    let rest = edge * 2.0 + u * 6.0 + roster + u * 2.0 + songs + u * 3.0 + (if s.bands.is_empty() { 0.0 } else { menu + u }) + settings
     let full = brand_wide(mut v, l.font(.Title, title()))
     let add = if s.setup { "" } else { add_text(mut v, s, s.size.w - rest - full - l.d.space.m.to_f32() * 2.0 - 2.0) }
     let new = if s.setup { 0.0 } else { button_wide(mut v, s, add) }
     let font = brand_font(mut v, s, std.f32.max(s.size.w - rest - new - 1.0, 60.0))
-    TopFit { font, menu_at: edge + brand_wide(mut v, font) + u * 3.0 + roster + u * 2.0 + u, roster, menu, add, settings }
+    TopFit { font, menu_at: edge + brand_wide(mut v, font) + u * 3.0 + roster + u * 2.0 + u + songs + u * 2.0 + u, roster, songs, menu, add, settings }
 }
 
 priv fn top_bar(mut v: ui.View<Msg>, s: App) {
@@ -273,6 +295,7 @@ priv fn top_bar(mut v: ui.View<Msg>, s: App) {
             brand(mut v, s, fit.font)
             v.spacer("gap", .Fixed(u), .Hug)
             roster_item(mut v, s, .Fixed(fit.roster + u * 2.0), fit.roster)
+            songs_item(mut v, s, .Fixed(fit.songs + u * 2.0), fit.songs)
             if !s.bands.is_empty() { menu_button(mut v, s, fit.menu) }
             if !s.setup { add_item(mut v, s, .Fixed(button_wide(mut v, s, fit.add)), fit.add) }
             v.spacer("room", .Fill, .Hug)
