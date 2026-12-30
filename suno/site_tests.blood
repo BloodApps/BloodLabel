@@ -1,0 +1,52 @@
+namespace suno
+
+priv fn accepts(site: Site, url: str) -> bool {
+    match try check_address(site, url) {
+        .Ok(_) => true,
+        .Err(e) => { assert e == .BadAddress; false }
+    }
+}
+
+test "plain http is only for 127.0.0.1 and only in a local site" {
+    let suno = Site.suno()
+    let local = Site.local(8080)
+    for url in ["https://api.suno.com/mcp", "https://studio-api-prod.suno.com:443/x", "https://suno.com/"] {
+        assert accepts(suno, url)
+        assert !accepts(local, url)
+    }
+    for url in ["http://127.0.0.1:8080/mcp", "http://127.0.0.1:9/"] {
+        assert !accepts(suno, url)
+        assert accepts(local, url)
+    }
+    let bad: Vec<str> = [
+        "https://evilsuno.com/", "https://suno.com.evil.invalid/", "https://evil.invalid/#.suno.com",
+        "https://api.suno.com@evil.invalid/", "https://evil.invalid/.suno.com", "https://evil.invalid?.suno.com",
+        "http://api.suno.com/mcp", "http://127.0.0.1:80@evil.invalid/", "http://localhost:8080/",
+        "http://127.0.0.2:8080/", "http://127.0.0.1.evil.invalid/", "http://127.0.0.1/", "HTTP://127.0.0.1:8080/",
+        "https://api.suno.com\\@evil.invalid/", "https://api.suno.com/a b", "https://api.suno.com/\n",
+        "https://api.suno.com/ü", "https://api.suno.com:/", "https://api.suno.com:99999/", "https://api.suno.com:1a/",
+        "https:///x", "https://.suno.com/", "https://a..suno.com/", "ftp://api.suno.com/", "file:///x", "api.suno.com", "",
+    ]
+    for url in bad {
+        assert !accepts(suno, url)
+        assert !accepts(local, url)
+    }
+}
+
+test "an address is taken apart" {
+    let a = check_address(Site.suno(), "https://api.suno.com:443/a/b?c=1")?
+    assert a.origin == "https://api.suno.com:443"
+    assert a.path == "/a/b"
+    let b = check_address(Site.suno(), "https://api.suno.com")?
+    assert b.origin == "https://api.suno.com"
+    assert b.path == ""
+}
+
+test "a file may lie on any https host, in a local site only on 127.0.0.1" {
+    assert (try check_file_address(Site.suno(), "https://files.example.invalid/a")).is_ok()
+    assert (try check_file_address(Site.suno(), "http://files.example.invalid/a")).is_err()
+    assert (try check_file_address(Site.suno(), "http://127.0.0.1:80/a")).is_err()
+    assert (try check_file_address(Site.suno(), "https://a@files.example.invalid/a")).is_err()
+    assert (try check_file_address(Site.local(8080), "http://127.0.0.1:8080/a")).is_ok()
+    assert (try check_file_address(Site.local(8080), "https://files.example.invalid/a")).is_err()
+}

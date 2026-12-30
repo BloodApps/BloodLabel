@@ -1,0 +1,33 @@
+namespace suno
+
+/// Opens addresses for the user to see.
+pub shareable service Browser {
+    /// Does not wait for the page. False when no browser started.
+    fn open(url: str) -> bool
+}
+
+/// Uses the program that opens web pages on this system. It has no output and may outlive the app.
+pub layer Browser.System: Browser needs { std.sys.Process } {
+    fn open(url: str) -> bool { start_browser("xdg-open", url) }
+}
+
+/// `xdg-open` ends at once with an error when there is no browser. It may also become the browser
+/// and stay, so this waits only a second.
+priv fn start_browser(program: str, url: str) -> bool needs { std.sys.Process } {
+    let command = std.sys.argv_command([program.clone(), url.clone()])
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
+    match move (try std.sys.spawn_io(command, options)) {
+        .Ok(child) => {
+            let ended = std.sys.IoChild.wait_within(mut child, 1000000000) ?? .None
+            match move std.sys.IoChild.detach(move child) {
+                .Ok(_) => {}
+                .Err(e) => {
+                    let std.sys.IoDetachError { child, .. } = move e
+                    std.sys.IoChild.abort(move child)
+                }
+            }
+            ended.is_none() || ended == .Some(.Code { code: 0 })
+        }
+        .Err(_) => false
+    }
+}

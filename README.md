@@ -39,10 +39,10 @@ It type-checks, lints, tests, builds the program and opens the window. For the f
 
 | Distribution | Command |
 |---|---|
-| Ubuntu 24.04 | `sudo apt install xvfb xauth weston pulseaudio pulseaudio-utils fonts-inter fonts-noto-core fonts-wqy-microhei fonts-noto-color-emoji` |
-| Arch, CachyOS | `sudo pacman -S --needed xorg-server-xvfb xorg-xauth weston pulseaudio noto-fonts noto-fonts-cjk noto-fonts-emoji` |
+| Ubuntu 24.04 | `sudo apt install xvfb xauth weston pulseaudio pulseaudio-utils gnome-keyring dbus libsecret-1-0 libcurl4t64 openssl fonts-inter fonts-noto-core fonts-wqy-microhei fonts-noto-color-emoji` |
+| Arch, CachyOS | `sudo pacman -S --needed xorg-server-xvfb xorg-xauth weston pulseaudio gnome-keyring dbus libsecret curl openssl noto-fonts noto-fonts-cjk noto-fonts-emoji` |
 
-Without `xvfb` and `weston`, the window shows up on your desktop for a moment. Without `pulseaudio`, some or all sound device tests are skipped, and `check.sh` says so.
+Without `xvfb` and `weston`, the window shows up on your desktop for a moment. Without `pulseaudio`, some or all sound device tests are skipped, and `check.sh` says so. The same goes for `gnome-keyring` and the keyring tests, which never touch your own keyring.
 
 ## Security and private data
 
@@ -54,6 +54,8 @@ Keys, tokens, account data, e-mail addresses, paths from your home folder and re
 |---|---|
 | `window/` | The program and its window |
 | `sound/` | Plays and records sound through PulseAudio or PipeWire |
+| `secrets/` | Keeps tokens and keys in the system keyring through libsecret |
+| `suno/` | Talks to Suno with the user's own account, see [docs/suno.md](docs/suno.md). `suno/fake/` is a fake Suno for tests, `suno/try/` a command to try it |
 | `ui-patch/` | Our Linux patch of Blood's window library `ui` |
 
 `setup.sh`, `ui.sh`, `ui-patch/`, `check.sh` and `sound/` come from [BloodRunner](https://github.com/BloodApps/BloodRunner) (MIT). Its `docs/window.md` explains the patch.

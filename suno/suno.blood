@@ -1,0 +1,218 @@
+namespace suno
+
+/// Why something did not work. No value contains a token or an address.
+@derive(Eq, Show)
+pub enum Error {
+    /// Nobody is signed in, or Suno has ended the sign-in.
+    SignedOut,
+    /// The user said no, or the answers did not fit together.
+    SignInRefused,
+    /// The user did not finish the sign-in in time.
+    SignInTimedOut,
+    /// Another `sign_in` is waiting for the browser.
+    AlreadySigningIn,
+    /// libcurl is not installed, or this is not Linux.
+    NoLibrary,
+    /// Suno cannot be reached and has not seen the request.
+    Offline,
+    /// The encryption failed: no trusted certificate, or something in between.
+    Tls,
+    /// An address that this package does not send anything to.
+    BadAddress,
+    /// The answer took too long.
+    TimedOut,
+    /// The connection broke. Suno may have seen the request.
+    Lost,
+    /// `stop` ended it.
+    Stopped,
+    /// Too many calls. Nothing is repeated by itself.
+    RateLimited { wait_s: u32 },
+    DailyLimit,
+    NoCredits,
+    /// The user's plan does not include this.
+    NeedsPlan,
+    /// This sign-in may not do that. Signing in again may help.
+    NotAllowed,
+    NotFound,
+    /// Suno's words, at most 500 characters, without control characters and without tokens.
+    Refused { text: str },
+    /// Suno reported an error without a known reason, in its words as in `Refused`.
+    Unclear { text: str },
+    /// Suno has a problem.
+    Server { status: u16 },
+    /// Suno answered with something this package does not understand.
+    BadAnswer,
+    /// Suno may have made the songs. Only the same `Order` may be sent again. `after` names the last
+    /// thing that went wrong, for a log.
+    Unknown { after: str },
+    /// Suno may have forgotten the order. The songs may be in the user's library.
+    OrderTooOld,
+    /// The saved order is damaged.
+    BadOrder,
+    TooLong { field: str },
+    BadValue { field: str },
+    /// The file exists or cannot be written.
+    File,
+}
+
+/// Whether somebody is signed in.
+@derive(Eq, Show)
+pub enum State {
+    /// `keyring` says why it could not be read, for example `Locked`. Then somebody may be signed
+    /// in, and the next call that needs Suno tries again. `None`: nobody is signed in.
+    SignedOut { keyring: Option<secrets.Error> },
+    /// The user has to agree in the browser. `opened` is false when no browser started: show `url`.
+    SigningIn { url: str, opened: bool },
+    /// With `Memory` the sign-in is gone when the app ends. Tell the user.
+    SignedIn { kept: secrets.Kept },
+}
+
+/// How signing out went. The tokens are gone from this app in any case.
+@derive(Copy, Eq, Show)
+pub struct SignedOut {
+    /// Suno confirmed that the tokens do not work any more.
+    pub revoked: bool
+    /// Why the keyring did not remove them. Then the next start may still find them.
+    pub keyring: Option<secrets.Error>
+}
+
+/// What Suno's stream address said.
+@derive(Eq, Show)
+pub struct StreamCheck { pub status: u16, pub content_type: str }
+
+/// The user's own Suno account. Calls wait for the network, so make them in a background task.
+pub shareable service Suno {
+    /// Does not wait for the network. The first call reads the keyring.
+    fn state() -> State
+    /// Opens the browser and waits up to 5 minutes. Meanwhile `state` is `SigningIn`.
+    fn sign_in() fails { Error }
+    /// Ends the tokens at Suno and removes them here, also when Suno cannot be reached.
+    fn sign_out() -> SignedOut
+    /// Ends a waiting `sign_in` and every running request. For closing the app.
+    fn stop()
+    /// The plan, the credits and the models.
+    fn account() -> Account fails { Error }
+    /// A page of voices. Start with `.None`, then pass `Voices.next`.
+    fn voices(collection: Collection, cursor: Option<str>) -> Voices fails { Error }
+    /// Spends credits: two songs for each order. Returns their ids. After `Unknown` send the same
+    /// `Order` again, never a new one: it finds the songs without paying twice.
+    fn create(mut order: Order) -> Vec<str> fails { Error }
+    /// Follows up to 12 songs. Suno answers after about 50 seconds at the latest. Call it again
+    /// while songs are not where they should be.
+    fn wait(ids: Vec<str>, until: Until) -> Vec<Song> fails { Error }
+    /// How one song is now, without waiting for it to change.
+    fn song(id: str) -> Song fails { Error }
+    /// Asks for a file. Never spends a download credit.
+    fn download(id: str, format: AudioFormat) -> Download fails { Error }
+    /// Spends one download credit. Call it only after the user said yes to this `Offer`. When the
+    /// answer gets lost and Suno asks for a credit again, there is a new `Offer`. Tell the user that
+    /// the first credit may already be spent.
+    fn accept(move offer: Offer) -> Download fails { Error }
+    /// Writes a new file and returns its length. An existing file is an error, a failed one is removed.
+    fn save(link: Link, path: str) -> u64 fails { Error }
+    /// Only for the real test: may this sign-in call Suno's stream address?
+    fn try_stream(id: str) -> StreamCheck fails { Error }
+}
+
+/// Talks to the Suno of `site`.
+pub layer Suno.Live(site: Site): Suno needs { Transport, Browser, secrets.Secrets, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    let tokens: std.sync.Mutex<Held> = new_held()
+    let view: std.sync.Mutex<Option<State>> = new_view()
+    let dialect: std.sync.Mutex<Dialect> = new_dialect()
+    let stops: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    let signing: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+
+    fn state() -> State {
+        if view.with({ mut v => v.clone() }) is .Some(s) { return s.clone() }
+        tokens.with { mut h =>
+            load(site, mut h)
+            show_state(view, state_of(h))
+            state_of(h)
+        }
+    }
+
+    fn sign_in() fails { Error } {
+        let (_, first) = signing.compare_exchange(false, true, .SeqCst, .SeqCst)
+        if !first { fail .AlreadySigningIn }
+        defer signing.store(false, .SeqCst)
+        let before = stops.load(.SeqCst)
+        let result = try run_sign_in(site,
+            { url, opened => view.with { mut v => v = .Some(.SigningIn { url: url.clone(), opened }) } },
+            { => stops.load(.SeqCst) != before })
+        tokens.with { mut h =>
+            if result is .Ok(t) { keep(site, mut h, t) } else { load(site, mut h) }
+            view.with { mut v => v = .Some(state_of(h)) }
+        }
+        dialect.with { mut d => d.version = "" }
+        if result is .Err(e) { fail e.clone() }
+    }
+
+    fn sign_out() -> SignedOut {
+        tokens.with { mut h =>
+            load(site, mut h)
+            let revoked = h.tokens is .Some(t) && revoke(site, t)
+            let keyring = forget(site, mut h)
+            show_state(view, state_of(h))
+            SignedOut { revoked, keyring }
+        }
+    }
+
+    fn stop() {
+        let _ = stops.fetch_add(1, .SeqCst)
+        Transport.stop_all()
+    }
+
+    fn account() -> Account fails { Error } {
+        read_account(call_tool(site, tokens, view, dialect, "account-usage", "{}", site.tool_ms, false)?)?
+    }
+
+    fn voices(collection: Collection, cursor: Option<str>) -> Voices fails { Error } {
+        read_voices(call_tool(site, tokens, view, dialect, "voices-list", voices_arguments(collection, cursor), site.tool_ms, false)?)?
+    }
+
+    fn create(mut order: Order) -> Vec<str> fails { Error } { send_order(site, tokens, view, dialect, stops, mut order)? }
+
+    fn wait(ids: Vec<str>, until: Until) -> Vec<Song> fails { Error } {
+        read_songs(call_tool(site, tokens, view, dialect, "audio-wait", wait_arguments(ids, until)?, site.wait_ms, false)?)?
+    }
+
+    fn song(id: str) -> Song fails { Error } {
+        read_song(call_tool(site, tokens, view, dialect, "audio-retrieve", "{\"id\":${std.json.encode(checked_id(id)?)}}", site.tool_ms, false)?)?
+    }
+
+    fn download(id: str, format: AudioFormat) -> Download fails { Error } {
+        read_download(site, id, format, call_tool(site, tokens, view, dialect, "audio-download", download_arguments(id, format, false)?, site.wait_ms, false)?)?
+    }
+
+    fn accept(move offer: Offer) -> Download fails { Error } {
+        let Offer { id, format } = move offer
+        let first = try {
+            read_download(site, id, format, call_tool(site, tokens, view, dialect, "audio-download", download_arguments(id, format, true)?, site.wait_ms, true)?)?
+        }
+        if first is .Err(e) && is_doubt(e) {
+            // The credit may be spent. Without `confirm` this cannot spend another one.
+            return read_download(site, id, format, call_tool(site, tokens, view, dialect, "audio-download", download_arguments(id, format, false)?, site.wait_ms, false)?)?
+        }
+        first?
+    }
+
+    fn save(link: Link, path: str) -> u64 fails { Error } { save_file(site, link, path)? }
+
+    fn try_stream(id: str) -> StreamCheck fails { Error } {
+        let origin = check_address(site, site.server)?.origin
+        let request = Request { url: "$origin/v0/audio/${checked_id(id)?}/stream", plain: site.local, connect_ms: site.connect_ms, total_ms: site.tool_ms }
+        let answer = authorized(site, tokens, view, request, 65536, .Start)?
+        StreamCheck { status: answer.status, content_type: header(answer.headers, "content-type") ?? "" }
+    }
+}
+
+/// An id becomes a part of an address, so it may have only letters, digits, `-` and `_`.
+priv fn checked_id(id: str) -> str fails { Error } {
+    for i in 0..id.len() {
+        let b = id.byte(i)
+        let fits = (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-' || b == '_'
+        if !fits { fail .BadValue { field: "id" } }
+    }
+    if id.is_empty() || id.len() > 100 { fail .BadValue { field: "id" } }
+    id.clone()
+}

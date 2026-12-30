@@ -1,0 +1,845 @@
+namespace suno_fake
+
+// A strict stand-in for Suno on 127.0.0.1. Everything in it is invented. It refuses what the real
+// rules would refuse, so a mistake in `suno` shows up here and not at the real server.
+
+/// Something that goes wrong with one request.
+pub enum Fault {
+    /// Does the work and answers late.
+    Slow { ms: u64 },
+    /// The connection ends without any work.
+    DropBefore,
+    /// Does the work, then the connection ends without an answer.
+    DropAfter,
+    /// Sends half of the answer.
+    Cut,
+    /// Refuses with this status, without any work.
+    Status { code: u16, reason: str, retry_after_s: Option<u32> },
+    /// Does the work and still answers with this status.
+    StatusAfter { code: u16 },
+    /// A tool result with `isError`, without any work.
+    ToolError { code: str, reason: str },
+    /// A JSON-RPC error, without any work.
+    RpcError { code: i64, text: str },
+    NotJson,
+    /// Never comes to the result.
+    NoEnd,
+    /// More than 8 MiB.
+    TooLarge,
+    /// JSON with 100 levels.
+    TooDeep,
+    Redirect { to: str },
+}
+
+/// How the server behaves from now on.
+pub enum Setting {
+    /// The protocol of 2025-11-25 with `initialize` and a session.
+    Protocol { old: bool },
+    /// Answers as events instead of plain JSON.
+    Stream { on: bool },
+    /// The event stream stays open after the answer.
+    KeepOpen { on: bool },
+    /// The result in `structuredContent`, or only as text.
+    Shape { structured: bool },
+    /// Replaces one field of the sign-in metadata with this JSON, or removes it.
+    Metadata { field: str, value: Option<str> },
+    /// Which of the three metadata addresses answers: 0, 1 or 2.
+    MetadataAt { place: u32 },
+    /// Says in the metadata that the callback always carries `iss`.
+    PromiseIss { on: bool },
+    /// Tokens of the next answers last this long.
+    TokenLife { seconds: u64 },
+    /// Renewals bring no new refresh token.
+    KeepRefresh { on: bool },
+    /// The old session is gone.
+    LoseSession,
+    WaitsUntilPlayable { calls: u64 },
+    /// The second song of each order fails.
+    SecondFails { on: bool },
+    SongNeedsCredit { on: bool },
+    /// So many downloads answer that the file is being prepared.
+    Preparing { calls: u64 },
+}
+
+/// One request that arrived. A token shows up only as `has_token`.
+pub struct Seen {
+    pub method: str, pub path: str, pub query: str, pub host: str, pub tool: str, pub key: str,
+    pub confirm: bool, pub has_token: bool, pub arguments: str,
+    /// The headers `MCP-Protocol-Version`, `Mcp-Method`, `Mcp-Name` and `MCP-Session-Id`.
+    pub version: str, pub mcp_method: str, pub mcp_name: str, pub session: str,
+}
+
+/// What the server did.
+@derive(Copy, Eq, Show)
+pub struct Counts { pub songs: u64, pub credits_spent: u64, pub downloads_spent: u64, pub renewals: u64, pub sign_ins: u64, pub revoked: u64 }
+
+/// What the user does in the browser.
+@derive(Copy)
+pub enum Visit { Agree, Deny, WrongStateFirst, WrongIss, NoIss, SilentFirst, Never, NoBrowser }
+
+pub shareable service Fake {
+    /// The port on 127.0.0.1, for `suno.Site.local`.
+    fn port() -> u16
+    /// The next request for `on` meets this fault once. `on` is a tool, a method such as
+    /// `tools/list`, or `resource`, `metadata`, `register`, `token`, `revoke`, `file`, `stream`.
+    fn fault(on: str, what: Fault)
+    /// Changes how the server behaves from the next request on.
+    fn set(what: Setting)
+    /// The access tokens stop working, the refresh tokens do not.
+    fn expire_tokens()
+    /// Every token and every refresh token stops working.
+    fn end_session()
+    /// Everything that arrived, in order.
+    fn seen() -> Vec<Seen>
+    /// What the server has done so far.
+    fn counts() -> Counts
+    /// Opens the sign-in address like a browser does, a moment later.
+    fn visit(url: str, how: Visit)
+    /// Ends `serve`. Tests call `finish`, which also waits for it.
+    fn stop()
+
+    /// For `serve`: whether `stop` was called.
+    fn is_stopped() -> bool
+    /// For `serve`: the next connection. Fails with `WouldBlock` when there is none.
+    fn next_caller() -> std.os.Fd from {} fails { std.sys.IoError }
+    /// For `serve`: the next job of `visit`.
+    fn next_visit() -> Option<(str, Visit)>
+    /// For `serve`: does the work of one request.
+    fn handle(request: Incoming) -> Reply
+    /// For `serve`: where the sign-in page leads. `None`: it shows an error.
+    fn authorize(url: str) -> Option<str>
+}
+
+/// Listens as soon as it is provided, and answers while `serve` runs.
+pub layer Fake.Live: Fake needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener: std.os.Fd = open_listener()?
+    defer std.sys.Net.close_quiet(move listener)
+    let own_port: u16 = prepare(listener)?
+    let state: std.sync.Mutex<World> = new_state(own_port)
+    let stopped: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+
+    fn port() -> u16 { own_port }
+    fn fault(on: str, what: Fault) { state.with { mut w => w.faults.push((on.clone(), what.clone())) } }
+    fn set(what: Setting) { state.with { mut w => change(mut w, what) } }
+    fn expire_tokens() { state.with { mut w => w.access.clear() } }
+    fn end_session() {
+        state.with { mut w =>
+            w.access.clear()
+            w.refresh.clear()
+        }
+    }
+    fn seen() -> Vec<Seen> { state.with { mut w => w.seen.clone() } }
+    fn counts() -> Counts { state.with { mut w => w.counts } }
+    fn visit(url: str, how: Visit) { state.with { mut w => w.visits.push((url.clone(), how)) } }
+    fn stop() { stopped.store(true, .SeqCst) }
+    fn is_stopped() -> bool { stopped.load(.SeqCst) }
+    fn next_caller() -> std.os.Fd fails { std.sys.IoError } { std.sys.Net.accept_nonblocking(listener)? }
+    fn next_visit() -> Option<(str, Visit)> { state.with { mut w => (try w.visits.remove(0)).ok() } }
+    fn handle(request: Incoming) -> Reply { state.with { mut w => respond(mut w, request) } }
+    fn authorize(url: str) -> Option<str> { state.with { mut w => authorize(mut w, url) } }
+}
+
+priv fn open_listener() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+}
+
+priv fn new_state(port: u16) -> std.sync.Mutex<World> { std.sync.Mutex.new(new_world(port)) }
+
+priv fn prepare(listener: std.os.Fd) -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(listener, true)?
+    std.sys.Net.local_port(listener)?
+}
+
+/// Stands in for the browser. The visit happens while `serve` runs.
+pub layer Visitor(how: Visit): suno.Browser needs { Fake } {
+    fn open(url: str) -> bool {
+        if how is .NoBrowser { return false }
+        Fake.visit(url, how)
+        true
+    }
+}
+
+// --- The server's memory ---
+
+/// One request, with the names of the headers in lower case.
+pub struct Incoming { pub method: str, pub path: str, pub query: str, pub headers: Vec<(str, str)>, pub body: str }
+
+/// One answer. `headers` has a line for each header.
+pub struct Reply {
+    pub status: u16
+    pub headers: str = ""
+    pub body: std.bytes.Bytes = std.bytes.Bytes.new()
+    pub delay_ms: u64 = 0
+    /// Ends the connection without an answer.
+    pub drop: bool = false
+    /// Sends only half of the body.
+    pub cut: bool = false
+    /// Leaves the connection open and the length unsaid.
+    pub hold: bool = false
+}
+
+priv struct Code { code: str, client: str, redirect: str, challenge: str, resource: str }
+priv struct FakeSong { id: str, title: str, asked: u64, paid: bool, fails: bool }
+priv struct Paid { key: str, arguments: str, ids: Vec<str> }
+
+priv struct World {
+    port: u16
+    faults: Vec<(str, Fault)> = []
+    seen: Vec<Seen> = []
+    counts: Counts = Counts { songs: 0, credits_spent: 0, downloads_spent: 0, renewals: 0, sign_ins: 0, revoked: 0 }
+    visits: Vec<(str, Visit)> = []
+    // Clients with their callback address.
+    clients: Vec<(str, str)> = []
+    codes: Vec<Code> = []
+    codes_made: u64 = 0
+    access: Vec<str> = []
+    refresh: Vec<str> = []
+    tokens_made: u64 = 0
+    old: bool = false
+    stream: bool = false
+    keep_open: bool = false
+    structured: bool = true
+    metadata: Vec<(str, Option<str>)> = []
+    metadata_at: u32 = 0
+    promise_iss: bool = true
+    token_life: u64 = 3600
+    keep_refresh: bool = false
+    session: str = ""
+    sessions_made: u64 = 0
+    waits: u64 = 0
+    second_fails: bool = false
+    needs_credit: bool = false
+    preparing: u64 = 0
+    songs: Vec<FakeSong> = []
+    paid: Vec<Paid> = []
+}
+
+priv fn new_world(port: u16) -> World { World { port } }
+
+priv fn change(mut w: World, what: Setting) {
+    match what {
+        .Protocol { old } => w.old = old,
+        .Stream { on } => w.stream = on,
+        .KeepOpen { on } => w.keep_open = on,
+        .Shape { structured } => w.structured = structured,
+        .Metadata { field, value } => w.metadata.push((field.clone(), value.clone())),
+        .MetadataAt { place } => w.metadata_at = place,
+        .PromiseIss { on } => w.promise_iss = on,
+        .TokenLife { seconds } => w.token_life = seconds,
+        .KeepRefresh { on } => w.keep_refresh = on,
+        .LoseSession => w.session = "",
+        .WaitsUntilPlayable { calls } => w.waits = calls,
+        .SecondFails { on } => w.second_fails = on,
+        .SongNeedsCredit { on } => w.needs_credit = on,
+        .Preparing { calls } => w.preparing = calls,
+    }
+}
+
+// --- Small helpers ---
+
+priv fn quoted(text: str) -> str { std.json.encode(text) }
+
+priv fn json_reply(status: u16, body: str) -> Reply {
+    Reply { status, headers: "Content-Type: application/json\r\n", body: bytes_of(body) }
+}
+
+priv fn bytes_of(text: str) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_str(text)
+    b
+}
+
+priv fn refused(status: u16, error: str) -> Reply { json_reply(status, "{\"error\":${quoted(error)}}") }
+
+priv fn header(r: Incoming, name: str) -> str {
+    for h in r.headers {
+        if h.0 == name { return h.1.clone() }
+    }
+    ""
+}
+
+/// Form or query values. A name that comes twice makes everything empty.
+priv fn values(text: str) -> Map<str, str> {
+    let found: Map<str, str> = Map.new()
+    for part in text.split("&") {
+        let equals = part.find("=") ?? continue()
+        let value = ""
+        std.enc.push_percent_decode_form(mut value, part[equals + 1..part.len()].clone()) catch { std.Malformed { .. } => return Map.new<str, str>() }
+        let name = part[0..equals].clone()
+        if found.contains(name) { return Map.new<str, str>() }
+        found.insert(name, value)
+    }
+    found
+}
+
+priv fn value_of(m: Map<str, str>, name: str) -> str { m.lookup(name) ?? "" }
+
+priv fn field(v: std.json.Value, name: str) -> str {
+    let .Some(f) = v.get_view(name) else { return "" }
+    f.as_str() ?? ""
+}
+
+priv fn base(w: World) -> str { "http://127.0.0.1:${w.port}" }
+
+priv fn take_fault(mut w: World, on: str) -> Option<Fault> {
+    for i in 0..w.faults.len() {
+        if w.faults[i].0 == on {
+            return (try w.faults.remove(i)).ok().map { move f => f.1.clone() }
+        }
+    }
+    .None
+}
+
+// --- Answers ---
+
+priv fn respond(mut w: World, r: Incoming) -> Reply {
+    let message = std.json.decode_value_bytes(r.body, 32) ?? std.json.Value.Null
+    let method = if r.path == "/mcp" { field(message, "method") } else { "" }
+    let (tool, arguments) = tool_call(message, method)
+    let authorization = header(r, "authorization")
+    w.seen.push(Seen {
+        method: r.method.clone(), path: r.path.clone(), query: r.query.clone(), host: header(r, "host"), tool: tool.clone(),
+        key: field(arguments, "idempotency_key"),
+        confirm: arguments.get_view("confirm") is .Some(c) && (c.as_bool() ?? false),
+        has_token: !authorization.is_empty(), arguments: arguments.encode(),
+        version: header(r, "mcp-protocol-version"), mcp_method: header(r, "mcp-method"),
+        mcp_name: header(r, "mcp-name"), session: header(r, "mcp-session-id"),
+    })
+    let on = place(r, method, tool)
+    match take_fault(mut w, on) {
+        .None => work(mut w, r, message, method, tool, arguments),
+        .Some(fault) => match fault {
+            .Slow { ms } => { let reply = work(mut w, r, message, method, tool, arguments); reply.delay_ms = ms; reply }
+            .DropBefore => Reply { status: 0, drop: true },
+            .DropAfter => { let _ = work(mut w, r, message, method, tool, arguments); Reply { status: 0, drop: true } }
+            .Cut => { let reply = work(mut w, r, message, method, tool, arguments); reply.cut = true; reply }
+            .Status { code, reason, retry_after_s } => {
+                let reply = json_reply(code, "{\"error\":\"Example refusal\",\"code\":${quoted(reason)},\"reason\":${quoted(reason)}}")
+                if retry_after_s is .Some(s) { reply.headers.push("Retry-After: $s\r\n") }
+                reply
+            }
+            .StatusAfter { code } => { let _ = work(mut w, r, message, method, tool, arguments); refused(code, "Example problem") }
+            .ToolError { code, reason } => result_reply(w, message, tool_result(w, "{\"error\":\"Example refusal\",\"code\":${quoted(code)},\"reason\":${quoted(reason)}}", true)),
+            .RpcError { code, text } => message_reply(w, "{\"jsonrpc\":\"2.0\",\"id\":${rpc_id(message)},\"error\":{\"code\":$code,\"message\":${quoted(text)}}}"),
+            .NotJson => json_reply(200, "this is not JSON"),
+            .NoEnd => Reply { status: 200, headers: "Content-Type: text/event-stream\r\n", body: bytes_of(": wait\n\n"), hold: true },
+            .TooLarge => if w.stream {
+                Reply { status: 200, headers: "Content-Type: text/event-stream\r\n", body: bytes_of(": ${std.text.repeat("a", 9000000)}\n"), hold: true }
+            } else {
+                json_reply(200, "\"${std.text.repeat("a", 9000000)}\"")
+            },
+            .TooDeep => json_reply(200, "{\"jsonrpc\":\"2.0\",\"id\":${rpc_id(message)},\"result\":${std.text.repeat("[", 100)}${std.text.repeat("]", 100)}}"),
+            .Redirect { to } => Reply { status: 302, headers: "Location: $to\r\n" },
+        }
+    }
+}
+
+/// The name under which `fault` knows a request.
+priv fn place(r: Incoming, method: str, tool: str) -> str {
+    let path = r.path.clone()
+    if path == "/mcp" {
+        if !tool.is_empty() { return tool.clone() }
+        return if header(r, "authorization").is_empty() { "resource" } else { method.clone() }
+    }
+    if path.starts_with("/.well-known/oauth-protected-resource") { return "resource" }
+    if path.contains("/.well-known/") { return "metadata" }
+    if path.starts_with("/file/") { return "file" }
+    if path.starts_with("/v0/audio/") { return "stream" }
+    if path.starts_with("/auth/") { return path[6..path.len()].clone() }
+    ""
+}
+
+priv fn tool_call(message: std.json.Value, method: str) -> (str, std.json.Value) {
+    if method != "tools/call" { return ("", .Null) }
+    let .Some(params) = message.get_view("params") else { return ("", .Null) }
+    let arguments = if params.get_view("arguments") is .Some(a) { a.encode() } else { "null" }
+    (field(params, "name"), std.json.Value.parse(arguments) ?? std.json.Value.Null)
+}
+
+priv fn work(mut w: World, r: Incoming, message: std.json.Value, method: str, tool: str, arguments: std.json.Value) -> Reply {
+    if header(r, "host") != "127.0.0.1:${w.port}" && !header(r, "host").is_empty() { return refused(421, "wrong host") }
+    let path = r.path.clone()
+    if path == "/mcp" { return mcp(mut w, r, message, method, tool, arguments) }
+    if path.starts_with("/.well-known/oauth-protected-resource") { return resource_metadata(w, path) }
+    if path.contains("/.well-known/") { return server_metadata(w, path) }
+    if path.starts_with("/file/") { return file(w, r) }
+    if path.starts_with("/v0/audio/") { return stream(w, r) }
+    if r.method != "POST" { return refused(405, "method") }
+    if path == "/auth/register" { return register(mut w, r, message) }
+    if !header(r, "content-type").starts_with("application/x-www-form-urlencoded") { return refused(415, "form expected") }
+    if path == "/auth/token" { return token(mut w, values(r.body)) }
+    if path == "/auth/revoke" { return revoke(mut w, values(r.body)) }
+    refused(404, "not found")
+}
+
+// --- Sign-in ---
+
+/// A JSON object with the replaced and removed fields of `Setting.Metadata`.
+priv fn object(w: World, fields: Vec<(str, str)>) -> Reply {
+    let parts: Vec<str> = []
+    for f in fields {
+        let value = Option<str>.Some(f.1.clone())
+        for change in w.metadata {
+            if change.0 == f.0 { value = change.1.clone() }
+        }
+        if value is .Some(v) { parts.push("${quoted(f.0)}:$v") }
+    }
+    json_reply(200, "{${std.text.join(parts, ",")}}")
+}
+
+priv fn resource_metadata(w: World, path: str) -> Reply {
+    if path != "/.well-known/oauth-protected-resource/mcp" { return refused(404, "not found") }
+    object(w, [
+        ("resource", quoted("${base(w)}/mcp")), ("authorization_servers", "[${quoted("${base(w)}/auth")}]"),
+        ("scopes_supported", "[\"example:read\",\"example:write\"]"),
+    ])
+}
+
+priv fn server_metadata(w: World, path: str) -> Reply {
+    let places = ["/.well-known/oauth-authorization-server/auth", "/.well-known/openid-configuration/auth", "/auth/.well-known/openid-configuration"]
+    if path != places[w.metadata_at.to_u64()] { return refused(404, "not found") }
+    let b = base(w)
+    object(w, [
+        ("issuer", quoted("$b/auth")), ("authorization_endpoint", quoted("$b/auth/authorize")),
+        ("token_endpoint", quoted("$b/auth/token")), ("registration_endpoint", quoted("$b/auth/register")),
+        ("revocation_endpoint", quoted("$b/auth/revoke")), ("code_challenge_methods_supported", "[\"S256\"]"),
+        ("server_scopes", "[]"), ("authorization_response_iss_parameter_supported", if w.promise_iss { "true" } else { "false" }),
+        ("scopes_supported", "[\"offline_access\",\"example:read\"]"),
+    ])
+}
+
+priv fn register(mut w: World, r: Incoming, body: std.json.Value) -> Reply {
+    let .Some(addresses) = body.get_view("redirect_uris") else { return refused(400, "invalid_redirect_uri") }
+    let .Some(first) = addresses.at_view(0) else { return refused(400, "invalid_redirect_uri") }
+    let redirect = first.as_str() ?? ""
+    let right = header(r, "content-type").starts_with("application/json") && addresses.len() == 1
+        && redirect.starts_with("http://127.0.0.1:") && redirect.ends_with("/callback")
+        && field(body, "client_name") == "BloodLabel" && field(body, "application_type") == "native"
+        && field(body, "token_endpoint_auth_method") == "none"
+    if !right { return refused(400, "invalid_client_metadata") }
+    let id = "fake-client-${w.clients.len() + 1}"
+    w.clients.push((id.clone(), redirect.clone()))
+    json_reply(201, "{\"client_id\":${quoted(id)},\"redirect_uris\":[${quoted(redirect)}]}")
+}
+
+/// The user agrees on the sign-in page.
+priv fn authorize(mut w: World, url: str) -> Option<str> {
+    let question = url.find("?") ?? { return .None }
+    if url[0..question] != "${base(w)}/auth/authorize" { return .None }
+    let v = values(url[question + 1..url.len()].clone())
+    let client = value_of(v, "client_id")
+    let redirect = value_of(v, "redirect_uri")
+    let known = w.clients.any { c => c.0 == client && c.1 == redirect }
+    let state = value_of(v, "state")
+    let right = known && value_of(v, "response_type") == "code" && value_of(v, "code_challenge_method") == "S256"
+        && value_of(v, "code_challenge").len() == 43 && value_of(v, "resource") == "${base(w)}/mcp" && !state.is_empty()
+    if !right { return .None }
+    w.codes_made += 1
+    let code = "fake-code-${w.codes_made}"
+    w.codes.push(Code { code: code.clone(), client, redirect: redirect.clone(), challenge: value_of(v, "code_challenge"), resource: value_of(v, "resource") })
+    let answer = "$redirect?code=$code&state="
+    std.enc.push_percent(mut answer, state, .Component)
+    .Some(answer)
+}
+
+priv fn token(mut w: World, v: Map<str, str>) -> Reply {
+    if value_of(v, "resource") != "${base(w)}/mcp" { return refused(400, "invalid_target") }
+    let client = value_of(v, "client_id")
+    if !w.clients.any({ c => c.0 == client }) { return refused(401, "invalid_client") }
+    let grant = value_of(v, "grant_type")
+    if grant == "authorization_code" {
+        let code = value_of(v, "code")
+        for i in 0..w.codes.len() {
+            if w.codes[i].code != code { continue }
+            let c = w.codes[i].clone()
+            // Used up, whether the rest is right or not.
+            w.codes = w.codes.filter { other => other.code != code }
+            let challenge = std.enc.base64_str(std.crypto.sha256(value_of(v, "code_verifier")), .UrlNoPad)
+            if c.client != client || c.redirect != value_of(v, "redirect_uri") || c.challenge != challenge { return refused(400, "invalid_grant") }
+            w.counts.sign_ins += 1
+            return new_tokens(mut w, true)
+        }
+        return refused(400, "invalid_grant")
+    }
+    if grant != "refresh_token" { return refused(400, "unsupported_grant_type") }
+    let old = value_of(v, "refresh_token")
+    if w.refresh.contains(old) {
+        if !w.keep_refresh { w.refresh = w.refresh.filter { t => t != old } }
+        w.counts.renewals += 1
+        return new_tokens(mut w, !w.keep_refresh)
+    }
+    // Like a careful server: a used refresh token ends the whole sign-in.
+    w.access.clear()
+    w.refresh.clear()
+    refused(400, "invalid_grant")
+}
+
+priv fn new_tokens(mut w: World, with_refresh: bool) -> Reply {
+    w.tokens_made += 1
+    let access = "fake-access-${w.tokens_made}"
+    w.access.clear()
+    w.access.push(access.clone())
+    let refresh = ""
+    if with_refresh {
+        let text = "fake-refresh-${w.tokens_made}"
+        refresh = ",\"refresh_token\":${quoted(text)}"
+        w.refresh.push(text)
+    }
+    json_reply(200, "{\"access_token\":${quoted(access)},\"token_type\":\"Bearer\",\"expires_in\":${w.token_life}$refresh}")
+}
+
+priv fn revoke(mut w: World, v: Map<str, str>) -> Reply {
+    let token = value_of(v, "token")
+    if w.refresh.contains(token) {
+        w.access.clear()
+        w.refresh.clear()
+        w.counts.revoked += 1
+    }
+    Reply { status: 200 }
+}
+
+// --- MCP ---
+
+priv fn rpc_id(message: std.json.Value) -> str {
+    let .Some(id) = message.get_view("id") else { return "null" }
+    id.encode()
+}
+
+/// One JSON-RPC message, alone or as an event after others.
+priv fn message_reply(w: World, message: str) -> Reply {
+    if !w.stream { return json_reply(200, message) }
+    let half = message.find(",") ?? 0
+    Reply {
+        status: 200, headers: "Content-Type: text/event-stream\r\n",
+        body: bytes_of(": hello\n\nevent: message\r\ndata: {\"jsonrpc\":\"2.0\",\"method\":\"notifications/progress\",\"params\":{}}\r\n\r\ndata: {\"jsonrpc\":\"2.0\",\"id\":\"other\",\"result\":{}}\n\nid: 7\ndata: ${message[0..half + 1]}\ndata: ${message[half + 1..message.len()]}\n\n"),
+        hold: w.keep_open,
+    }
+}
+
+priv fn result_reply(w: World, message: std.json.Value, result: str) -> Reply {
+    message_reply(w, "{\"jsonrpc\":\"2.0\",\"id\":${rpc_id(message)},\"result\":$result}")
+}
+
+priv fn tool_result(w: World, value: str, failed: bool) -> str {
+    let error = if failed { "true" } else { "false" }
+    if w.structured {
+        "{\"content\":[{\"type\":\"text\",\"text\":\"Example\"}],\"structuredContent\":$value,\"isError\":$error}"
+    } else {
+        "{\"content\":[{\"type\":\"image\"},{\"type\":\"text\",\"text\":\"Example\"},{\"type\":\"text\",\"text\":${quoted(value)}}],\"isError\":$error}"
+    }
+}
+
+priv fn mcp(mut w: World, r: Incoming, message: std.json.Value, method: str, tool: str, arguments: std.json.Value) -> Reply {
+    let known = false
+    for t in w.access {
+        if header(r, "authorization") == "Bearer $t" { known = true }
+    }
+    if !known {
+        let reply = refused(401, "invalid_token")
+        reply.headers.push("WWW-Authenticate: Bearer error=\"invalid_token\", resource_metadata=\"${base(w)}/.well-known/oauth-protected-resource/mcp\", scope=\"example:read example:write\"\r\n")
+        return reply
+    }
+    let accept = header(r, "accept")
+    if r.method != "POST" || !header(r, "content-type").starts_with("application/json") || !accept.contains("application/json") || !accept.contains("text/event-stream") {
+        return refused(406, "accept")
+    }
+    let version = header(r, "mcp-protocol-version")
+    if w.old {
+        if method == "initialize" {
+            w.sessions_made += 1
+            w.session = "fake-session-${w.sessions_made}"
+            let reply = result_reply(w, message, "{\"protocolVersion\":\"2025-11-25\",\"capabilities\":{},\"serverInfo\":{\"name\":\"fake\",\"version\":\"1\"}}")
+            reply.headers.push("Mcp-Session-Id: ${w.session}\r\n")
+            return reply
+        }
+        let session = header(r, "mcp-session-id")
+        if session.is_empty() { return Reply { status: 400, body: bytes_of("Bad Request: No valid session ID provided") } }
+        if session != w.session { return refused(404, "session not found") }
+        if version != "2025-11-25" { return refused(400, "wrong version") }
+        if method == "notifications/initialized" { return Reply { status: 202 } }
+    } else {
+        let right = version == "2026-07-28" && header(r, "mcp-method") == method && header(r, "mcp-name") == tool
+            && message.get_view("params") is .Some(p) && p.get_view("_meta") is .Some(m)
+            && field(m, "io.modelcontextprotocol/protocolVersion") == version
+        if !right { return json_reply(400, "{\"jsonrpc\":\"2.0\",\"id\":${rpc_id(message)},\"error\":{\"code\":-32022,\"message\":\"version\",\"data\":{\"supported\":[\"2026-07-28\"]}}}") }
+    }
+    if method == "tools/list" {
+        let names: Vec<str> = ["account-usage", "voices-list", "audio-create", "audio-wait", "audio-retrieve", "audio-download"]
+        let tools = names.map { n => "{\"name\":\"$n\",\"inputSchema\":{\"type\":\"object\"}}" }
+        return result_reply(w, message, "{\"tools\":[${std.text.join(tools, ",")}]}")
+    }
+    if method != "tools/call" { return refused(404, "method") }
+    let answer = run_tool(mut w, tool, arguments) catch { Refusal { code, reason } => {
+        return result_reply(w, message, tool_result(w, "{\"error\":\"Example refusal\",\"code\":${quoted(code)},\"reason\":${quoted(reason)}}", true))
+    } }
+    result_reply(w, message, tool_result(w, answer, false))
+}
+
+priv struct Refusal { code: str, reason: str }
+
+priv fn run_tool(mut w: World, tool: str, a: std.json.Value) -> str fails { Refusal } {
+    match tool {
+        "account-usage" => "{\"plan\":\"api\",\"suno_account\":{\"plan\":\"Example Plan\",\"credits_remaining\":${500 - w.counts.credits_spent},\"downloads_remaining\":${10 - w.counts.downloads_spent},\"renews_on\":\"2030-01-31\"},\"allowed_models\":[\"example-1\"],\"features\":[\"audio.download\"]}",
+        "voices-list" => {
+            if field(a, "cursor").is_empty() {
+                "{\"voices\":[{\"id\":\"voice-1\",\"name\":\"Example Voice\",\"description\":\"calm\",\"image_url\":\"https://files.example.invalid/1.png\",\"is_owned\":true}],\"next_cursor\":\"page-2\"}"
+            } else {
+                "{\"voices\":[{\"id\":\"voice-2\",\"name\":\"Second Voice\"}],\"next_cursor\":null}"
+            }
+        }
+        "audio-create" => create(mut w, a)?,
+        "audio-wait" => {
+            let .Some(ids) = a.get_view("ids") else { fail Refusal { code: "invalid_request", reason: "ids" } }
+            if ids.len() == 0 || ids.len() > 12 { fail Refusal { code: "invalid_request", reason: "ids" } }
+            let songs: Vec<str> = []
+            for i in 0..ids.len() {
+                let .Some(id) = ids.at_view(i) else { continue }
+                songs.push(song(mut w, id.as_str() ?? "") catch { Refusal { .. } => "{\"id\":${id.encode()},\"error\":\"Example: cannot be read\"}" })
+            }
+            let first = songs[0].clone()
+            if songs.len() == 1 { return first }
+            "${first[0..first.len() - 1]},\"clips\":[${std.text.join(songs, ",")}]}"
+        }
+        "audio-retrieve" => song(mut w, field(a, "id"))?,
+        "audio-download" => download(mut w, a)?,
+        _ => fail Refusal { code: "not_found", reason: "tool" },
+    }
+}
+
+priv fn create(mut w: World, a: std.json.Value) -> str fails { Refusal } {
+    let key = field(a, "idempotency_key")
+    if key.is_empty() { fail Refusal { code: "invalid_request", reason: "key" } }
+    let arguments = a.encode()
+    for p in w.paid {
+        if p.key == key {
+            if p.arguments != arguments { fail Refusal { code: "invalid_request", reason: "key was used for something else" } }
+            return created(p.ids)
+        }
+    }
+    let ids: Vec<str> = []
+    for i in 0..2 {
+        w.counts.songs += 1
+        let id = "song-${w.counts.songs}"
+        w.songs.push(FakeSong { id: id.clone(), title: field(a, "title"), asked: 0, paid: false, fails: i == 1 && w.second_fails })
+        ids.push(id)
+    }
+    w.counts.credits_spent += 10
+    w.paid.push(Paid { key, arguments, ids: ids.clone() })
+    created(ids)
+}
+
+priv fn created(ids: Vec<str>) -> str {
+    "{\"id\":${quoted(ids[0])},\"status\":\"queued\",\"clip_ids\":[${std.text.join(ids.map { i => quoted(i) }, ",")}]}"
+}
+
+priv fn song_index(w: World, id: str) -> u64 fails { Refusal } {
+    for i in 0..w.songs.len() {
+        if w.songs[i].id == id { return i }
+    }
+    fail Refusal { code: "not_found", reason: "invalid_asset" }
+}
+
+/// Every look at a song brings it closer to its end.
+priv fn song(mut w: World, id: str) -> str fails { Refusal } {
+    let i = song_index(w, id)?
+    w.songs[i].asked += 1
+    let asked = w.songs[i].asked
+    let status = if asked <= w.waits { "queued" } else if w.songs[i].fails { "error" } else if asked == w.waits + 1 { "streaming" } else { "complete" }
+    let more = ""
+    if status == "error" { more.push(",\"error\":\"Example: could not be made\"") }
+    if status == "complete" { more.push(",\"duration\":61.5") }
+    if status != "queued" { more.push(",\"song_url\":\"https://example.invalid/song/$id\"") }
+    "{\"id\":${quoted(id)},\"title\":${quoted(w.songs[i].title)},\"status\":\"$status\",\"created_at\":\"2030-01-01T00:00:00Z\",\"image_url\":\"https://files.example.invalid/$id.png\",\"moderation_warning\":null,\"metadata\":{\"model\":\"example-1\",\"style\":\"example pop\"}$more}"
+}
+
+priv fn download(mut w: World, a: std.json.Value) -> str fails { Refusal } {
+    let i = song_index(w, field(a, "id"))?
+    let format = field(a, "format")
+    if format != "mp3" && format != "wav" { fail Refusal { code: "invalid_request", reason: "invalid_format" } }
+    if w.needs_credit && !w.songs[i].paid {
+        let confirmed = a.get_view("confirm") is .Some(c) && (c.as_bool() ?? false)
+        if !confirmed { return "{\"id\":${quoted(w.songs[i].id)},\"status\":\"requires_credit\"}" }
+        w.songs[i].paid = true
+        w.counts.downloads_spent += 1
+    }
+    if w.preparing > 0 {
+        w.preparing -= 1
+        return "{\"id\":${quoted(w.songs[i].id)},\"status\":\"processing\"}"
+    }
+    "{\"id\":${quoted(w.songs[i].id)},\"status\":\"ready\",\"url\":${quoted("${base(w)}/file/${w.songs[i].id}.$format?signature=fake-signature")},\"expires_at\":\"2030-01-01T01:00:00Z\"}"
+}
+
+// --- Files ---
+
+/// The bytes of every fake song file: a counter, not music.
+pub fn file_bytes() -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    for i in 0..4096 { b.push_byte((i % 251).to_u8()) }
+    b
+}
+
+priv fn file(w: World, r: Incoming) -> Reply {
+    let _ = w
+    if r.query != "signature=fake-signature" { return refused(403, "signature") }
+    // Like a content server that wants no other sign-in beside its own signature.
+    if !header(r, "authorization").is_empty() { return refused(400, "authorization") }
+    Reply { status: 200, headers: "Content-Type: audio/mpeg\r\n", body: file_bytes() }
+}
+
+priv fn stream(w: World, r: Incoming) -> Reply {
+    let known = w.access.any { t => header(r, "authorization") == "Bearer $t" }
+    if !known { return refused(401, "invalid_token") }
+    let body = std.bytes.Bytes.new()
+    for _ in 0..32 { body.push_bytes(file_bytes()) }
+    // Longer than anybody should read, and without an end.
+    Reply { status: 200, headers: "Content-Type: audio/mpeg\r\n", body, hold: true }
+}
+
+// --- The network side ---
+
+priv linear struct Caller { fd: std.os.Fd, got: std.bytes.Bytes, out: std.bytes.Bytes, sent: u64, answered: bool, ready_ns: u64, hold: bool, closing: bool }
+
+/// Answers until `stop`. Run it in a `fork` beside the test.
+pub fn serve() needs { Fake, std.sys.Net, std.sys.Clock } {
+    let callers: Vec<Caller> = Vec.new_linear()
+    defer close_callers(move callers)
+    // Connections of the visitor that stay silent.
+    let silent: Vec<std.os.Fd> = Vec.new_linear()
+    defer close_all(move silent)
+    while !Fake.is_stopped() {
+        loop {
+            match move (try Fake.next_caller()) {
+                .Ok(fd) => callers.push_linear(Caller { fd: move fd, got: std.bytes.Bytes.new(), out: std.bytes.Bytes.new(), sent: 0, answered: false, ready_ns: 0, hold: false, closing: false }),
+                .Err(_) => break
+            }
+        }
+        let i = 0
+        while i < callers.len() {
+            advance(mut callers[i])
+            if callers[i].closing {
+                match move (try callers.swap_remove(i)) {
+                    .Ok(c) => close_caller(move c),
+                    .Err(_) => {}
+                }
+            } else {
+                i += 1
+            }
+        }
+        while Fake.next_visit() is .Some(job) { browse(job.0, job.1, mut silent) }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+}
+
+/// Stops the server and waits for it: `defer finish(move server)`.
+pub fn finish<E>(move server: std.tasks.Task<(), E>) needs { Fake, std.tasks.Tasks } {
+    Fake.stop()
+    let _ = std.tasks.Task.join(move server)
+}
+
+priv fn close_caller(move c: Caller) needs { std.sys.Net } {
+    let Caller { fd, .. } = move c
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv fn close_callers(move callers: Vec<Caller>) needs { std.sys.Net } { callers.drain_with { move c => close_caller(move c) } }
+priv fn close_all(move fds: Vec<std.os.Fd>) needs { std.sys.Net } { fds.drain_with { move fd => std.sys.Net.close_quiet(move fd) } }
+
+/// Reads the request, or sends the next piece of the answer.
+priv fn advance(mut c: Caller) needs { Fake, std.sys.Net, std.sys.Clock } {
+    if !c.answered {
+        let before = c.got.len()
+        let n = std.sys.Net.recv_upto(c.fd, mut c.got, 65536) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind != .WouldBlock { c.closing = true }
+                return ()
+            }
+        }
+        if n == 0 { c.closing = true; return () }
+        let _ = before
+        let .Some(request) = read_request(c.got) else { return () }
+        let reply = Fake.handle(request)
+        c.answered = true
+        c.ready_ns = std.sys.Clock.now() + reply.delay_ms * 1000000
+        if reply.drop { c.closing = true; return () }
+        c.hold = reply.hold
+        let length = if reply.hold { "" } else { "Content-Length: ${reply.body.len()}\r\n" }
+        c.out.push_str("HTTP/1.1 ${reply.status} Example\r\n${reply.headers}${length}Connection: close\r\n\r\n")
+        let whole = reply.body.len()
+        c.out.push_bytes(reply.body.view_of()[0..(if reply.cut { whole / 2 } else { whole })])
+    }
+    if std.sys.Clock.now() < c.ready_ns { return () }
+    while c.sent < c.out.len() {
+        c.sent += std.sys.Net.send_from(c.fd, c.out, c.sent) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind != .WouldBlock { c.closing = true }
+                return ()
+            }
+        }
+    }
+    if !c.hold { c.closing = true }
+}
+
+/// `None` until the whole request is there.
+priv fn read_request(got: std.bytes.Bytes) -> Option<Incoming> {
+    let text = std.text.from_utf8_lossy(got)
+    let end = text.find("\r\n\r\n") ?? { return .None }
+    let start = text[0..end].clone()
+    let lines = start.split("\r\n")
+    let words = lines[0].split(" ")
+    if words.len() != 3 { return .None }
+    let headers: Vec<(str, str)> = []
+    let length: u64 = 0
+    for i in 1..lines.len() {
+        let colon = lines[i].find(":") ?? continue()
+        let name = std.text.ascii_lower_str(lines[i][0..colon].clone())
+        let value = lines[i][colon + 1..lines[i].len()].trim().clone()
+        if name == "content-length" { length = std.num.parse_u64(value) ?? 0 }
+        headers.push((name, value))
+    }
+    if text.len() < end + 4 + length { return .None }
+    let target = words[1].clone()
+    let question = target.find("?") ?? target.len()
+    let query = if question < target.len() { target[question + 1..target.len()].clone() } else { "" }
+    .Some(Incoming { method: words[0].clone(), path: target[0..question].clone(), query, headers, body: text[end + 4..text.len()].clone() })
+}
+
+/// What the browser does: opens the page, and follows it back to the app.
+priv fn browse(url: str, how: Visit, mut silent: Vec<std.os.Fd>) needs { Fake, std.sys.Net } {
+    if how is .Never { return () }
+    let .Some(location) = Fake.authorize(url) else { return () }
+    let start = "http://127.0.0.1:"
+    let slash = location.find("/callback?") ?? { return () }
+    let port = (std.num.parse_u64(location[start.len()..slash].clone()) ?? 0).to_u16()
+    let target = location[slash..location.len()].clone()
+    let state = target.find("&state=") ?? { return () }
+    let iss = "&iss="
+    std.enc.push_percent(mut iss, "http://127.0.0.1:${Fake.port()}/auth", .Component)
+    match how {
+        .Deny => call_back(port, "/callback?error=access_denied${target[state..target.len()]}$iss"),
+        .WrongStateFirst => {
+            call_back(port, "/callback?code=evil&state=wrong")
+            call_back(port, "/callback?error=evil&state=wrong")
+            call_back(port, "$target$iss")
+        }
+        .WrongIss => call_back(port, "$target&iss=https%3A%2F%2Fevil.invalid"),
+        .NoIss => call_back(port, target),
+        .SilentFirst => {
+            match move (try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)) {
+                .Ok(fd) => silent.push_linear(move fd),
+                .Err(_) => {}
+            }
+            call_back(port, "$target$iss")
+        }
+        _ => call_back(port, "$target$iss"),
+    }
+}
+
+priv fn call_back(port: u16, target: str) needs { std.sys.Net } {
+    match move (try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)) {
+        .Ok(fd) => {
+            std.sys.Net.send(fd, "GET $target HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nConnection: close\r\n\r\n") ?? ()
+            std.sys.Net.close_quiet(move fd)
+        }
+        .Err(_) => {}
+    }
+}

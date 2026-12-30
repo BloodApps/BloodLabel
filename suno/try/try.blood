@@ -1,0 +1,264 @@
+namespace suno_try
+
+// Without arguments: a tour through everything `suno` can do, against the fake server. It costs
+// nothing and needs no account, so check.sh runs it. With `real`: the same against Suno, step by
+// step, with the user's own account. See docs/suno.md.
+
+/// Returns 0 when all went well, 1 when the tour found something wrong and 2 for wrong arguments.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl } {
+        let words = std.os.args()
+        if words.len() == 1 && words[0] == "real" {
+            provide { secrets.Host, suno.Browser.System, suno.Suno.Live(suno.Site.suno()), Console.Terminal } { real() }
+            return 0
+        }
+        if words.is_empty() {
+            return try {
+                provide { secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+                    scope {
+                        let server = fork { suno_fake.serve() }
+                        defer suno_fake.finish(move server)
+                        let site = suno.Site.local(suno_fake.Fake.port())
+                        provide { suno.Suno.Live(site) } { tour()? }
+                    }
+                }
+                0
+            } catch {
+                Wrong { what } => { std.sys.Stdio.eprintln("suno_try: wrong: $what"); 1 }
+                std.sys.IoError { .. } => { std.sys.Stdio.eprintln("suno_try: this computer refused something"); 1 }
+                e => { std.sys.Stdio.eprintln("suno_try: $e"); 1 }
+            }
+        }
+        std.sys.Stdio.eprintln("Usage: suno_try         a tour against a fake server, costs nothing\n       suno_try real    the real Suno with your own account")
+        2
+    }
+}
+
+// --- The tour ---
+
+/// Prints a line, but never one with a token.
+priv fn say(text: str) needs { std.sys.Stdio } fails { Wrong } {
+    if text.contains("fake-access") || text.contains("fake-refresh") { fail Wrong { what: "a line contains a token" } }
+    std.sys.Stdio.write_out("$text\n") ?? ()
+}
+
+priv struct Wrong { what: str }
+
+priv fn expect(right: bool, what: str) fails { Wrong } {
+    if !right { fail Wrong { what: what.clone() } }
+}
+
+priv fn tour() needs { suno.Suno, suno_fake.Fake, std.sys.Clock, std.sys.Random, std.sys.Fs, std.sys.Env, std.sys.Stdio } fails { suno.Error, Wrong, std.sys.IoError } {
+    suno.Suno.sign_in()?
+    expect(suno.Suno.state() == .SignedIn { kept: .Keyring }, "the sign-in")?
+    say("Signed in through the browser, state: ${suno.Suno.state()}")?
+
+    let account = suno.Suno.account()?
+    say("The fake Suno has the plan ${account.plan} with ${account.credits ?? 0} credits")?
+    let voices = suno.Suno.voices(.Own, .None)?
+    say("First voice: ${voices.voices[0].name}")?
+
+    let order = suno.Order.new(suno.NewSong { lyrics: "la la", style: "example pop", title: "Example" })?
+    suno_fake.Fake.fault("audio-create", .DropAfter)
+    let ids = suno.Suno.create(mut order)?
+    let paid = suno_fake.Fake.counts()
+    expect(ids.len() == 2 && paid.songs == 2 && paid.credits_spent == 10, "the songs were paid twice")?
+    say("Two songs ordered. The first answer got lost, and they were still paid once: ${paid.credits_spent} credits")?
+
+    suno_fake.Fake.set(.WaitsUntilPlayable { calls: 1 })
+    let done = false
+    for _ in 0..5 {
+        let songs = suno.Suno.wait(ids, .Complete)?
+        say("Waiting: ${songs[0].status}, ${songs[1].status}")?
+        done = songs.all { s => s.status == .Complete }
+        if done { break }
+    }
+    expect(done, "the songs are not complete")?
+
+    suno_fake.Fake.set(.SongNeedsCredit { on: true })
+    let .NeedsCredit { offer } = suno.Suno.download(ids[0], .Mp3)? else { fail Wrong { what: "no question before the credit" } }
+    expect(suno_fake.Fake.counts().downloads_spent == 0, "a download credit without a yes")?
+    say("The download costs a credit. The user says yes")?
+    let .Ready { link } = suno.Suno.accept(move offer)? else { fail Wrong { what: "no file after the yes" } }
+    expect(suno_fake.Fake.counts().downloads_spent == 1, "the download credits")?
+
+    let dir = std.r#test.TempDir.with_prefix("suno-try")?
+    defer std.r#test.TempDir.close_quiet(move dir)
+    let length = suno.Suno.save(link, dir.join("example.mp3")?)?
+    expect(length == 4096, "the saved file")?
+    say("Saved $length bytes")?
+
+    let out = suno.Suno.sign_out()
+    expect(out.revoked && out.keyring.is_none() && suno_fake.Fake.counts().revoked == 1, "the sign-out")?
+    say("Signed out, and the tokens do not work any more")?
+}
+
+// --- The real test ---
+
+/// The terminal, so that tests can answer the questions.
+priv shareable service Console {
+    fn print(text: str)
+    /// Shows `question` and returns the next line. `None`: there is no more input.
+    fn ask(question: str) -> Option<str>
+}
+
+priv layer Console.Terminal: Console needs { std.sys.Stdio } {
+    let input: std.sync.Mutex<std.io.StdinLineReader> = open_input()
+
+    fn print(text: str) { std.sys.Stdio.write_out("$text\n") ?? () }
+    fn ask(question: str) -> Option<str> {
+        std.sys.Stdio.write_out(question) ?? ()
+        input.with { mut r => r.next_line() ?? .None }
+    }
+}
+
+priv fn open_input() -> std.sync.Mutex<std.io.StdinLineReader> {
+    std.sync.Mutex.new(std.io.StdinLineReader.new(std.io.Options {}))
+}
+
+priv const HELP: str = "  sign-in                    opens your browser\n  credits                    what your plan has left\n  voices                     your own voices\n  song FILE                  makes two songs, which costs credits. Asks first. FILE keeps the order\n  wait ID...                 follows songs\n  listen ID                  may this sign-in play a song directly?\n  download ID mp3|wav FILE   may cost a download credit. Asks first\n  sign-out\n  quit"
+
+/// Reads commands until `quit`. All of it is one process, so it also works without a keyring.
+priv fn real() needs { suno.Suno, Console, std.sys.Clock, std.sys.Random, std.sys.Fs, std.tasks.Tasks } {
+    Console.print("This is your real Suno account.\n$HELP")
+    while Console.ask("> ") is .Some(line) {
+        let words = line.split(" ").filter { w => !w.is_empty() }
+        if words.is_empty() { continue }
+        if words[0] == "quit" { return () }
+        try { command(words)? } catch { e => Console.print("Did not work: $e") }
+    }
+}
+
+priv fn command(words: Vec<str>) needs { suno.Suno, Console, std.sys.Clock, std.sys.Random, std.sys.Fs, std.tasks.Tasks } fails { suno.Error } {
+    let n = words.len()
+    match words[0] {
+        "sign-in" if n == 1 => sign_in()?,
+        "sign-out" if n == 1 => {
+            let out = suno.Suno.sign_out()
+            Console.print(if out.revoked { "Signed out. Suno has ended the sign-in" } else { "Signed out here, but Suno has not confirmed it" })
+            if out.keyring is .Some(why) { Console.print("The keyring may still have the sign-in: $why") }
+        }
+        "credits" if n == 1 => show_credits()?,
+        "voices" if n == 1 => {
+            let page = suno.Suno.voices(.Own, .None)?
+            for v in page.voices { Console.print("${v.id}  ${v.name}") }
+            Console.print("${page.voices.len()} voices${if page.next.is_some() { ", and there are more" } else { "" }}")
+        }
+        "song" if n == 2 => song(words[1])?,
+        "wait" if n >= 2 => {
+            for s in suno.Suno.wait(words.slice(1, n), .Complete)? {
+                Console.print("${s.id}  ${s.status}  ${s.title}")
+                if s.error is .Some(why) { Console.print("  $why") }
+                if s.notice is .Some(text) { Console.print("  $text") }
+                if s.page_url is .Some(url) { Console.print("  $url") }
+            }
+        }
+        "listen" if n == 2 => Console.print("Suno's stream address answers: ${suno.Suno.try_stream(words[1])?}"),
+        "download" if n == 4 && (words[2] == "mp3" || words[2] == "wav") => download(words[1], if words[2] == "mp3" { .Mp3 } else { .Wav }, words[3])?,
+        _ => Console.print(HELP),
+    }
+}
+
+priv fn sign_in() needs { suno.Suno, Console, std.sys.Clock, std.tasks.Tasks } fails { suno.Error } {
+    let done: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let (result, _) = all {
+        {
+            let result = try suno.Suno.sign_in()
+            done.store(true, .SeqCst)
+            result
+        },
+        {
+            while !done.load(.SeqCst) {
+                if suno.Suno.state() is .SigningIn { url, opened } {
+                    Console.print(if opened { "Agree in your browser" } else { "No browser started. Open this address:\n$url" })
+                    break
+                }
+                std.sys.Clock.sleep(std.time.millis(50))
+            }
+        }
+    }
+    result?
+    if suno.Suno.state() is .SignedIn { kept: .Memory { why } } {
+        Console.print("Signed in until you quit. The keyring cannot be used: $why")
+    } else {
+        Console.print("Signed in")
+    }
+}
+
+priv fn show_credits() needs { suno.Suno, Console } fails { suno.Error } {
+    let a = suno.Suno.account()?
+    let number: fn(Option<u64>) -> str = { n => if n is .Some(x) { "$x" } else { "unknown" } }
+    Console.print("Plan ${a.plan}, credits ${number(a.credits)}, downloads ${number(a.downloads)}, models ${std.text.join(a.models, " ")}")
+}
+
+priv fn yes(question: str) -> bool needs { Console } {
+    (Console.ask("$question Type yes to go on: ") ?? "") == "yes"
+}
+
+priv fn song(path: str) needs { suno.Suno, Console, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { suno.Error } {
+    show_credits()?
+    let known = std.sys.Fs.exists(path) ?? true
+    let order = if known {
+        Console.print("$path keeps an order. Within a day, sending it again does not pay again.")
+        let text = std.sys.Fs.read_text(path) catch { _ => fail .File }
+        suno.Order.from_json(text)?
+    } else {
+        let style = Console.ask("Style, for example calm piano: ") ?? ""
+        let title = Console.ask("Title: ") ?? ""
+        // The terminal gives one line at a time.
+        let lyrics = (Console.ask("Lyrics, with / between lines, or nothing for a song without a voice: ") ?? "").replace("/", "\n")
+        let instrumental = lyrics.trim().is_empty()
+        suno.Order.new(suno.NewSong { style, title, lyrics, instrumental })?
+    }
+    if !yes("This makes two songs and costs credits.") {
+        Console.print("Nothing was sent")
+        return ()
+    }
+    if !known { write_new(path, suno.Order.to_json(order))? }
+    try {
+        for id in suno.Suno.create(mut order)? { Console.print("Song $id") }
+        Console.print("You can delete $path now")
+    } catch { e => {
+        if suno.Order.is_doubtful(order) { Console.print("Suno may have made the songs. Use: song $path") }
+        fail e
+    } }
+}
+
+priv fn write_new(path: str, text: str) needs { std.sys.Fs } fails { suno.Error } {
+    let fd = std.sys.Fs.open(path, .CreateNew) catch { _ => fail .File }
+    let written = (try std.sys.Fs.write_all(fd, text)).is_ok()
+    if !(try std.sys.Fs.close(move fd)).is_ok() || !written { fail .File }
+}
+
+priv fn download(id: str, format: suno.AudioFormat, path: str) needs { suno.Suno, Console, std.sys.Clock, std.sys.Fs } fails { suno.Error } {
+    // Before a credit is spent on a file that cannot be saved. `save` makes the file itself.
+    write_new(path, "") catch { e => {
+        Console.print("$path exists or cannot be written")
+        fail e
+    } }
+    std.sys.Fs.remove(path) catch { _ => fail .File }
+    let asked = false
+    let answer = suno.Suno.download(id, format)?
+    for _ in 0..30 {
+        match move answer {
+            .Ready { link } => {
+                Console.print("Saved ${suno.Suno.save(link, path)?} bytes")
+                return ()
+            }
+            .Processing => {
+                std.sys.Clock.sleep(std.time.seconds(1))
+                answer = suno.Suno.download(id, format)?
+            }
+            .NeedsCredit { offer } => {
+                let question = if asked { "Suno asks again. The first credit may already be spent, and this may cost another one." } else { "This costs one download credit." }
+                if !yes(question) {
+                    Console.print(if asked { "Nothing more was spent" } else { "Nothing was spent" })
+                    return ()
+                }
+                asked = true
+                answer = suno.Suno.accept(move offer)?
+            }
+        }
+    }
+    Console.print("Suno still prepares the file. Try again later")
+}
