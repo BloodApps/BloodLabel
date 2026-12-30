@@ -1,0 +1,257 @@
+namespace player
+
+/// MP3 changes the sound a little. One sample too early or too late would be more than this.
+priv const MP3_ERROR: f64 = 0.045
+
+/// What a reader made of a file: all samples, left and right alternating.
+priv struct Heard {
+    samples: Vec<i16>
+    rate: u32
+    problem: Option<Problem>
+}
+
+/// Reads `data` in pieces of `piece` bytes, as a download would bring it.
+priv fn read_mp3(data: [u8], piece: u64) -> Heard needs { Decoder } {
+    read_at_most(MAX_MP3_BYTES, data, piece)
+}
+
+priv fn read_at_most(max_bytes: u64, data: [u8], piece: u64) -> Heard needs { Decoder } {
+    let m = mp3_new(max_bytes)
+    let samples: Vec<i16> = []
+    let at: u64 = 0
+    let problem = try {
+        while at < data.len() {
+            let end = std.num.min(data.len(), at + piece)
+            mp3_feed(mut m, data[at..end])?
+            at = end
+            while mp3_step(mut m)? is .Again {}
+            let more = mp3_take(mut m)
+            samples.append_copy(more)
+        }
+        mp3_finish(mut m)
+        while mp3_step(mut m)? is .Again {}
+        mp3_problem(m)
+    } catch { e => .Some(e) }
+    let rest = mp3_take(mut m)
+    samples.append_copy(rest)
+    Heard { samples, rate: mp3_rate(m), problem }
+}
+
+priv fn whole(data: [u8]) -> Heard needs { Decoder } {
+    read_mp3(data, std.num.max(data.len(), 1))
+}
+
+/// How far one side is from the sine it was made from, as a share of the amplitude. The first and
+/// last 25 ms are left out: MP3 blurs a hard edge.
+priv fn error_of(h: Heard, side: u64, hz: f64, amplitude: f64) -> f64 {
+    let edge = h.rate.to_u64() / 40
+    let frames = h.samples.len() / 2
+    let sum: f64 = 0.0
+    for i in edge..(frames - edge) {
+        let ideal = amplitude * 32768.0 * std.f64.sin(2.0 * std.f64.PI * hz * i.to_f64() / h.rate.to_f64())
+        let off = h.samples[2 * i + side].to_f64() - ideal
+        sum += off * off
+    }
+    std.f64.sqrt(sum / (frames - 2 * edge).to_f64()) / (amplitude * 32768.0)
+}
+
+/// Where the frames of a file start.
+priv fn frames_of(data: [u8]) -> Vec<u64> {
+    let found: Vec<u64> = []
+    let at: u64 = 0
+    while at + 4 <= data.len() {
+        let .Some(h) = header_at(data, at) else { break }
+        found.push(at)
+        at += h.bytes
+    }
+    found
+}
+
+priv fn joined(a: [u8], b: [u8]) -> Vec<u8> {
+    let both = a.to_vec()
+    both.push_bytes(b)
+    both
+}
+
+/// An ID3v2 tag with `size` bytes of text that looks like the start of frames.
+priv fn tag(size: u64, footer: bool) -> Vec<u8> {
+    let t: Vec<u8> = ['I', 'D', '3', 4, 0, if footer { 0x10 } else { 0 }]
+    for shift in [21u64, 14, 7, 0] { t.push(((size >> shift) & 0x7F).to_u8()) }
+    for i in 0..(size + if footer { 10 } else { 0 }) { t.push(if i % 2 == 0 { 0xFF } else { 0xFB }) }
+    t
+}
+
+test "an MP3 keeps its exact length, sides and wave" {
+    provide { Decoder } {
+        let h = whole(stereo_44100())
+        assert h.problem is .None
+        assert h.rate == 44100
+        assert h.samples.len() == 2 * 22050
+        assert error_of(h, 0, 440.0, 0.5) < MP3_ERROR
+        assert error_of(h, 1, 880.0, 0.25) < MP3_ERROR
+    }
+}
+
+test "MPEG-2, MPEG-2.5 and variable bitrates are read, and mono plays on both sides" {
+    provide { Decoder } {
+        let half = whole(mono_22050())
+        assert half.problem is .None && half.rate == 22050 && half.samples.len() == 2 * 11025
+        assert error_of(half, 0, 440.0, 0.5) < MP3_ERROR
+        assert error_of(half, 1, 440.0, 0.5) < MP3_ERROR
+        let low = whole(mono_8000())
+        assert low.problem is .None && low.rate == 8000 && low.samples.len() == 2 * 4000
+        assert error_of(low, 0, 440.0, 0.5) < MP3_ERROR
+        let vbr = whole(vbr_48000())
+        assert vbr.problem is .None && vbr.rate == 48000 && vbr.samples.len() == 2 * 24000
+        assert error_of(vbr, 1, 440.0, 0.5) < MP3_ERROR
+    }
+}
+
+test "the pieces of a stream do not change the sound" {
+    provide { Decoder } {
+        let data = stereo_44100()
+        let once = whole(data)
+        for piece in [1u64, 7, 208, 1000] {
+            let h = read_mp3(data, piece)
+            assert h.problem is .None
+            assert h.samples == once.samples
+        }
+    }
+}
+
+test "a stream can be heard before it is complete" {
+    provide { Decoder } {
+        let data = stereo_44100()
+        let m = mp3_new(MAX_MP3_BYTES)
+        mp3_feed(mut m, data.view_of()[0..2000])?
+        while mp3_step(mut m)? is .Again {}
+        assert mp3_take(mut m).len() > 2 * 5000
+    }
+}
+
+test "tags in front are skipped, also several, long ones and one with a footer" {
+    provide { Decoder } {
+        let plain = whole(stereo_44100())
+        let tags = joined(tag(300, false), joined(tag(40000, true), tag(0, false)))
+        let data = joined(tags, stereo_44100())
+        assert whole(data).samples == plain.samples
+        assert whole(data).problem is .None
+        assert read_mp3(data, 777).samples == plain.samples
+    }
+}
+
+test "a damaged tag, and one that is longer than a song may be, is refused" {
+    provide { Decoder } {
+        let bad = joined(tag(300, false), stereo_44100())
+        bad[7] = 0x80
+        assert whole(bad).problem == .Some(.BadTag)
+        let huge = tag(10, false)
+        huge[6] = 0x7F
+        assert whole(huge).problem == .Some(.BadTag)
+    }
+}
+
+test "tags behind the music are not played and are no problem" {
+    provide { Decoder } {
+        let plain = whole(stereo_44100())
+        let old = Vec.filled<u8>(128, ' ')
+        old[0] = 'T'
+        old[1] = 'A'
+        old[2] = 'G'
+        let h = whole(joined(stereo_44100(), old))
+        assert h.problem is .None && h.samples == plain.samples
+        // An APE tag can hold a picture that is larger than the junk a song may have inside.
+        let ape = std.bytes.of_str("APETAGEX")
+        ape.push_bytes(Vec.filled<u8>(100000, 0xFF).view_of())
+        let with_picture = whole(joined(stereo_44100(), ape))
+        assert with_picture.problem is .None && with_picture.samples == plain.samples
+    }
+}
+
+test "a file that was cut off plays what is there and says so" {
+    provide { Decoder } {
+        let data = stereo_44100()
+        // In the middle of a frame, and exactly between two: only the header knows the second.
+        let cut = whole(data.view_of()[0..3000])
+        assert cut.problem == .Some(.CutOff)
+        assert cut.samples.len() > 2 * 10000 && cut.samples.len() < 2 * 22050
+        let between = whole(data.view_of()[0..frames_of(data)[9]])
+        assert between.problem == .Some(.CutOff)
+        assert between.samples.len() == 2 * (8 * 1152 - 1105)
+    }
+}
+
+test "damage in the middle is left out and reported" {
+    provide { Decoder } {
+        let data = stereo_44100()
+        let starts = frames_of(data)
+        for i in starts[6]..starts[8] { data[i] = 0x55 }
+        let h = whole(data)
+        assert h.problem == .Some(.Damaged)
+        assert h.samples.len() > 2 * 18000 && h.samples.len() < 2 * 22050
+    }
+}
+
+test "a song with too much junk inside ends there" {
+    provide { Decoder } {
+        let before = joined(stereo_44100(), Vec.filled<u8>(MAX_JUNK + 1, 0x55))
+        let h = whole(joined(before, stereo_44100()))
+        assert h.problem == .Some(.Damaged)
+        assert h.samples.len() >= 2 * 22050 && h.samples.len() < 2 * 30000
+    }
+}
+
+test "what is no MP3 is refused with its reason" {
+    provide { Decoder } {
+        assert whole([]).problem == .Some(.NotASong)
+        assert whole([0xFF]).problem == .Some(.NotASong)
+        assert whole(std.bytes.of_str("These are only words, and no music at all.")).problem == .Some(.NotASong)
+        assert whole(Vec.filled<u8>(200000, 0x20)).problem == .Some(.NotASong)
+        // Layer II.
+        let layer2 = stereo_44100()
+        for at in frames_of(layer2) { layer2[at + 1] = 0xFD }
+        assert whole(layer2).problem == .Some(.NotASong)
+        // The bitrate 0 means "free format".
+        let free = stereo_44100()
+        for at in frames_of(free) { free[at + 2] = free[at + 2] & 0x0F }
+        assert whole(free).problem == .Some(.FreeFormat)
+    }
+}
+
+test "a song that changes its sample rate or its channels ends there" {
+    provide { Decoder } {
+        let first = whole(stereo_44100())
+        let rate = whole(joined(stereo_44100(), vbr_48000()))
+        assert rate.problem == .Some(.FormatChange)
+        assert rate.rate == 44100
+        assert rate.samples.len() >= first.samples.len()
+        let mono = stereo_44100()
+        for at in frames_of(mono) { mono[at + 3] = mono[at + 3] | 0xC0 }
+        assert whole(joined(stereo_44100(), mono)).problem == .Some(.FormatChange)
+    }
+}
+
+test "more bytes than allowed are refused" {
+    provide { Decoder } {
+        let h = read_at_most(2000, stereo_44100(), 500)
+        assert h.problem == .Some(.TooLarge)
+        assert h.samples.len() > 0
+    }
+}
+
+test "changed bytes never stop the program" (seed: u64) {
+    provide { Decoder } {
+        let state = seed * 7919 + 1
+        for round in 0..12 {
+            let data = joined(tag(20, round % 2 == 0), if round % 3 == 0 { mono_8000() } else { stereo_44100() })
+            for i in 0..(1 + round * 4) {
+                state = (state * 1103515245 + 12345) % 2147483648
+                let at = (state / 8) % data.len()
+                state = (state * 1103515245 + 12345) % 2147483648
+                data[at] = (state / 256 % 256).to_u8()
+            }
+            let h = read_mp3(data, 1 + state % 900)
+            assert h.samples.len() <= 2 * 60000
+        }
+    }
+}

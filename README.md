@@ -54,6 +54,7 @@ Keys, tokens, account data, e-mail addresses, paths from your home folder and re
 |---|---|
 | `window/` | The program and its window |
 | `sound/` | Plays and records sound through PulseAudio or PipeWire |
+| `player/` | Plays songs from files and streams, and measures them for pictures |
 | `secrets/` | Keeps tokens and keys in the system keyring through libsecret |
 | `suno/` | Talks to Suno with the user's own account, see [docs/suno.md](docs/suno.md). `suno/fake/` is a fake Suno for tests, `suno/try/` a command to try it |
 | `ui-patch/` | Our Linux patch of Blood's window library `ui` |

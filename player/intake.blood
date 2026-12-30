@@ -1,0 +1,248 @@
+namespace player
+
+// Turns the bytes of a song into pages of samples, one small step at a time. It runs on the
+// loading task. The sound of every song has the same rate, so that two versions can be switched
+// at the same position, and the speaker does not have to be opened again for another song.
+
+/// Frames per second of everything the player holds and plays. One frame is one sample for the
+/// left and one for the right side.
+pub const RATE: u32 = 48000
+
+/// Frames in every page but the last of a song: 100 ms.
+priv const PAGE: u64 = 4800
+/// 20 minutes.
+priv const MAX_FRAMES: u64 = 20 * 60 * 48000
+priv const MAX_WAV_BYTES: u64 = 256 << 20
+
+/// Changes the sample rate of one song, without a seam between the pieces.
+priv struct Converter {
+    left: audio.MonoResampler
+    right: audio.MonoResampler
+    in_left: Vec<f32>
+    in_right: Vec<f32>
+    out_left: Vec<f32>
+    out_right: Vec<f32>
+}
+
+/// A song on its way from bytes to pages.
+priv struct Intake {
+    mp3: Mp3
+    /// A WAV file is decoded at once: left and right alternating, still at its own rate.
+    wav: Option<Vec<f32>> = .None
+    wav_at: u64 = 0
+    wav_rate: u32 = 0
+    /// An MP3 file, and how much of it was given to `mp3`. A stream has none.
+    file: Option<Vec<u8>> = .None
+    file_at: u64 = 0
+    /// The bytes come from the app. Only then may it feed, finish or cut off.
+    stream: bool = true
+    converter: Option<Converter> = .None
+    page: Vec<i16>
+    frames: u64 = 0
+    max_frames: u64
+    cut_off: bool = false
+    done: bool = false
+    problem: Option<Problem> = .None
+}
+
+priv fn intake_stream(max_frames: u64) -> Intake {
+    Intake { mp3: mp3_new(MAX_MP3_BYTES), page: [], max_frames }
+}
+
+/// `data` is the whole file, WAV or MP3.
+priv fn intake_file(move data: Vec<u8>, max_frames: u64) -> Intake {
+    let i = intake_stream(max_frames)
+    i.stream = false
+    if !has(data, 0, b"RIFF") {
+        i.file = .Some(move data)
+        return i
+    }
+    let problem = wav_problem(data, max_frames)
+    if problem is .Some(_) {
+        i.problem = move problem
+        i.done = true
+        return i
+    }
+    match (try audio.decode_wav(data)) {
+        .Ok(clip) => {
+            let audio.Buffer { sample_rate, samples } = move clip
+            i.wav_rate = sample_rate
+            i.wav = .Some(move samples)
+        }
+        .Err(e) => {
+            i.problem = .Some(.BadWav { detail: e.detail.clone() })
+            i.done = true
+        }
+    }
+    i
+}
+
+/// A song that ended before it began.
+priv fn intake_failed(move problem: Problem) -> Intake {
+    let i = intake_stream(0)
+    i.problem = .Some(move problem)
+    i.done = true
+    i
+}
+
+/// Refuses what would take too much memory before `audio.decode_wav` allocates it. All else that
+/// can be wrong is left to `audio.decode_wav`.
+priv fn wav_problem(d: [u8], max_frames: u64) -> Option<Problem> {
+    if d.len() > MAX_WAV_BYTES { return .Some(.TooLarge) }
+    // Like `audio.decode_wav`, the last `fmt ` and the last `data` count, in any order.
+    let frame: u64 = 1
+    let bytes: u64 = 0
+    let at: u64 = 12
+    while at + 8 <= d.len() {
+        let size = std.bytes.load_u32_le(d, at + 4).to_u64()
+        if has(d, at, b"fmt ") && at + 24 <= d.len() {
+            let rate = std.bytes.load_u32_le(d, at + 12)
+            if rate < 8000 || rate > 192000 { return .Some(.BadWav { detail: "a sample rate of $rate" }) }
+            frame = std.num.max(std.bytes.load_u16_le(d, at + 20).to_u64(), 1)
+        } else if has(d, at, b"data") {
+            bytes = std.num.min(size, d.len() - at - 8)
+        }
+        at += 8 + size + (size & 1)
+    }
+    if bytes / frame > max_frames { .Some(.TooLong) } else { .None }
+}
+
+/// Adds bytes of a stream. What comes after the end or after a failure is dropped.
+priv fn intake_feed(mut i: Intake, bytes: [u8]) {
+    if i.done || !i.stream { return }
+    mp3_feed(mut i.mp3, bytes) catch { e => i.problem = .Some(e) }
+}
+
+/// The stream is complete.
+priv fn intake_finish(mut i: Intake) {
+    if !i.stream { return }
+    mp3_finish(mut i.mp3)
+}
+
+/// The stream broke: no more bytes come, though the song is not complete.
+priv fn intake_cut_off(mut i: Intake) {
+    if !i.stream || i.mp3.finished { return }
+    i.cut_off = true
+    mp3_finish(mut i.mp3)
+}
+
+/// Does a part of the work that takes a few milliseconds, and adds the finished pages to `pages`.
+/// After `Done`, `problem` says what was wrong. The pages may still hold a part of the song.
+priv fn intake_step(mut i: Intake, mut pages: Vec<Vec<i16>>) -> Step needs { Decoder } {
+    if i.done { return .Done }
+    let ended = if i.wav is .Some(_) { step_wav(mut i, mut pages) } else { step_mp3(mut i, mut pages) }
+    // The limit counts while a stream still waits for its next piece, too.
+    if ended is .Hungry && i.frames < i.max_frames { return .Hungry }
+    if i.frames >= i.max_frames {
+        i.problem = .Some(.TooLong)
+    } else if ended is .Again {
+        return .Again
+    } else {
+        flush(mut i, mut pages)
+        if i.cut_off && (i.problem is .None || i.frames == 0) { i.problem = .Some(.CutOff) }
+        if i.problem is .None && i.frames == 0 { i.problem = .Some(.NoSound) }
+    }
+    if i.page.len() > 0 { pages.push(std.mem.replace(mut i.page, [])) }
+    i.wav = .None
+    i.file = .None
+    i.done = true
+    .Done
+}
+
+priv fn step_wav(mut i: Intake, mut pages: Vec<Vec<i16>>) -> Step {
+    let part: Vec<f32> = []
+    let end = true
+    if i.wav is .Some(samples) {
+        let to = std.num.min(samples.len(), i.wav_at + 2 * PAGE)
+        part = samples.view_of()[i.wav_at..to].to_vec()
+        end = to == samples.len()
+    }
+    i.wav_at += part.len()
+    let rate = i.wav_rate
+    convert(mut i, part, rate, mut pages)
+    if end { .Done } else { .Again }
+}
+
+priv fn step_mp3(mut i: Intake, mut pages: Vec<Vec<i16>>) -> Step needs { Decoder } {
+    let last: Step = .Done
+    if i.problem is .None {
+        i.problem = try {
+            // 16 frames are about 400 ms of sound.
+            for _ in 0..16 {
+                last = mp3_step(mut i.mp3)?
+                if last is .Hungry && i.file is .Some(_) { feed_file(mut i)?; last = .Again }
+                if !(last is .Again) { break }
+            }
+            if last is .Done { mp3_problem(i.mp3) } else { .None }
+        } catch { e => { last = .Done; .Some(e) } }
+    }
+    let samples = mp3_take(mut i.mp3)
+    let part: Vec<f32> = Vec.with_capacity(samples.len())
+    for s in samples { part.push(s.to_f32() / 32768.0) }
+    let rate = mp3_rate(i.mp3)
+    convert(mut i, part, rate, mut pages)
+    last
+}
+
+/// Hands the next piece of the file to the MP3 reader.
+priv fn feed_file(mut i: Intake) fails { Problem } {
+    let .Some(data) = i.file else { return }
+    let end = std.num.min(data.len(), i.file_at + 16384)
+    mp3_feed(mut i.mp3, data.view_of()[i.file_at..end])?
+    if end == data.len() { mp3_finish(mut i.mp3) }
+    i.file_at = end
+}
+
+/// Brings `samples`, left and right alternating, from `rate` to `RATE` and adds them to the page.
+priv fn convert(mut i: Intake, samples: [f32], rate: u32, mut pages: Vec<Vec<i16>>) {
+    if samples.len() == 0 { return }
+    let c = std.mem.replace(mut i.converter, .None) ?? Converter {
+        left: audio.MonoResampler.new(rate, RATE)
+        right: audio.MonoResampler.new(rate, RATE)
+        in_left: []
+        in_right: []
+        out_left: Vec.filled<f32>(PAGE, 0.0)
+        out_right: Vec.filled<f32>(PAGE, 0.0)
+    }
+    c.in_left.clear()
+    c.in_right.clear()
+    for n in 0..(samples.len() / 2) {
+        c.in_left.push(samples[2 * n])
+        c.in_right.push(samples[2 * n + 1])
+    }
+    let at: u64 = 0
+    loop {
+        // Both sides get the same number of samples and so give the same number back.
+        let left = c.left.process(c.in_left.view_of()[at..], mut c.out_left.items.slice_mut(0, PAGE))
+        let _ = c.right.process(c.in_right.view_of()[at..], mut c.out_right.items.slice_mut(0, PAGE))
+        at += left.consumed
+        add(mut i, c.out_left, c.out_right, left.written, mut pages)
+        if left.written < PAGE { break }
+    }
+    i.converter = .Some(move c)
+}
+
+/// Brings out the last few samples, which the change of the rate still holds.
+priv fn flush(mut i: Intake, mut pages: Vec<Vec<i16>>) {
+    let .Some(c) = std.mem.replace(mut i.converter, .None) else { return }
+    loop {
+        let n = c.left.flush(mut c.out_left.items.slice_mut(0, PAGE))
+        let _ = c.right.flush(mut c.out_right.items.slice_mut(0, PAGE))
+        if n == 0 { break }
+        add(mut i, c.out_left, c.out_right, n, mut pages)
+    }
+}
+
+priv fn add(mut i: Intake, left: [f32], right: [f32], frames: u64, mut pages: Vec<Vec<i16>>) {
+    for n in 0..std.num.min(frames, i.max_frames - i.frames) {
+        i.page.push(to_i16(left[n] * 32768.0))
+        i.page.push(to_i16(right[n] * 32768.0))
+        i.frames += 1
+        if i.page.len() == 2 * PAGE { pages.push(std.mem.replace(mut i.page, Vec.with_capacity(2 * PAGE))) }
+    }
+}
+
+/// The nearest sample. A float that is too large stops at the end of the range.
+priv fn to_i16(x: f32) -> i16 {
+    std.f32.round(x).to_i16()
+}

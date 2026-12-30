@@ -1,0 +1,133 @@
+namespace player
+
+// What a picture needs to know about the sound. The sound task writes samples a little ahead of
+// the speaker, so it leaves a trail of the last seconds, and `trail_heard` says which part of it
+// is heard now. The measuring itself runs on the task that draws.
+
+/// How many bands `Moment.bands` has.
+pub const BANDS: u64 = 16
+
+/// Frames that one measurement looks at: 43 ms around the moment.
+priv const WINDOW: u64 = 2048
+/// Blocks that the trail keeps: four seconds. Speakers in the network can be two seconds behind.
+priv const TRAIL: u64 = 400
+
+/// The lowest frequency of a band in Hz, from 0 to `BANDS`. Every band is 1.45 times as wide as
+/// the one before, from 40 Hz to 16000 Hz, because ears hear steps of that kind as equal.
+pub fn band_start(band: u64) -> f64 {
+    40.0 * std.f64.pow(400.0, band.to_f64() / BANDS.to_f64())
+}
+
+priv struct Levels {
+    loudness: f32
+    bands: [f32; 16]
+}
+
+priv struct Meter {
+    window: Vec<f32>
+    re: Vec<f32>
+    im: Vec<f32>
+}
+
+priv fn meter_new() -> Meter {
+    Meter { window: audio.hann_window(WINDOW), re: Vec.filled<f32>(WINDOW, 0.0), im: Vec.filled<f32>(WINDOW, 0.0) }
+}
+
+/// `samples` has `WINDOW` samples.
+priv fn meter_read(mut m: Meter, samples: Vec<f32>) -> Levels {
+    let square: f32 = 0.0
+    for i in 0..WINDOW {
+        m.re[i] = samples[i] * m.window[i]
+        m.im[i] = 0.0
+        // The middle half only, so that the loudness follows a beat more closely.
+        if i >= WINDOW / 4 && i < WINDOW * 3 / 4 { square += samples[i] * samples[i] }
+    }
+    audio.fft_radix2_inplace(mut m.re, mut m.im, WINDOW)
+    let levels = Levels { loudness: std.f32.sqrt(square / (WINDOW / 2).to_f32()), bands: [0.0; 16] }
+    // With this factor a sine gives its amplitude. 0.375 is the mean square of the window.
+    let scale = 4.0f32 / (0.375 * WINDOW.to_f32() * WINDOW.to_f32())
+    for b in 0..BANDS {
+        let from = bin_of(band_start(b))
+        let power: f32 = 0.0
+        for i in from..std.num.max(bin_of(band_start(b + 1)), from + 1) { power += m.re[i] * m.re[i] + m.im[i] * m.im[i] }
+        levels.bands[b] = std.f32.sqrt(power * scale)
+    }
+    levels
+}
+
+/// The first result of the transform at or above a frequency.
+priv fn bin_of(hz: f64) -> u64 {
+    std.f64.ceil(hz * WINDOW.to_f64() / RATE.to_f64()).to_u64()
+}
+
+/// Where in a song a block of the trail was.
+@derive(Copy)
+priv struct Mark {
+    /// The frame of the song at the start of the block.
+    position: u64
+    /// `Mixer.visit` at that time.
+    visit: u64
+}
+
+/// The last seconds of sound that was written to the speaker, before the volume.
+priv struct Trail {
+    samples: Vec<f32>
+    marks: Vec<Mark>
+    /// Frames since the start.
+    written: u64 = 0
+    /// How many of them were not heard yet at the time `at_ns`.
+    waiting: u64 = 0
+    at_ns: u64 = 0
+    /// The last answer of `trail_heard`.
+    heard: u64 = 0
+}
+
+priv fn trail_new() -> Trail {
+    Trail { samples: Vec.filled<f32>(TRAIL * BLOCK, 0.0), marks: Vec.filled<Mark>(TRAIL, Mark { position: 0, visit: 0 }) }
+}
+
+/// Adds one block of `BLOCK` samples.
+priv fn trail_push(mut t: Trail, mono: Vec<f32>, mark: Mark) {
+    let block = t.written / BLOCK % TRAIL
+    for i in 0..BLOCK { t.samples[block * BLOCK + i] = mono[i] }
+    t.marks[block] = mark
+    t.written += BLOCK
+}
+
+/// Notes how much of the sound is still on its way to the ear.
+priv fn trail_sync(mut t: Trail, waiting: u64, now_ns: u64) {
+    t.waiting = waiting
+    t.at_ns = now_ns
+}
+
+/// The frame that is heard at `now_ns`. It goes on after the last one that was written.
+priv fn trail_heard(mut t: Trail, now_ns: u64) -> u64 {
+    if t.written == 0 { return 0 }
+    // More than a minute is as good as for ever, and must not overflow.
+    let passed = if now_ns > t.at_ns { std.num.min(now_ns - t.at_ns, 60000000000) } else { 0 }
+    let since = passed / 1000 * RATE.to_u64() / 1000000
+    // More can be waiting than was written: a speaker may first play silence of its own.
+    let reached = t.written + since
+    let now = std.num.max(if t.waiting < reached { reached - t.waiting } else { 0 }, t.heard)
+    // The estimate of the delay changes a little all the time, but music does not go back.
+    t.heard = std.num.min(now, t.written)
+    now
+}
+
+/// Fills `out` with the `WINDOW` samples around `frame`. What is not in the trail is silence.
+priv fn trail_window(t: Trail, frame: u64, mut out: Vec<f32>) {
+    let oldest = if t.written > TRAIL * BLOCK { t.written - TRAIL * BLOCK } else { 0 }
+    for i in 0..WINDOW {
+        // Moved up by half a window, so that the start of the sound is no special case.
+        let at = frame + i
+        let there = at >= oldest + WINDOW / 2 && at < t.written + WINDOW / 2
+        out[i] = if there { t.samples[(at - WINDOW / 2) % (TRAIL * BLOCK)] } else { 0.0 }
+    }
+}
+
+/// The place in the song at `frame`, or `None` when the trail does not have it.
+priv fn trail_mark(t: Trail, frame: u64) -> Option<Mark> {
+    if frame >= t.written || frame + TRAIL * BLOCK < t.written { return .None }
+    let mark = t.marks[frame / BLOCK % TRAIL]
+    .Some(Mark { position: mark.position + frame % BLOCK, ..mark })
+}

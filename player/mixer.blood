@@ -1,0 +1,305 @@
+namespace player
+
+// Makes the samples for the speaker, 10 ms at a time. It has no clock, no tasks and no files, so
+// a test sees exactly what a listener would hear. Only the sound task calls it.
+//
+// Nothing starts or stops at once. Whatever plays is a voice. A jump, a pause or another version
+// moves the voice to `fading`, where it goes on for 10 ms while it gets quieter, and a new voice
+// gets louder during the same time. The two gains add up to 1.
+
+/// Frames in one piece for the speaker: 10 ms.
+priv const BLOCK: u64 = 480
+/// Frames from silence to full and back. Not longer than `BLOCK`, so that a fade is over before
+/// the end of a stream can become known and change it.
+priv const FADE: u64 = 480
+/// A song that still loads starts, and goes on after waiting, with this much ahead: half a second.
+priv const START: u64 = 24000
+
+/// What the player is doing.
+@derive(Copy, Eq, Show)
+pub enum State {
+    /// No song was chosen, or it was forgotten.
+    Idle,
+    /// It plays.
+    Playing,
+    /// `pause` was called. The position stays.
+    Paused,
+    /// It should play, but the song is not loaded far enough. It goes on by itself.
+    Waiting,
+    /// The song played to its end.
+    Ended,
+    /// There is nothing to play in this song. `Player.song_info` has the reason.
+    Failed,
+}
+
+/// The sound of one song, as far as it is loaded.
+priv struct Track {
+    song: u64
+    /// Every page but the last has `PAGE` frames.
+    pages: Vec<Vec<i16>>
+    frames: u64 = 0
+    /// No more pages come.
+    complete: bool = false
+    problem: Option<Problem> = .None
+    /// `mixer_forget` was called, but a voice may still be fading out.
+    forgotten: bool = false
+}
+
+@derive(Copy)
+priv struct Voice {
+    song: u64
+    /// The next frame.
+    at: u64
+    /// 0 is silent, `FADE` is full.
+    level: u64 = 0
+}
+
+priv struct Mixer {
+    tracks: Vec<Track>
+    /// Songs that `mixer_next` goes through.
+    versions: Vec<u64>
+    song: Option<u64> = .None
+    /// What the user wants. It plays when there is something to play.
+    wanted: bool = false
+    /// The position while no voice plays.
+    at: u64 = 0
+    /// Counts the jumps, also those to the start of a song, and where the last one went. Sound
+    /// that is still on its way to the ear may be from before the jump.
+    visit: u64 = 0
+    visit_at: u64 = 0
+    voice: Option<Voice> = .None
+    fading: Vec<Voice>
+    volume: f32 = 1.0
+    volume_now: f32 = 1.0
+    /// The gain for each level: half a wave of a cosine.
+    curve: Vec<f32>
+}
+
+priv fn mixer_new() -> Mixer {
+    let curve: Vec<f32> = []
+    for i in 0..(FADE + 1) {
+        curve.push((0.5 - 0.5 * std.f64.cos(std.f64.PI * i.to_f64() / FADE.to_f64())).to_f32())
+    }
+    Mixer { tracks: [], versions: [], fading: [], curve }
+}
+
+priv fn Mixer.find(m: Mixer, song: u64) -> Option<u64> {
+    for i in 0..m.tracks.len() {
+        if m.tracks[i].song == song && !m.tracks[i].forgotten { return .Some(i) }
+    }
+    .None
+}
+
+/// The track of the chosen song.
+priv fn Mixer.current(m: Mixer) -> Option<u64> {
+    if m.song is .Some(song) { m.find(song) } else { .None }
+}
+
+/// Makes a song known. Its pages follow.
+priv fn mixer_add_song(mut m: Mixer, song: u64) {
+    if m.find(song) is .None { m.tracks.push(Track { song, pages: [] }) }
+}
+
+/// Adds sound at the end of a song. Nothing can follow a page that is not full.
+priv fn mixer_add_page(mut m: Mixer, song: u64, move page: Vec<i16>) {
+    let .Some(i) = m.find(song) else { return }
+    if m.tracks[i].complete || m.tracks[i].frames % PAGE != 0 || page.len() > 2 * PAGE { return }
+    m.tracks[i].frames += page.len() / 2
+    m.tracks[i].pages.push(move page)
+}
+
+/// No more pages come for this song.
+priv fn mixer_complete(mut m: Mixer, song: u64, move problem: Option<Problem>) {
+    let .Some(i) = m.find(song) else { return }
+    m.tracks[i].complete = true
+    m.tracks[i].problem = move problem
+}
+
+/// Frees a song. If it plays, it fades out first.
+priv fn mixer_forget(mut m: Mixer, song: u64) {
+    let .Some(i) = m.find(song) else { return }
+    if m.song == .Some(song) {
+        m.go(0)
+        m.song = .None
+    }
+    m.tracks[i].forgotten = true
+    m.versions.retain { v => v != song }
+    m.clean()
+}
+
+/// Lets the voice that plays fade out and keeps its position.
+priv fn Mixer.leave(mut m: Mixer) {
+    let .Some(v) = m.voice else { return }
+    m.voice = .None
+    m.at = v.at
+    if v.level > 0 { m.fading.push(v) }
+}
+
+/// Goes to another place, or to the same place in a new song.
+priv fn Mixer.go(mut m: Mixer, frame: u64) {
+    m.leave()
+    m.at = frame
+    m.visit += 1
+    m.visit_at = frame
+}
+
+/// Starts a song at its beginning.
+priv fn mixer_play(mut m: Mixer, song: u64) {
+    if m.find(song) is .None { return }
+    m.go(0)
+    m.song = .Some(song)
+    m.wanted = true
+}
+
+priv fn mixer_pause(mut m: Mixer) {
+    m.leave()
+    m.wanted = false
+}
+
+/// Goes on after `mixer_pause`. At the end of a song it starts again.
+priv fn mixer_resume(mut m: Mixer) {
+    if m.voice is .None && m.is_at_end() { m.go(0) }
+    m.wanted = true
+}
+
+priv fn mixer_jump(mut m: Mixer, frame: u64) {
+    m.go(frame)
+}
+
+/// Another song at the same position, playing or paused as before.
+priv fn mixer_switch(mut m: Mixer, song: u64) {
+    if m.find(song) is .None || m.song == .Some(song) { return }
+    m.leave()
+    m.song = .Some(song)
+}
+
+priv fn mixer_set_versions(mut m: Mixer, move songs: Vec<u64>) {
+    m.versions = move songs
+}
+
+/// Switches to the version behind the current one, or from the last to the first.
+priv fn mixer_next(mut m: Mixer) {
+    if m.versions.len() == 0 { return }
+    let next: u64 = 0
+    for i in 0..m.versions.len() {
+        if m.song == .Some(m.versions[i]) { next = (i + 1) % m.versions.len() }
+    }
+    mixer_switch(mut m, m.versions[next])
+}
+
+/// From 0 to 1. Anything outside is brought there, and what is no number is ignored.
+priv fn mixer_set_volume(mut m: Mixer, volume: f32) {
+    if !std.f32.is_nan(volume) { m.volume = std.f32.clamp(volume, 0.0, 1.0) }
+}
+
+/// The sound so far is lost, because the speaker is another one now. Start with a fade.
+priv fn mixer_restart(mut m: Mixer) {
+    m.fading.clear()
+    if m.voice is .Some(v) { m.at = v.at }
+    m.voice = .None
+    m.clean()
+}
+
+priv fn mixer_song(m: Mixer) -> Option<u64> {
+    m.song
+}
+
+/// The frame that is played next.
+priv fn mixer_position(m: Mixer) -> u64 {
+    if m.voice is .Some(v) { v.at } else { m.at }
+}
+
+priv fn Mixer.is_at_end(m: Mixer) -> bool {
+    let .Some(i) = m.current() else { return false }
+    m.tracks[i].complete && mixer_position(m) >= m.tracks[i].frames
+}
+
+/// Whether the song can start or go on at `at`.
+priv fn Mixer.is_ready(m: Mixer) -> bool {
+    let .Some(i) = m.current() else { return false }
+    let frames = m.tracks[i].frames
+    m.at < frames && (m.tracks[i].complete || frames - m.at >= START)
+}
+
+priv fn mixer_state(m: Mixer) -> State {
+    let .Some(i) = m.current() else { return .Idle }
+    if m.tracks[i].complete && m.tracks[i].frames == 0 { return .Failed }
+    if !m.wanted { return .Paused }
+    if m.voice is .Some(_) || m.is_ready() { return .Playing }
+    if m.is_at_end() { .Ended } else { .Waiting }
+}
+
+/// Whether `mixer_render` would give silence until something changes.
+priv fn mixer_resting(m: Mixer) -> bool {
+    m.voice is .None && m.fading.len() == 0 && !(m.wanted && m.is_ready())
+}
+
+/// Starts a voice if one is wanted, and ends it in time if the loaded part runs out.
+priv fn Mixer.prepare(mut m: Mixer) {
+    if m.is_at_end() {
+        // A jump can go behind the end.
+        if m.current() is .Some(i) { m.at = m.tracks[i].frames }
+    }
+    if m.voice is .None && m.wanted && m.is_ready() && m.song is .Some(song) {
+        m.voice = .Some(Voice { song, at: m.at })
+    }
+    if m.voice is .Some(v) && m.current() is .Some(i) {
+        if !m.tracks[i].complete && m.tracks[i].frames - v.at < BLOCK + FADE { m.leave() }
+    }
+}
+
+/// Adds one voice to `sum`, left and right alternating. Returns where the voice is then.
+priv fn Mixer.add(m: Mixer, voice: Voice, rising: bool, mut sum: [f32]) -> Voice {
+    let v = voice
+    let track: u64 = 0
+    while track < m.tracks.len() && m.tracks[track].song != v.song { track += 1 }
+    if track == m.tracks.len() { return v }
+    let frames = m.tracks[track].frames
+    let complete = m.tracks[track].complete
+    for n in 0..BLOCK {
+        if rising { v.level = std.num.min(v.level + 1, FADE) } else if v.level > 0 { v.level -= 1 }
+        if v.at >= frames || v.level == 0 { break }
+        let gain = m.curve[v.level]
+        if complete && frames - v.at < FADE { gain = gain * m.curve[frames - v.at] }
+        let page = m.tracks[track].pages[v.at / PAGE]
+        let i = v.at % PAGE * 2
+        sum[2 * n] += page[i].to_f32() * gain
+        sum[2 * n + 1] += page[i + 1].to_f32() * gain
+        v.at += 1
+    }
+    v
+}
+
+/// Makes the next `BLOCK` frames. `out` gets the samples for the speaker, left and right
+/// alternating. `mono` gets the middle of both sides from -1 to 1, before the volume, for
+/// pictures that move with the music also when it is quiet.
+priv fn mixer_render(mut m: Mixer, mut out: Vec<i16>, mut mono: Vec<f32>) {
+    let sum = [0.0f32; 960]
+    m.prepare()
+    if m.voice is .Some(v) {
+        let next = m.add(v, true, mut sum)
+        m.voice = .Some(next)
+        if m.is_at_end() {
+            m.voice = .None
+            m.at = next.at
+        }
+    }
+    for i in 0..m.fading.len() { m.fading[i] = m.add(m.fading[i], false, mut sum) }
+    m.fading.retain { v => v.level > 0 }
+    m.clean()
+    let step = 1.0f32 / FADE.to_f32()
+    for n in 0..BLOCK {
+        m.volume_now += std.f32.clamp(m.volume - m.volume_now, -step, step)
+        let left = sum[2 * n]
+        let right = sum[2 * n + 1]
+        out[2 * n] = to_i16(left * m.volume_now)
+        out[2 * n + 1] = to_i16(right * m.volume_now)
+        mono[n] = (left + right) / 65536.0
+    }
+}
+
+/// Frees forgotten songs that no voice needs any more.
+priv fn Mixer.clean(mut m: Mixer) {
+    let fading = [v.song for v in m.fading]
+    m.tracks.retain { t => !t.forgotten || fading.contains(t.song) }
+}

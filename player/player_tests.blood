@@ -1,0 +1,385 @@
+namespace player
+
+// Like the device tests of `sound`, the tests with a speaker play into null sinks of their own
+// and do nothing without a sound server and `pactl`. `check.sh` provides both and sets
+// BR_SOUND_REQUIRE, which makes a missing server a failure.
+
+priv fn pactl(move args: Vec<str>) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let command = std.sys.command("pactl")
+    command.args = move args
+    let out = std.sys.Process.run(command)?
+    out.stdout.trim()
+}
+
+priv fn server_runs() -> bool needs { std.sys.Env, std.sys.Process } {
+    // Then the server belongs to a test of `sound` that kills it.
+    if (std.sys.Env.var("BR_SOUND_KILL_PID") ?? "") != "" { return false }
+    let found = try { let _ = pactl(["info"])?; true } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => false }
+    assert found || (std.sys.Env.var("BR_SOUND_REQUIRE") ?? "") == ""
+    found
+}
+
+/// Loads a sink that hands exactly what it gets to its monitor.
+priv fn load_sink(name: str) -> str needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    pactl(["load-module", "module-null-sink", "sink_name=$name", "norewinds=1", "format=s16le", "rate=48000", "channels=2"])?
+}
+
+priv fn sink_name(label: str) -> str needs { std.sys.Process } {
+    "br_player_${label}_${std.sys.Process.pid()}"
+}
+
+priv fn unload(move module: str) needs { std.sys.Process } {
+    let gone = try { let _ = pactl(["unload-module", move module])?; true } catch { std.sys.IoError { .. } | std.sys.Nonzero { .. } => false }
+    assert gone
+}
+
+priv fn remove(move dir: std.r#test.TempDir) needs { std.sys.Fs } {
+    let gone = try { std.r#test.TempDir.close(move dir)?; true } catch { std.sys.IoError { .. } => false }
+    assert gone
+}
+
+priv fn stereo() -> sound.Format {
+    sound.Format { rate: RATE, channels: 2 }
+}
+
+priv fn sleep_ms(ms: u64) needs { std.tasks.Tasks } {
+    std.tasks.sleep(std.time.millis(ms.to_i64())) ?? ()
+}
+
+priv fn ms_since(start: u64) -> u64 {
+    (std.perf.now_ns() - start) / 1000000
+}
+
+/// Draws slowly: keeps its thread busy without a pause, and asks the player once for a picture.
+priv fn draw_slowly(p: Player, ms: u64) {
+    let start = std.perf.now_ns()
+    let _ = p.moment()
+    while ms_since(start) < ms {}
+}
+
+/// Waits until nothing more comes for `song`, but not for ever.
+priv fn wait_for(p: Player, song: Song) -> SongInfo needs { std.tasks.Tasks } {
+    let start = std.perf.now_ns()
+    loop {
+        if p.song_info(song) is .Some(info) { if info.complete { break SongInfo { problem: info.problem.clone(), ..info } } }
+        assert ms_since(start) < 20000
+        sleep_ms(5)
+    }
+}
+
+/// Asks for pictures until one is as expected, but not for ever: a busy computer may take longer.
+priv fn soon(p: Player, expected: Moment -> bool) -> bool needs { std.tasks.Tasks } {
+    let start = std.perf.now_ns()
+    while ms_since(start) < 5000 {
+        if expected(p.moment()) { return true }
+        sleep_ms(2)
+    }
+    false
+}
+
+priv fn wav_of(samples: Vec<i16>) -> Vec<u8> {
+    audio.encode_wav_pcm16(samples.view_of(), RATE, 2) ?? []
+}
+
+priv fn write_level(dir: std.r#test.TempDir, name: str, frames: u64, level: i16) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "${dir.path()}/$name"
+    std.sys.Fs.write(path, wav_of(Vec.filled<i16>(2 * frames, level)))?
+    path
+}
+
+/// Records what the sink plays until `r` is stopped.
+priv fn record_all(r: sound.Recording) -> Vec<i16> needs { sound.Native } {
+    let all: Vec<i16> = []
+    let part = Vec.filled<i16>(960, 0)
+    loop {
+        let n = r.read(mut part.items.slice_mut(0, 960)) ?? 0
+        if n < 960 { break }
+        all.append_copy(part)
+    }
+    all
+}
+
+test "files load in the background, and a bad one has a message" {
+    provide { Decoder, sound.Native, std.tasks.PoolTasks } { provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("br_player")?
+        defer remove(move dir)
+        std.sys.Fs.write("${dir.path()}/tone.mp3", stereo_44100())?
+        std.sys.Fs.write("${dir.path()}/cut.mp3", stereo_44100().slice(0, 3000))?
+        std.sys.Fs.write("${dir.path()}/words.mp3", std.bytes.of_str("no music"))?
+        std.sys.Fs.write("${dir.path()}/cut.wav", tone_wav(5000, RATE).slice(0, 5000))?
+        let p = Player.new("br_no_such_device")
+        scope {
+            let running = fork { p.run() }
+            let good = wait_for(p, p.load_file("${dir.path()}/tone.mp3"))
+            assert good.problem is .None && good.loaded_ms == 500
+            let cut = wait_for(p, p.load_file("${dir.path()}/cut.mp3"))
+            assert cut.problem == .Some(.CutOff) && cut.loaded_ms > 200
+            assert wait_for(p, p.load_file("${dir.path()}/words.mp3")).problem == .Some(.NotASong)
+            let bad = [p.load_file("${dir.path()}/cut.wav"), p.load_file("${dir.path()}/nothing.mp3"), p.load_file(dir.path())]
+            for song in bad {
+                let info = wait_for(p, song)
+                let .Some(problem) = info.problem else { assert false; continue }
+                let _ = dbg(problem.text())
+                assert info.loaded_ms == 0
+            }
+            p.play(bad[0])
+            assert soon(p) { m => m.state is .Failed }
+            p.forget(bad[0])
+            assert p.song_info(bad[0]) is .None
+            p.quit()
+            std.tasks.Task.join_ok(move running)
+        }
+        // After the end all calls are harmless.
+        p.play(p.load_file("nowhere"))
+        p.close()
+    } }
+}
+
+test "a stream loads as its bytes come" {
+    provide { Decoder, sound.Native, std.tasks.PoolTasks } { provide { std.sys.Host } {
+        let p = Player.new("br_no_such_device")
+        scope {
+            let running = fork { p.run() }
+            let whole = p.open_stream()
+            let broken = p.open_stream()
+            let data = stereo_44100()
+            p.feed(whole, data.slice(0, 2500))
+            p.feed(broken, data.slice(0, 2500))
+            p.play(whole)
+            let start = std.perf.now_ns()
+            while (p.song_info(whole) ?? empty_info()).loaded_ms <= 100 && ms_since(start) < 5000 { sleep_ms(5) }
+            let half = p.song_info(whole) ?? empty_info()
+            assert half.loaded_ms > 100 && half.loaded_ms < 500 && !half.complete
+            assert soon(p) { m => m.state is .Waiting }
+            p.cut_off(broken)
+            assert wait_for(p, broken).problem == .Some(.CutOff)
+            p.feed(whole, data.slice(2500, data.len()))
+            p.finish(whole)
+            let info = wait_for(p, whole)
+            assert info.problem is .None && info.loaded_ms == 500
+            p.quit()
+            std.tasks.Task.join_ok(move running)
+        }
+        p.close()
+    } }
+}
+
+priv fn empty_info() -> SongInfo {
+    SongInfo { loaded_ms: 0, complete: false, problem: .None }
+}
+
+test "without a speaker the position waits and the player still ends at once" {
+    provide { Decoder, sound.Native, std.tasks.PoolTasks } { provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("br_player")?
+        defer remove(move dir)
+        let path = write_level(dir, "a.wav", 48000, LEVEL)?
+        let p = Player.new("br_no_such_device")
+        scope {
+            let running = fork { p.run() }
+            let song = p.load_file(path)
+            let _ = wait_for(p, song)
+            p.play(song)
+            assert soon(p) { m => m.speaker is .Some(_) }
+            let m = p.moment()
+            assert m.position_ms == 0 && m.loudness == 0.0
+            let start = std.perf.now_ns()
+            p.quit()
+            std.tasks.Task.join_ok(move running)
+            assert ms_since(start) < 1500
+        }
+        p.close()
+    } }
+}
+
+@target(os: "linux")
+test "a busy window makes no gap: every frame reaches the speaker once and in order" {
+    provide { Decoder, sound.Native, std.tasks.PoolTasks } { provide { std.sys.Host } {
+        if server_runs() {
+            let sink = sink_name("busy")
+            let module = load_sink(sink)?
+            let dir = std.r#test.TempDir.with_prefix("br_player")?
+            defer remove(move dir)
+            let samples: Vec<i16> = []
+            for i in 0..96000 {
+                samples.push(counter(i, 1))
+                samples.push(-counter(i, 1))
+            }
+            std.sys.Fs.write("${dir.path()}/count.wav", wav_of(samples))?
+            let r = sound.Recording.open(stereo(), "$sink.monitor")?
+            let p = Player.new(sink)
+            let heard: Vec<i16> = []
+            let slowest: u64 = 0
+            scope {
+                let listening = fork { record_all(r) }
+                let running = fork { p.run() }
+                p.play(p.load_file("${dir.path()}/count.wav"))
+                // Less than four pictures a second, for as long as the song lasts, while another
+                // song loads all the time.
+                for _ in 0..9 {
+                    let _ = p.load_file("${dir.path()}/count.wav")
+                    draw_slowly(p, 300)
+                    let start = std.perf.now_ns()
+                    let _ = p.moment()
+                    slowest = std.num.max(slowest, std.perf.now_ns() - start)
+                }
+                assert soon(p) { m => m.state is .Ended }
+                p.quit()
+                std.tasks.Task.join_ok(move running)
+                sleep_ms(200)
+                r.stop()
+                heard = std.tasks.Task.join_ok(move listening)
+            }
+            r.close()
+            p.close()
+            unload(move module)
+            let from: u64 = 0
+            while from < heard.len() && heard[from] != counter(FADE, 1) { from += 2 }
+            let good: u64 = 0
+            while from + 2 * good < heard.len() && heard[from + 2 * good] == counter(FADE + good, 1) { good += 1 }
+            let _ = dbg("in order: $good of ${96000 - 2 * FADE} frames, slowest moment ${slowest / 1000} us")
+            assert good >= 96000 - 2 * FADE
+        }
+    } }
+}
+
+@target(os: "linux")
+test "start, pause, jump, version switch, end and quit reach the speaker without a hard edge" {
+    provide { Decoder, sound.Native, std.tasks.PoolTasks } { provide { std.sys.Host } {
+        if server_runs() {
+            let sink = sink_name("edges")
+            let module = load_sink(sink)?
+            let dir = std.r#test.TempDir.with_prefix("br_player")?
+            defer remove(move dir)
+            let first = write_level(dir, "first.wav", 96000, LEVEL)?
+            let second = write_level(dir, "second.wav", 96000, -LEVEL)?
+            let r = sound.Recording.open(stereo(), "$sink.monitor")?
+            let p = Player.new(sink)
+            let heard: Vec<i16> = []
+            scope {
+                let listening = fork { record_all(r) }
+                let running = fork { p.run() }
+                let a = p.load_file(first)
+                let b = p.load_file(second)
+                p.set_versions([a, b])
+                p.play(a)
+                draw_slowly(p, 400)
+                p.pause()
+                draw_slowly(p, 300)
+                p.resume()
+                draw_slowly(p, 200)
+                p.next_version()
+                draw_slowly(p, 200)
+                p.jump(500)
+                p.switch_to(a)
+                draw_slowly(p, 200)
+                p.set_volume(0.5)
+                draw_slowly(p, 200)
+                p.set_volume(1.0)
+                p.jump(1800)
+                draw_slowly(p, 500)
+                assert soon(p) { m => m.state is .Ended }
+                p.play(b)
+                draw_slowly(p, 300)
+                p.quit()
+                std.tasks.Task.join_ok(move running)
+                sleep_ms(200)
+                r.stop()
+                heard = std.tasks.Task.join_ok(move listening)
+            }
+            r.close()
+            p.close()
+            unload(move module)
+            let plus: u64 = 0
+            let minus: u64 = 0
+            for s in heard {
+                if s == LEVEL { plus += 1 }
+                if s == -LEVEL { minus += 1 }
+            }
+            let edge = hardest_edge(heard)
+            let _ = dbg("hardest edge $edge of $LEVEL, ${plus / 96} ms of one version, ${minus / 96} ms of the other")
+            assert plus > 96 * 700 && minus > 96 * 300
+            assert edge <= SOFT
+            assert heard[heard.len() - 1] == 0
+        }
+    } }
+}
+
+@target(os: "linux")
+test "a picture gets the position, loudness and tones that are heard" {
+    provide { Decoder, sound.Native, std.tasks.PoolTasks } { provide { std.sys.Host } {
+        if server_runs() {
+            let sink = sink_name("moment")
+            let module = load_sink(sink)?
+            let dir = std.r#test.TempDir.with_prefix("br_player")?
+            defer remove(move dir)
+            std.sys.Fs.write("${dir.path()}/tone.wav", tone_wav(144000, RATE))?
+            let p = Player.new(sink)
+            scope {
+                let running = fork { p.run() }
+                let song = p.load_file("${dir.path()}/tone.wav")
+                p.play(song)
+                assert soon(p) { m => m.position_ms > 300 }
+                let start = std.perf.now_ns()
+                let one = p.moment()
+                sleep_ms(400)
+                let two = p.moment()
+                let passed = ms_since(start)
+                assert one.state is .Playing && one.song == .Some(song)
+                assert near(one.loudness, 0.3536, 0.03)
+                assert one.bands[6] > 0.35 && one.bands[12] < 0.01
+                let moved = two.position_ms - one.position_ms
+                let _ = dbg("position moved $moved ms in $passed ms, first ${one.position_ms} ms")
+                assert moved + 60 > passed && moved < passed + 60
+                // What was written last is up to 100 ms ahead of what is heard.
+                p.jump(2000)
+                let before = p.moment().position_ms
+                while before < 2000 {
+                    // Never a place between the old one and the new one.
+                    assert before < 1500
+                    before = p.moment().position_ms
+                }
+                assert before < 2050
+                p.pause()
+                assert soon(p) { m => m.state is .Paused && m.loudness == 0.0 }
+                let still = p.moment()
+                sleep_ms(50)
+                assert p.moment().position_ms == still.position_ms
+                p.quit()
+                std.tasks.Task.join_ok(move running)
+            }
+            p.close()
+            unload(move module)
+        }
+    } }
+}
+
+@target(os: "linux")
+test "a speaker that is unplugged and comes back goes on playing" {
+    provide { Decoder, sound.Native, std.tasks.PoolTasks } { provide { std.sys.Host } {
+        if server_runs() {
+            let sink = sink_name("unplug")
+            let module = load_sink(sink)?
+            let dir = std.r#test.TempDir.with_prefix("br_player")?
+            defer remove(move dir)
+            let path = write_level(dir, "a.wav", 480000, LEVEL)?
+            let p = Player.new(sink)
+            scope {
+                let running = fork { p.run() }
+                p.play(p.load_file(path))
+                assert soon(p) { m => m.position_ms > 200 && m.speaker is .None }
+                unload(move module)
+                assert soon(p) { m => m.speaker is .Some(_) }
+                sleep_ms(50)
+                let lost = p.moment()
+                sleep_ms(100)
+                assert p.moment().position_ms == lost.position_ms
+                module = load_sink(sink) ?? ""
+                assert soon(p) { m => m.speaker is .None && m.position_ms > lost.position_ms + 200 }
+                p.quit()
+                std.tasks.Task.join_ok(move running)
+            }
+            p.close()
+            unload(move module)
+        }
+    } }
+}

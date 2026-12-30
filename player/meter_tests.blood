@@ -1,0 +1,114 @@
+namespace player
+
+/// A sine for one measurement, at `amplitude`.
+priv fn sine_window(hz: f64, amplitude: f64) -> Vec<f32> {
+    let w: Vec<f32> = []
+    for i in 0..WINDOW { w.push((amplitude * std.f64.sin(2.0 * std.f64.PI * hz * i.to_f64() / 48000.0)).to_f32()) }
+    w
+}
+
+priv fn near(a: f32, b: f32, room: f32) -> bool {
+    (a - b).abs() <= room
+}
+
+test "silence has no loudness and no spectrum" {
+    let m = meter_new()
+    let l = meter_read(mut m, Vec.filled<f32>(WINDOW, 0.0))
+    assert l.loudness == 0.0
+    for b in l.bands { assert b == 0.0 }
+}
+
+test "a tone shows its loudness and lights up its own band" {
+    let m = meter_new()
+    for (hz, band) in [(50.0f64, 0u64), (440.0, 6), (10000.0, 14)] {
+        let l = meter_read(mut m, sine_window(hz, 0.5))
+        // A sine is as loud as its amplitude divided by the square root of 2.
+        assert near(l.loudness, 0.3536, 0.02)
+        for i in 0..BANDS { assert i == band || l.bands[i] < l.bands[band] }
+        assert l.bands[band] > 0.35 && l.bands[band] < 0.55
+    }
+}
+
+test "the edges of the bands are what the documentation says" {
+    assert band_start(0) == 40.0
+    let top = band_start(BANDS)
+    assert top > 15999.0 && top < 16001.0
+}
+
+priv fn block_of(value: f32) -> Vec<f32> {
+    Vec.filled<f32>(BLOCK, value)
+}
+
+test "pictures get the sound that is heard now, not what was written last" {
+    let t = trail_new()
+    // 20 blocks, the value of each is its number. Half of them are still on their way.
+    for i in 0..20 { trail_push(mut t, block_of(i.to_f32()), Mark { position: 1000 + i * BLOCK, visit: 1 }) }
+    trail_sync(mut t, 10 * BLOCK, 5000000)
+    let now = trail_heard(mut t, 5000000)
+    assert now == 10 * BLOCK
+    let w = Vec.filled<f32>(WINDOW, 9.0)
+    trail_window(t, now, mut w)
+    // The window lies around the moment, and 1024 frames are a little more than two blocks.
+    assert w[0] == 7.0 && w[WINDOW / 2 - 1] == 9.0 && w[WINDOW / 2] == 10.0 && w[WINDOW - 1] == 12.0
+    let .Some(mark) = trail_mark(t, now) else { assert false; return }
+    assert mark.position == 1000 + 10 * BLOCK
+    // 5 ms later without a word from the sound task.
+    let later = trail_heard(mut t, 10000000)
+    assert later == 10 * BLOCK + 240
+    let .Some(half) = trail_mark(t, later) else { assert false; return }
+    assert half.position == 1000 + 10 * BLOCK + 240
+}
+
+test "after the last sound come silence and no old marks" {
+    let t = trail_new()
+    for i in 0..3 { trail_push(mut t, block_of(1.0), Mark { position: 0, visit: 1 }) }
+    trail_sync(mut t, 480, 0)
+    let end = trail_heard(mut t, std.u64.MAX)
+    assert trail_mark(t, end) is .None
+    let w = Vec.filled<f32>(WINDOW, 9.0)
+    trail_window(t, end, mut w)
+    for x in w { assert x == 0.0 }
+}
+
+test "a correction of the clock never turns the time back" {
+    let t = trail_new()
+    for i in 0..20 { trail_push(mut t, block_of(1.0), Mark { position: i * BLOCK, visit: 1 }) }
+    trail_sync(mut t, 1000, 0)
+    let first = trail_heard(mut t, 0)
+    trail_sync(mut t, 1200, 0)
+    assert trail_heard(mut t, 0) == first
+    assert trail_heard(mut trail_new(), 77) == 0
+}
+
+test "a speaker that first plays two seconds of silence shows the start of the song until then" {
+    let t = trail_new()
+    for i in 0..7 { trail_push(mut t, block_of(1.0), Mark { position: 5000 + i * BLOCK, visit: 1 }) }
+    // 96000 frames are on their way, but only 3360 of them are from here.
+    trail_sync(mut t, 96000, 0)
+    let early = trail_heard(mut t, 1000000000)
+    assert early == 0
+    let .Some(mark) = trail_mark(t, early) else { assert false; return }
+    assert mark.position == 5000
+    // 92640 frames of silence last 1.93 s, and 10 ms later the second block starts.
+    assert trail_heard(mut t, 1940000000) == BLOCK
+}
+
+test "a speaker with three seconds of delay still gets its pictures" {
+    let t = trail_new()
+    for i in 0..1000 { trail_push(mut t, block_of(1.0), Mark { position: i * BLOCK, visit: 1 }) }
+    trail_sync(mut t, 300 * BLOCK, 0)
+    let now = trail_heard(mut t, 0)
+    let .Some(mark) = trail_mark(t, now) else { assert false; return }
+    assert mark.position == 700 * BLOCK
+}
+
+test "the volume does not change what pictures see" {
+    let m = level_song(48000)
+    mixer_set_volume(mut m, 0.0)
+    mixer_play(mut m, 1)
+    let out = Vec.filled<i16>(2 * BLOCK, 0)
+    let mono = Vec.filled<f32>(BLOCK, 0.0)
+    for _ in 0..4 { mixer_render(mut m, mut out, mut mono) }
+    assert out[900] == 0
+    assert near(mono[400], 0.61, 0.01)
+}

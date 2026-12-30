@@ -1,0 +1,422 @@
+namespace player
+
+// Finds the frames of an MP3 and hands them one by one to minimp3, which is C. Everything that a
+// broken file can get wrong about sizes is checked here, where a mistake cannot touch memory.
+
+/// The C side, which turns one MP3 frame into samples. Several tasks may call it at once.
+pub shareable extern service Decoder {
+    /// `data` is exactly one frame, `state` belongs to one song and starts as zeros, and `out`
+    /// gets the number of channels. Returns the samples for each channel, 0 when the frame cannot
+    /// be decoded, or -1 when a buffer has the wrong size.
+    fn decode(mut state: [u8], data: [u8], mut pcm: [i16], mut out: [u32]) -> i64 = "br_mp3_decode"
+}
+
+/// The most bytes of one MP3: more than 20 minutes at the highest bitrate.
+priv const MAX_MP3_BYTES: u64 = 64 << 20
+/// The most bytes in one place that belong to no frame.
+priv const MAX_JUNK: u64 = 64 << 10
+/// The most bytes in front of the song or behind it that are not reported: more than a piece of
+/// a frame or the tags there.
+priv const MAX_QUIET_JUNK: u64 = 4 << 10
+/// The most bytes of one ID3 tag. Tags carry pictures.
+priv const MAX_TAG: u64 = 32 << 20
+/// What every decoder adds in front of the sound, on top of what the encoder says it added.
+priv const DECODER_DELAY: u64 = 529
+/// `sizeof(mp3dec_t)`, which mp3.c checks.
+priv const STATE_BYTES: u64 = 6668
+/// Samples for each channel over which sound goes to and from the silence of a rejected frame.
+priv const DECLICK: u64 = 256
+/// The most frames rejected in front of the first good one that are no damage. A song that was cut
+/// at the front needs some of them.
+priv const MAX_UNHEARD: u64 = 32
+
+/// The first four bytes of a frame of MPEG-1, 2 or 2.5, layer III.
+@derive(Copy)
+priv struct Header {
+    mpeg1: bool
+    rate: u32
+    channels: u64
+    /// Samples for each channel.
+    samples: u64
+    /// Length of the frame with its header.
+    bytes: u64
+    has_checksum: bool
+}
+
+/// The sync pattern and the fields that must hold in every frame. The bitrate is not looked at.
+priv fn starts_frame(d: [u8], at: u64) -> bool {
+    at + 4 <= d.len()
+        && d[at] == 0xFF && d[at + 1] & 0xE0 == 0xE0
+        && (d[at + 1] >> 3) & 3 != 1
+        && (d[at + 1] >> 1) & 3 == 1
+        && (d[at + 2] >> 2) & 3 != 3
+        && d[at + 3] & 3 != 2
+}
+
+/// `None` when no frame starts at `at`, also for the free format.
+priv fn header_at(d: [u8], at: u64) -> Option<Header> {
+    if !starts_frame(d, at) { return .None }
+    let index = (d[at + 2] >> 4).to_u64()
+    if index == 0 || index == 15 { return .None }
+    let version = (d[at + 1] >> 3) & 3
+    let mpeg1 = version == 3
+    let kbits: [u64; 14] = if mpeg1 {
+        [32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320]
+    } else {
+        [8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160]
+    }
+    let rates: [u32; 3] = [44100, 48000, 32000]
+    let divisor: u32 = if mpeg1 { 1 } else if version == 2 { 2 } else { 4 }
+    let rate = rates[((d[at + 2] >> 2) & 3).to_u64()] / divisor
+    let samples: u64 = if mpeg1 { 1152 } else { 576 }
+    let padding = ((d[at + 2] >> 1) & 1).to_u64()
+    .Some(Header {
+        mpeg1
+        rate
+        channels: if d[at + 3] >> 6 == 3 { 1 } else { 2 }
+        samples
+        bytes: samples / 8 * kbits[index - 1] * 1000 / rate.to_u64() + padding
+        has_checksum: d[at + 1] & 1 == 0
+    })
+}
+
+priv fn Header.fits(a: Header, b: Header) -> bool {
+    a.mpeg1 == b.mpeg1 && a.rate == b.rate && a.channels == b.channels
+}
+
+/// What the encoder left in a first frame that has no sound.
+@derive(Copy)
+priv struct Info {
+    /// Frames of the song without this one.
+    frames: Option<u64>
+    /// Samples that were added in front of the song and behind it.
+    delay: Option<(u64, u64)>
+}
+
+priv fn has(d: [u8], at: u64, word: [u8]) -> bool {
+    at + word.len() <= d.len() && std.bytes.eq(d[at..(at + word.len())], word)
+}
+
+priv fn u32_at(d: [u8], at: u64) -> u64 {
+    std.bytes.load_u32_be(d, at).to_u64()
+}
+
+/// Reads the tag of Xing, LAME and Lavc, or that of Fraunhofer, from one frame.
+priv fn info_at(frame: [u8], h: Header) -> Option<Info> {
+    if has(frame, 36, b"VBRI") { return .Some(Info { frames: .None, delay: .None }) }
+    let side: u64 = if h.mpeg1 { if h.channels == 1 { 17 } else { 32 } } else { if h.channels == 1 { 9 } else { 17 } }
+    let at = 4 + side
+    if h.has_checksum && !has(frame, at, b"Xing") && !has(frame, at, b"Info") { at += 2 }
+    if !has(frame, at, b"Xing") && !has(frame, at, b"Info") { return .None }
+    let info = Info { frames: .None, delay: .None }
+    at += 4
+    if at + 4 > frame.len() { return .Some(info) }
+    let flags = frame[at + 3]
+    at += 4
+    if flags & 1 != 0 {
+        if at + 4 > frame.len() { return .Some(info) }
+        info.frames = .Some(u32_at(frame, at))
+        at += 4
+    }
+    if flags & 2 != 0 { at += 4 }
+    if flags & 4 != 0 { at += 100 }
+    if flags & 8 != 0 { at += 4 }
+    if at + 24 <= frame.len() && (has(frame, at, b"LAME") || has(frame, at, b"Lav")) {
+        let packed = u32_at(frame, at + 20) & 0xFFFFFF
+        info.delay = .Some((packed >> 12, packed & 0xFFF))
+    }
+    .Some(info)
+}
+
+/// What `mp3_step` did.
+@derive(Copy, Eq, Show)
+priv enum Step {
+    /// One small part of the work. There may be more to do with the bytes that are here.
+    Again,
+    /// Nothing can be done before more bytes come.
+    Hungry,
+    /// The song is read to its end.
+    Done,
+}
+
+/// Reads an MP3 piece by piece: `mp3_feed` it bytes, call `mp3_step` until it is
+/// `Hungry` and `mp3_take` the sound. `mp3_finish` says that no more bytes come. After a failure,
+/// `mp3_take` still gives what came before.
+priv struct Mp3 {
+    max_bytes: u64
+    fed: u64 = 0
+    /// Bytes that are not read yet start at `at`.
+    input: std.bytes.Bytes
+    at: u64 = 0
+    finished: bool = false
+    ended: bool = false
+    /// What is left of a tag that is being skipped.
+    skip: u64 = 0
+    tags_read: bool = false
+    /// The first frame. All others have its rate and channels.
+    first: Option<Header> = .None
+    free_format: bool = false
+    /// Bytes since the last frame that belong to none.
+    junk: u64 = 0
+    /// Frames that were decoded, and how many the encoder counted.
+    frames: u64 = 0
+    expected: Option<u64> = .None
+    /// Samples for each channel still to drop at the start, and to hold back for the end.
+    drop: u64 = 0
+    hold: u64 = 0
+    cut_off: bool = false
+    damaged: bool = false
+    /// Much that is no music is in front of the song or behind it. The song itself is whole.
+    wrapped: bool = false
+    /// A frame that is damaged could not be decoded and is silence.
+    rejected: bool = false
+    /// There was an information frame, so the song was not cut at the front.
+    informed: bool = false
+    /// Sound or its silence was given out. Until then rejected frames are only counted.
+    started: bool = false
+    unheard: u64 = 0
+    /// The frame before was rejected, so the next good one fades in.
+    gap: bool = false
+    /// The last samples of the left and the right side.
+    last: [i16; 2] = [0, 0]
+    state: Vec<u8>
+    pcm: Vec<i16>
+    /// Left and right alternating.
+    ready: Vec<i16>
+}
+
+priv fn mp3_new(max_bytes: u64) -> Mp3 {
+    Mp3 {
+        max_bytes
+        input: std.bytes.Bytes.new()
+        state: Vec.filled<u8>(STATE_BYTES, 0)
+        pcm: Vec.filled<i16>(2304, 0)
+        ready: []
+    }
+}
+
+priv fn mp3_feed(mut m: Mp3, bytes: [u8]) fails { Problem } {
+    if m.ended || m.finished { return }
+    if bytes.len() > m.max_bytes - m.fed {
+        m.ended = true
+        fail .TooLarge
+    }
+    m.fed += bytes.len()
+    // Moving the rest to the front only when it is the smaller part keeps this cheap.
+    if m.at * 2 > m.input.len() {
+        m.input.consume(m.at)
+        m.at = 0
+    }
+    m.input.push_bytes(bytes)
+}
+
+priv fn mp3_finish(mut m: Mp3) {
+    m.finished = true
+}
+
+/// The rate of the samples, or 0 before the first frame.
+priv fn mp3_rate(m: Mp3) -> u32 {
+    if m.first is .Some(h) { h.rate } else { 0 }
+}
+
+/// What was wrong with a song that could be read to its end.
+priv fn mp3_problem(m: Mp3) -> Option<Problem> {
+    if m.damaged || m.wrapped || m.rejected { .Some(.Damaged) } else if m.cut_off { .Some(.CutOff) } else { .None }
+}
+
+/// The samples since the last call, left and right alternating.
+priv fn mp3_take(mut m: Mp3) -> Vec<i16> {
+    let held = std.num.min(m.hold * 2, m.ready.len())
+    if m.ended {
+        // The samples behind the song are only there if its end is.
+        if !m.cut_off && !m.damaged { m.ready.truncate(m.ready.len() - held) }
+        return std.mem.replace(mut m.ready, [])
+    }
+    let rest = m.ready.slice(m.ready.len() - held, m.ready.len())
+    let out = std.mem.replace(mut m.ready, move rest)
+    out.truncate(out.len() - held)
+    out
+}
+
+priv fn Mp3.end(mut m: Mp3) -> Step {
+    m.ended = true
+    if m.junk > MAX_QUIET_JUNK { m.wrapped = true }
+    // Some encoders count the frame with the information, too.
+    if m.expected is .Some(n) && m.frames + 1 < n { m.cut_off = true }
+    .Done
+}
+
+priv fn not_music(free_format: bool) -> Problem {
+    if free_format { .FreeFormat } else { .NotASong }
+}
+
+/// Leaves out one byte that belongs to no frame, and all up to the next that could start one.
+priv fn Mp3.skip_junk(mut m: Mp3) -> Step fails { Problem } {
+    let d = m.input.view_of()
+    let next = std.bytes.find_byte(d, m.at + 1, d.len(), 0xFF)
+    m.junk += next - m.at
+    m.at = next
+    if m.junk <= MAX_JUNK { return .Again }
+    m.ended = true
+    if m.first is .None { fail not_music(m.free_format) }
+    m.damaged = true
+    .Done
+}
+
+/// Does one small part of the work.
+priv fn mp3_step(mut m: Mp3) -> Step needs { Decoder } fails { Problem } {
+    if m.ended { return .Done }
+    let here = m.input.len() - m.at
+    if m.skip > 0 {
+        let n = std.num.min(m.skip, here)
+        m.at += n
+        m.skip -= n
+        if m.skip == 0 { return .Again }
+        if !m.finished { return .Hungry }
+        m.ended = true
+        fail .CutOff
+    }
+    if !m.tags_read {
+        if here < 10 && !m.finished { return .Hungry }
+        if !has(m.input.view_of(), m.at, b"ID3") || here < 10 {
+            m.tags_read = true
+            return .Again
+        }
+        m.skip = tag_bytes(m.input.view_of()[m.at..(m.at + 10)]) catch { e => { m.ended = true; fail e } }
+        return .Again
+    }
+    if here < 4 {
+        if !m.finished { return .Hungry }
+        if m.first is .None {
+            m.ended = true
+            fail not_music(m.free_format)
+        }
+        return m.end()
+    }
+    let d = m.input.view_of()
+    if m.junk == 0 {
+        if m.first is .None {
+            m.free_format = starts_frame(d, m.at) && d[m.at + 2] >> 4 == 0
+        } else if d[m.at] == 'A' {
+            // An APE tag with a picture can be longer than the junk a song may have.
+            if here < 8 && !m.finished { return .Hungry }
+            if has(d, m.at, b"APETAGEX") { return m.end() }
+        }
+    }
+    let .Some(h) = header_at(d, m.at) else { return m.skip_junk()? }
+    let end = m.at + h.bytes
+    let known = if m.first is .Some(first) { first.fits(h) } else { false }
+    if known && m.junk == 0 {
+        if end > d.len() {
+            if !m.finished { return .Hungry }
+            m.cut_off = true
+            return m.end()
+        }
+    } else {
+        // Any four bytes can look like a header, so ask for a second one behind the frame.
+        if end + 4 > d.len() && !m.finished { return .Hungry }
+        if end > d.len() { return m.skip_junk()? }
+        if end + 4 <= d.len() {
+            let .Some(next) = header_at(d, end) else { return m.skip_junk()? }
+            if !next.fits(h) { return m.skip_junk()? }
+        }
+        if m.first is .Some(_) && !known {
+            if m.junk > 0 { return m.skip_junk()? }
+            m.ended = true
+            fail .FormatChange
+        }
+    }
+    if m.junk > 0 && m.first is .Some(_) { m.damaged = true }
+    if m.junk > MAX_QUIET_JUNK && m.first is .None { m.wrapped = true }
+    m.junk = 0
+    m.at = end
+    if m.first is .None {
+        m.first = .Some(h)
+        if info_at(m.input.view_of()[(end - h.bytes)..end], h) is .Some(info) {
+            m.informed = true
+            m.expected = info.frames
+            if info.delay is .Some(delay) {
+                m.drop = delay.0 + DECODER_DELAY
+                m.hold = if delay.1 > DECODER_DELAY { delay.1 - DECODER_DELAY } else { 0 }
+            }
+            return .Again
+        }
+    }
+    m.decode(end - h.bytes, h)
+    .Again
+}
+
+/// The length of an ID3v2 tag from its first 10 bytes.
+priv fn tag_bytes(d: [u8]) -> u64 fails { Problem } {
+    let size: u64 = 0
+    for i in 6..10 {
+        if d[i] >= 0x80 { fail .BadTag }
+        size = size << 7 | d[i].to_u64()
+    }
+    if d[3] == 0xFF || d[4] == 0xFF || size > MAX_TAG { fail .BadTag }
+    let footer: u64 = if d[5] & 0x10 != 0 { 10 } else { 0 }
+    10 + size + footer
+}
+
+/// Decodes the frame at `at` and puts its sound into `ready`.
+priv fn Mp3.decode(mut m: Mp3, at: u64, h: Header) needs { Decoder } {
+    for i in 0..2304 { m.pcm[i] = 0 }
+    let out: [u32; 1] = [0]
+    let got = Decoder.decode(mut m.state.items.slice_mut(0, STATE_BYTES), m.input.view_of()[at..(at + h.bytes)], mut m.pcm.items.slice_mut(0, 2304), mut out)
+    let good = got == h.samples.to_i64() && out[0].to_u64() == h.channels
+    m.frames += 1
+    if !good {
+        // Usually a frame that needs bytes of one that is missing. Silence keeps the time right.
+        m.gap = true
+        if !m.started && !m.informed && m.unheard < MAX_UNHEARD {
+            m.unheard += 1
+            return
+        }
+        m.rejected = true
+        // The sound before goes to silence over a few milliseconds, to make no click.
+        for i in 0..h.samples {
+            for side in 0..h.channels {
+                let left_over = DECLICK - std.num.min(i + 1, DECLICK)
+                m.pcm[i * h.channels + side] = (m.last[side].to_i64() * left_over.to_i64() / DECLICK.to_i64()).to_i16()
+            }
+        }
+        // With the frames that were only counted, if there are any: nothing was heard before them.
+        for _ in 0..(m.unheard + 1) { m.push(h) }
+        m.unheard = 0
+        m.started = true
+        m.last = [0, 0]
+        return
+    }
+    if m.gap {
+        if !m.started {
+            // The silence in front of the first good frame keeps the time, too.
+            let sound = m.pcm.clone()
+            for i in 0..2304 { m.pcm[i] = 0 }
+            for _ in 0..m.unheard { m.push(h) }
+            for i in 0..2304 { m.pcm[i] = sound[i] }
+        }
+        for i in 0..DECLICK {
+            for side in 0..h.channels {
+                let n = i * h.channels + side
+                m.pcm[n] = (m.pcm[n].to_i64() * i.to_i64() / DECLICK.to_i64()).to_i16()
+            }
+        }
+        m.gap = false
+    }
+    m.unheard = 0
+    m.started = true
+    m.push(h)
+    let end = (h.samples - 1) * h.channels
+    m.last = [m.pcm[end], m.pcm[end + h.channels - 1]]
+}
+
+/// Adds the frame in `pcm` to `ready`, without what is still to drop.
+priv fn Mp3.push(mut m: Mp3, h: Header) {
+    let from = std.num.min(m.drop, h.samples)
+    m.drop -= from
+    for i in from..h.samples {
+        let left = m.pcm[i * h.channels]
+        m.ready.push(left)
+        m.ready.push(if h.channels == 2 { m.pcm[i * 2 + 1] } else { left })
+    }
+}

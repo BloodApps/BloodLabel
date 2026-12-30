@@ -7,6 +7,7 @@ pub shareable extern service Native {
     fn write(id: u64, samples: [i16]) -> i64 = "br_sound_write"
     fn read(id: u64, mut samples: [i16]) -> i64 = "br_sound_read"
     fn drain(id: u64) -> i64 = "br_sound_drain"
+    fn waiting(id: u64) -> i64 = "br_sound_waiting"
     fn stop(id: u64) = "br_sound_stop"
     fn close(id: u64) = "br_sound_close"
     fn list(direction: i32, mut out: [u8]) -> i64 = "br_sound_list"
@@ -157,6 +158,12 @@ pub fn Playback.write(p: Playback, samples: [i16]) needs { Native } fails { Erro
 /// Waits until everything written has been played, also what another task writes meanwhile.
 pub fn Playback.drain(p: Playback) needs { Native } fails { Error } {
     let _ = check(Native.drain(p.id))?
+}
+
+/// How many frames were written and are not heard yet: the buffer of the stream and the delay of
+/// the device. Answers at once. It is an estimate, because the server reports it now and then.
+pub fn Playback.waiting(p: Playback) -> u64 needs { Native } fails { Error } {
+    check(Native.waiting(p.id))?
 }
 
 /// Silences the stream at once and drops what is still buffered. A `write` or `drain` that

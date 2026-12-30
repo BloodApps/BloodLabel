@@ -1,0 +1,530 @@
+namespace player
+
+// The player as the app sees it. Three tasks take part:
+//
+//   app      calls the functions of `Player`. They only put a command into a queue or copy a few
+//            numbers, so they never wait for a file, a decoder or the speaker.
+//   sound    `play_sound`, owns the `Mixer` and all samples. It does nothing that can take long
+//            except waiting for the speaker, so a busy window or a slow file makes no gap.
+//   loading  `load_songs`, reads files and decodes. It hands finished pages to the sound task.
+
+/// A song that `Player.load_file` or `Player.open_stream` made known. Two versions of a song are
+/// two of these.
+@derive(Copy, Eq, Show)
+pub struct Song {
+    priv id: u64
+}
+
+/// How far a song is loaded.
+pub struct SongInfo {
+    /// The length of the loaded part in milliseconds. It is the length of the song once
+    /// `complete` is true.
+    pub loaded_ms: u64
+    /// Nothing more comes, because the song is loaded or because of `problem`.
+    pub complete: bool
+    /// Why the song does not play, or not all of it. `Problem.text` has a sentence for the user.
+    /// With a `loaded_ms` above 0 the loaded part still plays.
+    pub problem: Option<Problem>
+}
+
+/// What is heard at one moment, for one picture.
+pub struct Moment {
+    /// Follows a command after a few milliseconds.
+    pub state: State
+    /// The chosen song.
+    pub song: Option<Song>
+    /// The position in the song that is heard now. After a jump it is the new place at once.
+    pub position_ms: u64
+    /// The root mean square of the last few milliseconds: 0 is silence, and a full sine is 0.71.
+    /// Measured before the volume, so a picture moves also when the music is quiet.
+    pub loudness: f32
+    /// How strong each range of tones is, from low to high: 0 is silence, and a full sine gives
+    /// about 1 in its band. See `band_start` for the frequencies.
+    pub bands: [f32; 16]
+    /// Why there is no speaker at the moment. The player tries again by itself, and the position
+    /// stays until then.
+    pub speaker: Option<sound.Error>
+}
+
+/// Plays one song at a time and switches between its versions.
+///
+/// `Player.run` does the work on a task of its own; all other functions return at once and may be
+/// called from any task, before `run` too. Everything that was loaded stays in memory, about
+/// 11 MB for each minute of a song, until `Player.forget`. Nothing is written to disk.
+///
+/// Close it with `Player.close` after `run` has returned.
+pub struct Player {
+    priv commands: std.sync.Channel<Command>
+    priv work: std.sync.Channel<Work>
+    priv shown: std.sync.Mutex<Shown>
+    priv meter: std.sync.Mutex<Meter>
+    priv last_song: std.sync.Atomic<u64>
+    priv silent: std.sync.WaitFlag
+    priv device: str
+}
+
+/// What the sound task has to do.
+priv enum Command {
+    Add { song: u64 },
+    Page { song: u64, samples: Vec<i16> },
+    Complete { song: u64, problem: Option<Problem> },
+    Forget { song: u64 },
+    Play { song: u64 },
+    Pause,
+    Resume,
+    Jump { frame: u64 },
+    Switch { song: u64 },
+    Versions { songs: Vec<u64> },
+    Next,
+    Volume { volume: f32 },
+    Quit,
+}
+
+/// What the loading task has to do.
+priv enum Work {
+    File { song: u64, path: str },
+    Stream { song: u64 },
+    Bytes { song: u64, bytes: Vec<u8> },
+    Finish { song: u64 },
+    CutOff { song: u64 },
+    Forget { song: u64 },
+}
+
+priv struct Known {
+    song: u64
+    frames: u64 = 0
+    complete: bool = false
+    problem: Option<Problem> = .None
+}
+
+/// What the app may see. The lock is only ever held for a copy of a few kilobytes.
+priv struct Shown {
+    trail: Trail
+    state: State = .Idle
+    song: Option<u64> = .None
+    position: u64 = 0
+    visit: u64 = 0
+    visit_at: u64 = 0
+    songs: Vec<Known>
+    speaker: Option<sound.Error> = .None
+    /// For `load_songs`, which ends a speaker that hangs.
+    output: Option<sound.Playback> = .None
+}
+
+/// How long `run` waits for the speaker after `quit`.
+priv const QUIT_NS: u64 = 2000000000
+/// How long to wait before the next try to open a speaker.
+priv const RETRY_NS: u64 = 500000000
+
+/// `device` is a `sound.Device.id`, or `""` for the default speaker of the system.
+pub fn Player.new(device: str) -> Player {
+    Player {
+        commands: std.sync.Channel.unbounded()
+        work: std.sync.Channel.unbounded()
+        shown: std.sync.Mutex.new(Shown { trail: trail_new(), songs: [] })
+        meter: std.sync.Mutex.new(meter_new())
+        last_song: std.sync.Atomic.new(0)
+        silent: std.sync.WaitFlag.new()
+        device: device.clone()
+    }
+}
+
+/// Plays until `Player.quit`, and then fades out. Start it once, on a task of its own. It needs
+/// real threads, `std.tasks.PoolTasks`, and at least two of them. A missing speaker does not end
+/// it: the player tries again by itself.
+///
+///     let p = player.Player.new("")
+///     scope {
+///         let running = fork { p.run() }
+///         p.play(p.load_file(path))
+///         // Draw until the window closes. Every picture asks `p.moment()`.
+///         p.quit()
+///         std.tasks.Task.join_ok(move running)
+///     }
+///     p.close()
+pub fn Player.run(p: Player) needs { Decoder, sound.Native, std.sys.Fs, std.tasks.Tasks } {
+    scope {
+        let loading = fork { load_songs(p) }
+        play_sound(p)
+        p.silent.notify_all()
+        std.tasks.Task.join_ok(move loading)
+    }
+    std.sync.Channel.close(p.commands)
+}
+
+/// Ends `Player.run`. The music fades out, which takes about a tenth of a second.
+pub fn Player.quit(p: Player) {
+    p.tell(.Quit)
+    std.sync.Channel.close(p.work)
+}
+
+/// Frees everything. `Player.run` must have returned.
+pub fn Player.close(move p: Player) {
+    let Player { commands, work, shown, meter, last_song: _, silent, device: _ } = move p
+    std.sync.Channel.release(move commands)
+    std.sync.Channel.release(move work)
+    let _ = std.sync.Mutex.into_inner(move shown)
+    let _ = std.sync.Mutex.into_inner(move meter)
+    std.sync.WaitFlag.close(move silent)
+}
+
+priv fn Player.tell(p: Player, move command: Command) {
+    // After `run` has ended the queue is closed, and nothing is left to do.
+    let _ = p.commands.try_send(move command)
+}
+
+priv fn Player.ask(p: Player, move work: Work) {
+    let _ = p.work.try_send(move work)
+}
+
+priv fn Player.add(p: Player) -> u64 {
+    let song = p.last_song.fetch_add(1, .Relaxed) + 1
+    p.shown.with { mut s => s.songs.push(Known { song }) }
+    p.tell(.Add { song })
+    song
+}
+
+/// Loads an MP3 or WAV file. It can be played at once: it starts when the first half second is
+/// there. `Player.song_info` says when it is loaded or why it cannot be.
+pub fn Player.load_file(p: Player, path: str) -> Song {
+    let id = p.add()
+    p.ask(.File { song: id, path: path.clone() })
+    Song { id }
+}
+
+/// Makes a song from an MP3 that is still loading. Give it the bytes with `Player.feed`, and
+/// then call `Player.finish` or `Player.cut_off`. After one of the two, more bytes and calls are
+/// ignored, and all three do nothing to a song from a file.
+pub fn Player.open_stream(p: Player) -> Song {
+    let id = p.add()
+    p.ask(.Stream { song: id })
+    Song { id }
+}
+
+/// Adds the next bytes of a stream, in pieces of any size. The song does not play beyond them:
+/// it waits, and goes on by itself when half a second more is there.
+pub fn Player.feed(p: Player, song: Song, move bytes: Vec<u8>) {
+    p.ask(.Bytes { song: song.id, bytes: move bytes })
+}
+
+/// Says that a stream is complete.
+pub fn Player.finish(p: Player, song: Song) {
+    p.ask(.Finish { song: song.id })
+}
+
+/// Says that a stream broke and nothing more comes. What is there plays, and the problem of the
+/// song is `CutOff`.
+pub fn Player.cut_off(p: Player, song: Song) {
+    p.ask(.CutOff { song: song.id })
+}
+
+/// Frees a song. If it plays, it fades out first. The `Song` is of no use after that.
+pub fn Player.forget(p: Player, song: Song) {
+    p.shown.with { mut s => s.songs.retain { k => k.song != song.id } }
+    p.ask(.Forget { song: song.id })
+    p.tell(.Forget { song: song.id })
+}
+
+/// Plays a song from its start. Another one that plays fades out.
+pub fn Player.play(p: Player, song: Song) {
+    p.tell(.Play { song: song.id })
+}
+
+/// Fades out and keeps the position.
+pub fn Player.pause(p: Player) {
+    p.tell(.Pause)
+}
+
+/// Goes on after `Player.pause`. At the end of a song it starts the song again.
+pub fn Player.resume(p: Player) {
+    p.tell(.Resume)
+}
+
+/// Goes to a position in the song, playing or paused as before. A place that is not loaded yet
+/// is played as soon as it is there. Behind the end is the end.
+pub fn Player.jump(p: Player, position_ms: u64) {
+    let frame = std.num.min(position_ms, 1000000000) * (RATE.to_u64() / 1000)
+    p.tell(.Jump { frame })
+}
+
+/// Sets the volume from 0 to 1. It glides there, so a slider may call this for every picture.
+pub fn Player.set_volume(p: Player, volume: f32) {
+    p.tell(.Volume { volume })
+}
+
+/// Switches to another version at the same position, to compare them, playing or paused as before.
+///
+/// A version that is shorter than the position ends playback when it plays: the state is `Ended`
+/// and the position is its end, and switching back goes on from there. Paused, the position stays, but
+/// `Player.resume` then starts the shorter version from its beginning. A version that still loads
+/// waits until it is there, or ends when it turns out to be shorter. `Player.next_version` does
+/// the same.
+pub fn Player.switch_to(p: Player, song: Song) {
+    p.tell(.Switch { song: song.id })
+}
+
+/// Sets the versions that `Player.next_version` goes through, in this order.
+pub fn Player.set_versions(p: Player, versions: [Song]) {
+    p.tell(.Versions { songs: [v.id for v in versions] })
+}
+
+/// Switches to the next version of `Player.set_versions` at the same position, and from the last
+/// to the first. To hear it from the start, `Player.jump` to 0.
+pub fn Player.next_version(p: Player) {
+    p.tell(.Next)
+}
+
+/// How far a song is loaded, or `None` after `Player.forget`.
+pub fn Player.song_info(p: Player, song: Song) -> Option<SongInfo> {
+    p.shown.with { mut s =>
+        let found: Option<SongInfo> = .None
+        for k in s.songs {
+            if k.song == song.id {
+                found = .Some(SongInfo { loaded_ms: to_ms(k.frames), complete: k.complete, problem: k.problem.clone() })
+            }
+        }
+        found
+    }
+}
+
+/// What is heard now. Call it once for each picture.
+pub fn Player.moment(p: Player) -> Moment {
+    let samples = Vec.filled<f32>(WINDOW, 0.0)
+    let m = p.shown.with { mut s =>
+        let now = trail_heard(mut s.trail, std.perf.now_ns())
+        trail_window(s.trail, now, mut samples)
+        let position = s.position
+        if trail_mark(s.trail, now) is .Some(mark) {
+            position = if mark.visit == s.visit { mark.position } else { s.visit_at }
+        }
+        let song: Option<Song> = if s.song is .Some(id) { .Some(Song { id }) } else { .None }
+        Moment { state: s.state, song, position_ms: to_ms(position), loudness: 0.0, bands: [0.0; 16], speaker: s.speaker }
+    }
+    let levels = p.meter.with { mut meter => meter_read(mut meter, samples) }
+    Moment { loudness: levels.loudness, bands: levels.bands, ..m }
+}
+
+priv fn to_ms(frames: u64) -> u64 {
+    frames / (RATE.to_u64() / 1000)
+}
+
+/// Does one command. Returns `false` for `Quit`.
+priv fn obey(p: Player, mut m: Mixer, move command: Command) -> bool {
+    match move command {
+        .Add { song } => mixer_add_song(mut m, song)
+        .Page { song, samples } => {
+            p.note(song) { mut k => k.frames += samples.len() / 2 }
+            mixer_add_page(mut m, song, move samples)
+        }
+        .Complete { song, problem } => {
+            p.note(song) { mut k =>
+                k.complete = true
+                k.problem = problem.clone()
+            }
+            mixer_complete(mut m, song, move problem)
+        }
+        .Forget { song } => mixer_forget(mut m, song)
+        .Play { song } => mixer_play(mut m, song)
+        .Pause => mixer_pause(mut m)
+        .Resume => mixer_resume(mut m)
+        .Jump { frame } => mixer_jump(mut m, frame)
+        .Switch { song } => mixer_switch(mut m, song)
+        .Versions { songs } => mixer_set_versions(mut m, move songs)
+        .Next => mixer_next(mut m)
+        .Volume { volume } => mixer_set_volume(mut m, volume)
+        .Quit => return false
+    }
+    true
+}
+
+/// Changes what the app sees of a song, if it still knows it.
+priv fn Player.note(p: Player, song: u64, change: (mut Known) -> ()) {
+    p.shown.with { mut s =>
+        for k in mut s.songs { if k.song == song { change(mut k) } }
+    }
+}
+
+priv fn show(p: Player, m: Mixer) {
+    p.shown.with { mut s =>
+        s.state = mixer_state(m)
+        s.song = mixer_song(m)
+        s.position = mixer_position(m)
+        s.visit = m.visit
+        s.visit_at = m.visit_at
+    }
+}
+
+priv fn show_speaker(p: Player, output: Option<sound.Playback>, problem: Option<sound.Error>) {
+    p.shown.with { mut s =>
+        s.output = output
+        s.speaker = problem
+    }
+}
+
+/// Waits for a command and does it and all others that came. Returns `false` when it is time to
+/// end. `timeout_ns` 0 does not wait.
+priv fn listen(p: Player, mut m: Mixer, timeout_ns: u64) -> bool {
+    let wait = timeout_ns
+    let go_on = true
+    loop {
+        let next = p.commands.recv_timeout(wait)
+        match move next {
+            .Ok(command) => { if !obey(p, mut m, move command) { go_on = false } }
+            .Err(e) => {
+                if e is .Closed { go_on = false }
+                break
+            }
+        }
+        wait = 0
+    }
+    // The app gave up on this task without `quit`.
+    go_on && !std.tasks.scope_cancelled()
+}
+
+/// The sound task. It writes 10 ms at a time, and the speaker holds about 100 ms.
+priv fn play_sound(p: Player) needs { sound.Native } {
+    let m = mixer_new()
+    let output: Option<sound.Playback> = .None
+    let out = Vec.filled<i16>(2 * BLOCK, 0)
+    let mono = Vec.filled<f32>(BLOCK, 0.0)
+    let quitting = false
+    let patience: u64 = 0
+    while !quitting || (!mixer_resting(m) && output is .Some(_)) {
+        // Nothing to play: sleep until something changes.
+        if mixer_resting(m) { patience = std.u64.MAX }
+        if !quitting && !listen(p, mut m, patience) {
+            quitting = true
+            mixer_pause(mut m)
+        }
+        patience = 0
+        show(p, m)
+        if mixer_resting(m) { continue }
+        if output is .None {
+            if quitting { break }
+            match (try sound.Playback.open(sound.Format { rate: RATE, channels: 2 }, p.device)) {
+                .Ok(speaker) => {
+                    output = .Some(speaker)
+                    show_speaker(p, output, .None)
+                }
+                .Err(e) => {
+                    show_speaker(p, .None, .Some(e))
+                    patience = RETRY_NS
+                    continue
+                }
+            }
+            mixer_restart(mut m)
+        }
+        let mark = Mark { position: mixer_position(m), visit: m.visit }
+        mixer_render(mut m, mut out, mut mono)
+        let .Some(speaker) = output else { continue }
+        let written = try {
+            speaker.write(out.view_of())?
+            speaker.waiting()?
+        }
+        match written {
+            .Ok(waiting) => p.shown.with { mut s =>
+                trail_push(mut s.trail, mono, mark)
+                trail_sync(mut s.trail, waiting, std.perf.now_ns())
+            }
+            .Err(e) => {
+                // The speaker was unplugged, for example. Open the one that is there now.
+                speaker.close()
+                output = .None
+                show_speaker(p, output, .Some(e))
+                // What was still on its way is not heard any more.
+                p.shown.with { mut s => trail_sync(mut s.trail, 0, std.perf.now_ns()) }
+                patience = RETRY_NS / 5
+            }
+        }
+        show(p, m)
+    }
+    if output is .Some(speaker) {
+        speaker.drain() catch { e => show_speaker(p, output, .Some(e)) }
+        speaker.close()
+        show_speaker(p, .None, .None)
+    }
+}
+
+/// A song on its way into the player.
+priv struct Job {
+    song: u64
+    intake: Intake
+    /// There may be work to do without new bytes.
+    busy: bool = true
+}
+
+/// The loading task. While it has work it does a little for each song in turn, so that a long
+/// file does not hold up a stream.
+priv fn load_songs(p: Player) needs { Decoder, sound.Native, std.sys.Fs } {
+    let jobs: Vec<Job> = []
+    loop {
+        let busy = jobs.any { j => j.busy }
+        let next = p.work.recv_timeout(if busy { 0 } else { std.u64.MAX })
+        // `quit` closes the queue. What is still waiting or loading is of no use then.
+        if p.work.is_closed() || std.tasks.scope_cancelled() { break }
+        match move next {
+            .Ok(work) => { take_work(p, mut jobs, move work); continue }
+            .Err(_) => {}
+        }
+        for j in mut jobs { if j.busy { work_on(p, mut j) } }
+        jobs.retain { j => !j.intake.done }
+    }
+    // A sound server that hangs would hold up the end of the app.
+    if !p.silent.wait_timeout(QUIT_NS) {
+        let output = p.shown.with { mut s => s.output }
+        if output is .Some(speaker) { speaker.stop() }
+    }
+}
+
+priv fn take_work(p: Player, mut jobs: Vec<Job>, move work: Work) needs { std.sys.Fs } {
+    match move work {
+        .File { song, path } => {
+            let intake = read_file(path)
+            jobs.push(Job { song, intake: move intake })
+        }
+        .Stream { song } => jobs.push(Job { song, intake: intake_stream(MAX_FRAMES) })
+        .Bytes { song, bytes } => {
+            for j in mut jobs { if j.song == song { intake_feed(mut j.intake, bytes); j.busy = true } }
+        }
+        .Finish { song } => {
+            for j in mut jobs { if j.song == song { intake_finish(mut j.intake); j.busy = true } }
+        }
+        .CutOff { song } => {
+            for j in mut jobs { if j.song == song { intake_cut_off(mut j.intake); j.busy = true } }
+        }
+        .Forget { song } => jobs.retain { j => j.song != song }
+    }
+}
+
+priv fn read_file(path: str) -> Intake needs { std.sys.Fs } {
+    try {
+        let bytes = std.sys.Fs.read_regular_bounded(path, MAX_WAV_BYTES)?
+        intake_file(std.bytes.Bytes.into_vec(move bytes), MAX_FRAMES)
+    } catch {
+        std.sys.IoError { kind, .. } => intake_failed(why(path, kind))
+    }
+}
+
+priv fn why(path: str, kind: std.sys.IoKind) -> Problem needs { std.sys.Fs } {
+    match kind {
+        .NotFound => .Unreadable { detail: "it does not exist" }
+        .Denied | .NotPermitted => .Unreadable { detail: "access is denied" }
+        .IsDir => .Unreadable { detail: "it is a folder" }
+        // `read_regular_bounded` says this for a file that is too large, and for a pipe or device.
+        .Invalid => if is_file(path) { .TooLarge } else { .Unreadable { detail: "it is not a file" } }
+        _ => .Unreadable { detail: "the system reports $kind" }
+    }
+}
+
+priv fn is_file(path: str) -> bool needs { std.sys.Fs } {
+    try { std.sys.Fs.stat(path)?.kind == .File } catch { std.sys.IoError { .. } => false }
+}
+
+/// Does a few milliseconds of work for one song and passes on what is finished.
+priv fn work_on(p: Player, mut j: Job) needs { Decoder } {
+    let pages: Vec<Vec<i16>> = []
+    let step = intake_step(mut j.intake, mut pages)
+    for page in move pages { p.tell(.Page { song: j.song, samples: move page }) }
+    if step is .Hungry { j.busy = false }
+    if step is .Done { p.tell(.Complete { song: j.song, problem: j.intake.problem.clone() }) }
+}

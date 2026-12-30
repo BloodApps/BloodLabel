@@ -161,6 +161,7 @@ priv fn unsupported() needs { Native } {
     let p = Playback { id: 1, channels: 1 }
     assert (try p.write(silence(1).view_of())) is .Err(.Unsupported)
     assert (try p.drain()) is .Err(.Unsupported)
+    assert (try p.waiting()) is .Err(.Unsupported)
     p.stop()
     p.close()
 }
@@ -400,6 +401,30 @@ test "every sample arrives once and in order" {
             assert good == 30000
         }
     } }
+}
+
+/// The app shows what is heard now, so it must know how far the speaker is behind the writer.
+@target(os: "linux")
+test "says how much sound is still on its way" {
+    provide { Native } { provide { std.tasks.PoolTasks } { provide { std.sys.Host } {
+        if server_runs() {
+            let rig = Rig.load_with("waiting", exact())?
+            let p = Playback.open(full_rate(), rig.sink)?
+            assert p.waiting()? == 0
+            // 200 ms in a buffer of 100 ms: the last half is on its way when `write` returns.
+            p.write(tone(9600).view_of())?
+            let full = p.waiting()?
+            pause(40)
+            let later = p.waiting()?
+            p.drain()?
+            p.close()
+            assert (try p.waiting()) is .Err(.Closed)
+            rig.remove()
+            let _ = dbg("on its way: $full frames, 40 ms later $later")
+            assert full > 2400 && full < 9600
+            assert later < full && full - later > 960
+        }
+    } } }
 }
 
 priv fn write_times(p: Playback, times: u64) needs { Native } fails { Error } {
