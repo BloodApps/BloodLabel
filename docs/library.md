@@ -30,7 +30,7 @@ The library folder is never inside the source code repository.
         versions/
           <Suno id>.json          one small file per version, no sound
           .trash/                 see "Trash"
-        .trash/                   the old sound while the app changes it
+        .trash/                   sounds of versions that were chosen before
       .trash/
   .trash/
   .bloodlabel-tmp/                unfinished writes, only the app uses it
@@ -156,7 +156,7 @@ Only the lyrics, exactly as written.
 
 Pictures are PNG. The sound is WAV or MP3, whichever Suno's download gave. The app checks only how the file begins. If both `song.wav` and `song.mp3` exist, `song.wav` counts.
 
-The sound always belongs to `chosen_version`. When the user chooses another version, the app removes the sound of the old one. Anyone who changes `chosen_version` by hand has to remove or replace the sound, too.
+The sound always belongs to `chosen_version`. When the user chooses another version, the app moves the sound of the old one into the `.trash` folder of the song. It is never deleted, because a download can cost money. Anyone who changes `chosen_version` by hand has to remove or replace the sound, too.
 
 ## Folder names
 
@@ -199,6 +199,8 @@ Deleting moves the folder or file, complete, into the `.trash` folder next to it
 - a song into `<artist>/songs/.trash/<number>/`
 - a version into `<song>/versions/.trash/<number>/`
 
+Choosing another version moves the replaced sound into `<song>/.trash/<number>/`. The app does not list it there, and the file does not say which version it belongs to.
+
 The highest number was deleted last. Undo moves it back. If the name is taken by then, an artist or song gets ` (2)`; a version with the same id is refused. Because the trash of an artist's songs lies in the artist's folder, undo still works after the artist was renamed.
 
 To undo by hand, move the folder back. Nothing empties the trash by itself. To free the space, delete the `.trash` folders in a file manager.
@@ -208,7 +210,7 @@ To undo by hand, move the folder back. Nothing empties the trash by itself. To f
 - Everything new is first written completely into `.bloodlabel-tmp`, forced to the disk, and then moved to its place in one step. So a file holds either the old or the new content, and a new artist or song is there completely or not at all. A full disk is noticed before anything changes.
 - After a crash, `.bloodlabel-tmp` can hold leftovers. The app deletes this folder when it opens the library, unless another app is writing right now.
 - Renaming takes two steps. After a crash in between, the new name is saved and the folder still has the old one.
-- Choosing another version first moves the old sound to `<song>/.trash/<number>/`, and removes it from there once everything is done. After a crash in between, the song may have no sound, but never the sound of another version. The old sound is then still in that folder.
+- Choosing another version first moves the old sound to `<song>/.trash/<number>/`, where it stays. After a crash in between, the song may have no sound, but never the sound of another version.
 - If the app runs twice, each change waits until the other app has finished its own. The apps lock `.bloodlabel.lock` for that. The system ends the lock when an app crashes, so a file that is still there blocks nothing. Do not delete it while the app runs.
 - Some network disks have no locks. There, leftovers in `.bloodlabel-tmp` stay until you delete them, and of two changes to the same file in the same instant one can be lost.
 

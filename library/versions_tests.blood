@@ -68,8 +68,7 @@ test "deleted versions" {
     provide { std.sys.MemFs } {
         let song = one_song()?
         let lib = Library.open("/l")?
-        song.value.chosen_version = .Some(ID)
-        lib.save(mut song)?
+        lib.choose(mut song, ID, [])?
         let deleted = lib.delete_version(lib.create_version(song, quiet())?)?
         assert deleted.name == "$ID.json"
         assert version_ids(lib, song)?.is_empty()

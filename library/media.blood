@@ -64,9 +64,10 @@ pub fn Library.sound(_lib: Library, song: Entry<Song>) -> Option<str> needs { st
 }
 
 /// Makes `suno_id` the chosen version and saves `song` with all other changes. `sound` is a whole
-/// WAV or MP3 file, or empty if it was not downloaded. The sound of the old version is removed,
-/// but choosing the same version again without a sound keeps it. Whether there is a version with
-/// this id is not checked.
+/// WAV or MP3 file, or empty if it was not downloaded. The sound of the old version moves into the
+/// `.trash` folder of the song, and `deleted_versions` does not list it. Choosing the version that
+/// the file already has, without a sound, keeps the sound. Whether there is a version with this id
+/// is not checked.
 ///
 /// Fails like `Library.save`, with `UnknownSound`, and with `Link` or `Damaged` if something else
 /// than a file is in the place of the sound; then nothing has changed. After an `IoError`,
@@ -76,6 +77,9 @@ pub fn Library.choose(lib: Library, mut song: Entry<Song>, suno_id: str, sound: 
     let sound_file = if sound.is_empty() { "" } else { sound_name(sound)? }
     let lock = hold(lib)?
     defer release(move lock)
+    // What the file says counts, because the sound belongs to that. The caller can have changed
+    // the field in `song.value`.
+    song.value.chosen_version = from_text<Song>(song.file, song.seen.view_of())?.chosen_version
     if sound.is_empty() && song.value.chosen_version == .Some(suno_id.clone()) { return save_entry(lib, mut song)? }
     let folder = song.folder()
     // `song.value` changes only once the file has: a save after a failure must not pair the new
@@ -106,6 +110,8 @@ pub fn Library.choose(lib: Library, mut song: Entry<Song>, suno_id: str, sound: 
             sync_dir(aside)?
             sync_dir(folder)?
         }
+        // Once more, right before the file is replaced.
+        if read_or_empty(song.file)? != song.seen { fail .ChangedOnDisk { path: song.file.clone() } }
         move_item("$slot/song.json", song.file)?
     } catch {
         error => {
@@ -121,7 +127,6 @@ pub fn Library.choose(lib: Library, mut song: Entry<Song>, suno_id: str, sound: 
         move_item("$slot/sound", "$folder/$sound_file")?
         sync_dir(folder)?
     }
-    if !old.is_empty() { discard(aside) }
 }
 
 priv fn sound_names() -> Vec<str> { ["song.wav", "song.mp3"] }

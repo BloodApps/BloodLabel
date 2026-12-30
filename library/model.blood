@@ -81,7 +81,7 @@ pub struct Song {
     /// Other settings for Suno, stored as they are. An object.
     pub settings: std.json.Value = std.json.Value.Object { keys: std.buf.new<str>(), values: std.buf.new<std.json.Value>() },
     /// The `suno_id` of the version to keep. Change it with `Library.choose`, which also takes
-    /// care of the sound.
+    /// care of the sound. `Library.save` refuses another one.
     pub chosen_version: Option<str> = .None,
     pub credits: Vec<Person> = [],
     pub ai_use: AiUse = AiUse { lyrics: .None, music: .None, voice: .None },

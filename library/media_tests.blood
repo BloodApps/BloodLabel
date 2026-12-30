@@ -128,7 +128,6 @@ test "choose a version" {
         assert lib.sound(song)? == .Some("$FOLDER/song.wav")
         assert std.sys.Fs.read("$FOLDER/song.wav")? == wav("2")
         assert !std.sys.Fs.exists("$FOLDER/song.mp3")?
-        assert std.sys.Fs.list("$FOLDER/.trash")?.is_empty()
         // Other changes are saved with it.
         assert first_song()?.value == song.value
         assert first_song()?.value.state is .Kept
@@ -218,7 +217,7 @@ test "songs on a real disk" {
         assert [item.name.clone() for item in list_or_empty(song.folder())?] == [
             ".trash", "cover.png", "lyrics.txt", "song.json", "song.wav", "versions",
         ]
-        assert std.sys.Fs.list("${song.folder()}/.trash")?.is_empty()
+        assert std.sys.Fs.exists("${song.folder()}/.trash/1/song.mp3")?
         lib.undo(lib.delete_song(song)?)?
         let listed = lib.songs(artist)?
         assert listed.entries[0].value == song.value
@@ -240,5 +239,81 @@ test "a sound placed by hand" {
         lib.choose(mut song, "two", [])?
         assert lib.sound(song)?.is_none()
         assert !std.sys.Fs.exists("$FOLDER/song.mp3")?
+    }
+}
+
+test "choose goes by the version in the file" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        lib.choose(mut song, "one", mp3("1").view_of())?
+        // The caller changed the field before.
+        song.value.chosen_version = .Some("two")
+        lib.choose(mut song, "two", [])?
+        assert lib.sound(song)?.is_none()
+        assert first_song()?.value.chosen_version == .Some("two")
+        // And back: this is the same version again, so its sound stays.
+        lib.choose(mut song, "two", wav("2").view_of())?
+        song.value.chosen_version = .None
+        lib.choose(mut song, "two", [])?
+        assert holds("$FOLDER/song.wav", "RIFF1234WAVE2")
+        assert first_song()?.value.chosen_version == .Some("two")
+    }
+}
+
+test "only choose changes the chosen version" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        lib.choose(mut song, "one", mp3("1").view_of())?
+        for other in [Option<str>.None, Option.Some("two")] {
+            song.value.chosen_version = other.clone()
+            assert try { lib.save(mut song)?; false } catch { Error.Fixed { key } => key == "chosen_version", _ => ? }
+            assert try { lib.rename_song(mut song)?; false } catch { Error.Fixed { .. } => true, _ => ? }
+        }
+        assert first_song()?.value.chosen_version == .Some("one")
+        song.value.chosen_version = .Some("one")
+        lib.save(mut song)?
+    }
+}
+
+/// Somebody edits `song.json` right after the old sound was moved away.
+layer EditWhileChoosing: std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        std.sys.Fs.rename(from, to)?
+        if to == "$FOLDER/.trash/1/song.mp3" {
+            std.sys.write_text("$FOLDER/song.json", r#"{"format":1,"title":"By hand","chosen_version":"one"}"#)?
+        }
+    }
+    ..
+}
+
+test "a hand edit in the middle of choose stays" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        lib.choose(mut song, "one", mp3("1").view_of())?
+        provide { EditWhileChoosing } {
+            assert try { lib.choose(mut song, "two", wav("2").view_of())?; false } catch { Error.ChangedOnDisk { .. } => true, _ => ? }
+        }
+        assert first_song()?.value.title == "By hand"
+        assert holds("$FOLDER/song.mp3", "ID31")
+        assert !std.sys.Fs.exists("$FOLDER/song.wav")?
+        assert std.sys.Fs.list("$FOLDER/.trash")?.is_empty()
+        assert song.value.chosen_version == .Some("one")
+    }
+}
+
+test "the replaced sound stays in the trash" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        lib.choose(mut song, "one", mp3("1").view_of())?
+        lib.choose(mut song, "two", wav("2").view_of())?
+        lib.choose(mut song, "three", [])?
+        assert holds("$FOLDER/.trash/1/song.mp3", "ID31")
+        assert holds("$FOLDER/.trash/2/song.wav", "RIFF1234WAVE2")
+        assert lib.sound(song)?.is_none()
+        assert lib.deleted_versions(song)?.is_empty()
     }
 }
