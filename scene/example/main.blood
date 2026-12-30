@@ -3,6 +3,9 @@ namespace scene.example
 
 const TITLE: str = "Test Pressing"
 priv const PERIOD_NS: u64 = 16_666_667
+// Waiting for input counts in milliseconds and can end late. The last part before a picture is due
+// is spent watching the clock instead, so that the pictures come at an even pace.
+priv const SPIN_NS: u64 = 2_000_000
 priv const SOFTWARE_NOTE: str = "Still picture: this computer's graphics\ndriver draws on the processor, too\nslowly to move it."
 priv const NO_DEVICE_NOTE: str = "Still picture: there is no graphics\ndriver that can draw it live."
 
@@ -195,6 +198,9 @@ fn tick(
     let t = Tick {}
     let began = std.perf.now_ns()
     let seen = scene.on_screen(sh.host_handle())
+    if seen && (app.moving() || app.changed) && l.due > began && l.due - began <= SPIN_NS {
+        while began < l.due { began = std.perf.now_ns() }
+    }
     let due = began >= l.due
     if due {
         let seconds = std.f32.min((began - l.clock).to_f32() / 1_000_000_000.0, 0.1)
@@ -240,7 +246,7 @@ fn tick(
     let wait: u64 = if !seen {
         200u64
     } else if app.moving() || app.changed || wide != r.width || high != r.height {
-        if l.due > now { (l.due - now + 999_999) / 1_000_000 } else { 0u64 }
+        if l.due > now + SPIN_NS { (l.due - now - SPIN_NS) / 1_000_000 + 1 } else { 0u64 }
     } else if w.wants_frame() {
         8u64
     } else {
