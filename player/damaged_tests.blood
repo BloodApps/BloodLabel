@@ -160,6 +160,21 @@ test "garbage and other kinds of files are refused" {
     }
 }
 
+test "noise never stops the program and ends with a message" (seed: u64) {
+    provide { Decoder } {
+        let state = seed * 6151 + 1
+        for round in 0..6 {
+            let data: Vec<u8> = if round % 2 == 0 { [] } else { tag(5, false) }
+            for _ in 0..30000 {
+                state = (state * 1103515245 + 12345) % 2147483648
+                // Every other round many bytes look like the start of a frame.
+                data.push(if round >= 3 && state % 5 == 0 { 0xFF } else { (state / 65536 % 256).to_u8() })
+            }
+            assert has_message(taken(move data).problem)
+        }
+    }
+}
+
 test "a free format frame in the middle is damage" {
     provide { Decoder } {
         let data = stereo_44100()
@@ -291,6 +306,31 @@ test "a song can be forgotten while it loads or plays" {
         }
         p.close()
     } }
+}
+
+test "much that is no music in front of a song or behind it is reported" {
+    provide { Decoder } {
+        let junk = Vec.filled<u8>(8000, 0x55)
+        let plain = whole(stereo_44100())
+        for data in [joined(junk.view_of(), stereo_44100()), joined(stereo_44100(), junk.view_of())] {
+            let h = whole(data)
+            assert h.problem == .Some(.Damaged) && h.samples == plain.samples
+        }
+        // A piece of a frame or a tag is no damage.
+        for data in [joined(junk.view_of()[0..2000], stereo_44100()), joined(stereo_44100(), junk.view_of()[0..2000])] {
+            assert whole(data).problem is .None
+        }
+    }
+}
+
+test "a WAV sent as a stream is refused" {
+    provide { Decoder } {
+        let i = intake_stream(MAX_FRAMES)
+        intake_feed(mut i, tone_wav(20000, 44100).view_of())
+        intake_finish(mut i)
+        let t = drain(mut i)
+        assert has_message(t.problem)
+    }
 }
 
 @target(os: "linux")

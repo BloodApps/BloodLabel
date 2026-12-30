@@ -24,7 +24,8 @@ pub enum Problem {
     TooLong,
     /// The file or stream stops before the song ends. What is there plays.
     CutOff,
-    /// Parts were damaged and left out. The rest plays.
+    /// Parts were damaged and left out, or much that is no music is around the song. The rest
+    /// plays.
     Damaged,
 }
 

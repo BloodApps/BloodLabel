@@ -15,6 +15,9 @@ pub shareable extern service Decoder {
 priv const MAX_MP3_BYTES: u64 = 64 << 20
 /// The most bytes in one place that belong to no frame.
 priv const MAX_JUNK: u64 = 64 << 10
+/// The most bytes in front of the song or behind it that are not reported: more than a piece of
+/// a frame or the tags there.
+priv const MAX_QUIET_JUNK: u64 = 4 << 10
 /// The most bytes of one ID3 tag. Tags carry pictures.
 priv const MAX_TAG: u64 = 32 << 20
 /// What every decoder adds in front of the sound, on top of what the encoder says it added.
@@ -158,6 +161,8 @@ priv struct Mp3 {
     hold: u64 = 0
     cut_off: bool = false
     damaged: bool = false
+    /// Much that is no music is in front of the song or behind it. The song itself is whole.
+    wrapped: bool = false
     state: Vec<u8>
     pcm: Vec<i16>
     /// Left and right alternating.
@@ -200,7 +205,7 @@ priv fn mp3_rate(m: Mp3) -> u32 {
 
 /// What was wrong with a song that could be read to its end.
 priv fn mp3_problem(m: Mp3) -> Option<Problem> {
-    if m.damaged { .Some(.Damaged) } else if m.cut_off { .Some(.CutOff) } else { .None }
+    if m.damaged || m.wrapped { .Some(.Damaged) } else if m.cut_off { .Some(.CutOff) } else { .None }
 }
 
 /// The samples since the last call, left and right alternating.
@@ -219,6 +224,7 @@ priv fn mp3_take(mut m: Mp3) -> Vec<i16> {
 
 priv fn Mp3.end(mut m: Mp3) -> Step {
     m.ended = true
+    if m.junk > MAX_QUIET_JUNK { m.wrapped = true }
     // Some encoders count the frame with the information, too.
     if m.expected is .Some(n) && m.frames + 1 < n { m.cut_off = true }
     .Done
@@ -305,6 +311,7 @@ priv fn mp3_step(mut m: Mp3) -> Step needs { Decoder } fails { Problem } {
         }
     }
     if m.junk > 0 && m.first is .Some(_) { m.damaged = true }
+    if m.junk > MAX_QUIET_JUNK && m.first is .None { m.wrapped = true }
     m.junk = 0
     m.at = end
     if m.first is .None {
