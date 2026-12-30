@@ -1,0 +1,6 @@
+Package {
+    name: "library"
+    caps: [.Fs]
+    // The tests need it for a temporary folder.
+    test_caps: [.Env]
+}

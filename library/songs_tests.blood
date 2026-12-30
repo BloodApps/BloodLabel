@@ -1,0 +1,147 @@
+namespace library
+
+priv fn boats() -> Song { Song { title: "Paper Boats" } }
+
+priv fn song_titles(lib: Library, artist: Entry<Artist>) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    [entry.value.title.clone() for entry in lib.songs(artist)?.entries]
+}
+
+test "songs" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        let song = lib.create_song(artist, boats())?
+        assert song.folder() == "/l/Mira Muster/songs/Paper Boats"
+        assert std.sys.Fs.list("${song.folder()}/versions")?.is_empty()
+        let same = lib.create_song(artist, boats())?
+        assert same.folder() == "/l/Mira Muster/songs/Paper Boats (2)"
+        let untitled = lib.create_song(artist, Song { title: "" })?
+        assert untitled.folder() == "/l/Mira Muster/songs/Unnamed"
+        let _ = lib.create_song(artist, Song { title: "an early one" })?
+        assert song_titles(lib, artist)? == ["", "an early one", "Paper Boats", "Paper Boats"]
+
+        song.value.state = .Ready
+        lib.save(mut song)?
+        song.value.title = "Paper/Ships"
+        lib.rename_song(mut song)?
+        assert song.folder() == "/l/Mira Muster/songs/Paper_Ships"
+        song.value.style = "slow folk pop"
+        lib.save(mut song)?
+        let listed = lib.songs(artist)?
+        assert listed.problems.is_empty()
+        assert listed.entries[3].value == song.value
+
+        // Another artist has its own songs.
+        let other = lib.create_artist(Artist { name: "The Paper Boats" })?
+        assert lib.create_song(other, boats())?.folder() == "/l/The Paper Boats/songs/Paper Boats"
+        assert song_titles(lib, other)? == ["Paper Boats"]
+    }
+}
+
+test "delete and undo a song" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        let song = lib.create_song(artist, boats())?
+        by_hand("${song.folder()}/extra.txt", "mine")?
+        assert lib.delete_song(song)?.name == "Paper Boats"
+        assert song_titles(lib, artist)?.is_empty()
+        assert lib.songs(artist)?.problems.is_empty()
+        let trash = lib.deleted_songs(artist)?
+        assert deleted_names(trash) == ["Paper Boats"]
+        let _ = lib.create_song(artist, boats())?
+        lib.undo(trash[0])?
+        assert song_titles(lib, artist)? == ["Paper Boats", "Paper Boats"]
+        assert std.sys.Fs.read_text("/l/Mira Muster/songs/Paper Boats (2)/extra.txt")? == "mine"
+        assert lib.deleted_songs(artist)?.is_empty()
+        assert lib.deleted_artists()?.is_empty()
+    }
+}
+
+test "song problems" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        let songs = "${artist.folder()}/songs"
+        std.sys.Fs.make_dir_all("$songs/a missing")?
+        by_hand("$songs/b damaged/song.json", "{}")?
+        std.sys.Fs.symlink("/nowhere", "$songs/c link")?
+        by_hand("$songs/notes.txt", "mine")?
+        let _ = lib.create_song(artist, boats())?
+        let listed = lib.songs(artist)?
+        assert listed.entries.len() == 1
+        assert listed.problems.len() == 3
+        assert listed.problems[0] == Error.Missing { path: "$songs/a missing/song.json" }
+        assert listed.problems[1] is Error.Damaged { path, .. } && path == "$songs/b damaged/song.json"
+        assert listed.problems[2] == Error.Link { path: "$songs/c link" }
+    }
+}
+
+test "songs of an artist made by hand" {
+    provide { std.sys.MemFs } {
+        by_hand("/l/N/artist.json", r#"{"format":1,"name":"N"}"#)?
+        let lib = Library.open("/l")?
+        let artist = first_artist()?
+        assert lib.songs(artist)?.entries.is_empty()
+        assert lib.deleted_songs(artist)?.is_empty()
+        let _ = lib.create_song(artist, boats())?
+        assert song_titles(lib, artist)? == ["Paper Boats"]
+    }
+}
+
+test "the artist is gone" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        std.sys.Fs.remove_tree("${artist.folder()}/songs")?
+        by_hand("${artist.folder()}/songs", "a file")?
+        assert try { let _ = lib.create_song(artist, boats())?; false } catch { std.sys.IoError { .. } => true, _ => ? }
+        assert std.sys.Fs.read_text("${artist.folder()}/songs")? == "a file"
+        std.sys.Fs.remove_tree(artist.folder())?
+        assert try { let _ = lib.create_song(artist, boats())?; false } catch { std.sys.IoError { .. } => true, _ => ? }
+        assert !std.sys.Fs.exists(artist.folder())?
+        assert is_tidy()?
+    }
+}
+
+test "undo a song after its artist was renamed" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        let _ = lib.delete_song(lib.create_song(artist, boats())?)?
+        artist.value.name = "Mia Muster"
+        lib.rename_artist(mut artist)?
+        lib.undo(lib.deleted_songs(artist)?[0])?
+        assert std.sys.Fs.exists("/l/Mia Muster/songs/Paper Boats/song.json")?
+        assert song_titles(lib, artist)? == ["Paper Boats"]
+    }
+}
+
+test "undo a song after its artist was deleted" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        let song = lib.delete_song(lib.create_song(artist, boats())?)?
+        let deleted = lib.delete_artist(artist)?
+        assert try { lib.undo(song)?; false } catch { std.sys.IoError { .. } => true, _ => ? }
+        lib.undo(deleted)?
+        lib.undo(lib.deleted_songs(first_artist()?)?[0])?
+        assert song_titles(lib, first_artist()?)? == ["Paper Boats"]
+    }
+}
+
+test "a songs folder that is a link" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        let songs = "${artist.folder()}/songs"
+        by_hand("/elsewhere/S/song.json", r#"{"format":1,"title":"S"}"#)?
+        std.sys.Fs.remove(songs)?
+        std.sys.Fs.symlink("/elsewhere", songs)?
+        let listed = lib.songs(artist)?
+        assert listed.entries.is_empty()
+        assert listed.problems == [Error.Link { path: songs.clone() }]
+        assert try { let _ = lib.create_song(artist, boats())?; false } catch { Error.Link { .. } => true, _ => ? }
+        assert std.sys.Fs.list("/elsewhere")?.len() == 1
+    }
+}

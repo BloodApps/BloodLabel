@@ -1,0 +1,167 @@
+namespace library
+
+priv const ARTIST_TEXT: str = r##"{
+  "format": 1,
+  "name": "Mira Muster",
+  "kind": "solo",
+  "bio": "Sings about harbours she has never seen.",
+  "members": [],
+  "style": "slow folk pop, piano",
+  "voice": "low and calm",
+  "voice_id": null,
+  "writing_rules": [
+    "Short lines",
+    "No rhymes on names"
+  ],
+  "colours": [
+    "#1f3a5f",
+    "#e0483e"
+  ]
+}
+"##
+
+priv const SONG_TEXT: str = r##"{
+  "format": 1,
+  "title": "Paper Boats",
+  "state": "kept",
+  "idea": "Two children race paper boats and one gets away",
+  "style": "slow folk pop, piano, rain",
+  "model": "",
+  "settings": {
+    "instrumental": false,
+    "weirdness": 0.4
+  },
+  "chosen_version": "11111111-2222-4333-8444-555555555555",
+  "credits": [
+    {
+      "name": "Mira Muster",
+      "role": "artist"
+    }
+  ],
+  "ai_use": {
+    "lyrics": "both",
+    "music": "ai",
+    "voice": "ai"
+  }
+}
+"##
+
+priv const VERSION_TEXT: str = r##"{
+  "format": 1,
+  "suno_id": "11111111-2222-4333-8444-555555555555",
+  "name": "The quiet one",
+  "made_at": "2026-01-31T18:00:00Z",
+  "rating": 4
+}
+"##
+
+priv fn read<T: std.Json>(text: str) -> T fails { Error } {
+    let bytes = std.bytes.of_str(text)
+    from_text<T>("/l/f", bytes.view_of())?
+}
+
+/// The error for `text` as an artist, or `.None` if it is fine.
+priv fn error_in(text: str) -> Option<Error> {
+    match try read<Artist>(text) {
+        .Ok(_) => .None,
+        .Err(e) => .Some(e),
+    }
+}
+
+test "writes every key" {
+    let text = to_text("/l/f", Artist { name: "Mira Muster" }, std.json.Value.Null)?
+    assert text == r##"{
+  "format": 1,
+  "name": "Mira Muster",
+  "kind": "solo",
+  "bio": "",
+  "members": [],
+  "style": "",
+  "voice": "",
+  "voice_id": null,
+  "writing_rules": [],
+  "colours": []
+}
+"##
+}
+
+test "the examples in docs/library.md" {
+    assert to_text("/l/f", read<Artist>(ARTIST_TEXT)?, std.json.Value.Null)? == ARTIST_TEXT
+    assert to_text("/l/f", read<Song>(SONG_TEXT)?, std.json.Value.Null)? == SONG_TEXT
+    assert to_text("/l/f", read<Version>(VERSION_TEXT)?, std.json.Value.Null)? == VERSION_TEXT
+}
+
+test "short files" {
+    assert read<Artist>(r#"{"format":1,"name":"N"}"#)? == Artist { name: "N" }
+    assert read<Song>(r#"{"format":1,"title":""}"#)? == Song { title: "" }
+    assert read<Song>(r#"{"format":1,"title":"","ai_use":{"music":"ai"}}"#)?.ai_use.music == .Some(Maker.Ai)
+    assert read<Version>(r#"{"format":1,"suno_id":"a"}"#)? == Version { suno_id: "a" }
+}
+
+test "keeps unknown keys" {
+    let old = std.json.Value.parse(r#"{"note":[1.50],"name":"N","format":1,"b":{"c":null}}"#)?
+    let text = to_text("/l/f", Artist { name: "Z" }, old)?
+    assert text.starts_with("{\n  \"format\": 1,\n  \"note\": [\n    1.50\n  ],\n  \"name\": \"Z\",\n  \"b\": {\n    \"c\": null\n  },\n")
+    assert text.split("\"name\"").len() == 2
+    assert text.split("\"format\"").len() == 2
+    assert to_text("/l/f", Artist { name: "Z" }, std.json.Value.parse(text)?)? == text
+}
+
+test "clears a value" {
+    let old = std.json.Value.parse(r#"{"format":1,"name":"N","voice_id":"x"}"#)?
+    assert to_text("/l/f", Artist { name: "N" }, old)?.contains("\"voice_id\": null")
+}
+
+test "free settings" {
+    let song = read<Song>(r#"{"format":1,"title":"T","settings":{"weirdness":0.40,"new":{"a":[]}}}"#)?
+    assert song.settings.encode() == r#"{"weirdness":0.40,"new":{"a":[]}}"#
+    let text = to_text("/l/f", song, std.json.Value.Null)?
+    assert read<Song>(text)?.settings == song.settings
+}
+
+test "damaged files" {
+    for text in [
+        "", "[]", "null", "{", r#"{"format":1,"name":"N",}"#, "\u{feff}{\"format\":1,\"name\":\"N\"}",
+        r#"{"format":1,"name":"N"} x"#, r#"{"name":"N"}"#, r#"{"format":"1","name":"N"}"#,
+        r#"{"format":0,"name":"N"}"#, r#"{"format":1.5,"name":"N"}"#, r#"{"format":1}"#,
+        r#"{"format":1,"name":5}"#, r#"{"format":1,"name":null}"#, r#"{"format":1,"name":"N","kind":"duo"}"#,
+        r#"{"format":1,"name":"N","name":"N"}"#, r#"{"format":1,"name":"N","format":1}"#,
+        r#"{"format":1,"name":"N","note":1,"note":2}"#,
+    ] {
+        let error = error_in(text)
+        assert error is .Some(Error.Damaged { path, .. }) && path == "/l/f"
+    }
+    let extra = error_in("{\"format\":1,\"name\":\"N\",\n\"members\":[{\"name\":\"a\",\"instrument\":\"b\"}]}")
+    let .Some(Error.Damaged { detail, .. }) = extra else { fail std.NotFound {} }
+    assert detail.contains("instrument")
+    assert detail.contains("2:")
+}
+
+test "values out of range" {
+    for text in [
+        r#"{"format":1,"suno_id":"a","rating":0}"#, r#"{"format":1,"suno_id":"a","rating":6}"#,
+        r#"{"format":1,"suno_id":"a","rating":300}"#, r#"{"format":1,"suno_id":"a","rating":4.5}"#,
+    ] {
+        assert (try read<Version>(text)) is .Err(Error.Damaged { .. })
+    }
+    assert (try read<Song>(r#"{"format":1,"title":"T","settings":5}"#)) is .Err(Error.Damaged { .. })
+    assert (try read<Song>(r#"{"format":1,"title":"T","settings":null}"#)) is .Err(Error.Damaged { .. })
+    // In other files these are unknown keys, which can hold anything.
+    assert error_in(r#"{"format":1,"name":"N","settings":5,"rating":9}"#).is_none()
+}
+
+test "never writes what it cannot read" {
+    let result = try to_text("/l/f", Version { suno_id: "a", rating: .Some(6) }, std.json.Value.Null)
+    assert result is .Err(Error.Damaged { .. })
+}
+
+test "damaged text encoding" {
+    let bytes = std.bytes.of_str(r#"{"format":1,"name":"N"}"#)
+    bytes[20] = 0xff
+    let result = try from_text<Artist>("/l/f", bytes.view_of())
+    assert result is .Err(Error.Damaged { .. })
+}
+
+test "newer" {
+    assert error_in(r#"{"format":2,"something":"else"}"#) == .Some(Error.Newer { path: "/l/f", format: 2 })
+}
