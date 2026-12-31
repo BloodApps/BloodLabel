@@ -1,0 +1,164 @@
+namespace player
+
+// Reads the formats that are decoded at once: WAV, FLAC and AIFF. What kind a file is, is read
+// from its first bytes and never from its name. MP3 has a reader of its own, see mp3.blood.
+
+/// The sound of a whole file: left and right alternating, at the file's own rate.
+priv struct Clip {
+    rate: u32
+    samples: Vec<f32>
+}
+
+priv fn be16(d: [u8], at: u64) -> u64 { d[at].to_u64() << 8 | d[at + 1].to_u64() }
+
+priv fn be32(d: [u8], at: u64) -> u64 { be16(d, at) << 16 | be16(d, at + 2) }
+
+priv fn bad(detail: str) -> Problem { .BadSound { detail: detail.clone() } }
+
+priv fn check_rate(rate: u64) -> u32 fails { Problem } {
+    if rate < 8000 || rate > 192000 { fail bad("a sample rate of $rate") }
+    rate.to_u32()
+}
+
+/// The sound of `data` if it is a WAV, FLAC or AIFF file, `.None` for everything else. Refuses a
+/// song of more than `max_frames` frames before it takes memory for it.
+priv fn decode_clip(data: [u8], max_frames: u64) -> Option<Clip> fails { Problem } {
+    if has(data, 0, b"RIFF") { return .Some(decode_wav(data, max_frames)?) }
+    let flac_at = after_tag(data)
+    if has(data, flac_at, b"fLaC") { return .Some(decode_flac(data[flac_at..], max_frames)?) }
+    if has(data, 0, b"FORM") { return .Some(decode_aiff(data, max_frames)?) }
+    .None
+}
+
+/// Where the sound starts after an ID3v2 tag, which some programs put in front of a FLAC file.
+priv fn after_tag(d: [u8]) -> u64 {
+    if !has(d, 0, b"ID3") || d.len() < 10 { return 0 }
+    let size: u64 = 0
+    for n in 6..10 { size = size << 7 | (d[n] & 0x7f).to_u64() }
+    std.num.min(10 + size, d.len())
+}
+
+priv fn decode_wav(d: [u8], max_frames: u64) -> Clip fails { Problem } {
+    check_wav(d, max_frames)?
+    match (try audio.decode_wav(d)) {
+        .Ok(clip) => {
+            let audio.Buffer { sample_rate, samples } = move clip
+            Clip { rate: sample_rate, samples: move samples }
+        }
+        .Err(e) => fail bad(e.detail),
+    }
+}
+
+/// Refuses what would take too much memory before `audio.decode_wav` allocates it. All else that
+/// can be wrong is left to `audio.decode_wav`.
+priv fn check_wav(d: [u8], max_frames: u64) fails { Problem } {
+    if d.len() > MAX_WAV_BYTES { fail .TooLarge }
+    // Like `audio.decode_wav`, the last `fmt ` and the last `data` count, in any order.
+    let frame: u64 = 1
+    let bytes: u64 = 0
+    let at: u64 = 12
+    while at + 8 <= d.len() {
+        let size = std.bytes.load_u32_le(d, at + 4).to_u64()
+        if has(d, at, b"fmt ") && at + 24 <= d.len() {
+            let _ = check_rate(std.bytes.load_u32_le(d, at + 12).to_u64())?
+            frame = std.num.max(std.bytes.load_u16_le(d, at + 20).to_u64(), 1)
+        } else if has(d, at, b"data") {
+            bytes = std.num.min(size, d.len() - at - 8)
+        }
+        at += 8 + size + (size & 1)
+    }
+    if bytes / frame > max_frames { fail .TooLong }
+}
+
+/// Signed samples of `width` bytes each, `channels` to a frame, as left and right alternating. A
+/// mono file sounds on both sides, of more than two channels the first two are kept. `full` is
+/// the value of the loudest sample.
+priv fn both_sides(d: [u8], width: u64, channels: u64, big_endian: bool, full: f32) -> Vec<f32> {
+    let frame = width * channels
+    let frames = d.len() / frame
+    let out: Vec<f32> = Vec.with_capacity(2 * frames)
+    for n in 0..frames {
+        for side in 0..2 {
+            let at = n * frame + if channels == 1 { 0 } else { side * width }
+            let value: i64 = 0
+            for k in 0..width {
+                value = value << 8 | d[at + if big_endian { k } else { width - 1 - k }].to_i64()
+            }
+            // The upper half of the range is the negative numbers.
+            let span = 1i64 << (8 * width).to_i64()
+            if value >= span >> 1 { value -= span }
+            out.push(value.to_f32() / full)
+        }
+    }
+    out
+}
+
+priv fn decode_flac(d: [u8], max_frames: u64) -> Clip fails { Problem } {
+    let info = match (try flac.probe(d)) {
+        .Ok(info) => info,
+        .Err(e) => fail bad("$e"),
+    }
+    if info.samples_per_channel > max_frames { fail .TooLong }
+    let rate = check_rate(info.format.sample_rate.to_u64())?
+    let out = match (try flac.decode(d, MAX_WAV_BYTES)) {
+        .Ok(out) => out,
+        .Err(e) => {
+            if e is .OutputTooLarge { fail .TooLarge }
+            fail bad("$e")
+        }
+    }
+    let bits = out.format.bits_per_sample.to_u64()
+    let width = (bits + 7) / 8
+    let channels = out.format.channels.to_u64()
+    // A file may leave out how long it is.
+    if out.pcm_le.len() / (width * channels) > max_frames { fail .TooLong }
+    let full = (1u64 << (bits - 1)).to_f32()
+    Clip { rate, samples: both_sides(out.pcm_le.view_of(), width, channels, false, full) }
+}
+
+/// AIFF, and AIFC without compression. Samples are whole numbers, big-endian unless the file
+/// says `sowt`.
+priv fn decode_aiff(d: [u8], max_frames: u64) -> Clip fails { Problem } {
+    if d.len() > MAX_WAV_BYTES { fail .TooLarge }
+    let compressed = has(d, 8, b"AIFC")
+    if !compressed && !has(d, 8, b"AIFF") { fail bad("not an AIFF file") }
+    let common: u64 = 0
+    let sound: u64 = 0
+    let sound_end: u64 = 0
+    let at: u64 = 12
+    while at + 8 <= d.len() {
+        let size = be32(d, at + 4)
+        let body = at + 8
+        if has(d, at, b"COMM") {
+            if size < if compressed { 22 } else { 18 } || body + size > d.len() { fail bad("its header is cut off") }
+            common = body
+        } else if has(d, at, b"SSND") {
+            if size < 8 || body + size > d.len() { fail bad("its sound is cut off") }
+            sound = body + 8 + be32(d, body)
+            sound_end = body + size
+        }
+        at = body + size + (size & 1)
+    }
+    if common == 0 || sound == 0 || sound > sound_end { fail bad("a part is missing") }
+    let channels = be16(d, common)
+    let frames = be32(d, common + 2)
+    let bits = be16(d, common + 6)
+    if channels == 0 || channels > 32 { fail bad("$channels channels") }
+    if bits == 0 || bits > 32 { fail bad("$bits bits per sample") }
+    let little = compressed && has(d, common + 18, b"sowt")
+    if compressed && !little && !has(d, common + 18, b"NONE") && !has(d, common + 18, b"twos") {
+        fail bad("compressed AIFF is not supported")
+    }
+    // The rate is an 80-bit number: a 15-bit exponent and 64 bits that start with the leading 1.
+    let exponent = be16(d, common + 8)
+    if exponent < 16383 || exponent > 16383 + 31 { fail bad("its sample rate") }
+    let mantissa = be32(d, common + 10) << 32 | be32(d, common + 14)
+    let rate = check_rate(mantissa >> (63 - (exponent - 16383)).to_u32())?
+    if frames > max_frames { fail .TooLong }
+    let width = (bits + 7) / 8
+    let length = frames * width * channels
+    if length > sound_end - sound { fail bad("its sound is cut off") }
+    // AIFF keeps fewer bits at the top of its bytes, so the full scale is that of the bytes.
+    let full = (1u64 << (8 * width - 1)).to_f32()
+    Clip { rate, samples: both_sides(d[sound..sound + length], width, channels, !little, full) }
+}

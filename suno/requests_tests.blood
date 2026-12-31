@@ -1,0 +1,15 @@
+namespace suno
+
+test "an answer larger than allowed is a bad answer, and nobody listening is offline" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, suno_fake.Fake.Live } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            let request = auth_request(site, "http://127.0.0.1:${suno_fake.Fake.port()}/.well-known/oauth-protected-resource/mcp")
+            assert exchange(request, 100000)?.status == 200
+            assert (try exchange(request, 8)).err() == .Some(.BadAnswer)
+            assert (try exchange(auth_request(site, "http://127.0.0.1:1/"), 8)).err() == .Some(.Offline)
+        }
+    }
+}

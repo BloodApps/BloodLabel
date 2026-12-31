@@ -1,0 +1,19 @@
+namespace web
+
+test "an address is taken apart into origin, path and host" {
+    let (address, host) = parse_address("https://api.example.invalid:443/a/b?c=1", false)?
+    assert address == Address { origin: "https://api.example.invalid:443", path: "/a/b" }
+    assert host == "api.example.invalid"
+    let (bare, _) = parse_address("https://example.invalid", false)?
+    assert bare == Address { origin: "https://example.invalid", path: "" }
+}
+
+test "without local only https passes, with local only 127.0.0.1 with a port" {
+    assert (try parse_address("http://127.0.0.1:80/", true)).is_ok()
+    for url in ["http://127.0.0.1/", "http://localhost:80/", "https://example.invalid/"] {
+        assert (try parse_address(url, true)).err() == .Some(.BadAddress)
+    }
+    for url in ["http://127.0.0.1:80/", "https://a@example.invalid/", "https://example.invalid/a b", "https://example.invalid:0/", ""] {
+        assert (try parse_address(url, false)).err() == .Some(.BadAddress)
+    }
+}
