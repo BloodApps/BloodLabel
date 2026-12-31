@@ -13,7 +13,7 @@ priv fn fill_rack() needs { flstudio_fake.Fake } {
 }
 
 test "channels in other groups are found" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
             let _ = Studio.start(TEMPLATE)?
@@ -36,7 +36,7 @@ test "each kind of channel has its name" {
 }
 
 test "each value of a channel can be read and set" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
             let _ = Studio.start(TEMPLATE)?
@@ -57,7 +57,7 @@ test "each value of a channel can be read and set" {
 }
 
 test "each value of a mixer track can be read and set" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
             let _ = Studio.start(TEMPLATE)?
@@ -78,7 +78,7 @@ test "each value of a mixer track can be read and set" {
 }
 
 test "names with umlauts, quotes and an emoji are set and read" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
             let _ = Studio.start(TEMPLATE)?
@@ -94,7 +94,7 @@ test "names with umlauts, quotes and an emoji are set and read" {
 }
 
 test "a change with several fields sends one order for each" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
             let _ = Studio.start(TEMPLATE)?
@@ -126,7 +126,7 @@ test "a change with several fields sends one order for each" {
 }
 
 test "the effects of a mixer track are found" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
             let _ = Studio.start(TEMPLATE)?
@@ -139,7 +139,7 @@ test "the effects of a mixer track are found" {
 }
 
 test "a parameter of a channel and of an effect can be read and set" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
             let _ = Studio.start(TEMPLATE)?
@@ -163,7 +163,7 @@ test "a parameter of a channel and of an effect can be read and set" {
 }
 
 test "a parameter with steps returns the step" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
             let _ = Studio.start(TEMPLATE)?
@@ -183,7 +183,7 @@ test "a parameter with steps returns the step" {
 }
 
 test "4000 parameters arrive in pages" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
             let _ = Studio.start(TEMPLATE)?
@@ -208,7 +208,7 @@ test "4000 parameters arrive in pages" {
 }
 
 test "an index that does not exist is refused" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
             let _ = Studio.start(TEMPLATE)?
@@ -233,7 +233,7 @@ test "an index that does not exist is refused" {
 }
 
 test "wrong values for the rack are refused before sending" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
             let _ = Studio.start(TEMPLATE)?

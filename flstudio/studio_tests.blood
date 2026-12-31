@@ -41,7 +41,7 @@ priv fn nothing_happened() -> bool needs { flstudio_fake.Fake, std.sys.Fs } {
 }
 
 test "every state is reached" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let limits = Limits.short()
         let place = prefix()?
         std.sys.Fs.make_dir_all("/music/Schöne Lieder")?
@@ -64,6 +64,9 @@ test "every state is reached" {
 
             flstudio_fake.Fake.set(.Waits { ms: 1_000_000, window: "Example dialog" })
             assert Studio.check() == .Blocked { window: "Example dialog" }
+            // Some of its dialogs have only its own name.
+            flstudio_fake.Fake.set(.Waits { ms: 1_000_000, window: "FL Studio" })
+            assert Studio.check() == .Blocked { window: "FL Studio" }
             flstudio_fake.Fake.set(.Waits { ms: 0, window: "Example window" })
             assert Studio.check() == .Ready { changed: false }
 
@@ -83,7 +86,7 @@ test "every state is reached" {
 }
 
 test "the state is Starting while FL Studio starts, and asking never waits" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         flstudio_fake.Fake.set(.Loading { ms: 300 })
         provide { Studio.Live(place, FOLDER, Limits { open_ms: 5000, ready_ms: 5000, ..Limits.short() }) } {
@@ -103,7 +106,7 @@ test "the state is Starting while FL Studio starts, and asking never waits" {
 }
 
 test "stop ends a start that waits" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         flstudio_fake.Fake.set(.Loading { ms: 60_000 })
         provide { Studio.Live(place, FOLDER, Limits {}) } {
@@ -123,7 +126,7 @@ test "stop ends a start that waits" {
 }
 
 test "waits until the user's FL Studio is closed" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
             assert Studio.wait_closed(0)?
@@ -151,7 +154,7 @@ test "waits until the user's FL Studio is closed" {
 }
 
 test "the template is only read" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         let before = std.sys.Fs.stat(TEMPLATE)?
         pass_time(5000)
@@ -168,7 +171,7 @@ test "the template is only read" {
 }
 
 test "a path with spaces and umlauts works" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         // The template and the prefix have some already. Here the folder of the copies has, too.
         let place = furnish()?
         let folder = "/home/a/Meine Töne/flstudio"
@@ -184,7 +187,7 @@ test "a path with spaces and umlauts works" {
 }
 
 test "a file that is no template is refused before anything starts" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         std.sys.write_text("/music/text.txt", "no project")?
         std.sys.Fs.make_dir_all("/music/folder.flp")?
@@ -199,7 +202,7 @@ test "a file that is no template is refused before anything starts" {
 }
 
 test "a template with a song title is refused with that reason" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         flstudio_fake.Fake.set(.Title { hides_name: true })
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
@@ -212,7 +215,7 @@ test "a template with a song title is refused with that reason" {
 }
 
 test "nothing starts while the user's FL Studio is open" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         flstudio_fake.Fake.user(.StartsOwn { unsaved: true })
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
@@ -231,7 +234,7 @@ test "nothing starts while the user's FL Studio is open" {
 }
 
 test "an FL Studio of the user that wins the start gets no file" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         // It has our script and hears our ports, so it could even answer.
         flstudio_fake.Fake.fault(.UserIsFirst)
@@ -246,7 +249,7 @@ test "an FL Studio of the user that wins the start gets no file" {
 }
 
 test "an FL Studio of the user that starts during the preparations is noticed" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         flstudio_fake.Fake.fault(.FlStarts { word: "winepath" })
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
@@ -257,7 +260,7 @@ test "an FL Studio of the user that starts during the preparations is noticed" {
 }
 
 test "an FL Studio of the user that starts just before the hand-over is noticed" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         flstudio_fake.Fake.fault(.FlFollows)
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
@@ -268,18 +271,22 @@ test "an FL Studio of the user that starts just before the hand-over is noticed"
 }
 
 test "a dialog right after the start holds the file back" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
-        let place = furnish()?
-        flstudio_fake.Fake.set(.Waits { ms: 1_000_000, window: "Example welcome" })
-        provide { Studio.Live(place, FOLDER, Limits.short()) } {
-            assert (try Studio.start(TEMPLATE)).err() == .Some(.Blocked { window: "Example welcome" })
-            assert received().is_empty()
+    // The script answers while a dialog is open, or it does not.
+    for talks in [false, true] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+            let place = furnish()?
+            if talks { flstudio_fake.Fake.set(.IdlesInDialogs) }
+            flstudio_fake.Fake.set(.Waits { ms: 1_000_000, window: "Example welcome" })
+            provide { Studio.Live(place, FOLDER, Limits.short()) } {
+                assert (try Studio.start(TEMPLATE)).err() == .Some(.Blocked { window: "Example welcome" })
+                assert received().is_empty()
+            }
         }
     }
 }
 
 test "an FL Studio of the user in another prefix ends the start, too" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         flstudio_fake.Fake.set(.Loading { ms: 300 })
         provide { Studio.Live(place, FOLDER, Limits { ready_ms: 5000, ..Limits.short() }) } {
@@ -295,7 +302,7 @@ test "an FL Studio of the user in another prefix ends the start, too" {
 }
 
 test "nobody talks to ours while one of the user runs" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
             let _ = Studio.start(TEMPLATE)?
@@ -307,7 +314,7 @@ test "nobody talks to ours while one of the user runs" {
 }
 
 test "another project in our FL Studio is not ours" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
             let copy = Studio.start(TEMPLATE)?
@@ -325,7 +332,7 @@ test "another project in our FL Studio is not ours" {
 test "a copy that the user saves elsewhere is not ours any more" {
     // With the same name in another folder, which the title does not show, and with one like it.
     for name in ["", " final", "-2"] {
-        provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
             let place = furnish()?
             provide { Studio.Live(place, FOLDER, Limits.short()) } {
                 let copy = Studio.start(TEMPLATE)?
@@ -355,7 +362,7 @@ test "a copy that the user saves elsewhere is not ours any more" {
 }
 
 test "one of the user that starts before the second hand-over gets nothing" {
-    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         flstudio_fake.Fake.fault(.HandOverLost)
         provide { Studio.Live(place, FOLDER, Limits { open_ms: 3000, ..Limits.short() }) } {
@@ -371,7 +378,7 @@ test "one of the user that starts before the second hand-over gets nothing" {
 }
 
 test "a lost hand-over is repeated once" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         flstudio_fake.Fake.fault(.HandOverLost)
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
@@ -382,7 +389,7 @@ test "a lost hand-over is repeated once" {
 }
 
 test "a file that never opens is an error" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         for _ in 0..2 { flstudio_fake.Fake.fault(.HandOverLost) }
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
@@ -393,18 +400,63 @@ test "a file that never opens is an error" {
 }
 
 test "a dialog while the project opens is named" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
-        let place = furnish()?
-        flstudio_fake.Fake.fault(.Dialog { title: "Example dialog" })
-        provide { Studio.Live(place, FOLDER, Limits.short()) } {
-            assert (try Studio.start(TEMPLATE)).err() == .Some(.Blocked { window: "Example dialog" })
-            assert received().len() == 1
+    // The script answers while a dialog is open, or it does not.
+    for talks in [false, true] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+            let place = furnish()?
+            if talks { flstudio_fake.Fake.set(.IdlesInDialogs) }
+            flstudio_fake.Fake.fault(.Dialog { title: "Example dialog" })
+            provide { Studio.Live(place, FOLDER, Limits.short()) } {
+                assert (try Studio.start(TEMPLATE)).err() == .Some(.Blocked { window: "Example dialog" })
+                assert received().len() == 1
+            }
+        }
+    }
+}
+
+test "the report of missing plugins is closed and remembered" {
+    // It comes while the project opens, or already at the start. The script answers while it is open,
+    // or it does not.
+    for at_start in [false, true] {
+        for talks in [false, true] {
+            provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+                let place = furnish()?
+                if talks { flstudio_fake.Fake.set(.IdlesInDialogs) }
+                if at_start {
+                    flstudio_fake.Fake.set(.Waits { ms: 1_000_000, window: "Problems loading the project" })
+                } else {
+                    flstudio_fake.Fake.fault(.Dialog { title: "Problems loading the project" })
+                }
+                provide { Studio.Live(place, FOLDER, Limits.short()) } {
+                    assert !Studio.missing_plugin()
+                    let _ = Studio.start(TEMPLATE)?
+                    assert Studio.missing_plugin()
+                    assert Studio.state() is .Ready { .. }
+                    assert flstudio_fake.Fake.world().asked_to_close == ["Problems loading the project"]
+                }
+            }
+        }
+    }
+}
+
+test "a report of missing plugins that stays is named" {
+    for talks in [false, true] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+            let place = furnish()?
+            if talks { flstudio_fake.Fake.set(.IdlesInDialogs) }
+            flstudio_fake.Fake.fault(.Dialog { title: "Problems loading the project" })
+            // It stays however often it is asked.
+            for _ in 0..1000 { flstudio_fake.Fake.fault(.StaysOpen) }
+            provide { Studio.Live(place, FOLDER, Limits.short()) } {
+                assert (try Studio.start(TEMPLATE)).err() == .Some(.Blocked { window: "Problems loading the project" })
+                assert !Studio.missing_plugin()
+            }
         }
     }
 }
 
 test "an FL Studio that ends at once is an error" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         flstudio_fake.Fake.fault(.EndsAtOnce)
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
@@ -417,7 +469,7 @@ test "an FL Studio that ends at once is an error" {
 }
 
 test "an FL Studio without an answer is an error" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         flstudio_fake.Fake.set(.Loading { ms: 1_000_000 })
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
@@ -428,7 +480,7 @@ test "an FL Studio without an answer is an error" {
 }
 
 test "an FL Studio from an earlier run is left alone" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } { let _ = Studio.start(TEMPLATE)? }
         // BloodLabel has ended, its FL Studio has not.
@@ -445,7 +497,7 @@ test "an FL Studio from an earlier run is left alone" {
 }
 
 test "a second session is refused" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
             let _ = Studio.start(TEMPLATE)?
@@ -467,7 +519,7 @@ test "a second session is refused" {
 }
 
 test "without a sequencer nothing starts" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         flstudio_fake.Fake.fault(.NoSequencer)
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
@@ -478,7 +530,7 @@ test "without a sequencer nothing starts" {
 }
 
 test "an old FL Studio gets no file" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         flstudio_fake.Fake.set(.Api { version: 45 })
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
@@ -489,7 +541,7 @@ test "an old FL Studio gets no file" {
 }
 
 test "an FL Studio that is not set up is not started" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
             assert Studio.check() == .Closed
@@ -505,7 +557,7 @@ test "an FL Studio that is not set up is not started" {
 }
 
 test "a setup that somebody else repairs is noticed after a while" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         let script = "$HARDWARE/BloodLabel/device_BloodLabel.py"
         std.sys.write_text(script, "# an older one")?
@@ -520,7 +572,7 @@ test "a setup that somebody else repairs is noticed after a while" {
 }
 
 test "asking often does not start Wine each time" {
-    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
         provide { Studio.Live(place, FOLDER, Limits.short()) } {
             assert Studio.check() == .Closed
@@ -533,6 +585,43 @@ test "asking often does not start Wine each time" {
             flstudio_fake.Fake.set(.NoKey { key: "$FL\\Devices" })
             flstudio_fake.Fake.user(.ClosesFl)
             assert Studio.check() == .NotSetUp { why: .Missing }
+        }
+    }
+}
+
+test "a window behind counts as a dialog only once FL Studio is silent" {
+    for hidden in [false, true] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+            let place = furnish()?
+            let limits = Limits.short()
+            provide { Studio.Live(place, FOLDER, limits) } {
+                let _ = Studio.start(TEMPLATE)?
+                flstudio_fake.Fake.set(.Window { title: "Example question" })
+                if hidden { flstudio_fake.Fake.set(.NoWindows) }
+                // While it answers, it is just a window.
+                assert Studio.check() == .Ready { changed: false }
+                flstudio_fake.Fake.fault(.Hang { ms: 10 * limits.silent_ms })
+                assert Studio.check() == .Ready { changed: false }
+                pass_time(limits.silent_ms)
+                assert Studio.check() == if hidden { State.NotAnswering } else { State.Blocked { window: "Example question" } }
+            }
+        }
+    }
+}
+
+test "the copy is not handed over again while a dialog is open" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        flstudio_fake.Fake.fault(.HandOverLost)
+        provide { Studio.Live(place, FOLDER, Limits { open_ms: 1500, ..Limits.short() }) } {
+            scope {
+                let start = fork { Studio.start(TEMPLATE)? }
+                for _ in 0..1000 { if flstudio_fake.Fake.world().starts == 2 { break }; pass_time(2) }
+                pass_time(100)
+                flstudio_fake.Fake.set(.Waits { ms: 1_000_000, window: "Example question" })
+                assert std.tasks.Task.join(move start).err() == .Some(.Blocked { window: "Example question" })
+            }
+            assert flstudio_fake.Fake.world().starts == 2 && received().is_empty()
         }
     }
 }

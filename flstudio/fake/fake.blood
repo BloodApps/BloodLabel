@@ -45,6 +45,11 @@ pub enum Fault {
     FlFollows,
     /// The user opens this project right after the next hello was answered.
     OpensAfterHello { title: str },
+    /// The user saves the project as this file right after the next hello was answered.
+    SavesAsAfterHello { file: str },
+    /// A dialog with this title opens right after the next hello was answered, until `Setting.Waits`
+    /// ends it.
+    DialogAfterHello { title: str },
     /// The next FL Studio that starts ends at once.
     EndsAtOnce,
     /// The next file that is handed to a running FL Studio gets lost.
@@ -54,6 +59,20 @@ pub enum Fault {
     Dialog { title: str },
     /// The next time somebody opens the MIDI ports, there is no sequencer.
     NoSequencer,
+    /// The next save clears the mark for changes and writes nothing.
+    SavesNothing,
+    /// The next save shows a dialog with this title and does nothing more.
+    DialogAtSave { title: str },
+    /// FL Studio ends in the middle of the next save.
+    EndsAtSave,
+    /// The next window that is asked to close shows a dialog with this title instead.
+    DialogAtClose { title: str },
+    /// The next window that is asked to close stays.
+    StaysOpen,
+    /// The user starts one in another prefix right after the next window was asked to close.
+    FlFollowsClose,
+    /// The next time somebody looks for windows, there is no desktop.
+    NoDesktop,
 }
 
 /// How FL Studio is from now on.
@@ -67,6 +86,8 @@ pub enum Setting {
     Track { index: u64, name: str, volume: f64 },
     /// FL Studio looks at one message, and then not again for this long. 0: at all of them at once.
     Idle { ms: u64 },
+    /// FL Studio gives the script time also while a dialog is open. At first it does not.
+    IdlesInDialogs,
     /// Every message to FL Studio comes back to us, too, as if somebody had connected our two ports.
     Echo,
     /// A pattern that is in use, from 1 to 999. A beat has four steps.
@@ -89,6 +110,12 @@ pub enum Setting {
     Title { hides_name: bool },
     /// How long FL Studio needs from now on until it answers after a start, and to open a project.
     Loading { ms: u64 },
+    /// How long it takes to save a project, and to end after the window was asked to close.
+    Slow { save_ms: u64, close_ms: u64 },
+    /// One more window of FL Studio, next to the main window.
+    Window { title: str },
+    /// FL Studio has no window on the desktop.
+    NoWindows,
 }
 
 /// Something that the user does.
@@ -169,6 +196,8 @@ pub struct World {
     pub user_heard: u64
     /// How many of our ports are open.
     pub ports: u64
+    /// The titles of the windows that were asked to close, in order.
+    pub asked_to_close: Vec<str>
 }
 
 /// The file name of our copy, which the title begins with.
@@ -214,6 +243,10 @@ pub shareable service Fake {
     fn turn_off()
     /// For `Fake.Computer`: the files that FL Studio has saved since the last time, as in Windows.
     fn written() -> Vec<str>
+    /// For `Fake.Screen`: the windows of this process. `None`: there is no desktop.
+    fn windows(pid: u64) -> Option<Vec<flstudio.Window>>
+    /// For `Fake.Screen`: asks a window to close. False: there is none with this number.
+    fn close(window: u64) -> bool
     /// For `Fake.Cable`: opens or closes our ports. False: there is no sequencer.
     fn wire(open: bool) -> bool
 }
@@ -241,12 +274,13 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
     fn set(what: Setting) {
         let now = std.sys.Clock.now()
         state.with { mut s => match what {
-            .Waits { .. } | .Api { .. } | .Track { .. } | .Pattern { .. } | .Channel { .. } | .Plugin { .. } | .Title { .. } | .Loading { .. } => {
+            .Waits { .. } | .Api { .. } | .Track { .. } | .Pattern { .. } | .Channel { .. } | .Plugin { .. } | .Title { .. } | .Loading { .. } | .Slow { .. } | .Window { .. } | .NoWindows => {
                 adjust(mut s.fresh, what, now)
                 for i in 0..s.programs.len() { adjust(mut s.programs[i].fl, what, now) }
             }
             .Idle { ms } => s.idle_ms = ms,
             .Echo => s.echoes = true,
+            .IdlesInDialogs => s.idles_in_dialogs = true,
             .Registry { key, name, data } => match data {
                 .Some(d) => set_value(mut s.keys, key, name, d),
                 .None => drop_value(mut s.keys, key, name),
@@ -262,12 +296,7 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
             .OpensProject { title } => user_opens(mut s, title),
             .Edits => for i in 0..s.programs.len() { s.programs[i].fl.changed = true },
             .Saves => for i in 0..s.programs.len() { write_project(mut s, i) },
-            .SavesAs { file } => for i in 0..s.programs.len() {
-                let parts = file.split("\\")
-                s.programs[i].file = .Some(file.clone())
-                s.programs[i].fl.title = "${parts[parts.len() - 1]} - FL Studio"
-                write_project(mut s, i)
-            },
+            .SavesAs { file } => user_saves_as(mut s, file),
             .Moves { call } => s.moves.push(call.clone()),
             .StartsOwn { unsaved } => user_starts(mut s, unsaved, now),
             .ClosesFl => for i in 0..s.programs.len() { s.programs[i].on = false },
@@ -289,6 +318,7 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
                 orders: s.orders, longest: s.longest, highest_byte: s.highest_byte,
                 registry: lines_of(s.keys), wine: s.wine.clone(),
                 files: s.files.clone(), starts: s.starts, user_heard: s.user_heard, ports: s.ports,
+                asked_to_close: s.asked_to_close.clone(),
             }
         }
     }
@@ -320,7 +350,14 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
     fn keys() -> Vec<Key> { state.with { mut s => s.keys.clone() } }
     fn set_keys(keys: Vec<Key>) { state.with { mut s => s.keys = keys.clone() } }
     fn running() -> Vec<flstudio.Running> {
-        state.with { mut s => [flstudio.Running { pid: p.pid, token: p.token.clone() } for p in s.programs.filter { p => p.on }] }
+        let now = std.sys.Clock.now()
+        state.with { mut s =>
+            for i in 0..s.programs.len() {
+                finish_save(mut s, i, now)
+                if s.programs[i].ends_at is .Some(t) && now >= t { s.programs[i].on = false }
+            }
+            [flstudio.Running { pid: p.pid, token: p.token.clone() } for p in s.programs.filter { p => p.on }]
+        }
     }
     fn start(token: Option<str>, file: Option<str>) {
         let now = std.sys.Clock.now()
@@ -328,6 +365,14 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
     }
     fn turn_off() { state.with { mut s => s.programs = [] } }
     fn written() -> Vec<str> { state.with { mut s => std.mem.take(mut s.written) } }
+    fn windows(pid: u64) -> Option<Vec<flstudio.Window>> {
+        let now = std.sys.Clock.now()
+        state.with { mut s => if meets(mut s, { f => f is .NoDesktop }) { .None } else { .Some(windows_of(s, pid, now)) } }
+    }
+    fn close(window: u64) -> bool {
+        let now = std.sys.Clock.now()
+        state.with { mut s => close_window(mut s, window, now) }
+    }
     fn wire(open: bool) -> bool {
         state.with { mut s =>
             if open && meets(mut s, { f => f is .NoSequencer }) { return false }
@@ -380,6 +425,12 @@ pub layer Fake.Cable: flstudio.Midi needs { Fake, std.sys.Clock } {
     }
 }
 
+/// The desktop, in place of X11. Only windows of the fake are on it.
+pub layer Fake.Screen: flstudio.Desk needs { Fake } {
+    fn windows(pid: u64) -> Vec<flstudio.Window> fails { flstudio.DeskError } { Fake.windows(pid) ?? fail .NoDesktop }
+    fn close(window: u64) fails { flstudio.DeskError } { if !Fake.close(window) { fail .NoWindow } }
+}
+
 priv fn is_open(ports: std.sync.Mutex<Vec<bool>>, id: u64) -> bool {
     ports.with { mut p => id > 0 && id <= p.len() && p[id - 1] }
 }
@@ -402,6 +453,9 @@ priv struct Program {
     idle_at: u64 = 0
     // The project that is open, as in Windows. `None`: a new one, or one of the user.
     file: Option<str> = .None
+    // When the save that has begun is done.
+    saved_at: Option<u64> = .None
+    ends_at: Option<u64> = .None
     fl: Studio
     script: Script = Script {}
     // What FL Studio will be like after some more orders that read.
@@ -427,6 +481,7 @@ priv struct State {
     hangs_until: u64 = 0
     idle_ms: u64 = 0
     echoes: bool = false
+    idles_in_dialogs: bool = false
     orders: u64 = 0
     longest: u64 = 0
     highest_byte: u8 = 0
@@ -438,6 +493,7 @@ priv struct State {
     starts: u64 = 0
     user_heard: u64 = 0
     ports: u64 = 0
+    asked_to_close: Vec<str> = []
     // Saved files that `Fake.Computer` has not written yet.
     written: Vec<str> = []
 }
@@ -469,6 +525,12 @@ priv fn adjust(mut fl: Studio, what: Setting, now: u64) {
         }
         .Title { hides_name } => fl.hides_name = hides_name,
         .Loading { ms } => fl.loading_ms = ms,
+        .Slow { save_ms, close_ms } => {
+            fl.save_ms = save_ms
+            fl.close_ms = close_ms
+        }
+        .Window { title } => fl.windows.push(title.clone()),
+        .NoWindows => fl.hidden = true,
         _ => {}
     }
 }
@@ -519,6 +581,16 @@ priv fn user_opens(mut s: State, title: str) {
         s.programs[i].fl.title = "$title - FL Studio"
         s.programs[i].fl.changed = false
         s.programs[i].file = .None
+        s.programs[i].saved_at = .None
+    }
+}
+
+priv fn user_saves_as(mut s: State, file: str) {
+    let parts = file.split("\\")
+    for i in 0..s.programs.len() {
+        s.programs[i].file = .Some(file.clone())
+        s.programs[i].fl.title = "${parts[parts.len() - 1]} - FL Studio"
+        write_project(mut s, i)
     }
 }
 
@@ -532,10 +604,59 @@ priv fn open_project(mut fl: Studio, name: str, dialog: Option<str>, now: u64) {
     fl.title = if fl.hides_name { "Example title - FL Studio" } else { "$name - FL Studio" }
     fl.changed = false
     fl.loads_until = now + fl.loading_ms * 1_000_000
-    if dialog is .Some(title) {
-        fl.waits_until = std.u64.MAX
-        fl.form = title.clone()
+    if dialog is .Some(title) { shows_dialog(mut fl, title) }
+}
+
+/// Ends a save once it has taken long enough.
+priv fn finish_save(mut s: State, i: u64, now: u64) {
+    if !(s.programs[i].saved_at is .Some(t) && now >= t) { return () }
+    s.programs[i].saved_at = .None
+    s.programs[i].fl.changed = false
+}
+
+// The main window of program i has the number 1000 * (i + 1), its other ones follow.
+priv fn windows_of(s: State, pid: u64, now: u64) -> Vec<flstudio.Window> {
+    let list: Vec<flstudio.Window> = []
+    for i in 0..s.programs.len() {
+        if s.programs[i].pid != pid || !s.programs[i].on || s.programs[i].fl.hidden { continue }
+        let waits = now < s.programs[i].fl.waits_until
+        // The other ones come first, so that nobody just takes the first one.
+        for k in 0..s.programs[i].fl.windows.len() { list.push(flstudio.Window { id: 1000 * (i + 1) + k + 1, title: s.programs[i].fl.windows[k].clone(), focused: false }) }
+        if waits { list.push(flstudio.Window { id: 1000 * (i + 1) + 999, title: s.programs[i].fl.form.clone(), focused: true }) }
+        list.push(flstudio.Window { id: 1000 * (i + 1), title: s.programs[i].fl.title.clone(), focused: !waits })
     }
+    list
+}
+
+priv fn close_window(mut s: State, window: u64, now: u64) -> bool {
+    let i = window / 1000 - 1
+    if i >= s.programs.len() || !s.programs[i].on { return false }
+    let list = windows_of(s, s.programs[i].pid, now)
+    let .Some(at) = list.find_index({ w => w.id == window }) else { return false }
+    s.asked_to_close.push(list[at].title.clone())
+    if meets(mut s, { f => f is .FlFollowsClose }) { user_starts(mut s, false, now) }
+    // A dialog that is asked to close goes away.
+    if window % 1000 == 999 {
+        if !meets(mut s, { f => f is .StaysOpen }) {
+            s.programs[i].fl.waits_until = 0
+            s.programs[i].fl.form = ""
+        }
+        return true
+    }
+    // While a dialog is open the main window takes nothing.
+    if window % 1000 != 0 || now < s.programs[i].fl.waits_until || meets(mut s, { f => f is .StaysOpen }) { return true }
+    let dialog: Option<str> = if s.programs[i].fl.changed { .Some("Example unsaved") } else { .None }
+    for k in 0..s.faults.len() { if s.faults[k] is .DialogAtClose { title } { dialog = .Some(title.clone()) } }
+    if dialog is .Some(title) {
+        let _ = meets(mut s, { f => f is .DialogAtClose { .. } })
+        shows_dialog(mut s.programs[i].fl, title)
+    } else { s.programs[i].ends_at = .Some(now + s.programs[i].fl.close_ms * 1_000_000) }
+    true
+}
+
+priv fn shows_dialog(mut fl: Studio, title: str) {
+    fl.waits_until = std.u64.MAX
+    fl.form = title.clone()
 }
 
 priv fn note(mut s: State, message: Vec<u8>) {
@@ -554,13 +675,7 @@ priv fn next(mut s: State, now: u64) -> Next {
             handle(mut s, message, now)
             if meets(mut s, { f => f is .FlFollows }) { user_starts(mut s, false, now) }
             if !is_order(message) {
-                for k in 0..s.faults.len() {
-                    if s.faults[k] is .OpensAfterHello { title } {
-                        user_opens(mut s, title)
-                        s.faults = without(s.faults, k)
-                        break
-                    }
-                }
+                after_hello(mut s)
             }
         }
     }
@@ -580,8 +695,26 @@ priv fn next(mut s: State, now: u64) -> Next {
     if whole is .Some(heard) { return .Message { heard: heard.clone() } }
     if s.out.len() > 0 { return .Later { at_ns: s.out[0].at_ns } }
     if s.waiting.len() > 0 { return .Later { at_ns: s.hangs_until } }
-    for p in s.programs { if !p.script.waiting.is_empty() && p.idle_at > now { return .Later { at_ns: std.num.max(p.idle_at, s.hangs_until) } } }
-    .Nothing
+    let soon = std.u64.MAX
+    for i in 0..s.programs.len() { if listens(s, i, now) && !s.programs[i].script.waiting.is_empty() { soon = std.num.min(soon, std.num.max(time_at(s, i), s.hangs_until)) } }
+    if soon == std.u64.MAX { .Nothing } else { .Later { at_ns: soon } }
+}
+
+/// What a fault has in store for the moment after a hello.
+priv fn after_hello(mut s: State) {
+    for k in 0..s.faults.len() {
+        let taken = true
+        match s.faults[k] {
+            .OpensAfterHello { title } => user_opens(mut s, title),
+            .SavesAsAfterHello { file } => user_saves_as(mut s, file),
+            .DialogAfterHello { title } => for i in 0..s.programs.len() { shows_dialog(mut s.programs[i].fl, title) },
+            _ => taken = false,
+        }
+        if taken {
+            s.faults = without(s.faults, k)
+            return ()
+        }
+    }
 }
 
 priv fn without(faults: Vec<Fault>, at: u64) -> Vec<Fault> {
@@ -679,12 +812,19 @@ priv fn listens(s: State, i: u64, now: u64) -> bool { s.programs[i].on && s.prog
 
 /// Whether the script in program i has something to do and may do it.
 priv fn has_time(s: State, i: u64, now: u64) -> bool {
-    listens(s, i, now) && !s.programs[i].script.waiting.is_empty() && now >= s.programs[i].idle_at
+    listens(s, i, now) && !s.programs[i].script.waiting.is_empty() && now >= time_at(s, i)
+}
+
+/// When FL Studio gives the script the next moment.
+priv fn time_at(s: State, i: u64) -> u64 {
+    let p = s.programs[i]
+    if s.idles_in_dialogs { p.idle_at } else { std.num.max(p.idle_at, p.fl.waits_until) }
 }
 
 /// FL Studio gives the script a moment. Returns what the script sends.
 priv fn idle(mut s: State, i: u64, now: u64) -> Option<Vec<u8>> {
     s.programs[i].idle_at = now + s.idle_ms * 1_000_000
+    finish_save(mut s, i, now)
     s.programs[i].fl.loading = now < s.programs[i].fl.loads_until
     s.programs[i].fl.safe = now >= s.programs[i].fl.waits_until && !s.programs[i].fl.loading
     for k in 0..s.faults.len() {
@@ -699,7 +839,28 @@ priv fn idle(mut s: State, i: u64, now: u64) -> Option<Vec<u8>> {
             break
         }
     }
-    work_in(mut s, i, now / 1_000_000)
+    let answer = work_in(mut s, i, now / 1_000_000)
+    if s.programs[i].fl.saving { begins_save(mut s, i, now) }
+    // A dialog that the call itself has opened holds up the answer, too.
+    if now < s.programs[i].fl.waits_until && !s.idles_in_dialogs { return .None }
+    answer
+}
+
+/// What the function `save` has begun.
+priv fn begins_save(mut s: State, i: u64, now: u64) {
+    s.programs[i].fl.saving = false
+    if meets(mut s, { f => f is .EndsAtSave }) { s.programs[i].on = false; return () }
+    for k in 0..s.faults.len() {
+        if s.faults[k] is .DialogAtSave { title } {
+            shows_dialog(mut s.programs[i].fl, title)
+            s.faults = without(s.faults, k)
+            return ()
+        }
+    }
+    // The file changes first, and the mark for changes goes when all of it is written.
+    if !meets(mut s, { f => f is .SavesNothing }) && s.programs[i].file is .Some(file) { s.written.push(file.clone()) }
+    s.programs[i].saved_at = .Some(now + s.programs[i].fl.save_ms * 1_000_000)
+    finish_save(mut s, i, now)
 }
 
 /// The script takes its next message, with what happens around a change.

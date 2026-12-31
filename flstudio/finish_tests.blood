@@ -1,0 +1,496 @@
+namespace flstudio
+
+// Saving and closing the fake FL Studio through a whole `Studio`.
+
+/// How many bytes the file has.
+priv fn size_of(path: str) -> u64 needs { std.sys.Fs } { (std.sys.Fs.read(path) ?? []).len() }
+
+/// The titles of the windows that were asked to close.
+priv fn asked_to_close() -> Vec<str> needs { flstudio_fake.Fake } { flstudio_fake.Fake.world().asked_to_close }
+
+priv fn how_many_run() -> u64 needs { flstudio_fake.Fake } { flstudio_fake.Fake.running().len() }
+
+/// The error of a call that must not work.
+priv fn error_of<T>(move result: Result<T, Error>) -> Error {
+    match move result {
+        .Err(e) => e
+        .Ok(_) => .System { what: "it worked" }
+    }
+}
+
+test "save writes the copy and nothing else" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let copy = Studio.start(TEMPLATE)?
+            let before = size_of(copy)
+            let _ = Studio.set_tempo(121.0)?
+            assert Studio.check() == .Ready { changed: true }
+            Studio.save()?
+            assert Studio.state() == .Ready { changed: false }
+            assert size_of(copy) > before && runs_of("save") == 1
+            assert std.sys.Fs.read_text(TEMPLATE)? == "an example, not a real project"
+        }
+    }
+}
+
+test "save does nothing without changes" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let copy = Studio.start(TEMPLATE)?
+            let before = std.sys.Fs.stat(copy)?
+            Studio.save()?
+            assert flstudio_fake.Fake.calls().is_empty() && std.sys.Fs.stat(copy)? == before
+        }
+    }
+}
+
+test "a save that does not happen is an error" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            let _ = Studio.set_tempo(121.0)?
+            flstudio_fake.Fake.fault(.Ignores { call: "save" })
+            assert error_of(try Studio.save()) == .NotSaved
+            assert runs_of("save") == 1 && Studio.state() == .Ready { changed: true }
+            Studio.save()?
+        }
+    }
+}
+
+test "a save that does not reach the copy was the last thing we did" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            let _ = Studio.set_tempo(121.0)?
+            flstudio_fake.Fake.fault(.SavesNothing)
+            // It says that all is saved, so it has saved another file.
+            assert error_of(try Studio.save()) == .NotOurs { whose: .TakenOver }
+            assert Studio.state() == .NotOurs { whose: .TakenOver } && Studio.check() == .NotOurs { whose: .TakenOver }
+            flstudio_fake.Fake.user(.Edits)
+            assert error_of(try Studio.set_tempo(122.0)) == .NotOurs { whose: .TakenOver }
+            assert error_of(try Studio.save()) == .NotOurs { whose: .TakenOver }
+            assert error_of(try Studio.close()) == .NotOurs { whose: .TakenOver }
+            assert runs_of("save") == 1 && asked_to_close().is_empty() && flstudio_fake.Fake.world().tempo == 121.0
+        }
+    }
+}
+
+test "a copy that the user has saved elsewhere is not saved over or closed" {
+    // Before the call, or in the middle of it.
+    for early in [true, false] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+            let place = furnish()?
+            provide { Studio.Live(place, FOLDER, Limits.short()) } {
+                let copy = Studio.start(TEMPLATE)?
+                let _ = Studio.set_tempo(121.0)?
+                let theirs = "/music/${name_of(copy)}"
+                let file = "Z:${theirs.replace("/", "\\")}"
+                if early { flstudio_fake.Fake.user(.SavesAs { file }) } else { flstudio_fake.Fake.fault(.SavesAsAfterHello { file }) }
+                assert error_of(try Studio.save()) == .NotOurs { whose: .TakenOver }
+                flstudio_fake.Fake.user(.Edits)
+                assert error_of(try Studio.save()) == .NotOurs { whose: .TakenOver }
+                assert error_of(try Studio.close()) == .NotOurs { whose: .TakenOver }
+                assert runs_of("save") == 0 && asked_to_close().is_empty()
+                assert std.sys.Fs.read_text(theirs)? == " saved"
+            }
+        }
+    }
+}
+
+test "what FL Studio does not mark as a change is saved, too" {
+    for name in [true, false] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+            let place = furnish()?
+            provide { Studio.Live(place, FOLDER, Limits.short()) } {
+                let copy = Studio.start(TEMPLATE)?
+                let before = size_of(copy)
+                if name { let _ = Studio.change_pattern(1, PatternChange { name: .Some("Example verse") })? }
+                if !name { let _ = Studio.set_transport(TransportChange { mode: .Some(.Song) })? }
+                assert !flstudio_fake.Fake.world().changed && Studio.state() == .Ready { changed: true }
+                assert Studio.check() == .Ready { changed: true }
+                assert error_of(try Studio.close()) == .Unsaved
+                assert asked_to_close().is_empty()
+                Studio.save()?
+                assert runs_of("save") == 1 && size_of(copy) > before && Studio.state() == .Ready { changed: false }
+                // Once is enough.
+                Studio.save()?
+                assert runs_of("save") == 1
+                Studio.close()?
+            }
+        }
+    }
+}
+
+test "a save that writes nothing ends everything, also without a mark for changes" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let copy = Studio.start(TEMPLATE)?
+            let before = size_of(copy)
+            let _ = Studio.change_pattern(1, PatternChange { name: .Some("Example verse") })?
+            flstudio_fake.Fake.fault(.Ignores { call: "save" })
+            // Nobody can say whether it was saved as another file, so it counts as that.
+            assert error_of(try Studio.save()) == .NotOurs { whose: .TakenOver }
+            assert size_of(copy) == before && error_of(try Studio.close()) == .NotOurs { whose: .TakenOver }
+        }
+    }
+}
+
+test "playing leaves nothing to save" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            let _ = Studio.set_transport(TransportChange { playing: .Some(true) })?
+            let _ = Studio.set_transport(TransportChange { playing: .Some(false), position: .Some(0.5) })?
+            assert Studio.check() == .Ready { changed: false }
+            Studio.close()?
+        }
+    }
+}
+
+test "save waits until a slow one is done" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let copy = Studio.start(TEMPLATE)?
+            let before = size_of(copy)
+            let _ = Studio.set_tempo(121.0)?
+            flstudio_fake.Fake.set(.Slow { save_ms: 500, close_ms: 0 })
+            Studio.save()?
+            assert size_of(copy) > before && runs_of("save") == 1
+            assert !flstudio_fake.Fake.world().changed
+        }
+    }
+}
+
+test "a save whose answer is lost is checked and not repeated" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            let _ = Studio.set_tempo(121.0)?
+            // All repeated ones wait until the order counts as unanswered.
+            flstudio_fake.Fake.fault(.LoseAnswer)
+            flstudio_fake.Fake.fault(.LoseOrder)
+            flstudio_fake.Fake.fault(.LoseOrder)
+            flstudio_fake.Fake.fault(.LoseOrder)
+            Studio.save()?
+            assert runs_of("save") == 1 && Studio.state() == .Ready { changed: false }
+        }
+    }
+}
+
+test "a dialog while it saves is named" {
+    // The script answers while a dialog is open, or it does not.
+    for talks in [false, true] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+            let place = furnish()?
+            if talks { flstudio_fake.Fake.set(.IdlesInDialogs) }
+            provide { Studio.Live(place, FOLDER, Limits.short()) } {
+                let _ = Studio.start(TEMPLATE)?
+                let _ = Studio.set_tempo(121.0)?
+                flstudio_fake.Fake.fault(.DialogAtSave { title: "Example question" })
+                assert error_of(try Studio.save()) == .Blocked { window: "Example question" }
+                assert runs_of("save") == 1 && Studio.state() == .Blocked { window: "Example question" }
+            }
+        }
+    }
+}
+
+test "an FL Studio that ends while it saves is an error" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            let _ = Studio.set_tempo(121.0)?
+            flstudio_fake.Fake.fault(.EndsAtSave)
+            assert error_of(try Studio.save()) == .NotStarted
+            assert Studio.state() == .Closed && flstudio_fake.Fake.world().ports == 0
+        }
+    }
+}
+
+test "close ends our FL Studio and leaves the copy" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let copy = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.set(.Slow { save_ms: 0, close_ms: 300 })
+            Studio.close()?
+            assert how_many_run() == 0 && Studio.state() == .Closed
+            assert flstudio_fake.Fake.world().ports == 0 && copies() == [copy.clone()]
+            assert asked_to_close().len() == 1 && asked_to_close()[0].contains("BloodLabel-")
+            // There is nothing left to close, and the lock is free.
+            assert error_of(try Studio.close()) == .NotStarted
+            let _ = remove(place, FOLDER)?
+            let _ = install(place, FOLDER)?
+            let _ = Studio.start(TEMPLATE)?
+        }
+    }
+}
+
+test "close refuses with unsaved changes" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            let _ = Studio.set_tempo(121.0)?
+            assert error_of(try Studio.close()) == .Unsaved
+            assert asked_to_close().is_empty() && how_many_run() == 1
+            Studio.save()?
+            Studio.close()?
+            assert how_many_run() == 0
+        }
+    }
+}
+
+test "close meets a dialog" {
+    // The script answers while a dialog is open, or it does not.
+    for talks in [false, true] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+            let place = furnish()?
+            if talks { flstudio_fake.Fake.set(.IdlesInDialogs) }
+            provide { Studio.Live(place, FOLDER, Limits.short()) } {
+                let _ = Studio.start(TEMPLATE)?
+                flstudio_fake.Fake.fault(.DialogAtClose { title: "Example question" })
+                assert error_of(try Studio.close()) == .Blocked { window: "Example question" }
+                assert Studio.state() == .Blocked { window: "Example question" }
+                // It was asked once, and nobody ended it.
+                assert asked_to_close().len() == 1 && how_many_run() == 1
+                // The dialog is still there, so the next try does not even ask.
+                assert error_of(try Studio.close()) == .Blocked { window: "Example question" }
+                assert asked_to_close().len() == 1
+                flstudio_fake.Fake.set(.Waits { ms: 0, window: "Example window" })
+                Studio.close()?
+            }
+        }
+    }
+}
+
+test "a window that does not close is an error" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.fault(.StaysOpen)
+            assert error_of(try Studio.close()) == .NotDone { what: "close", asked: "closed", found: "open" }
+            assert asked_to_close().len() == 1 && how_many_run() == 1 && Studio.state() == .Ready { changed: false }
+        }
+    }
+}
+
+test "close goes only to our window" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.set(.Window { title: "Example mixer" })
+            Studio.close()?
+            assert asked_to_close().len() == 1 && asked_to_close()[0].contains("BloodLabel-")
+        }
+    }
+}
+
+test "close does nothing if it cannot tell which window is ours" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            let title = flstudio_fake.Fake.world().title
+            flstudio_fake.Fake.set(.Window { title })
+            assert error_of(try Studio.close()) == .System { what: "FL Studio has several windows with the name of the project" }
+            flstudio_fake.Fake.set(.NoWindows)
+            assert error_of(try Studio.close()) == .System { what: "the window of FL Studio was not found" }
+            flstudio_fake.Fake.fault(.NoDesktop)
+            assert error_of(try Studio.close()) == .System { what: "the windows of this desktop cannot be reached" }
+            assert asked_to_close().is_empty() && how_many_run() == 1
+        }
+    }
+}
+
+test "another project in our FL Studio is never changed, saved or closed" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.user(.OpensProject { title: "Example song" })
+            flstudio_fake.Fake.user(.Edits)
+            assert error_of(try Studio.set_tempo(121.0)) == .NotOurs { whose: .TakenOver }
+            assert error_of(try Studio.save()) == .NotOurs { whose: .TakenOver }
+            assert error_of(try Studio.close()) == .NotOurs { whose: .TakenOver }
+            assert flstudio_fake.Fake.calls().is_empty() && asked_to_close().is_empty() && how_many_run() == 1
+        }
+    }
+}
+
+test "nothing is saved or closed while one of the user runs" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            let _ = Studio.set_tempo(121.0)?
+            flstudio_fake.Fake.user(.StartsOwn { unsaved: true })
+            assert error_of(try Studio.save()) == .NotOurs { whose: .User }
+            assert error_of(try Studio.close()) == .NotOurs { whose: .User }
+            assert runs_of("save") == 0 && asked_to_close().is_empty() && how_many_run() == 2
+            assert flstudio_fake.Fake.world().user_heard == 0
+        }
+    }
+}
+
+test "one of the user that starts while ours closes is left alone" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.set(.Slow { save_ms: 0, close_ms: 300 })
+            flstudio_fake.Fake.fault(.FlFollowsClose)
+            Studio.close()?
+            assert how_many_run() == 1 && flstudio_fake.Fake.world().user_heard == 0
+            assert Studio.state() == .NotOurs { whose: .User } && asked_to_close().len() == 1
+        }
+    }
+}
+
+test "save and close need a start" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            assert error_of(try Studio.save()) == .NotStarted
+            assert error_of(try Studio.close()) == .NotStarted
+            flstudio_fake.Fake.user(.StartsOwn { unsaved: false })
+            assert error_of(try Studio.close()) == .NotStarted
+            assert asked_to_close().is_empty() && how_many_run() == 1
+        }
+    }
+}
+
+test "a close that waits for a dialog looks again before it asks" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits { order_ms: 5000, ..Limits.short() }) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.set(.Waits { ms: 1_000_000, window: "Example dialog" })
+            scope {
+                let close = fork { Studio.close()? }
+                pass_time(50)
+                flstudio_fake.Fake.user(.StartsOwn { unsaved: false })
+                flstudio_fake.Fake.set(.Waits { ms: 0, window: "Example window" })
+                assert std.tasks.Task.join(move close).err() == .Some(.NotOurs { whose: .User })
+            }
+            assert asked_to_close().is_empty() && how_many_run() == 2
+        }
+    }
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits { order_ms: 5000, ..Limits.short() }) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.set(.Waits { ms: 1_000_000, window: "Example dialog" })
+            scope {
+                let close = fork { Studio.close()? }
+                pass_time(50)
+                flstudio_fake.Fake.user(.OpensProject { title: "Example song" })
+                flstudio_fake.Fake.set(.Waits { ms: 0, window: "Example window" })
+                assert std.tasks.Task.join(move close).err() == .Some(.NotOurs { whose: .TakenOver })
+            }
+            assert asked_to_close().is_empty() && how_many_run() == 1
+        }
+    }
+}
+
+test "a dialog while it closes is shown at once, and stop ends the waiting" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits { close_ms: 60_000, ..Limits.short() }) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.fault(.DialogAtClose { title: "Example question" })
+            scope {
+                let close = fork { Studio.close()? }
+                for _ in 0..1000 { if Studio.state() is .Blocked { .. } { break }; pass_time(5) }
+                assert Studio.state() == .Blocked { window: "Example question" }
+                Studio.stop()
+                assert std.tasks.Task.join(move close).err() == .Some(.Stopped)
+            }
+            assert asked_to_close().len() == 1 && how_many_run() == 1
+        }
+    }
+}
+
+test "stop ends a save that waits" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits { save_ms: 60_000, ..Limits.short() }) } {
+            let _ = Studio.start(TEMPLATE)?
+            let _ = Studio.set_tempo(121.0)?
+            flstudio_fake.Fake.fault(.DialogAtSave { title: "Example question" })
+            scope {
+                let save = fork { Studio.save()? }
+                for _ in 0..1000 { if Studio.state() is .Blocked { .. } { break }; pass_time(5) }
+                assert Studio.state() == .Blocked { window: "Example question" }
+                Studio.stop()
+                assert std.tasks.Task.join(move save).err() == .Some(.Stopped)
+            }
+        }
+    }
+}
+
+test "a save that something comes between is not called done" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            let _ = Studio.set_tempo(121.0)?
+            flstudio_fake.Fake.set(.Slow { save_ms: 400, close_ms: 0 })
+            scope {
+                let save = fork { Studio.save()? }
+                for _ in 0..1000 { if runs_of("save") == 1 { break }; pass_time(5) }
+                flstudio_fake.Fake.user(.StartsOwn { unsaved: false })
+                assert std.tasks.Task.join(move save).err() == .Some(.Unknown)
+            }
+            // Nobody has talked to the other one meanwhile.
+            assert flstudio_fake.Fake.world().user_heard == 0
+        }
+    }
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            let _ = Studio.set_tempo(121.0)?
+            flstudio_fake.Fake.set(.Slow { save_ms: 400, close_ms: 0 })
+            scope {
+                let save = fork { Studio.save()? }
+                for _ in 0..1000 { if runs_of("save") == 1 { break }; pass_time(5) }
+                flstudio_fake.Fake.user(.OpensProject { title: "Example song" })
+                assert std.tasks.Task.join(move save).err() == .Some(.NotOurs { whose: .TakenOver })
+            }
+        }
+    }
+}
+
+test "a stopped save is still checked by the next look" {
+    // It writes nothing, or it is only slow.
+    for lost in [true, false] {
+        provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+            let place = furnish()?
+            provide { Studio.Live(place, FOLDER, Limits { save_ms: 60_000, ..Limits.short() }) } {
+                let _ = Studio.start(TEMPLATE)?
+                let _ = Studio.set_tempo(121.0)?
+                if lost { flstudio_fake.Fake.fault(.SavesNothing) } else { flstudio_fake.Fake.set(.Slow { save_ms: 300, close_ms: 0 }) }
+                scope {
+                    let save = fork { Studio.save()? }
+                    for _ in 0..1000 { if runs_of("save") == 1 { break }; pass_time(5) }
+                    pass_time(100)
+                    Studio.stop()
+                    assert std.tasks.Task.join(move save).err() == .Some(.Stopped)
+                }
+                pass_time(300)
+                assert Studio.check() == if lost { State.NotOurs { whose: .TakenOver } } else { State.Ready { changed: true } }
+            }
+        }
+    }
+}

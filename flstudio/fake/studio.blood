@@ -34,6 +34,13 @@ priv struct Studio {
     loading: bool = false
     hides_name: bool = false
     changed: bool = false
+    // The function `save` ran just now.
+    saving: bool = false
+    save_ms: u64 = 0
+    close_ms: u64 = 0
+    // The titles of other windows, and whether none is on the desktop.
+    windows: Vec<str> = []
+    hidden: bool = false
     calls: Vec<str> = []
     // Functions that fail or do nothing the next time.
     raises: Vec<str> = []
@@ -114,7 +121,7 @@ priv fn run_function(mut fl: Studio, c: std.json.Value) -> std.json.Value fails 
     if take_one(mut fl.ignores, name) { return .Null }
     if name == "save" {
         takes(c, 0, 0)?
-        fl.changed = false
+        fl.saving = true
         return .Null
     }
     let result = match name.split(".")[0] {
@@ -125,8 +132,9 @@ priv fn run_function(mut fl: Studio, c: std.json.Value) -> std.json.Value fails 
         "plugins" => plugins(mut fl, name, c)?,
         _ => fail unknown(name),
     }
-    // Only getters return something, and playing is no change of the project.
-    if result is .Null && !name.starts_with("transport.") { fl.changed = true }
+    // Only getters return something. Playing is no change of the project, and the real one is said not
+    // to mark every change as one: not the name of a pattern, and perhaps not the mode.
+    if result is .Null && !name.starts_with("transport.") && name != "patterns.setPatternName" { fl.changed = true }
     result
 }
 

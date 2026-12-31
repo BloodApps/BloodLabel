@@ -355,6 +355,7 @@ test "an order waits for a dialog, but not for ever" {
         let w = Watch { shown, before: 0, silent_ms: 200 }
         let limits = Limits.short()
         let link = start(w, limits)?
+        flstudio_fake.Fake.set(.IdlesInDialogs)
         flstudio_fake.Fake.set(.Waits { ms: limits.order_ms / 2, window: "Example dialog" })
         change(mut link, w, volume(1, 0.7), P)?
         assert ran("mixer.setTrackVolume") == 1

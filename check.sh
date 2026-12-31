@@ -108,6 +108,14 @@ case "$sound" in
   skipped) echo "Sound: device tests SKIPPED (they need Linux, pactl and a sound server or pulseaudio)" ;;
 esac
 
+# FL Studio is closed through its window. The test for that opens windows on a desktop that nobody sees.
+if [ "$(uname -s)" = Linux ] && command -v xvfb-run >/dev/null; then
+  WAYLAND_DISPLAY= xvfb-run -a env BL_DESK=1 blood test flstudio -k desk
+  echo "FL Studio: the window tests ran on a hidden desktop"
+else
+  echo "FL Studio: window tests SKIPPED (they need Linux and xvfb-run)"
+fi
+
 # The keyring tests of secrets/ get private, throwaway keyrings.
 ./secrets/check.sh
 

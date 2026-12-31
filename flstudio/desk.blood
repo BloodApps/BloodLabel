@@ -1,0 +1,85 @@
+namespace flstudio
+
+/// The C side of `Desk.X11`. `display` is as in the variable `DISPLAY`, "" for that variable. A
+/// negative result is an error, see `check_desk`. Several tasks may call it at once.
+pub shareable extern service DeskNative {
+    /// The windows of a process as `number TAB focused TAB title NUL`. Returns the length.
+    fn windows(display: [u8], pid: u64, mut out: [u8]) -> i64 = "bl_desk_windows"
+    fn close(display: [u8], window: u64) -> i64 = "bl_desk_close"
+    /// Opens a window of this program, which goes away when it is asked to close, so that a test needs
+    /// no other program. Returns its number.
+    fn demo(display: [u8], title: [u8]) -> i64 = "bl_desk_demo"
+}
+
+/// Why a window could not be found or closed.
+@derive(Copy, Eq, Show)
+pub enum DeskError {
+    /// There is no X11 desktop: no `libX11.so.6`, no or a wrong `DISPLAY`, or this is not Linux.
+    NoDesktop,
+    /// This window is gone.
+    NoWindow,
+    /// The process has some hundred windows, more than this can list.
+    TooMany,
+}
+
+/// A window on the desktop.
+@derive(Eq, Show)
+pub struct Window {
+    /// The number that X11 gave it.
+    pub id: u64
+    /// It can be private: show it, but do not store it. Cut after 1000 bytes.
+    pub title: str
+    /// Whether it gets what is typed.
+    pub focused: bool
+}
+
+/// The windows of other programs on this desktop.
+pub shareable service Desk {
+    /// The windows of the process `pid` that are on the desktop, also those that are minimized. The
+    /// process says itself which windows are its own.
+    fn windows(pid: u64) -> Vec<Window> fails { DeskError }
+    /// Asks this window to close, as its X button does. The program decides what comes of it, and
+    /// nobody waits for that here. Never ends a program by force.
+    fn close(window: u64) fails { DeskError }
+}
+
+/// The X11 desktop of the variable `DISPLAY`. Windows of Wine are X11 windows also on a Wayland desktop,
+/// unless its Wayland driver was switched on. Programs provide it as `X11`.
+pub layer Desk.X11: Desk needs { DeskNative } {
+    fn windows(pid: u64) -> Vec<Window> fails { DeskError } { windows_on("", pid)? }
+    fn close(window: u64) fails { DeskError } { close_on("", window)? }
+}
+
+/// What a program provides to use its own desktop.
+pub bundle X11 = { DeskNative, Desk.X11 }
+
+/// `display` as in `DeskNative`.
+priv fn windows_on(display: str, pid: u64) -> Vec<Window> needs { DeskNative } fails { DeskError } {
+    let buffer = Vec.filled<u8>(262_144, 0)
+    let length = check_desk(DeskNative.windows(std.bytes.of_str(display).view_of(), pid, mut buffer.items.slice_mut(0, buffer.len())))?
+    windows_in(std.text.from_utf8_lossy(buffer.slice(0, length)))
+}
+
+priv fn close_on(display: str, window: u64) needs { DeskNative } fails { DeskError } {
+    let _ = check_desk(DeskNative.close(std.bytes.of_str(display).view_of(), window))?
+}
+
+priv fn windows_in(text: str) -> Vec<Window> {
+    let list: Vec<Window> = []
+    for line in text.split("\0") {
+        let parts = line.split("\t")
+        if parts.len() < 3 { continue }
+        // A title may have tabs of its own.
+        list.push(Window { id: std.num.parse_u64(parts[0]) ?? 0, title: std.text.join(parts.slice(2, parts.len()), "\t"), focused: parts[1] == "1" })
+    }
+    list
+}
+
+priv fn check_desk(result: i64) -> u64 fails { DeskError } {
+    if result >= 0 { return result.to_u64() }
+    match result {
+        x if x == -2 => fail .NoWindow,
+        x if x == -3 => fail .TooMany,
+        _ => fail .NoDesktop,
+    }
+}

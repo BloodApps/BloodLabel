@@ -13,10 +13,12 @@ pub enum State {
     NotOurs { whose: Whose },
     /// Ours was started and is not ready yet.
     Starting,
-    /// Ours answers, and our copy is open. `changed`: it has changes that are not saved.
+    /// Ours answers, and our copy is open. `changed`: it has changes that are not saved, or this session
+    /// has changed something and has not saved since.
     Ready { changed: bool },
-    /// Ours answers but waits, for example for an answer in a dialog. `window` is the title of the
-    /// window in front, or "" while something loads. It can be private: show it, but do not store it.
+    /// Ours waits, for example for an answer in a dialog. `window` is the title of the
+    /// window in front, or "" while something loads. It can be private: show it, but do not store it. If
+    /// the script does not answer, it comes from the list of windows and is only the most likely one.
     Blocked { window: str },
     /// Ours runs and has not answered for `Limits.silent_ms`.
     NotAnswering,
@@ -53,9 +55,24 @@ pub shareable service Studio {
     /// After any other error our FL Studio can be open; then `state` is `NotOurs` with `EarlierRun`,
     /// and only the user can close it.
     fn start(template: str) -> str fails { Error }
+    /// Whether FL Studio said at the last start that it could not open a plugin of the project.
+    /// BloodLabel has closed that window. The copy then plays without the plugin, and saving the copy
+    /// may leave it out for good. The template is not changed. False before the first `start`. Never
+    /// waits.
+    fn missing_plugin() -> bool
     /// Waits until no FL Studio runs, of the user or ours. False: `limit_ms` is over. Call it before
     /// `start` and before anything that renders.
     fn wait_closed(limit_ms: u64) -> bool fails { Error }
+    /// Saves our copy, if FL Studio says that it has changes or this session has made some. Then FL Studio
+    /// must say that everything is saved, or it is `NotSaved`, and the file on the disk must have changed,
+    /// or it is `NotOurs` with `TakenOver` from then on. While it waits for an answer in a dialog the
+    /// state is `Blocked`, and after `Limits.save_ms` that is the error.
+    fn save() fails { Error }
+    /// Closes our FL Studio as its X button does, and waits until it has ended. The copy stays where it
+    /// is. Fails with `Unsaved` if there are changes, before anything was asked to close. If a dialog
+    /// comes the state is `Blocked`, and the user decides: after `Limits.close_ms` that is the error,
+    /// and FL Studio stays open. Nothing is ever ended by force.
+    fn close() fails { Error }
     /// Every call that waits now fails with `Stopped`. An order that was sent may still run.
     /// FL Studio stays open. Later calls work as usual.
     fn stop()
@@ -99,12 +116,14 @@ pub shareable service Studio {
 
 /// Drives the FL Studio at `place`. `folder` is `flstudio` in BloodLabel's data folder, the same as for
 /// `install`. When the layer ends, FL Studio stays open and is an `EarlierRun` for the next one.
-pub layer Studio.Live(place: Place, folder: str, limits: Limits): Studio needs { Midi, Machine, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+pub layer Studio.Live(place: Place, folder: str, limits: Limits): Studio needs { Midi, Machine, Desk, std.sys.Fs, std.sys.Clock, std.sys.Random } {
     let line: std.sync.Mutex<Line> = new_line()
     let shown: std.sync.Mutex<Shown> = new_shown()
     defer end_line(move line)
 
     fn state() -> State { state_in(shown) }
+
+    fn missing_plugin() -> bool { shown.with { mut s => s.missing_plugin } }
 
     fn check() -> State {
         let before = stops_of(shown)
@@ -125,6 +144,7 @@ pub layer Studio.Live(place: Place, folder: str, limits: Limits): Studio needs {
                 if state is .NotOurs { whose } { fail .NotOurs { whose } }
                 if l.session.is_some() { fail .NotOurs { whose: .EarlierRun } }
             }
+            shown.with { mut s => s.missing_plugin = false }
             let result: Result<str, Error> = try {
                 begin(mut l, place, folder, limits, template, w) catch {
                     std.sys.IoError { kind, .. } => fail trouble(kind)
@@ -132,6 +152,8 @@ pub layer Studio.Live(place: Place, folder: str, limits: Limits): Studio needs {
                 }
             }
             if result is .Err(_) {
+                // It says something about a project that is open, and now there is none.
+                shown.with { mut s => s.missing_plugin = false }
                 put_away(mut l)
                 show(w, look_around(mut l, place, folder, limits, w))
             }
@@ -150,6 +172,24 @@ pub layer Studio.Live(place: Place, folder: str, limits: Limits): Studio needs {
         }
     }
 
+    fn save() fails { Error } {
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try save_copy(mut s, limits, w)
+            keep_or_end(mut l, place, folder, limits, w, s, move result)?
+        }
+    }
+    fn close() fails { Error } {
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try close_window(mut s, limits, w)
+            keep_or_end(mut l, place, folder, limits, w, s, move result)?
+        }
+    }
     fn stop() { shown.with { mut s => s.stops += 1 } }
 
     fn tempo() -> f64 fails { Error } {

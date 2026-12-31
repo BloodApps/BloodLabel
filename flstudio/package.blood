@@ -7,8 +7,8 @@ Package {
     test_caps: [.Env, .Scheduler]
     test_deps: [Dep { name: "flstudio_fake", allow_ffi: true, caps: [.Clock, .Fs, .Process, .Random] }]
     ffi: Ffi {
-        symbols: ["bl_midi_*"]
-        common: Link { c_sources: ["midi.c"] }
+        symbols: ["bl_midi_*", "bl_desk_*"]
+        common: Link { c_sources: ["midi.c", "desk.c"] }
         linux: Link { libs: ["dl", "pthread"] }
     }
 }
