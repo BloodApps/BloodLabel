@@ -1,0 +1,75 @@
+namespace flstudio
+
+/// Puts an empty `FL64.exe` into the program folder `version` of a Wine prefix, and returns its path.
+priv fn add_fl(prefix: str, version: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let folder = "$prefix/drive_c/Program Files/Image-Line/$version"
+    std.sys.Fs.make_dir_all(folder)?
+    std.sys.write_text("$folder/FL64.exe", "")?
+    "$folder/FL64.exe"
+}
+
+priv fn exes(places: Vec<Place>) -> Vec<str> { places.map { p => p.exe.clone() } }
+
+test "finds one, several and none" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/home/a/.wine/drive_c")?
+        assert find("/home/a", "", "").is_empty()
+        assert find("", "", "").is_empty()
+
+        let one = add_fl("/home/a/.wine", "FL Studio 2026")?
+        assert find("/home/a", "", "") == [Place { exe: one.clone(), prefix: "/home/a/.wine", wine: "wine" }]
+
+        let old = add_fl("/home/a/.wine", "FL Studio 21")?
+        let own = add_fl("/games/Für Musik", "FL Studio 2026")?
+        let third = add_fl("/home/a/.local/share/wineprefixes/studio", "FL Studio 2026")?
+        // A folder without the program, another program, and a file with the name of the folder.
+        std.sys.Fs.make_dir_all("/home/a/.wine/drive_c/Program Files/Image-Line/FL Studio 20")?
+        let _ = add_fl("/home/a/.wine", "Another Studio 5")?
+        std.sys.write_text("/home/a/.local/share/wineprefixes/notes.txt", "")?
+        assert exes(find("/home/a", "/games/Für Musik", "")) == [own, one, old, third]
+    }
+}
+
+test "a prefix behind a symbolic link is not listed twice" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("flstudio-")?
+        // The folder for temporary files can itself be behind a link.
+        let home = temp.path().clone()
+        defer std.r#test.TempDir.close_quiet(move temp)
+        home = std.sys.Fs.resolve(home)?
+        let exe = add_fl("$home/.wine", "FL Studio 2026")?
+        std.sys.Fs.make_dir_all("$home/.local/share/wineprefixes")?
+        std.sys.Fs.symlink("$home/.wine", "$home/.local/share/wineprefixes/main")?
+        std.sys.Fs.symlink("$home/nowhere", "$home/.local/share/wineprefixes/gone")?
+        assert exes(find(home, "$home/.wine/", "")) == [exe.clone()]
+        // Chosen through the link, it is still the same place.
+        assert exes(find("", "", "$home/.local/share/wineprefixes/main")) == [exe.clone()]
+        let linked = "$home/.local/share/wineprefixes/main/drive_c/Program Files/Image-Line/FL Studio 2026/FL64.exe"
+        assert find("", "", linked) == [Place { exe, prefix: "$home/.wine", wine: "wine" }]
+    }
+}
+
+test "a chosen place is checked" {
+    provide { std.sys.MemFs } {
+        let first = add_fl("/home/a/.wine", "FL Studio 2026")?
+        let old = add_fl("/other", "FL Studio 21")?
+        let new = add_fl("/other", "FL Studio 2026")?
+        // The choice counts alone, also when there are others.
+        assert exes(find("/home/a", "/home/a/.wine", "/other")) == [new.clone(), old.clone()]
+        assert exes(find("/home/a", "", "/other/")) == [new, old.clone()]
+        assert find("/home/a", "", old) == [Place { exe: old, prefix: "/other", wine: "wine" }]
+        // The program may be in any folder of the prefix.
+        std.sys.Fs.make_dir_all("/other/drive_c/Music/FL Studio 2026")?
+        std.sys.write_text("/other/drive_c/Music/FL Studio 2026/FL64.exe", "")?
+        assert find("", "", "/other/drive_c/Music/FL Studio 2026/FL64.exe").len() == 1
+
+        // Without a program folder nobody knows the version.
+        std.sys.write_text("/other/drive_c/FL64.exe", "")?
+        std.sys.Fs.make_dir_all("/empty/drive_c")?
+        std.sys.Fs.make_dir_all("/loose")?
+        std.sys.write_text("/loose/FL64.exe", "")?
+        for wrong in ["/empty", "/nowhere", "/loose/FL64.exe", "/other/drive_c", "/other/drive_c/FL64.exe", "/other/drive_c/Program Files/Image-Line/FL Studio 2026", "other", first.replace("FL64", "FL32")] {
+            assert find("/home/a", "/home/a/.wine", wrong).is_empty()
+        }
+    }
+}

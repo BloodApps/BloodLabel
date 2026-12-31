@@ -1,0 +1,126 @@
+namespace flstudio
+
+/// The variable that marks the FL Studio of a BloodLabel session.
+priv const TOKEN: str = "BLOODLABEL_FL"
+
+/// A running FL Studio.
+@derive(Eq, Show)
+pub struct Running {
+    pub pid: u64
+    /// The mark of the BloodLabel session that started it. `None`: the user did, or nobody knows.
+    pub token: Option<str>
+}
+
+/// What a program said at its end.
+pub struct Ran {
+    /// The exit code. 128 and more also stands for a signal that ended it, as in a shell.
+    pub code: i32
+    /// What it wrote to its standard output. Broken UTF-8 is replaced.
+    pub out: str
+}
+
+/// The programs of this computer.
+pub shareable service Machine {
+    /// Every FL Studio that runs, of any Wine prefix, but none of another computer or container.
+    /// Fails if the system does not say what runs.
+    fn running() -> Vec<Running> fails { std.sys.IoError }
+    /// Starts a program that may outlive us, without input and output. The first word is the
+    /// program. Does not wait, so a program that fails right away is not noticed.
+    fn start(words: Vec<str>) fails { std.sys.IoError }
+    /// Runs a program to its end, without input. After `limit_ms` it is ended by force, and this
+    /// fails with `TimedOut`.
+    fn run(words: Vec<str>, limit_ms: u64) -> Ran fails { std.sys.IoError }
+}
+
+/// This computer. `running` reads `/proc`, so it needs Linux.
+pub layer Machine.System: Machine needs { std.sys.Fs, std.sys.Process } {
+    fn running() -> Vec<Running> fails { std.sys.IoError } {
+        let found: Vec<Running> = []
+        for entry in std.sys.Fs.list("/proc")? {
+            let number: Option<u64> = try std.num.parse_u64(entry.name)
+            let .Some(pid) = number else { continue }
+            let fl = look_at(pid) { name => std.sys.Fs.read("/proc/$pid/$name") ?? [] }
+            if fl is .Some(r) { found.push(r.clone()) }
+        }
+        found
+    }
+    fn start(words: Vec<str>) fails { std.sys.IoError } {
+        let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Null, stderr: .Null, own_group: true, reset_sigpipe: true, detached: true }
+        match move std.sys.IoChild.detach(std.sys.spawn_io(command_of(words)?, options)?) {
+            .Ok(_) => {}
+            .Err(e) => {
+                let std.sys.IoDetachError { child, .. } = move e
+                std.sys.IoChild.abort(move child)
+            }
+        }
+    }
+    fn run(words: Vec<str>, limit_ms: u64) -> Ran fails { std.sys.IoError } {
+        let command = command_of(words)?
+        command.stdout = .Capture
+        // Wine complains here about things that do not matter.
+        command.stderr = .Null
+        command.timeout_ns = limit_ms * 1_000_000
+        let output = std.sys.Process.run_status(command)?
+        if output.timed_out { fail std.sys.IoError { kind: .TimedOut, path: words[0].clone() } }
+        let code: i32 = match output.status {
+            .Code { code } => code.to_i32(),
+            .Signal { number } => 128 + number.to_i32(),
+            .Unknown => 255,
+        }
+        Ran { code, out: output.stdout.clone() }
+    }
+}
+
+/// Whether the process `pid` is an FL Studio, and whose. `read` gives a file of its folder in `/proc`, or
+/// nothing if it has ended.
+priv fn look_at(pid: u64, read: |str| -> Vec<u8> from { read }) -> Option<Running> {
+    if !is_fl(words_in(read("cmdline"))) { return .None }
+    let environ = read("environ")
+    // It can have ended in between. Without its variables it would look like one of the user.
+    if environ.is_empty() && !is_fl(words_in(read("cmdline"))) { return .None }
+    Option<Running>.Some(Running { pid, token: token_of(environ) })
+}
+
+priv fn words_in(cmdline: Vec<u8>) -> Vec<str> { std.text.from_utf8_lossy(cmdline).split("\0") }
+
+priv fn command_of(words: Vec<str>) -> std.sys.Command fails { std.sys.IoError } {
+    if words.is_empty() { fail std.sys.IoError { kind: .Invalid, path: "" } }
+    std.sys.argv_command(words)
+}
+
+/// What the program that starts Wine is called.
+priv const WINE: Vec<str> = ["wine", "wine64", "wine-preloader", "wine64-preloader", "wine-stable", "wine-staging", "wine-development"]
+
+/// Whether a program with these words is an FL Studio, or Wine that is about to become one. An
+/// editor that has the file open is none.
+priv fn is_fl(words: Vec<str>) -> bool {
+    for i in 0..words.len() {
+        // Wine names itself first, sometimes twice, and later replaces its words with those of the
+        // program that it runs.
+        if !WINE.contains(last_part(words[i])) {
+            let name = std.text.lower(last_part(words[i]))
+            // The program folder also has versions for large screens, "FL64 (scaled).exe".
+            return name == "fl64.exe" || name == "fl.exe" || ((name.starts_with("fl64 (") || name.starts_with("fl (")) && name.ends_with(").exe"))
+        }
+    }
+    false
+}
+
+/// The part after the last `/` or `\`.
+priv fn last_part(path: str) -> str {
+    let parts = path.replace("\\", "/").split("/")
+    parts[parts.len() - 1].clone()
+}
+
+/// The token in the variables of a program, as `/proc/<pid>/environ` has them.
+priv fn token_of(environ: [u8]) -> Option<str> {
+    let head = "$TOKEN="
+    // Bytes that are not UTF-8 become a character that no token has.
+    for entry in std.text.from_utf8_lossy(environ).split("\0") {
+        if entry.starts_with(head) {
+            let token = entry[head.len()..entry.len()].clone()
+            return if token.is_empty() || token.contains("\u{FFFD}") { .None } else { .Some(token) }
+        }
+    }
+    .None
+}

@@ -1,10 +1,11 @@
 Package {
     name: "flstudio"
-    // `.Random` gives the orders of a session a start that nobody can guess.
-    caps: [.Clock, .Random]
+    // `.Fs` finds FL Studio, `.Process` starts it and looks which programs run. `.Random` gives the
+    // orders of a session a start that nobody can guess.
+    caps: [.Clock, .Fs, .Process, .Random]
     // The round trip runs only where the environment says so, and needs two tasks.
     test_caps: [.Env, .Scheduler]
-    test_deps: [Dep { name: "flstudio_fake", allow_ffi: true, caps: [.Clock, .Random] }]
+    test_deps: [Dep { name: "flstudio_fake", allow_ffi: true, caps: [.Clock, .Fs, .Process, .Random] }]
     ffi: Ffi {
         symbols: ["bl_midi_*"]
         common: Link { c_sources: ["midi.c"] }

@@ -1,0 +1,97 @@
+namespace flstudio
+
+priv fn fl(line: str) -> bool { is_fl(line.split("|")) }
+
+test "knows FL Studio among other programs" {
+    // This is how Wine writes the words of a program, followed by some empty ones.
+    assert fl(r#"C:\Program Files\Image-Line\FL Studio 2026\FL64.exe|||"#)
+    assert fl(r#"C:\Program Files\Image-Line\FL Studio 2026\FL64.exe|Z:\my songs\one.flp"#)
+    assert fl("/p/drive_c/Program Files/Image-Line/FL Studio 2026/FL64.exe")
+    assert fl(r#"D:\fl\fl.EXE"#)
+    assert fl(r#"C:\x\FL64 (scaled).exe"#) && fl("FL (scaled).exe")
+    // Before Wine has changed the words.
+    assert fl("wine|/p/FL64.exe") && fl("/usr/bin/wine-stable|/p/FL64.exe|/songs/one.flp")
+    assert fl("/usr/bin/wine64-preloader|/usr/bin/wine64|/p/FL64.exe")
+
+    assert !fl("/usr/bin/editor|/p/FL64.exe") && !fl("strings|FL64.exe")
+    assert !fl("/p/FL64.exe.bak") && !fl("/p/MyFL64.exe") && !fl("/p/FL64.exe/helper") && !fl("/p/FL64")
+    assert !fl("wine|/p/setup.exe|/p/FL64.exe") && !fl("winepath|FL64.exe") && !fl("wine")
+    assert !fl("env|WINEPREFIX=/p|wine|/p/FL64.exe")
+    assert !fl("") && !is_fl([])
+}
+
+priv fn token(environ: str) -> Option<str> { token_of(std.bytes.of_str(environ).view_of()) }
+
+test "the token is read, and a missing or unreadable one is not ours" {
+    assert token("HOME=/home/a\0BLOODLABEL_FL=3f9a\0LANG=C\0") == .Some("3f9a")
+    assert token("BLOODLABEL_FL=3f9a") == .Some("3f9a")
+    assert token("") is .None && token("HOME=/home/a\0") is .None
+    assert token("BLOODLABEL_FL=\0") is .None && token("BLOODLABEL_FL\0") is .None
+    assert token("NOT_BLOODLABEL_FL=3f9a\0X=BLOODLABEL_FL=3f9a\0") is .None
+    let broken = std.bytes.of_str("A=x\0BLOODLABEL_FL=3f")
+    broken.push(0xFF)
+    assert token_of(broken.view_of()) is .None
+    // A strange value of another program does not hide ours.
+    let strange: Vec<u8> = [0x41, 0x3D, 0xFF, 0]
+    strange.append_copy(std.bytes.of_str("BLOODLABEL_FL=3f9a\0"))
+    assert token_of(strange.view_of()) == .Some("3f9a")
+}
+
+/// A program that `/proc` shows as FL Studio at first, with this for its variables, and with these words
+/// when somebody looks again.
+priv fn seen(environ: str, later: str) -> Option<Running> {
+    let looks: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    look_at(7) { name =>
+        if name == "environ" { return std.bytes.of_str(environ) }
+        std.bytes.of_str(if looks.fetch_add(1, .SeqCst) == 0 { "FL64.exe\0" } else { later })
+    }
+}
+
+test "a program that ends while somebody looks is nobody's" {
+    // Its variables are gone then, so it would look like one of the user.
+    assert seen("", "") is .None
+    assert seen("", "FL64.exe\0") == .Some(Running { pid: 7, token: .None })
+    assert seen("HOME=/home/a\0", "") == .Some(Running { pid: 7, token: .None })
+    assert seen("BLOODLABEL_FL=3f9a\0", "") == .Some(Running { pid: 7, token: .Some("3f9a") })
+}
+
+/// Gives other programs some time.
+priv fn pause() needs { Machine } fails { std.sys.IoError } { let _ = Machine.run(["sleep", "0.02"], 10000)? }
+
+@target(os: "linux")
+test "a started program carries the token" {
+    provide { std.sys.Host, Machine.System } {
+        let temp = std.r#test.TempDir.with_prefix("flstudio-")?
+        let program = "${temp.path()}/FL64.exe"
+        defer std.r#test.TempDir.close_quiet(move temp)
+        let _ = Machine.run(["cp", "/bin/sleep", program.clone()], 10000)?
+        // The number of this test's process makes the token its own.
+        let token = "test-${std.sys.Process.pid()}"
+        Machine.start(["env", "BLOODLABEL_FL=$token", program.clone(), "60"])?
+        let ours: Vec<Running> = []
+        for _ in 0..250 {
+            ours = Machine.running()?.filter { r => r.token == .Some(token.clone()) }
+            if !ours.is_empty() { break }
+            pause()?
+        }
+        assert ours.len() == 1
+        std.sys.Process.kill(ours[0].pid, 9)?
+        for _ in 0..250 {
+            if !Machine.running()?.map({ r => r.pid }).contains(ours[0].pid) { return () }
+            pause()?
+        }
+        assert false
+    }
+}
+
+@target(os: "linux")
+test "a program is run to its end" {
+    provide { std.sys.Host, Machine.System } {
+        let ran = Machine.run(["sh", "-c", "echo 'Bänd'; echo no >&2; exit 3"], 10000)?
+        assert ran.code == 3 && ran.out == "Bänd\n"
+        assert try { let _ = Machine.run(["sleep", "60"], 50)?; false } catch { std.sys.IoError { kind, .. } => kind is .TimedOut }
+        assert try { let _ = Machine.run([], 50)?; false } catch { std.sys.IoError { kind, .. } => kind is .Invalid }
+        assert try { Machine.start([])?; false } catch { std.sys.IoError { kind, .. } => kind is .Invalid }
+        assert try { Machine.start(["/no/such/program"])?; false } catch { std.sys.IoError { kind, .. } => kind is .NotFound }
+    }
+}
