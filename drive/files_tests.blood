@@ -107,6 +107,24 @@ test "capital letters make another folder" {
     }
 }
 
+test "a name that Google changes is told, and leaves no folder behind" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                drive_fake.Fake.set(.TrimNames { on: true })
+                for _ in 0..2 { assert (try Drive.folder(root, "Songs ")).err() == .Some(.BadAnswer) }
+                assert standing("Songs") == 0
+                assert Drive.folder(root, "Songs")?.made
+            }
+        }
+    }
+}
+
 test "two app folders are told, and never look like deleted files" {
     provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
         scope {
@@ -152,6 +170,10 @@ test "nothing is made in a folder that is in the bin, or in a file" {
                 let count = drive_fake.Fake.files().len()
                 for parent in [songs, deep, song] { assert (try Drive.folder(parent, "a")).err() == .Some(.NotFound) }
                 assert drive_fake.Fake.files().len() == count
+                // The parent goes into the bin after it was looked at.
+                let covers = Drive.folder(root, "Covers")?.id
+                drive_fake.Fake.set(.BinParent)
+                assert (try Drive.folder(covers, "a")).err() == .Some(.NotFound)
             }
         }
     }

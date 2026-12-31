@@ -1,0 +1,359 @@
+namespace drive
+
+// Upload and download. An upload goes to Google in pieces, through the address of a session that
+// Google names. That address works without a token, so it is handled like one: it stays in memory,
+// is wrapped in `Redacted` and no error has it.
+
+/// An upload that began and is not finished.
+priv struct Session {
+    path: str
+    to: Place
+    sha256: str
+    // The account it belongs to.
+    account: str
+    // The id of the file at Google. A new file has one before it exists.
+    id: str
+    address: std.Redacted<str>
+}
+
+/// More failed uploads than this are not kept, the oldest go first.
+priv const MAX_SESSIONS: u64 = 100
+
+priv fn new_sessions() -> std.sync.Mutex<Vec<Session>> { std.sync.Mutex.new([]) }
+
+/// The local file of an upload.
+priv struct Source { size: u64, modified_ns: i64, sha256: str }
+
+/// What one request of an upload has brought.
+priv enum Progress {
+    Begun { address: std.Redacted<str> },
+    /// Google has this many bytes.
+    Has { bytes: u64 },
+    Finished,
+    /// Google does not know the session any more.
+    Gone,
+}
+
+// --- The local file ---
+
+priv fn size_and_time(file: std.os.Fd) -> (u64, i64) needs { std.sys.Fs } fails { Error } {
+    let s = std.sys.Fs.stat_fd(file) catch { std.sys.IoError { .. } => fail .LocalFile }
+    if s.kind != .File { fail .LocalFile }
+    (s.len, s.modified.ns)
+}
+
+/// Fails with `Changed` when the file is not as it was at the start.
+priv fn check_source(file: std.os.Fd, source: Source) needs { std.sys.Fs } fails { Error } {
+    let now = size_and_time(file)?
+    if now.0 != source.size || now.1 != source.modified_ns { fail .Changed }
+}
+
+/// The checksum of the first `size` bytes, not finished yet.
+priv fn begin_checksum(calls: std.sync.Mutex<Calls>, call: Call, file: std.os.Fd, size: u64) -> std.crypto.Sha256 needs { std.sys.Fs } fails { Error } {
+    let sum = std.crypto.Sha256.new()
+    let buffer = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while at < size {
+        if is_ended(calls, call) { fail .Stopped }
+        buffer.clear()
+        let n = std.sys.Fs.read_at(file, at, std.num.min(size - at, 1048576), mut buffer) catch { std.sys.IoError { .. } => fail .LocalFile }
+        if n == 0 { fail .LocalFile }
+        std.crypto.Sha256.update(mut sum, buffer.view_of())
+        at += n
+    }
+    sum
+}
+
+/// Whether the file has the content that Google describes. MD5 only counts when Google has no
+/// SHA-256. Without both, nobody can know.
+priv fn is_content(file: std.os.Fd, size: u64, sha256: str, there: Item) -> bool needs { std.sys.Fs } fails { Error } {
+    if there.entry.size != size { return false }
+    if !there.entry.sha256.is_empty() { return there.entry.sha256 == sha256 }
+    if there.md5.is_empty() { fail .BadAnswer }
+    let map = std.sys.Fs.mmap_ro_fd(file) catch { std.sys.IoError { .. } => fail .LocalFile }
+    let md5 = std.enc.hex_str(std.crypto.md5(map.view_of()))
+    std.ReadMap.close(move map) catch { std.os.Errno { .. } => fail .LocalFile }
+    md5 == there.md5
+}
+
+priv fn tell(told: std.sync.Channel<u64>, bytes: u64) {
+    // Nobody has to listen.
+    let _ = std.sync.Channel.try_send(told, bytes)
+}
+
+// --- Upload ---
+
+/// The account whose Drive is connected.
+priv fn connected_account(view: std.sync.Mutex<State>) -> str fails { Error } {
+    let access = view.with { mut v => v.access.clone() }
+    let .SignedIn { account, drive, .. } = access else { fail .SignedOut }
+    if drive != .On { fail .NotConnected }
+    account.id.clone()
+}
+
+priv fn upload_file(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, sessions: std.sync.Mutex<Vec<Session>>, path: str, to: Place, told: std.sync.Channel<u64>) -> Entry needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    // So that a pipe does not hold this up for ever.
+    let file = std.sys.Fs.open(path, .ReadNonBlock) catch { std.sys.IoError { .. } => fail .LocalFile }
+    defer std.sys.Fs.close_quiet(move file)
+    let _ = drive_token(site, held, view, calls, call, "")?
+    let account = connected_account(view)?
+    let (size, modified_ns) = size_and_time(file)?
+    let sum = begin_checksum(calls, call, file, size)?
+    let source = Source { size, modified_ns, sha256: std.enc.hex_str(std.crypto.Sha256.finish(mut sum)) }
+    check_source(file, source)?
+
+    let known = sessions.with { mut all =>
+        match all.find_index({ s => s.path == path && s.to == to && s.sha256 == source.sha256 && s.account == account }) {
+            .Some(i) => (try all.remove(i)).ok(),
+            .None => Option<Session>.None,
+        }
+    }
+    let id = match to {
+        .New { parent, .. } => {
+            check_parent(site, held, view, calls, call, parent)?
+            if known is .Some(s) { s.id.clone() } else { new_id(site, held, view, calls, call)? }
+        }
+        .Replace { id, was } => {
+            let there = item_by_id(site, held, view, calls, call, id)?
+            if there.trashed || there.entry.folder { fail .NotFound }
+            // An earlier call has done it, but its answer got lost.
+            if there.entry.sha256 == source.sha256 { return there.entry.clone() }
+            if there.entry.sha256 != was { fail .Changed }
+            id.clone()
+        }
+    }
+    let address: Option<std.Redacted<str>> = if known is .Some(s) { .Some(s.address.clone()) } else { .None }
+    let result = try send_content(site, held, view, calls, call, file, source, to, id, mut address, told)
+    if result is .Err(why) && address is .Some(a) && (may_pass(why) || why == .Stopped) {
+        // The next call goes on.
+        keep_session(view, sessions, Session { path: path.clone(), to: to.clone(), sha256: source.sha256.clone(), account: account.clone(), id: id.clone(), address: a.clone() })
+    }
+    result?
+    let there = item_by_id(site, held, view, calls, call, id)?
+    // Somebody has moved the folder or the file into the bin meanwhile.
+    if there.trashed { fail .NotFound }
+    if is_content(file, size, source.sha256, there)? { return there.entry.clone() }
+    if to is .New { .. } { move_to_bin(site, held, view, calls, call, id)? }
+    fail .Damaged
+}
+
+/// Keeps nothing after `disconnect` or `sign_out`: these change `view` first and then clear `sessions`.
+priv fn keep_session(view: std.sync.Mutex<State>, sessions: std.sync.Mutex<Vec<Session>>, session: Session) {
+    sessions.with { mut all =>
+        if (try connected_account(view)).ok() == .Some(session.account.clone()) {
+            if all.len() >= MAX_SESSIONS { let _ = (try all.remove(0)).ok() }
+            all.push(session.clone())
+        }
+    }
+}
+
+/// Sends the content until Google has all of it. `address` is the session, also after a failure.
+priv fn send_content(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, file: std.os.Fd, source: Source, to: Place, id: str, mut address: Option<std.Redacted<str>>, told: std.sync.Channel<u64>) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let at: u64 = 0
+    // Whether `at` comes from Google's last answer.
+    let sure = false
+    let best: u64 = 0
+    let repeats: u32 = 0
+    let restarts: u32 = 0
+    while true {
+        let wished: Option<u32> = .None
+        let result = if address is .Some(a) {
+            try send_piece(site, held, view, calls, call, file, source, to, a, if sure { .Some(at) } else { .None }, mut wished)
+        } else {
+            try begin_session(site, held, view, calls, call, source, to, id, mut wished)
+        }
+        match move result {
+            .Ok(progress) => match progress {
+                .Begun { address: new } => {
+                    address = .Some(new.clone())
+                    at = 0
+                    sure = true
+                }
+                .Has { bytes } => {
+                    // The first answer to a question may be 0. A piece that brings nothing is trouble.
+                    if sure && bytes <= at {
+                        wait_after(site, calls, call, repeats, .Lost, .None)?
+                        repeats += 1
+                    }
+                    if bytes > best {
+                        best = bytes
+                        repeats = 0
+                    }
+                    at = bytes
+                    sure = true
+                    tell(told, bytes)
+                }
+                .Finished => {
+                    tell(told, source.size)
+                    return ()
+                }
+                .Gone => {
+                    address = .None
+                    // Perhaps it is gone because the file is complete.
+                    if to is .New { .. } && exists(site, held, view, calls, call, id)? { return () }
+                    if restarts == MAX_REPEATS { fail .BadAnswer }
+                    restarts += 1
+                    best = 0
+                }
+            },
+            .Err(why) => {
+                wait_after(site, calls, call, repeats, why, wished)?
+                repeats += 1
+                // Google may have more or less than was sent.
+                sure = false
+            }
+        }
+    }
+}
+
+priv fn exists(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, id: str) -> bool needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let _ = item_by_id(site, held, view, calls, call, id) catch { why => if why == .NotFound { return false } else { fail why } }
+    true
+}
+
+/// Asks for a session. With `New` the id says which file it will be, so doing this twice makes one.
+priv fn begin_session(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, source: Source, to: Place, id: str, mut wished: Option<u32>) -> Progress needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Fs } fails { Error } {
+    let time = std.time.format_rfc3339(std.time.Timestamp { ns: source.modified_ns / 1000000 * 1000000 })
+    let (method, target, body) = match to {
+        .New { parent, name } => (web.Method.Post, "", "{\"id\":\"$id\",\"name\":${std.json.encode(name)},\"parents\":[\"$parent\"],\"modifiedTime\":\"$time\"}"),
+        .Replace { .. } => (web.Method.Patch, "/$id", "{\"modifiedTime\":\"$time\"}"),
+    }
+    let answer = ask_once(site, held, view, calls, call, Ask {
+        url: "${site.api}/upload/drive/v3/files$target?uploadType=resumable&fields=id", method, body,
+        headers: [("X-Upload-Content-Type", "application/octet-stream"), ("X-Upload-Content-Length", "${source.size}")],
+    })?
+    if answer.status != 200 {
+        wished = wished_wait(answer)
+        fail drive_refusal(answer)
+    }
+    let place = web.header(answer.headers, "location") ?? ""
+    if !is_upload_address(site, place) { fail .BadAnswer }
+    .Begun { address: std.Redacted.new(place) }
+}
+
+/// Whoever answers at this address gets the content, so it must be Google's.
+priv fn is_upload_address(site: Site, address: str) -> bool { address.starts_with("${site.api}/upload/") && is_plain(address) }
+
+/// Sends the piece that begins at `at`, or without `at` asks how much Google has.
+priv fn send_piece(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, file: std.os.Fd, source: Source, to: Place, address: std.Redacted<str>, at: Option<u64>, mut wished: Option<u32>) -> Progress needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let request = web.Request { url: address.expose().to_owned(), plain: site.local, method: .Put, connect_ms: site.connect_ms, total_ms: 0, idle_s: site.idle_s }
+    let range = "bytes */${source.size}"
+    if at is .Some(start) && start < source.size {
+        let length = std.num.min(site.piece, source.size - start)
+        check_source(file, source)?
+        // Drive has no locks, so this is as late as possible.
+        if start + length == source.size && to is .Replace { id, was } && item_by_id(site, held, view, calls, call, id)?.entry.sha256 != was { fail .Changed }
+        request.body = std.sys.Fs.read_exact_at(file, start, length) catch { std.sys.IoError { .. } => fail .LocalFile }
+        range = "bytes $start-${start + length - 1}/${source.size}"
+    }
+    request.headers = [("Content-Range", range), ("Content-Type", "application/octet-stream")]
+    let answer = send(calls, call, request)?
+    match answer.status {
+        200 | 201 => .Finished,
+        308 => .Has { bytes: received(answer, source.size)? },
+        404 | 410 => .Gone,
+        _ => {
+            let why = drive_refusal(answer)
+            // Google says to begin again after any other refusal.
+            if !may_pass(why) && why != .DriveFull && answer.status >= 400 { return .Gone }
+            wished = wished_wait(answer)
+            fail why
+        }
+    }
+}
+
+/// How many bytes Google has: `Range: bytes=0-42` are 43, no `Range` is nothing.
+priv fn received(answer: web.Answer, size: u64) -> u64 fails { Error } {
+    let .Some(range) = web.header(answer.headers, "range") else { return 0 }
+    if !range.starts_with("bytes=0-") { fail .BadAnswer }
+    let last = std.num.parse_u64(range[8..range.len()].clone()) catch { _ => fail .BadAnswer }
+    if last >= size { fail .BadAnswer }
+    last + 1
+}
+
+// --- Download ---
+
+priv fn download_file(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, file: Entry, path: str, told: std.sync.Channel<u64>) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    if !is_id(file.id) || file.folder { fail .NotFound }
+    let _ = drive_token(site, held, view, calls, call, "")?
+    let out = std.sys.Fs.open(path, .ReadWriteCreateNoFollow) catch { std.sys.IoError { .. } => fail .LocalFile }
+    defer std.sys.Fs.close_quiet(move out)
+    let (at, _) = size_and_time(out)?
+    if at > file.size {
+        cut(out)?
+        at = 0
+    }
+    let sum = begin_checksum(calls, call, out, at)?
+    let best = at
+    let repeats: u32 = 0
+    while at < file.size {
+        let wished: Option<u32> = .None
+        match move (try fetch(site, held, view, calls, call, file, out, false, mut at, mut sum, mut wished, told)) {
+            .Ok(_) => {}
+            .Err(why) => {
+                if at > best {
+                    best = at
+                    repeats = 0
+                }
+                wait_after(site, calls, call, repeats, why, wished)?
+                repeats += 1
+            }
+        }
+    }
+    let sha256 = std.enc.hex_str(std.crypto.Sha256.finish(mut sum))
+    let right = if file.sha256.is_empty() { is_content(out, file.size, sha256, item_by_id(site, held, view, calls, call, file.id)?)? } else { file.sha256 == sha256 }
+    if !right {
+        cut(out)?
+        fail .Damaged
+    }
+    std.sys.Fs.sync(out, std.os.SyncMode.Stable) catch { std.sys.IoError { .. } => fail .LocalFile }
+}
+
+priv fn cut(out: std.os.Fd) needs { std.sys.Fs } fails { Error } { std.sys.Fs.truncate(out, 0) catch { std.sys.IoError { .. } => fail .LocalFile } }
+
+/// One request for the rest of the content. `at` and `sum` go up with every byte that is on the disk.
+priv fn fetch(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, file: Entry, out: std.os.Fd, renewed: bool, mut at: u64, mut sum: std.crypto.Sha256, mut wished: Option<u32>, told: std.sync.Channel<u64>) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Fs } fails { Error } {
+    let token = drive_token(site, held, view, calls, call, "")?
+    let id = open_request(calls, call, media_request(site, file, token, at))?
+    defer close_request(calls, id)
+    let head = web.Transport.head(id) catch { e => fail open_failed(e) }
+    // Once more with a new token.
+    if head.status == 401 && !renewed {
+        let _ = drive_token(site, held, view, calls, call, token)?
+        return fetch(site, held, view, calls, call, file, out, true, mut at, mut sum, mut wished, told)?
+    }
+    let begins = "bytes $at-"
+    let right_part = head.status == 206 && (web.header(head.headers, "content-range") ?? "").starts_with(begins)
+    if head.status == 200 || head.status == 416 {
+        // Everything comes, or this part does not exist: from the start.
+        if at > 0 {
+            cut(out)?
+            at = 0
+            sum = std.crypto.Sha256.new()
+        }
+        if head.status == 416 { fail .Lost }
+    } else if !right_part {
+        let answer = answer_of(id, MAX_ANSWER)?
+        wished = wished_wait(answer)
+        fail drive_refusal(answer)
+    }
+    let buffer = Vec.filled<u8>(65536, 0)
+    while at < file.size {
+        let n = web.Transport.read(id, mut buffer.items.slice_mut(0, buffer.len())) catch { e => fail open_failed(e) }
+        // The connection ended too early.
+        if n == 0 { fail .Lost }
+        let _ = std.sys.Fs.write_at(out, at, buffer.view_of()[0..n]) catch { std.sys.IoError { .. } => fail .LocalFile }
+        std.crypto.Sha256.update(mut sum, buffer.view_of()[0..n])
+        at += n
+        tell(told, at)
+    }
+}
+
+priv fn media_request(site: Site, file: Entry, token: str, at: u64) -> web.Request {
+    let request = get(site, "${site.api}/drive/v3/files/${file.id}?alt=media", token)
+    request.headers = [("Authorization", "Bearer $token")]
+    if at > 0 { request.headers.push(("Range", "bytes=$at-")) }
+    request.total_ms = 0
+    request.idle_s = site.idle_s
+    request
+}

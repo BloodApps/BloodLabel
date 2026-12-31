@@ -50,6 +50,14 @@ pub enum Error {
     SeveralAppFolders,
     /// Google does not take the request, for another reason than those above.
     Refused { status: u16 },
+    /// The file at Google is not the one that `Place.Replace` names, or the local file changed while
+    /// it was sent. Nothing was replaced.
+    Changed,
+    /// The content that arrived is not the content that was sent. A download is empty now, a new file
+    /// is in Drive's bin. After `Place.Replace` another device may also have been faster.
+    Damaged,
+    /// The local file cannot be read or written.
+    LocalFile,
 }
 
 /// The connection to the user's Drive.
@@ -134,6 +142,16 @@ pub struct Entry {
     pub sha256: str
 }
 
+/// Where an upload goes.
+@derive(Eq, Show)
+pub enum Place {
+    /// A new file in the folder `parent`. Another one with this name there stays.
+    New { parent: str, name: str },
+    /// New content for the file `id`. `was` is its `Entry.sha256` as the caller knows it: if Google
+    /// has something else by now, nothing is replaced.
+    Replace { id: str, was: str },
+}
+
 /// A folder that was found or made.
 @derive(Eq, Show)
 pub struct Folder {
@@ -198,6 +216,14 @@ pub shareable service Drive {
     /// along everything in it, also what `list` cannot show, such as files that the user has put
     /// there without the app. The app folder itself is refused with `NotAllowed`.
     fn bin(id: str) fails { Error }
+    /// Sends the file at `path`. `told` gets the number of bytes that Google has so far, best
+    /// through a channel made with `unbounded`. After a failure the same call goes on where it
+    /// stopped, as long as this app runs and the file is the same. Do not change the file meanwhile.
+    fn upload(path: str, to: Place, told: std.sync.Channel<u64>) -> Entry fails { Error }
+    /// Fetches the content of `file`, an entry of `list`, to `path`, and checks it. If a part of it
+    /// is there already, it goes on with that. So use a place of its own for each content, and move
+    /// the file when this has worked. After a failure the part stays.
+    fn download(file: Entry, path: str, told: std.sync.Channel<u64>) fails { Error }
     /// Ends the connection to Drive. The account stays signed in, and the files stay in Drive. Every
     /// other call that is waiting ends with `Stopped`, a `sign_in` too; only a revocation goes on.
     fn disconnect(reach: Reach) -> Parted
@@ -215,6 +241,7 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
     let held: std.sync.Mutex<Held> = new_held()
     let view: std.sync.Mutex<State> = new_view()
     let calls: std.sync.Mutex<Calls> = new_calls()
+    let sessions: std.sync.Mutex<Vec<Session>> = new_sessions()
     let busy: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
 
     fn state() -> State { view.with { mut v => v.clone() } }
@@ -241,6 +268,8 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
     }
     fn list() -> Vec<Entry> fails { Error } { list_all(site, held, view, calls, begin(calls, .Work))? }
     fn bin(id: str) fails { Error } { bin_entry(site, held, view, calls, begin(calls, .Work), id)? }
+    fn upload(path: str, to: Place, told: std.sync.Channel<u64>) -> Entry fails { Error } { upload_file(site, held, view, calls, begin(calls, .Work), sessions, path, to, told)? }
+    fn download(file: Entry, path: str, told: std.sync.Channel<u64>) fails { Error } { download_file(site, held, view, calls, begin(calls, .Work), file, path, told)? }
 
     fn disconnect(reach: Reach) -> Parted {
         end_for_parting(calls)
@@ -253,6 +282,8 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
             show(view, calls, h)
             (old, keyring)
         }
+        // After `show`, so that no upload can add one behind this.
+        sessions.with { mut s => s.clear() }
         Parted { revoked: reach == .Everywhere && old is .Some(e) && revoke(site, calls, revocation, e), keyring }
     }
 
@@ -268,6 +299,7 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
             show(view, calls, h)
             (old, keyring)
         }
+        sessions.with { mut s => s.clear() }
         Parted { revoked: reach == .Everywhere && old is .Some(e) && revoke(site, calls, revocation, e), keyring }
     }
 
