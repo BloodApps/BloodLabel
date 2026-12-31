@@ -4,13 +4,16 @@ namespace app
 /// Draws the open page into a place `wide` points wide.
 pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
     if s.setup { first_start(mut v, s, wide); return }
+    // The list of all songs keeps its filter bar in view and scrolls only the list.
+    if s.page is .Songs && s.label is .Ready { songs_page(mut v, s, wide); return }
     let l = s.look
     let pad = l.d.space.xl.to_f32()
     let inner = std.f32.max(wide - pad * 2.0, 1.0)
-    let key = match s.page { .Roster => "roster", .Settings => "settings", .Band { folder } => "band $folder" }
+    let key = match s.page { .Roster => "roster", .Songs => "songs", .Settings => "settings", .Band { folder } => "band $folder" }
     v.scroll(key, ui.Box { h: .Fill }) { mut v =>
         mark(mut v, v.scope_id(), .PageScroll, "")
         v.col("page", ui.Box { pad: ui.Insets.all(pad), gap: l.d.space.l.to_f32() }) { mut v =>
+            mark(mut v, v.scope_id(), .PageColumn, "")
             match s.page {
                 .Settings => settings_page(mut v, s, std.f32.min(inner, FORM_WIDE)),
                 _ => match s.label {
@@ -28,10 +31,10 @@ pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
 
 /// The header of a page: tag, title, one line, and a button on the right, or below if there is no
 /// room beside the text. Then a line.
-pub fn header(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str, line: str, action: Option<Text>) {
+pub fn header(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str, line: str, action: Option<(Spot, Text)>) {
     let l = s.look
     let (u, m, gap) = (l.d.space.s.to_f32(), l.d.space.m.to_f32(), l.d.space.l.to_f32())
-    let reach = if action is .Some(t) { button_wide(mut v, s, s.say(t)) } else { 0.0 }
+    let reach = if action is .Some((_, t)) { button_wide(mut v, s, s.say(t)) } else { 0.0 }
     // The gap comes twice: on both sides of the empty room between text and button.
     let room = wide - reach - gap * 2.0
     let beside = reach > 0.0 && room >= 480.0
@@ -45,9 +48,9 @@ pub fn header(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str, lin
                 if !line.is_empty() { write(mut v, s, "line", line, .Text, l.p.quiet) }
             }
             v.spacer("room", .Fill, .Hug)
-            if beside { if action is .Some(t) { button(mut v, s, .SignNew, "action", s.say(t), true) } }
+            if beside { if action is .Some((spot, t)) { button(mut v, s, spot, "action", s.say(t), !(spot is .ClearFilters)) } }
         }
-        if !beside { if action is .Some(t) { button(mut v, s, .SignNew, "action", s.say(t), true) } }
+        if !beside { if action is .Some((spot, t)) { button(mut v, s, spot, "action", s.say(t), !(spot is .ClearFilters)) } }
         divider(mut v, "divider", l.d.line_width.to_f32(), l.p.text)
     }
 }
@@ -68,7 +71,7 @@ pub fn App.card_high(s: App) -> f32 {
 priv fn roster(mut v: ui.View<Msg>, s: App, wide: f32) {
     let l = s.look
     let empty = s.bands.is_empty()
-    header(mut v, s, wide, s.say(.LabelRoster), s.say(.RosterTitle), s.say(if empty { .RosterEmptyLine } else { .RosterLine }), if empty { .None } else { .Some(.SignNewBand) })
+    header(mut v, s, wide, s.say(.LabelRoster), s.say(.RosterTitle), s.say(if empty { .RosterEmptyLine } else { .RosterLine }), if empty { .None } else { .Some((.SignNew, .SignNewBand)) })
     if empty { empty_roster(mut v, s, wide); return }
     let people: u64 = 0
     let songs: u64 = 0
@@ -239,14 +242,7 @@ priv fn band_page(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
             button(mut v, s, .ConnectSuno, "connect", s.say(.ConnectSuno), true)
         }
     } else {
-        v.col("titles", ui.Box { gap: l.d.space.s.to_f32() }) { mut v =>
-            for i in 0..b.songs.len() {
-                v.col_ix(i, ui.Box { w: .Fixed(wide), pad: ui.Insets.xy(l.d.space.m.to_f32(), 10.0), style: v.style(card_style(s)) }) { mut v =>
-                    let title = if b.songs[i].trim().is_empty() { s.say(.Untitled) } else { b.songs[i].clone() }
-                    let _ = write_cut(mut v, "title", title, l.font(.Label, title), l.p.text, wide - 40.0)
-                }
-            }
-        }
+        song_rows(mut v, s, s.shown_songs(), wide, s.scrolls.page - s.rows_top, true)
     }
 }
 

@@ -1,0 +1,312 @@
+/// The page with every song of the label, and the rows that the page of a band shows, too.
+///
+/// The row, the filter bar and their signs are BloodTheme's `controls`. Here they get the songs, the
+/// words and the answers. `songs.blood` decides which songs are left by the search and the filters.
+namespace app
+
+/// The menus of the filter bar, from left to right.
+pub const MENU_SOURCE: u64 = 0
+pub const MENU_FORMAT: u64 = 1
+pub const MENU_BAND: u64 = 2
+pub const MENU_STATE: u64 = 3
+/// How many menus the bar has.
+pub const FILTER_MENUS: u64 = 4
+
+// Where each menu finds its choices, in the order it lists them.
+priv const SOURCES: [library.Source; 3] = [.Suno, .FlStudio, .File]
+priv const FORMATS: [library.SoundFormat; 2] = [.Wav, .Mp3]
+priv const STATES: [library.State; 5] = [.Draft, .InProgress, .Ready, .Kept, .Released]
+
+/// The songs that the open page lists: all that pass the search and the filters, or those of the
+/// band whose page is open.
+pub fn App.shown_songs(s: App) -> Vec<Place> {
+    match s.page {
+        .Songs => listed(s.bands, s.filter),
+        .Band { folder } => listed(s.bands, Filter { band: .Some(folder.clone()) }),
+        _ => [],
+    }
+}
+
+/// The name of the row of a song. It stays with the song when the list changes.
+pub fn row_key(folder: str) -> str { "song $folder" }
+
+/// Whether the row of a song has a button: only a song whose sound is on the computer can be used
+/// yet. Downloading comes with #112.
+pub fn App.can_use(s: App, p: Place) -> bool { s.bands[p.band].songs[p.song].about.sound.is_some() }
+
+/// The first place in `places` from `from` on whose row has a button, going down, or up with `back`.
+pub fn App.next_usable(s: App, places: Vec<Place>, from: u64, back: bool) -> Option<u64> {
+    if places.is_empty() { return .None }
+    let ix = std.num.min(from, places.len() - 1)
+    loop {
+        if s.can_use(places[ix]) { return .Some(ix) }
+        if back { if ix == 0 { return .None }; ix -= 1 }
+        else { if ix + 1 == places.len() { return .None }; ix += 1 }
+    }
+}
+
+priv fn source_text(source: library.Source) -> Text {
+    match source { .Suno => .SourceSuno, .FlStudio => .SourceFl, .File => .SourceFile }
+}
+
+priv fn source_sign(source: library.Source) -> controls.Icon {
+    match source { .Suno => .Generated, .FlStudio => .Sequencer, .File => .File }
+}
+
+priv fn format_name(format: library.SoundFormat) -> str {
+    match format { .Wav => "WAV", .Mp3 => "MP3" }
+}
+
+priv fn state_text(state: library.State) -> Text {
+    match state {
+        .Draft => .StateDraft,
+        .InProgress => .StateProgress,
+        .Ready => .StateReady,
+        .Kept => .StateKept,
+        .Released => .StateReleased,
+    }
+}
+
+priv fn song_words(s: App) -> controls.RowWords {
+    controls.RowWords {
+        play: s.say(.Play)
+        resume: s.say(.Resume)
+        pause: s.say(.Pause)
+        unavailable: s.say(.NoSoundFile)
+        unknown: s.say(.Unknown)
+        title: s.say(.ColumnTitle)
+        source: s.say(.FilterSource)
+        format: s.say(.FilterFormat)
+        length: s.say(.ColumnLength)
+        size: s.say(.ColumnSize)
+        link: s.say(.ColumnLink)
+    }
+}
+
+/// The title of a song, or a text for one without.
+pub fn App.song_title(s: App, title: str) -> str {
+    if title.trim().is_empty() { s.say(.Untitled) } else { title.clone() }
+}
+
+/// What the row of the song at `p` shows.
+pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
+    let band = s.bands[p.band]
+    let song = band.songs[p.song]
+    let about = song.about
+    let row = controls.MediaRow {
+        title: s.song_title(song.title)
+        subtitle: "${band.name} · ${s.say(state_text(song.state))}"
+    }
+    if about.source is .Some(source) {
+        row.source = .Some(source_sign(source))
+        row.source_name = s.say(source_text(source))
+    }
+    if about.seconds is .Some(seconds) { row.length = clock_text(seconds.to_u64() * 1000) }
+    if about.sound is .Some(sound) {
+        row.size = size_text(sound.bytes)
+        if sound.format is .Some(format) { row.format = format_name(format) }
+        row.sound = if s.deck.path != sound.path { .Ready } else {
+            match s.deck.state {
+                .Playing | .Waiting => .Playing,
+                .Paused => .Paused,
+                _ => .Ready,
+            }
+        }
+    } else {
+        row.subtitle = "${band.name} · ${s.say(.NoSoundFile)}"
+    }
+    row
+}
+
+/// The names of the columns of the list, `wide` points wide.
+pub fn song_head(mut v: ui.View<Msg>, s: App, wide: f32) {
+    controls.media_head(mut v, "head", song_words(s), s.look.controls_for(s.say(.ColumnTitle), s.less_motion), wide)
+}
+
+// The row of the song at `ix` of `places`.
+priv fn song_line(mut v: ui.View<Msg>, s: App, places: Vec<Place>, ix: u64, words: controls.RowWords, wide: f32) {
+    let p = places[ix]
+    let song = s.bands[p.band].songs[p.song]
+    let key = row_key(song.folder)
+    let look = s.look.controls_for(song.title, s.less_motion)
+    let folder = song.folder.clone()
+    controls.media_row(mut v, key, s.song_row(p), words, look, wide) { action => .Row { folder: folder.clone(), action } }
+    if s.can_use(p) { mark(mut v, controls.media_sound_id(v.scope_id(), key), .Song { ix }, "") }
+}
+
+/// One row per song in `places`, below the names of the columns with `head`. Only the rows that can
+/// be seen are drawn, and the one that has the keyboard: `ui` would take the keyboard from a row
+/// that is not drawn. `scrolled` is how far the list is above the top of what scrolls it, less than
+/// 0 while it is below.
+pub fn song_rows(mut v: ui.View<Msg>, s: App, places: Vec<Place>, wide: f32, scrolled: f32, head: bool) {
+    let words = song_words(s)
+    let step = controls.MEDIA_ROW_HEIGHT
+    let count = places.len()
+    let (from, to) = seen_rows(count, step, s.size.h, scrolled)
+    let kept: Option<u64> = if s.focus is .Song { ix } && ix < count && (ix < from || ix >= to) { Option.Some(ix) } else { Option.None }
+    v.col("song rows", ui.Box { w: .Fixed(wide) }) { mut v =>
+        mark(mut v, v.scope_id(), .SongRows, "")
+        if head { song_head(mut v, s, wide) }
+        // Room for the rows that are left out, with the row in focus where it belongs.
+        let above = from
+        if kept is .Some(k) && k < from {
+            v.rect("before kept", ui.Box { h: .Fixed(step * k.to_f32()) })
+            song_line(mut v, s, places, k, words, wide)
+            above = from - k - 1
+        }
+        v.rect("above", ui.Box { h: .Fixed(step * above.to_f32()) })
+        for ix in from..to { song_line(mut v, s, places, ix, words, wide) }
+        let below = count - to
+        if kept is .Some(k) && k >= to {
+            v.rect("until kept", ui.Box { h: .Fixed(step * (k - to).to_f32()) })
+            song_line(mut v, s, places, k, words, wide)
+            below = count - k - 1
+        }
+        v.rect("below", ui.Box { h: .Fixed(step * below.to_f32()) })
+    }
+}
+
+/// How far below the first row the row at `ix` is.
+pub fn song_top(ix: u64) -> f32 { controls.MEDIA_ROW_HEIGHT * ix.to_f32() }
+
+/// What the filter bar shows.
+pub fn App.filters(s: App) -> controls.Filters {
+    let f = s.filter
+    let sources: Vec<str> = []
+    for source in SOURCES { sources.push(s.say(source_text(source))) }
+    let formats: Vec<str> = []
+    for format in FORMATS { formats.push(format_name(format)) }
+    let bands: Vec<str> = []
+    for b in s.bands { bands.push(b.name.clone()) }
+    let states: Vec<str> = []
+    for state in STATES { states.push(s.say(state_text(state))) }
+
+    let source: Option<u64> = .None
+    for i in 0..SOURCES.len() { if f.source == .Some(SOURCES[i]) { source = .Some(i) } }
+    let format: Option<u64> = .None
+    for i in 0..FORMATS.len() { if f.format == .Some(FORMATS[i]) { format = .Some(i) } }
+    let band: Option<u64> = .None
+    if f.band is .Some(folder) { for i in 0..s.bands.len() { if s.bands[i].folder == folder { band = .Some(i) } } }
+    let state: Option<u64> = .None
+    for i in 0..STATES.len() { if f.state == .Some(STATES[i]) { state = .Some(i) } }
+
+    controls.Filters {
+        search: f.search.clone()
+        menus: [
+            controls.FilterMenu { label: s.say(.FilterSource), options: sources, chosen: source },
+            controls.FilterMenu { label: s.say(.FilterFormat), options: formats, chosen: format },
+            controls.FilterMenu { label: s.say(.FilterBand), options: bands, chosen: band },
+            controls.FilterMenu { label: s.say(.FilterStatus), options: states, chosen: state },
+        ]
+        toggles: [controls.FilterToggle { label: s.say(.SoundMissing), on: f.missing }]
+        open: s.open_filter
+    }
+}
+
+priv fn filter_words(s: App) -> controls.FilterWords {
+    controls.FilterWords { search: s.say(.SearchSongs), all: s.say(.FilterAll) }
+}
+
+/// How many lines the menu at `menu` has, "All" included.
+pub fn App.menu_lines(s: App, menu: u64) -> u64 {
+    1 + match menu {
+        0 => SOURCES.len(),
+        1 => FORMATS.len(),
+        2 => s.bands.len(),
+        _ => STATES.len(),
+    }
+}
+
+/// The line of the menu at `menu` that is chosen.
+pub fn App.chosen_line(s: App, menu: u64) -> u64 {
+    let f = s.filters()
+    if menu < f.menus.len() { if f.menus[menu].chosen is .Some(at) { return at + 1 } }
+    0
+}
+
+/// Takes what the user chose in a menu. `.None` is "All".
+pub fn App.pick(mut s: App, menu: u64, option: Option<u64>) {
+    match menu {
+        0 => s.filter.source = if option is .Some(i) && i < SOURCES.len() { .Some(SOURCES[i]) } else { .None },
+        1 => s.filter.format = if option is .Some(i) && i < FORMATS.len() { .Some(FORMATS[i]) } else { .None },
+        2 => s.filter.band = if option is .Some(i) && i < s.bands.len() { .Some(s.bands[i].folder.clone()) } else { .None },
+        3 => s.filter.state = if option is .Some(i) && i < STATES.len() { .Some(STATES[i]) } else { .None },
+        _ => (),
+    }
+}
+
+/// The page with all songs: the header and the filter bar stay, and only the list scrolls.
+pub fn songs_page(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let pad = l.d.space.xl.to_f32()
+    let inner = std.f32.max(std.f32.min(wide - pad * 2.0, CARDS_WIDE), 1.0)
+    let gap = l.d.space.l.to_f32()
+    let (all, with_sound) = counted(s.bands)
+    let on = s.filter.is_on()
+    let places = s.shown_songs()
+    let line = if on {
+        s.language.fill(.SongsShown, "n", "${places.len()}").replace("{m}", "$all")
+    } else {
+        s.language.count(.SongsLineOne, .SongsLine, all).replace("{m}", "$with_sound")
+    }
+    v.col("songs page", ui.Box { h: .Fill, pad: ui.Insets { left: pad, top: pad, right: pad, bottom: 0.0 }, gap }) { mut v =>
+        header(mut v, s, inner, s.say(.Songs), s.say(.SongsTitle), line, if on { .Some((.ClearFilters, .ClearFilters)) } else { .None })
+        if all == 0 {
+            nothing(mut v, s, inner, .NoSongsTitle, .NoSongsLine, false)
+        } else {
+            controls.filter_bar(mut v, "filters", s.filters(), filter_words(s), l.controls_for(s.say(.SearchSongs), s.less_motion), inner) { move action => .Filter { action } }
+            let scope = v.scope_id()
+            mark(mut v, controls.filter_search_id(scope, "filters"), .Search, "")
+            for ix in 0..FILTER_MENUS { mark(mut v, controls.filter_menu_id(scope, "filters", ix), .FilterChip { ix }, "") }
+            mark(mut v, controls.filter_toggle_id(scope, "filters", 0), .Missing, "")
+            // The names of the columns stay above the rows.
+            v.col("table", ui.Box { h: .Fill }) { mut v =>
+                if !places.is_empty() { song_head(mut v, s, inner) }
+                v.scroll("list", ui.Box { h: .Fill }) { mut v =>
+                    mark(mut v, v.scope_id(), .PageScroll, "")
+                    if places.is_empty() {
+                        nothing(mut v, s, inner, .NoMatchTitle, .NoMatchLine, true)
+                    } else {
+                        song_rows(mut v, s, places, inner, s.scrolls.page, false)
+                    }
+                    v.rect("foot", ui.Box { h: .Fixed(pad) })
+                }
+            }
+        }
+    }
+}
+
+// The dashed area that says why the list is empty.
+priv fn nothing(mut v: ui.View<Msg>, s: App, wide: f32, title: Text, line: Text, clear: bool) {
+    let l = s.look
+    let text = std.f32.min(wide - l.d.space.xl.to_f32() * 2.0, TEXT_WIDE)
+    v.stack("nothing", ui.Box { w: .Fixed(wide), h: .Fixed(EMPTY_HIGH) }) { mut v =>
+        dashes(mut v, s, wide, EMPTY_HIGH)
+        v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: l.d.space.m.to_f32(), pad: ui.Insets.all(l.d.space.m.to_f32()) }) { mut v =>
+            let _ = write_lines(mut v, "title", s.say(title), l.font(.Title, s.say(title)), l.p.text, text, 2)
+            v.describe_heading()
+            let _ = write_lines(mut v, "line", s.say(line), l.font(.Text, s.say(line)), l.p.quiet, text, 3)
+            // The header has the button already. It is here, too, where the eye is.
+            if clear { button(mut v, s, .ClearFiltersHere, "clear", s.say(.ClearFilters), true) }
+        }
+    }
+}
+
+/// The open menu of the filter bar, over the whole window.
+pub fn filter_layer(mut v: ui.View<Msg>, s: App) {
+    let .Some(open) = s.open_filter else { return }
+    // Where its button is known only after a picture.
+    if s.filter_at.w <= 0.0 { return }
+    let f = s.filters()
+    let look = s.look.controls_for(s.say(.FilterAll), s.less_motion)
+    controls.filter_menu(mut v, "filter menu", f, filter_words(s), look, s.filter_at, s.size) { move action => .Filter { action } }
+    let scope = v.scope_id()
+    for ix in 0..s.menu_lines(open) { mark(mut v, controls.filter_item_id(scope, "filter menu", ix), .FilterItem { ix }, "") }
+    mark(mut v, controls.filter_list_id(scope, "filter menu"), .FilterScroll, "")
+    // The control binds Up, Down, Tab and Escape. Home and End cross a long menu at once. `ui` hears
+    // no key from behind the menu, so they are bound in an empty layer that comes after it.
+    v.stack("menu keys", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0), style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        v.key(.Home, ui.Mods {}, .Rove { to: .First })
+        v.key(.End, ui.Mods {}, .Rove { to: .Last })
+    }
+}

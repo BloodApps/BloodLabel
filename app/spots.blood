@@ -12,6 +12,7 @@ pub enum Spot {
     Nothing,
     // Side bar or top bar.
     Roster,
+    AllSongs,
     BandsMenu,
     Band { ix: u64 },
     AddBand,
@@ -35,6 +36,14 @@ pub enum Spot {
     LanguageMenu,
     // The menu of the languages.
     LanguageItem { ix: u64 },
+    // Lists of songs: the filter bar, its open menu and one row per song.
+    Search,
+    FilterChip { ix: u64 },
+    Missing,
+    ClearFilters,
+    ClearFiltersHere,
+    FilterItem { ix: u64 },
+    Song { ix: u64 },
     // Messages.
     Hide { id: u64 },
     // Player bar.
@@ -63,6 +72,9 @@ pub enum Spot {
     // Parts that only move or scroll.
     /// The fields below the chosen writer, which scroll into view with it.
     WriterFields,
+    /// The rows of the list of songs, and the column of the page of a band around them.
+    SongRows,
+    PageColumn,
     Dialog,
     Menu,
     Note { id: u64 },
@@ -70,6 +82,7 @@ pub enum Spot {
     SideScroll,
     MenuScroll,
     DialogScroll,
+    FilterScroll,
 }
 
 /// The areas that F6 goes through.
@@ -111,6 +124,8 @@ pub fn Spot.place(spot: Spot) -> Option<u64> {
         .Choice { ix } => .Some(ix),
         .ThemeCard { ix } => .Some(ix),
         .Mode { ix } => .Some(ix),
+        .Song { ix } => .Some(ix),
+        .FilterItem { ix } => .Some(ix),
         _ => .None,
     }
 }
@@ -125,6 +140,8 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
         .Choice { ix: _ } => .Choice { ix },
         .ThemeCard { ix: _ } => .ThemeCard { ix },
         .Mode { ix: _ } => .Mode { ix },
+        .Song { ix: _ } => .Song { ix },
+        .FilterItem { ix: _ } => .FilterItem { ix },
         other => other,
     }
 }
@@ -133,14 +150,15 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
 pub fn Spot.same_stop(a: Spot, b: Spot) -> bool { a.neighbour(0) == b.neighbour(0) }
 
 /// Whether the part is a field for typing, which always shows its focus.
-pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .About || spot is .Path || spot is .Key || spot is .Address }
+pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .About || spot is .Path || spot is .Search || spot is .Key || spot is .Address }
 
 /// The part that scrolls `spot`, if any.
 pub fn Spot.scroller(spot: Spot) -> Spot {
     match spot {
         .Band { ix: _ } => .SideScroll,
         .MenuBand { ix: _ } => .MenuScroll,
-        .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain => .PageScroll,
+        .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .ClearFiltersHere => .PageScroll,
+        .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Key | .KeyButton | .Address => .PageScroll,
         .Name | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } => .DialogScroll,
         _ => .Nothing,
@@ -188,6 +206,11 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         }
         .None => (),
     }
+    if s.open_filter is .Some(menu) {
+        let ix = if s.focus is .FilterItem { ix } { ix } else { s.chosen_line(menu) }
+        out.push(Halt { zone: .Above, spot: .FilterItem { ix } })
+        return out
+    }
     if s.tongues {
         let ix = if s.focus is .LanguageItem { ix } { ix } else if s.language is .German { 1 } else { 0 }
         out.push(Halt { zone: .Above, spot: .LanguageItem { ix } })
@@ -208,6 +231,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         return out
     }
     out.push(Halt { zone: .Side, spot: .Roster })
+    out.push(Halt { zone: .Side, spot: .AllSongs })
     if s.bands.len() > 0 {
         let ix = if s.focus is .Band { ix } { ix } else { std.num.min(s.open_band() ?? s.last_band, s.bands.len() - 1) }
         out.push(Halt { zone: .Side, spot: if s.is_wide() { .Band { ix } } else { .BandsMenu } })
@@ -225,6 +249,15 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         .Band { folder: _ } => {
             let empty = if s.open_band() is .Some(ix) { s.bands[ix].songs.is_empty() } else { false }
             if s.label is .Ready && empty && !(s.suno is .SignedIn { kept: _ }) { out.push(Halt { zone: .Page, spot: .ConnectSuno }) }
+            s.row_stop(mut out)
+        }
+        .Songs => if s.label is .Ready && counted(s.bands).0 > 0 {
+            if s.filter.is_on() { out.push(Halt { zone: .Header, spot: .ClearFilters }) }
+            out.push(Halt { zone: .Page, spot: .Search })
+            for ix in 0..FILTER_MENUS { out.push(Halt { zone: .Page, spot: .FilterChip { ix } }) }
+            out.push(Halt { zone: .Page, spot: .Missing })
+            if s.shown_songs().is_empty() { out.push(Halt { zone: .Page, spot: .ClearFiltersHere }) }
+            s.row_stop(mut out)
         }
         .Settings => {
             out.push(Halt { zone: .Page, spot: .Suno })
@@ -235,6 +268,17 @@ pub fn App.stops(s: App) -> Vec<Halt> {
     if s.has_lost_folder() { for spot in [Spot.TryAgain, Spot.ChangeFolder] { out.push(Halt { zone: .Page, spot }) } }
     s.last_stops(mut out)
     out
+}
+
+// The list of songs is one stop: the row that has the keyboard, or the first one with a button.
+priv fn App.row_stop(s: App, mut out: Vec<Halt>) {
+    let places = s.shown_songs()
+    let from = if s.focus is .Song { ix } { ix } else { 0 }
+    let ix: Option<u64> = match s.next_usable(places, from, false) {
+        .Some(ix) => Option.Some(ix),
+        .None => s.next_usable(places, from, true),
+    }
+    if ix is .Some(ix) { out.push(Halt { zone: .Page, spot: .Song { ix } }) }
 }
 
 // The messages and the player bar, which end every page.
@@ -274,10 +318,24 @@ pub fn App.next_zone(s: App, back: bool) -> Spot {
 /// Where an arrow key, Home or End leads inside the list that has the focus.
 pub fn App.roved(s: App, to: Rove) -> Spot {
     let .Some(ix) = s.focus.place() else { return s.focus }
+    // Rows without a button are passed over.
+    if s.focus is .Song { ix: _ } {
+        let places = s.shown_songs()
+        if places.is_empty() { return s.focus }
+        let last = places.len() - 1
+        let next: Option<u64> = match to {
+            .Before => if ix == 0 { Option.None } else { s.next_usable(places, ix - 1, true) },
+            .After => if ix >= last { Option.None } else { s.next_usable(places, ix + 1, false) },
+            .First => s.next_usable(places, 0, false),
+            .Last => s.next_usable(places, last, true),
+        }
+        return if next is .Some(at) { .Song { ix: at } } else { s.focus }
+    }
     let n = match s.focus {
         .Genre { ix: _ } => GENRES.len(),
         .LanguageItem { ix: _ } | .Mode { ix: _ } => 2,
         .ThemeCard { ix: _ } => theme.all().len(),
+        .FilterItem { ix: _ } => if s.open_filter is .Some(menu) { s.menu_lines(menu) } else { 0 },
         .Choice { ix: _ } => 3,
         _ => s.bands.len(),
     }

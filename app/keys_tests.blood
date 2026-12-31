@@ -8,11 +8,11 @@ struct Desk {
     now: u64
 }
 
-priv fn desk(size: ui.Size) -> Desk { Desk { w: ui.Scene.open<Msg>(1024, size.w, size.h), sh: ui.FakeShell {}, now: 1_000_000_000 } }
+fn desk(size: ui.Size) -> Desk { Desk { w: ui.Scene.open<Msg>(1024, size.w, size.h), sh: ui.FakeShell {}, now: 1_000_000_000 } }
 
 /// Some turns of the loop in main.blood. Like there, a new picture comes only when something asks
 /// for it, so a change that asks for none stays invisible here, too.
-priv fn Desk.run(mut d: Desk, mut s: App) {
+fn Desk.run(mut d: Desk, mut s: App) {
     for _i in 0..5u64 {
         d.now += 100_000_000
         let moving = s.tick(d.now)
@@ -24,20 +24,20 @@ priv fn Desk.run(mut d: Desk, mut s: App) {
 }
 
 /// The same after the test changed the state itself, as an answer from a task does.
-priv fn Desk.turn(mut d: Desk, mut s: App) {
+fn Desk.turn(mut d: Desk, mut s: App) {
     d.w.invalidate()
     d.run(mut s)
 }
 
 /// Input from the user. Like the loop, this settles before the next picture, too.
-priv fn Desk.send(mut d: Desk, mut s: App, move ev: ui.Input) {
+fn Desk.send(mut d: Desk, mut s: App, move ev: ui.Input) {
     d.w.input_with(mut s, ev, draw, on)
     if settle(mut s, mut d.w) { d.w.invalidate() }
     d.run(mut s)
 }
 
 /// The texts in the last picture and where they are.
-priv fn texts_of(w: ui.Scene<Msg>) -> Vec<(str, ui.Rect)> {
+fn texts_of(w: ui.Scene<Msg>) -> Vec<(str, ui.Rect)> {
     let out: Vec<(str, ui.Rect)> = []
     let decl = w.slab.v.decl
     for i in 0..decl.len() {
@@ -48,10 +48,10 @@ priv fn texts_of(w: ui.Scene<Msg>) -> Vec<(str, ui.Rect)> {
     }
     out
 }
-priv fn Desk.key(mut d: Desk, mut s: App, move key: ui.KeyIn) { d.send(mut s, .Key { key }) }
-priv fn Desk.shift(mut d: Desk, mut s: App, move key: ui.KeyIn) { d.send(mut s, .Key { key, mods: ui.Mods { shift: true } }) }
-priv fn Desk.ctrl(mut d: Desk, mut s: App, move key: ui.KeyIn) { d.send(mut s, .Key { key, mods: ui.Mods { cmd: true } }) }
-priv fn Desk.click(mut d: Desk, mut s: App, spot: Spot) {
+fn Desk.key(mut d: Desk, mut s: App, move key: ui.KeyIn) { d.send(mut s, .Key { key }) }
+fn Desk.shift(mut d: Desk, mut s: App, move key: ui.KeyIn) { d.send(mut s, .Key { key, mods: ui.Mods { shift: true } }) }
+fn Desk.ctrl(mut d: Desk, mut s: App, move key: ui.KeyIn) { d.send(mut s, .Key { key, mods: ui.Mods { cmd: true } }) }
+fn Desk.click(mut d: Desk, mut s: App, spot: Spot) {
     let .Some(id) = s.id_of(spot) else { assert false; return }
     let .Some(r) = d.w.rect_of(id) else { assert false; return }
     let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
@@ -62,7 +62,7 @@ priv fn Desk.click(mut d: Desk, mut s: App, spot: Spot) {
 
 priv fn some_bands(n: u64) -> Vec<Band> {
     let out: Vec<Band> = []
-    for i in 0..n { out.push(Band { folder: "/l/$i", name: "Band ${100 + i}", genre: "Folk", about: "Invented.", members: [library.Person { name: "Ada Example" }], songs: if i % 2 == 0 { ["Paper Boats"] } else { [] } }) }
+    for i in 0..n { out.push(Band { folder: "/l/$i", name: "Band ${100 + i}", genre: "Folk", about: "Invented.", members: [library.Person { name: "Ada Example" }], songs: if i % 2 == 0 { [ListedSong { folder: "/l/$i/songs/Paper Boats", title: "Paper Boats" }] } else { [] } }) }
     out
 }
 
@@ -73,10 +73,10 @@ priv fn label(n: u64) -> App {
     s
 }
 
-priv const SIZES: [ui.Size; 3] = [WINDOW, WINDOW_MIN, ui.Size { w: 2400.0, h: 1300.0 }]
+const SIZES: [ui.Size; 3] = [WINDOW, WINDOW_MIN, ui.Size { w: 2400.0, h: 1300.0 }]
 
 /// What a press of Tab reaches, from a window without a focus until it comes round.
-priv fn round(mut d: Desk, mut s: App, back: bool) -> Vec<Spot> {
+fn round(mut d: Desk, mut s: App, back: bool) -> Vec<Spot> {
     let out: Vec<Spot> = []
     for _i in 0..60u64 {
         if back { d.shift(mut s, .Tab) } else { d.key(mut s, .Tab) }
@@ -98,7 +98,7 @@ test "Tab goes through the window in the order on the screen, and back" {
         let d = desk(size)
         d.turn(mut s)
         let bands: Spot = if size.w >= SIDE_FROM { .Band { ix: 0 } } else { .BandsMenu }
-        let way = [Spot.Roster, bands, .AddBand, .Settings, .SignNew, .OpenBand { ix: 0 }, .OpenBand { ix: 1 }, .OpenBand { ix: 2 }, .AddCard, .Play, .Progress]
+        let way = [Spot.Roster, .AllSongs, bands, .AddBand, .Settings, .SignNew, .OpenBand { ix: 0 }, .OpenBand { ix: 1 }, .OpenBand { ix: 2 }, .AddCard, .Play, .Progress]
         assert round(mut d, mut s, false) == way
         let back: Vec<Spot> = [Spot.Progress]
         for i in 1..way.len() { back.push(way[way.len() - 1 - i]) }
@@ -112,12 +112,12 @@ test "every page can be used with the keyboard, also without bands" {
         let s = label(0)
         let d = desk(size)
         d.turn(mut s)
-        assert round(mut d, mut s, false) == [Spot.Roster, .AddBand, .Settings, .SignNew]
+        assert round(mut d, mut s, false) == [Spot.Roster, .AllSongs, .AddBand, .Settings, .SignNew]
         // A label folder that is gone.
         s.known = true
         s.answer(.Missing)
         s.focus = .Nothing
-        assert round(mut d, mut s, false) == [Spot.Roster, .Settings, .TryAgain, .ChangeFolder]
+        assert round(mut d, mut s, false) == [Spot.Roster, .AllSongs, .Settings, .TryAgain, .ChangeFolder]
         d.key(mut s, .Enter)
         assert s.label is .Reading { since_ns: _ } || s.focus is .Roster
     }
@@ -140,8 +140,7 @@ test "the arrow keys go through 200 bands, which scroll along" {
     let s = label(200)
     let d = desk(WINDOW)
     d.turn(mut s)
-    d.key(mut s, .Tab)
-    d.key(mut s, .Tab)
+    for _i in 0..3u64 { d.key(mut s, .Tab) }
     assert s.focus == .Band { ix: 0 }
     d.key(mut s, .Down)
     d.key(mut s, .Down)
@@ -173,8 +172,7 @@ test "the menu of the narrow window" {
     let s = label(30)
     let d = desk(WINDOW_MIN)
     d.turn(mut s)
-    d.key(mut s, .Tab)
-    d.key(mut s, .Tab)
+    for _i in 0..3u64 { d.key(mut s, .Tab) }
     d.key(mut s, .Enter)
     assert s.menu && s.focus == .MenuBand { ix: 0 }
     d.key(mut s, .End)

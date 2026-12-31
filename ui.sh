@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
 # Puts Blood's window library `ui` into build/deps, with our patch for text and input methods on
-# Linux, and on Linux also wgpu-native, which `ui` draws with. setup.sh calls this.
+# Linux, BloodTheme's `theme` and `controls` beside it, and on Linux also wgpu-native, which `ui`
+# draws with. setup.sh calls this.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 # The commit of the Blood release in workspace.blood. Change both together.
 commit=5e39bf1df33b6f948a10ad29dc8060682bf0233d
+# The commit of BloodTheme that `theme` and `controls` come from. Git checks what it downloads
+# against the id.
+theme_commit=bc2611ad562fad2278abfcaca50c79f325f9fd22
 wgpu=29.0.1.1
 wgpu_sha256=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
 
 hash() { if command -v sha256sum >/dev/null; then sha256sum "$@"; else shasum -a 256 "$@"; fi; }
-want="$commit $(cat ui.sh ui-patch/ui.patch $(find ui-patch/files -type f | LC_ALL=C sort) | hash)"
+want="$commit $theme_commit $(cat ui.sh ui-patch/ui.patch $(find ui-patch/files -type f | LC_ALL=C sort) | hash)"
 if [ "$(cat build/deps/.installed 2>/dev/null)" != "$want" ]; then
   echo "Installing the Blood package ui" >&2
   rm -rf build/deps build/ui-src
@@ -46,6 +50,27 @@ END
   mv build/ui-src/LICENSE build/ui-src/pkg/
   mv build/ui-src/pkg build/deps
   rm -rf build/ui-src
+  git init -q build/theme-src
+  (
+    cd build/theme-src
+    git config core.autocrlf false
+    git sparse-checkout set --no-cone --stdin <<'END'
+/LICENSE
+/theme/
+/controls/
+!*_tests.blood
+END
+    git config http.lowSpeedLimit 1000
+    git config http.lowSpeedTime 60
+    git fetch -q --depth 1 --filter=blob:none https://github.com/BloodApps/BloodTheme.git "$theme_commit"
+    git -c advice.detachedHead=false checkout -q "$theme_commit"
+  )
+  mv build/theme-src/theme build/theme-src/controls build/deps/
+  mv build/theme-src/LICENSE build/deps/theme/
+  rm -rf build/theme-src
+  # `controls` asks for the `ui` of Blood itself. Here it gets the one beside it, with our patch.
+  sed 's/, source: \.Blood, allow_ffi: true, allow_callbacks: \[[^]]*\]/, allow_ffi: true/' build/deps/controls/package.blood > build/controls.package
+  mv build/controls.package build/deps/controls/package.blood
   echo "$want" > build/deps/.installed
 fi
 # Set BLOOD_NO_WINDOW to get only the Blood package, without what the window needs to build.

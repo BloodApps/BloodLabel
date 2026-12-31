@@ -1,0 +1,87 @@
+namespace app
+
+priv fn close_songs(move dir: std.r#test.TempDir) needs { std.sys.Fs } { std.r#test.TempDir.close_quiet(move dir) }
+
+priv fn entry(title: str, source: Option<library.Source>, format: Option<library.SoundFormat>, state: library.State) -> ListedSong {
+    let sound: Option<library.Sound> = if format is .Some(f) { .Some(library.Sound { path: "/l/x", format: .Some(f), bytes: 1, seconds: .None }) } else { .None }
+    ListedSong { folder: "/l/$title", title: title.clone(), state, about: library.About { source, page: .None, sound: move sound, seconds: .None } }
+}
+
+priv fn label_of_two() -> Vec<Band> {
+    [
+        Band { folder: "/l/a", name: "Copper Lanterns", songs: [
+            entry("Paper Boats", .Some(.Suno), .Some(.Wav), .Ready),
+            entry("Slow Morning", .Some(.Suno), .None, .Draft),
+        ] },
+        Band { folder: "/l/b", name: "Mira Muster", songs: [
+            entry("Harbour Lights", .Some(.FlStudio), .Some(.Mp3), .Ready),
+            entry("An Idea", .None, .None, .Draft),
+        ] },
+    ]
+}
+
+priv fn titles(bands: Vec<Band>, f: Filter) -> str {
+    let out: Vec<str> = []
+    for place in listed(bands, f) { out.push(bands[place.band].songs[place.song].title.clone()) }
+    std.text.join(out, ", ")
+}
+
+test "the empty filter leaves every song, band by band" {
+    let bands = label_of_two()
+    assert !Filter {}.is_on() && !Filter { search: "  " }.is_on()
+    assert titles(bands, Filter {}) == "Paper Boats, Slow Morning, Harbour Lights, An Idea"
+    assert counted(bands) == (4, 2)
+    assert counted([]) == (0, 0) && titles([], Filter {}) == ""
+}
+
+test "the search finds a part of the title or of the band, whatever the capitals" {
+    let bands = label_of_two()
+    assert titles(bands, Filter { search: " paper " }) == "Paper Boats"
+    assert titles(bands, Filter { search: "MIRA" }) == "Harbour Lights, An Idea"
+    assert titles(bands, Filter { search: "nothing like it" }) == ""
+}
+
+test "each filter leaves only what fits" {
+    let bands = label_of_two()
+    assert titles(bands, Filter { source: .Some(.Suno) }) == "Paper Boats, Slow Morning"
+    assert titles(bands, Filter { source: .Some(.File) }) == ""
+    assert titles(bands, Filter { format: .Some(.Mp3) }) == "Harbour Lights"
+    assert titles(bands, Filter { band: .Some("/l/b") }) == "Harbour Lights, An Idea"
+    assert titles(bands, Filter { state: .Some(.Ready) }) == "Paper Boats, Harbour Lights"
+    assert titles(bands, Filter { missing: true }) == "Slow Morning, An Idea"
+}
+
+test "the filters work together with the search" {
+    let bands = label_of_two()
+    let f = Filter { search: "o", source: .Some(.Suno), missing: true }
+    assert f.is_on()
+    assert titles(bands, f) == "Slow Morning"
+    f.band = .Some("/l/b")
+    assert titles(bands, f) == ""
+}
+
+test "a size is short and in the unit that fits" {
+    assert size_text(0) == "1 KB"
+    assert size_text(410_000) == "410 KB"
+    assert size_text(9_600_000) == "9.6 MB"
+    assert size_text(9_949_999) == "9.9 MB"
+    assert size_text(9_950_000) == "10 MB"
+    assert size_text(33_400_000) == "33 MB"
+}
+
+test "the songs of the label come with their source and whether their sound is there" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bl")?
+        let folder = "${dir.path()}/label"
+        defer close_songs(move dir)
+        let lib = library.Library.create(folder)?
+        let band = lib.create_artist(library.Artist { name: "Copper Lanterns", kind: .Band })?
+        let song = lib.create_song(band, library.Song { title: "Paper Boats", state: .Kept })?
+        let _ = lib.create_version(song, library.Version { suno_id: "0f0f0f0f-0000-4000-8000-000000000001", seconds: .Some(189) })?
+        let .Bands { bands } = perform(.Read { folder }) else { assert false; return }
+        let t = bands[0].songs[0]
+        assert t.title == "Paper Boats" && t.state == .Kept
+        assert t.about.source == .Some(.Suno) && t.about.sound.is_none() && t.about.seconds == .Some(189)
+        assert titles(bands, Filter { missing: true, source: .Some(.Suno) }) == "Paper Boats"
+    }
+}

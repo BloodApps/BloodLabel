@@ -1,0 +1,387 @@
+/// The list of all songs as it is used, without a window. The harness is that of keys_tests.blood.
+namespace app
+
+// A song whose sound is on the computer, or with `there` false one without.
+priv fn listed_song(move folder: str, move title: str, source: library.Source, there: bool) -> ListedSong {
+    let sound: Option<library.Sound> = if there { .Some(library.Sound { path: "$folder/song.wav", format: .Some(.Wav), bytes: 33_000_000, seconds: .Some(189) }) } else { .None }
+    ListedSong { folder, title, about: library.About { source: .Some(source), page: .None, sound, seconds: .Some(189) } }
+}
+
+// Two bands with three songs; the second one has no sound.
+priv fn record_label(language: Language) -> App {
+    let s = App.new(language, "/l", "/home/x", false, 0)
+    s.jobs = []
+    let bands: Vec<Band> = [
+        Band { folder: "/l/a", name: "Copper Lanterns", songs: [
+            listed_song("/l/a/songs/Paper Boats", "Paper Boats", .Suno, true),
+            listed_song("/l/a/songs/Slow Morning", "Slow Morning", .Suno, false),
+        ] },
+        Band { folder: "/l/b", name: "Second Tide", songs: [listed_song("/l/b/songs/Harbour Lights", "Harbour Lights", .FlStudio, true)] },
+    ]
+    s.answer(.Bands { bands, unreadable: 0, songs: 0 })
+    s
+}
+
+// The page with all songs, drawn.
+priv fn on_songs(mut s: App, size: ui.Size) -> Desk {
+    s.page = .Songs
+    let d = desk(size)
+    d.turn(mut s)
+    d
+}
+
+// The texts of the picture.
+priv fn on_screen(d: Desk, wanted: str) -> bool {
+    for (text, _) in texts_of(d.w) { if text == wanted { return true } }
+    false
+}
+
+priv fn Desk.focus_on(mut d: Desk, mut s: App, spot: Spot) {
+    s.go_to(spot)
+    d.turn(mut s)
+    assert s.focus == spot
+}
+
+test "the list has every song of every band, and says how many have their sound here" {
+    let s = record_label(.English)
+    let d = on_songs(mut s, WINDOW)
+    assert on_screen(d, "3 songs, 2 with sound on this computer.")
+    for title in ["Paper Boats", "Slow Morning", "Harbour Lights"] { assert on_screen(d, title) }
+    assert on_screen(d, "Copper Lanterns · Draft")
+    assert on_screen(d, "Copper Lanterns · No sound file")
+    assert s.id_of(.Song { ix: 0 }) is .Some(_)
+    // A song without sound has no button.
+    assert s.id_of(.Song { ix: 1 }) is .None
+}
+
+test "it can be reached from the side bar and the top bar" {
+    for size in SIZES {
+        let s = record_label(.English)
+        let d = desk(size)
+        d.turn(mut s)
+        d.click(mut s, .AllSongs)
+        assert s.page == .Songs
+        assert on_screen(d, "All your songs.")
+    }
+}
+
+test "Tab goes through the filter bar, and the arrows through the songs that can be used" {
+    let s = record_label(.English)
+    let d = on_songs(mut s, WINDOW)
+    let way = round(mut d, mut s, false)
+    assert way == [Spot.Roster, .AllSongs, .Band { ix: 0 }, .AddBand, .Settings, .Search, .FilterChip { ix: 0 }, .FilterChip { ix: 1 }, .FilterChip { ix: 2 }, .FilterChip { ix: 3 }, .Missing, .Song { ix: 0 }]
+    d.focus_on(mut s, .Song { ix: 0 })
+    d.key(mut s, .Down)
+    assert s.focus == .Song { ix: 2 }
+    d.key(mut s, .Down)
+    assert s.focus == .Song { ix: 2 }
+    d.key(mut s, .Up)
+    assert s.focus == .Song { ix: 0 }
+}
+
+test "the button of a row plays its song, then pauses it" {
+    let s = record_label(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.focus_on(mut s, .Song { ix: 0 })
+    d.key(mut s, .Enter)
+    assert s.orders == [Order.Play { path: "/l/a/songs/Paper Boats/song.wav", title: "Paper Boats", band: "Copper Lanterns" }]
+    s.orders = []
+    s.deck = Deck { state: .Playing, title: "Paper Boats", path: "/l/a/songs/Paper Boats/song.wav", loaded_ms: 9000 }
+    d.turn(mut s)
+    d.key(mut s, .Enter)
+    assert s.orders == [Order.Pause]
+    s.orders = []
+    s.deck.state = .Paused
+    d.turn(mut s)
+    d.click(mut s, .Song { ix: 0 })
+    assert s.orders == [Order.Resume]
+}
+
+test "a menu is used with the keyboard alone and gives it back" {
+    let s = record_label(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.focus_on(mut s, .FilterChip { ix: 0 })
+    d.key(mut s, .Enter)
+    assert s.open_filter == .Some(0) && s.focus == .FilterItem { ix: 0 }
+    d.key(mut s, .Down)
+    d.key(mut s, .Down)
+    assert s.focus == .FilterItem { ix: 2 }
+    d.shift(mut s, .Tab)
+    assert s.focus == .FilterItem { ix: 1 }
+    d.key(mut s, .Tab)
+    d.key(mut s, .Enter)
+    assert s.open_filter == .None && s.focus == .FilterChip { ix: 0 }
+    assert s.filter.source == .Some(.FlStudio)
+    assert on_screen(d, "1 of 3 songs")
+    assert on_screen(d, "Harbour Lights") && !on_screen(d, "Paper Boats")
+    // Again, it starts on what is chosen, and Escape leaves it as it was.
+    d.key(mut s, .Enter)
+    assert s.focus == .FilterItem { ix: 2 }
+    d.key(mut s, .Escape)
+    assert s.open_filter == .None && s.focus == .FilterChip { ix: 0 } && s.filter.source == .Some(.FlStudio)
+}
+
+test "search, switch and Clear filters" {
+    let s = record_label(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.focus_on(mut s, .Search)
+    d.send(mut s, .Commit { text: "copper" })
+    assert s.filter.search == "copper" && on_screen(d, "2 of 3 songs")
+    d.click(mut s, .Missing)
+    assert s.filter.missing && on_screen(d, "1 of 3 songs") && on_screen(d, "Slow Morning")
+    d.click(mut s, .ClearFilters)
+    assert !s.filter.is_on() && s.focus == .Search
+    assert on_screen(d, "3 songs, 2 with sound on this computer.")
+}
+
+test "a search that nothing fits says so and offers to clear it" {
+    let s = record_label(.German)
+    let d = on_songs(mut s, WINDOW)
+    s.filter.search = "xyz"
+    d.turn(mut s)
+    assert on_screen(d, "Kein Song passt") && on_screen(d, "0 von 3 Songs")
+    d.click(mut s, .ClearFiltersHere)
+    assert on_screen(d, "Alle deine Songs.") && on_screen(d, "Paper Boats")
+}
+
+test "a label without songs has no filter bar" {
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    s.jobs = []
+    s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Copper Lanterns" }], unreadable: 0, songs: 0 })
+    let d = on_songs(mut s, WINDOW)
+    assert on_screen(d, "No songs yet")
+    assert s.id_of(.Search) is .None
+}
+
+test "a thousand songs: only what can be seen is drawn, and the last one is reached" {
+    let songs: Vec<ListedSong> = []
+    for i in 0..1000u64 { songs.push(listed_song("/l/a/songs/$i", "Song number $i", .Suno, true)) }
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    s.jobs = []
+    s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Copper Lanterns", songs }], unreadable: 0, songs: 0 })
+    let d = on_songs(mut s, WINDOW)
+    assert s.seen.len() < 80
+    d.focus_on(mut s, .Song { ix: 0 })
+    d.key(mut s, .End)
+    d.turn(mut s)
+    assert s.focus == .Song { ix: 999 } && d.w.focused() == (s.id_of(.Song { ix: 999 }) ?? ui.Id.none())
+    assert on_screen(d, "Song number 999")
+    d.key(mut s, .Home)
+    d.turn(mut s)
+    assert s.focus == .Song { ix: 0 } && on_screen(d, "Song number 0")
+}
+
+test "the page of a band shows its songs in the same rows" {
+    let s = record_label(.English)
+    s.page = .Band { folder: "/l/a" }
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    assert on_screen(d, "Paper Boats") && on_screen(d, "Slow Morning") && !on_screen(d, "Harbour Lights")
+    // The rows are under the cards of the band; the keyboard brings them into view.
+    d.focus_on(mut s, .Song { ix: 0 })
+    d.key(mut s, .Enter)
+    assert s.orders == [Order.Play { path: "/l/a/songs/Paper Boats/song.wav", title: "Paper Boats", band: "Copper Lanterns" }]
+}
+
+// One band with `people` in it and `count` songs.
+priv fn big_band(people: u64, count: u64) -> App {
+    let songs: Vec<ListedSong> = []
+    for i in 0..count { songs.push(listed_song("/l/a/songs/$i", "Song number $i", .Suno, true)) }
+    let members: Vec<library.Person> = []
+    for i in 0..people { members.push(library.Person { name: "Person $i" }) }
+    let bands: Vec<Band> = [Band { folder: "/l/a", name: "Copper Lanterns", members, songs }]
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    s.jobs = []
+    s.answer(.Bands { bands, unreadable: 0, songs: 0 })
+    s
+}
+
+priv fn on_song(s: App) -> u64 { if s.focus is .Song { ix } { ix } else { 1_000_000 } }
+
+test "a long line-up above the songs leaves no row out" {
+    let s = big_band(40, 200)
+    s.page = .Band { folder: "/l/a" }
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.focus_on(mut s, .Song { ix: 0 })
+    assert d.w.focused() == (s.id_of(.Song { ix: 0 }) ?? ui.Id.none())
+    d.focus_on(mut s, .Song { ix: 60 })
+    d.turn(mut s)
+    for i in 53..60u64 { assert on_screen(d, "Song number $i") }
+}
+
+test "PageDown and PageUp in the list move the keyboard by a page of rows" {
+    for size in SIZES {
+        let s = big_band(0, 100)
+        let d = on_songs(mut s, size)
+        d.focus_on(mut s, .Song { ix: 0 })
+        d.key(mut s, .PageDown)
+        let first = on_song(s)
+        assert first >= 1 && first < 20
+        assert d.w.focused() == (s.id_of(.Song { ix: first }) ?? ui.Id.none())
+        d.key(mut s, .PageDown)
+        assert on_song(s) == first * 2
+        d.key(mut s, .PageUp)
+        d.key(mut s, .PageUp)
+        assert on_song(s) == 0
+        d.key(mut s, .Down)
+        assert on_song(s) == 1
+    }
+}
+
+// Marks the rows of "Song number {i}" that can be read in full in what scrolls.
+priv fn note_shown(d: Desk, s: App, mut shown: Vec<bool>) {
+    let .Some(around) = s.id_of(.PageScroll) else { return }
+    let .Some(area) = d.w.rect_of(around) else { return }
+    for (text, r) in texts_of(d.w) {
+        if r.y < area.y || r.y + r.h > area.y + area.h { continue }
+        for i in 0..shown.len() { if text == "Song number $i" { shown[i] = true } }
+    }
+}
+
+test "Page Down passes over no row, on either page and in a high window" {
+    for size in [ui.Size { w: 1280.0, h: 800.0 }, ui.Size { w: 2400.0, h: 1300.0 }, ui.Size { w: 2560.0, h: 1440.0 }] {
+        for band in [false, true] {
+            let s = big_band(if band { 30 } else { 0 }, 120)
+            s.page = if band { Page.Band { folder: "/l/a" } } else { Page.Songs }
+            let d = desk(size)
+            d.turn(mut s)
+            d.focus_on(mut s, .Song { ix: 0 })
+            let shown: Vec<bool> = []
+            for _i in 0..120u64 { shown.push(false) }
+            for _i in 0..30u64 {
+                note_shown(d, s, mut shown)
+                if on_song(s) == 119 { break }
+                d.key(mut s, .PageDown)
+                d.turn(mut s)
+            }
+            assert on_song(s) == 119
+            let missed = ""
+            for i in 0..120u64 { if !shown[i] { missed.push("$i ") } }
+            assert missed == ""
+        }
+    }
+}
+
+// Songs without sound cannot have the keyboard, so Page Up and Page Down are the way to see them.
+test "a long stretch of songs without sound is scrolled through, not jumped over" {
+    let songs: Vec<ListedSong> = []
+    for i in 0..220u64 { songs.push(listed_song("/l/a/songs/$i", "Song number $i", .Suno, i < 11 || i >= 200)) }
+    let bands: Vec<Band> = [Band { folder: "/l/a", name: "Copper Lanterns", songs }]
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    s.jobs = []
+    s.answer(.Bands { bands, unreadable: 0, songs: 0 })
+    let d = on_songs(mut s, WINDOW)
+    d.focus_on(mut s, .Song { ix: 10 })
+    let before = s.scrolls.page
+    d.key(mut s, .PageDown)
+    assert on_song(s) == 10 && s.scrolls.page > before && s.scrolls.page - before < s.page_high
+    for _i in 0..4u64 { d.key(mut s, .PageDown) }
+    let low = s.scrolls.page
+    assert on_song(s) == 10 && low > s.page_high * 2.0
+    // Back up, the list does not jump to the song that has the keyboard.
+    d.key(mut s, .PageUp)
+    assert s.scrolls.page < low && s.scrolls.page > low - s.page_high
+}
+
+test "the wheel does not take the keyboard from a song" {
+    let s = big_band(0, 100)
+    let d = on_songs(mut s, WINDOW)
+    d.focus_on(mut s, .Song { ix: 0 })
+    d.send(mut s, .Wheel { x: 700.0, y: 500.0, dy: 2000.0 })
+    d.turn(mut s)
+    assert s.scrolls.page > 1500.0
+    assert on_song(s) == 0
+    d.key(mut s, .Down)
+    assert on_song(s) == 1
+}
+
+test "turning the page without a song in focus passes over no row" {
+    let s = big_band(0, 100)
+    let d = on_songs(mut s, ui.Size { w: 1000.0, h: 700.0 })
+    s.focus = .Nothing
+    d.key(mut s, .PageDown)
+    assert s.scrolls.page > 0.0 && s.scrolls.page < s.page_high
+}
+
+test "Clear filters starts the list at its top again" {
+    let s = big_band(0, 100)
+    let d = on_songs(mut s, WINDOW)
+    s.filter.search = "song"
+    d.turn(mut s)
+    d.send(mut s, .Wheel { x: 700.0, y: 500.0, dy: 2000.0 })
+    d.turn(mut s)
+    assert s.scrolls.page > 1500.0
+    d.click(mut s, .ClearFilters)
+    d.turn(mut s)
+    assert s.scrolls.page == 0.0
+}
+
+test "another label folder, or a band that is gone, takes its filter with it" {
+    let s = record_label(.English)
+    let d = on_songs(mut s, WINDOW)
+    s.filter.band = .Some("/l/a")
+    s.filter.search = "paper"
+    s.open_filter = .Some(2)
+    d.turn(mut s)
+    s.answer(.Switched { folder: "/m", made: true, saved: true })
+    assert !s.filter.is_on() && s.open_filter == .None
+
+    let s = record_label(.English)
+    s.filter.band = .Some("/l/gone")
+    s.filter.search = "paper"
+    s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Copper Lanterns" }], unreadable: 0, songs: 0 })
+    assert s.filter.band == .None && s.filter.search == "paper"
+}
+
+test "Home and End reach both ends of a long menu" {
+    let bands: Vec<Band> = []
+    for i in 0..40u64 { bands.push(Band { folder: "/l/$i", name: "Band ${100 + i}", songs: [listed_song("/l/$i/songs/a", "Song of $i", .Suno, true)] }) }
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    s.jobs = []
+    s.answer(.Bands { bands, unreadable: 0, songs: 0 })
+    let d = on_songs(mut s, WINDOW)
+    d.focus_on(mut s, .FilterChip { ix: 2 })
+    d.key(mut s, .Enter)
+    d.key(mut s, .End)
+    assert s.focus == .FilterItem { ix: 40 }
+    d.key(mut s, .Home)
+    assert s.focus == .FilterItem { ix: 0 }
+    d.key(mut s, .End)
+    d.key(mut s, .Enter)
+    assert s.filter.band == .Some("/l/39") && on_screen(d, "Song of 39") && !on_screen(d, "Song of 1")
+}
+
+test "format and status are picked in their menus" {
+    let s = record_label(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.focus_on(mut s, .FilterChip { ix: 1 })
+    d.key(mut s, .Enter)
+    d.key(mut s, .Down)
+    d.key(mut s, .Enter)
+    assert s.filter.format == .Some(.Wav) && on_screen(d, "2 of 3 songs")
+    d.focus_on(mut s, .FilterChip { ix: 3 })
+    d.key(mut s, .Enter)
+    d.key(mut s, .Down)
+    d.key(mut s, .Enter)
+    assert s.filter.state == .Some(.Draft) && on_screen(d, "2 of 3 songs")
+}
+
+test "in every theme, mode, size and language the list stays inside the window" {
+    for t in theme.all() {
+        for light in [false, true] {
+            for size in SIZES {
+                for language in [Language.English, .German] {
+                    let s = record_label(language)
+                    s.look = Look.of(t.id, light)
+                    s.filter.source = .Some(.Suno)
+                    let d = on_songs(mut s, size)
+                    let found = ui.lint_layout(d.w, ui.LayoutLintConfig {})
+                    let report = ""
+                    for f in found { report.push("${t.id} $light ${size.w} ${language}: ${f.rule.slug()}: ${f.detail}; ") }
+                    assert report == ""
+                }
+            }
+        }
+    }
+}

@@ -1,0 +1,89 @@
+/// The songs of the whole label as the lists show them, and what the search and the filters leave of
+/// them. Nothing here draws or touches the disk; `label` reads the songs.
+namespace app
+
+/// What a list shows of one song.
+@derive(Eq, Show)
+pub struct ListedSong {
+    /// The folder of the song, which is its name for the app.
+    pub folder: str,
+    pub title: str,
+    pub state: library.State = .Draft,
+    /// Source, sound and length, see `library.About`.
+    pub about: library.About = library.About { source: .None, page: .None, sound: .None, seconds: .None },
+}
+
+/// What the user searches for. The empty filter leaves every song.
+@derive(Eq, Show)
+pub struct Filter {
+    /// Part of the title or of the name of the band. Capital letters do not matter.
+    pub search: str = "",
+    pub source: Option<library.Source> = .None,
+    pub format: Option<library.SoundFormat> = .None,
+    /// The folder of a band.
+    pub band: Option<str> = .None,
+    pub state: Option<library.State> = .None,
+    /// Only songs whose sound is not on the computer.
+    pub missing: bool = false,
+}
+
+/// The place of a song in `App.bands`.
+@derive(Copy, Eq, Show)
+pub struct Place {
+    pub band: u64,
+    pub song: u64,
+}
+
+/// Whether the search or a filter leaves anything out.
+pub fn Filter.is_on(f: Filter) -> bool {
+    !f.search.trim().is_empty() || f.source.is_some() || f.format.is_some() || f.band.is_some() || f.state.is_some() || f.missing
+}
+
+/// The songs that fit `f`, band by band as they are in the roster.
+pub fn listed(bands: Vec<Band>, f: Filter) -> Vec<Place> {
+    let search = std.text.lower(f.search.trim())
+    let out: Vec<Place> = []
+    for i in 0..bands.len() {
+        let b = bands[i]
+        if f.band is .Some(folder) && folder != b.folder { continue }
+        let in_name = !search.is_empty() && std.text.lower(b.name).contains(search)
+        for j in 0..b.songs.len() {
+            let t = b.songs[j]
+            if !search.is_empty() && !in_name && !std.text.lower(t.title).contains(search) { continue }
+            if fits(f, t) { out.push(Place { band: i, song: j }) }
+        }
+    }
+    out
+}
+
+// The filters that only look at the song.
+priv fn fits(f: Filter, t: ListedSong) -> bool {
+    if f.source is .Some(wanted) && t.about.source != .Some(wanted) { return false }
+    if f.format is .Some(wanted) {
+        // A song without sound has no format.
+        let found: Option<library.SoundFormat> = if t.about.sound is .Some(sound) { sound.format } else { .None }
+        if found != .Some(wanted) { return false }
+    }
+    if f.state is .Some(wanted) && t.state != wanted { return false }
+    !f.missing || t.about.sound.is_none()
+}
+
+/// How many songs the label has, and how many of them have their sound on this computer.
+pub fn counted(bands: Vec<Band>) -> (u64, u64) {
+    let all: u64 = 0
+    let with_sound: u64 = 0
+    for b in bands {
+        all += b.songs.len()
+        for t in b.songs { if t.about.sound.is_some() { with_sound += 1 } }
+    }
+    (all, with_sound)
+}
+
+/// The size of a file, such as "33 MB", "9.6 MB" or "410 KB". Below ten megabytes it has one place
+/// after the point.
+pub fn size_text(bytes: u64) -> str {
+    if bytes < 1_000_000 { return "${std.num.max((bytes + 500) / 1_000, 1u64)} KB" }
+    let tenths = (bytes + 50_000) / 100_000
+    if tenths < 100 { return "${tenths / 10}.${tenths % 10} MB" }
+    "${(bytes + 500_000) / 1_000_000} MB"
+}

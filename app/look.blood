@@ -102,6 +102,19 @@ pub fn Look.of(id: str, light: bool) -> Look {
     }
 }
 
+/// The look for BloodTheme's `controls`, with the fonts of the app. `text` is what the control shows
+/// in the heading font, to take the spare font where that one lacks letters.
+pub fn Look.controls_for(l: Look, text: str, less_motion: bool) -> controls.Look {
+    controls.Look {
+        p: l.p
+        d: l.d.clone()
+        text: FACE_TEXT
+        strong: if theme.small_heading_font(l.d.fonts, text) == l.d.fonts.small_heading { FACE_SMALL_HEADING } else { FACE_SPARE }
+        code: FACE_CODE
+        less_motion
+    }
+}
+
 /// `rgb` (`0xRRGGBB`) as a colour of `ui`.
 pub fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 

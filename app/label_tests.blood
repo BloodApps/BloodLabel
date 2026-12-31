@@ -23,7 +23,7 @@ test "a label is created with its first band and read again" {
         let other = lib.create_artist(library.Artist { name: "Broken", kind: .Solo })?
         std.sys.Fs.write("${other.folder()}/artist.json", std.bytes.of_str("{"))?
         let .Bands { bands, unreadable } = perform(.Read { folder }) else { assert false; return }
-        assert unreadable == 1 && bands.len() == 1 && bands[0].songs == ["Paper Boats"]
+        assert unreadable == 1 && bands.len() == 1 && bands[0].songs.len() == 1 && bands[0].songs[0].title == "Paper Boats"
     }
 }
 
@@ -58,6 +58,6 @@ test "a damaged song is counted" {
         let _ = lib.create_song(band, library.Song { title: "Two" })?
         std.sys.write_text("${song.folder()}/song.json", "{ broken")?
         let .Bands { bands, unreadable, songs } = perform(.Read { folder }) else { assert false; return }
-        assert bands.len() == 1 && bands[0].songs == ["Two"] && unreadable == 0 && songs == 1
+        assert bands.len() == 1 && bands[0].songs.len() == 1 && bands[0].songs[0].title == "Two" && unreadable == 0 && songs == 1
     }
 }
