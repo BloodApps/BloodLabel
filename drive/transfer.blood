@@ -112,7 +112,7 @@ priv fn upload_file(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex
     let session = known ?? Session { path: path.clone(), to: to.clone(), sha256: source.sha256.clone(), account, id: "", address: .None }
     let result = try bring(site, held, view, calls, call, file, source, mut session, told)
     // Otherwise the next call would make a second file, or leave a damaged one where it is.
-    if result is .Err(why) && why != .NotFound && why != .Damaged && why != .Changed { keep_session(view, sessions, session) }
+    if result is .Err(why) && why != .NotFound && why != .Damaged { keep_session(view, sessions, session) }
     result?
 }
 

@@ -421,6 +421,32 @@ test "a file that changes while it is sent is not kept" {
     }
 }
 
+test "the same call goes on after the file got only another time" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(1300000, 30)?
+                let place = Place.New { parent: root, name: "song.wav" }
+                drive_fake.Fake.fault("piece", .Slow { ms: 300 })
+                let (error, _) = all {
+                    upload_error(place),
+                    {
+                        while pieces().is_empty() { pause(5) }
+                        std.sys.Fs.set_times(SONG, .Now, .At { value: std.time.Timestamp { ns: 5 } })?
+                    }
+                }
+                assert error == .Some(.Changed)
+                assert upload(place)?.sha256 == sum && starts() == 1
+            }
+        }
+    }
+}
+
 test "a file that changes while Google is asked for the last time replaces nothing" {
     provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
         scope {
