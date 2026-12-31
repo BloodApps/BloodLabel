@@ -19,7 +19,7 @@ pub struct Band {
 }
 
 /// Something to do on the disk.
-@derive(Show)
+@derive(Eq, Show)
 pub enum Job {
     /// Read the label in `folder`.
     Read { folder: str },
@@ -33,6 +33,10 @@ pub enum Job {
     Switch { folder: str, path: str, text: str },
     /// Use the file of `format` for the song in the folder `song` of the label in `folder`.
     UseSound { folder: str, song: str, format: library.SoundFormat },
+    /// Say what each of these files of the user is.
+    LookInto { paths: Vec<str> },
+    /// Create these songs in the label in `folder`.
+    AddSongs { folder: str, songs: Vec<NewSong> },
     Quit,
 }
 
@@ -83,6 +87,9 @@ pub enum Answer {
     NotOpened,
     /// The other format of a song could not be taken into use.
     SwitchFailed,
+    LookedInto { files: Vec<Looked> },
+    /// How many songs were created, and what was not.
+    Added { added: u64, failed: Vec<Looked> },
 }
 
 /// Does jobs until `Job.Quit`. Runs on a task of its own.
@@ -117,6 +124,8 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Fs } {
             .Switched { folder, made, saved }
         }
         .UseSound { folder, song, format } => switch_sound(folder, song, format),
+        .LookInto { paths } => look_into_all(paths),
+        .AddSongs { folder, songs } => add_all(folder, songs),
         .Quit => .NotSigned,
     }
 }

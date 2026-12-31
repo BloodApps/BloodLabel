@@ -4,6 +4,7 @@
 
 ### Added
 
+- "Add files" on the page with all songs takes WAV, MP3, FLAC, AIFF, OGG and Opus files of your own as new songs. Title, band and cover come from the file where it says them, and title, band and whether it is your own file or from FL Studio can be changed before adding. The files are copied, the originals stay as they are. A file that cannot be added is named with the reason.
 - A page with all songs of all bands. Each row shows what the song was made with (Suno, FL Studio or your own file), its format, length and size, and plays it. You can search by title or band and filter by source, format, band, status and missing sound. The page of a band has the same rows.
 - Songs from Suno have a link to their page at Suno, and a download button while their sound is not on this computer. The download shows how far it is and can be tried again. It saves a WAV, and before a download that costs a credit the app asks, offers WAV or MP3 and says how many credits are left. Nothing is downloaded by itself.
 - At the first start and in Settings you can choose Claude with your own key, or a model on this computer, to write the lyrics. The key is kept in your keyring and can be removed again. Only addresses of this computer are accepted for a local model.
@@ -12,5 +13,6 @@
 - On a computer with two graphics chips, the window uses the strong one.
 - The package `scene`, which draws lit 3D scenes in the window, and an example with an invented record that is turned with the mouse or the keyboard. Without a usable graphics driver it shows a still picture.
 - The package `writer`, which suggests artists, lyrics and style prompts through the Claude API or a model on this computer. Nothing in the app writes lyrics yet.
+- The package `drive`, which signs in with Google, connects Google Drive, keeps a folder `BloodLabel` there and sends and fetches files. Broken transfers go on where they stopped. Nothing in the app uses it yet.
 - `check.sh`, which type-checks, lints, tests and opens the window on hidden X11 and Wayland desktops.
 - The page in the browser after the Suno sign-in looks like BloodLabel, dark or light, in German and English.

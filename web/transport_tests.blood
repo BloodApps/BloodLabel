@@ -78,6 +78,23 @@ test "a request arrives with its headers and body, the answer comes back" {
     }
 }
 
+test "PUT and PATCH arrive with their bodies" {
+    for method in [Method.Put, .Patch] {
+        provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Curl } {
+            let l = listener()?
+            defer std.sys.Net.close_quiet(move l)
+            let port = std.sys.Net.local_port(l)?
+            let (got, reply) = all {
+                answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" }])?,
+                exchange(Request { method, headers: [("Content-Type", "text/plain")], body: std.bytes.of_str("body"), ..local(port) }, 100)?
+            }
+            assert got.starts_with(if method == .Put { "PUT /x HTTP/1.1\r\n" } else { "PATCH /x HTTP/1.1\r\n" })
+            assert got.contains("\r\nContent-Length: 4\r\n") && got.ends_with("\r\n\r\nbody")
+            assert reply.status == 200
+        }
+    }
+}
+
 test "an interim answer is skipped" {
     provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Curl } {
         let l = listener()?

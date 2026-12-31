@@ -559,7 +559,7 @@ test "Drive's refusals are told apart" {
             provide { Drive.Live(site) } {
                 Drive.connect()?
                 for (code, reason, error) in [(403u16, "rateLimitExceeded", Error.RateLimited { wait_s: 60 }), (403, "userRateLimitExceeded", .RateLimited { wait_s: 60 }),
-                    (403, "accessNotConfigured", .NotAllowed), (429, "x", .RateLimited { wait_s: 60 }), (500, "x", .Server { status: 500 }), (404, "x", .BadAnswer)] {
+                    (403, "accessNotConfigured", .NotAllowed), (429, "x", .RateLimited { wait_s: 60 }), (500, "x", .Server { status: 500 }), (404, "x", .NotFound), (400, "x", .Refused { status: 400 }), (403, "storageQuotaExceeded", .DriveFull)] {
                     drive_fake.Fake.fault("about", .Status { code, reason: reason.clone(), retry_after_s: .None })
                     assert check_error() == .Some(error)
                 }

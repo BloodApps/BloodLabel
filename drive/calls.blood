@@ -8,6 +8,8 @@ priv struct Calls {
     stops: u64
     sign_in_stops: u64
     work_stops: u64
+    // Counted up when nobody or somebody else is signed in, which ends the work for the account before.
+    accounts: u64
     // Requests that are open now, with the kind of their call.
     open: Vec<(u64, Kind)>
 }
@@ -25,21 +27,24 @@ priv enum Kind {
 
 /// One call of a function of `Drive`.
 @derive(Copy)
-priv struct Call { kind: Kind, stops: u64, sign_in_stops: u64, work_stops: u64 }
+priv struct Call { kind: Kind, stops: u64, sign_in_stops: u64, work_stops: u64, accounts: u64 }
 
 priv const MAX_ANSWER: u64 = 1048576
 
-priv fn new_calls() -> std.sync.Mutex<Calls> { std.sync.Mutex.new(Calls { stops: 0, sign_in_stops: 0, work_stops: 0, open: [] }) }
+priv fn new_calls() -> std.sync.Mutex<Calls> { std.sync.Mutex.new(Calls { stops: 0, sign_in_stops: 0, work_stops: 0, accounts: 0, open: [] }) }
 
 priv fn begin(calls: std.sync.Mutex<Calls>, kind: Kind) -> Call {
-    calls.with { mut c => Call { kind, stops: c.stops, sign_in_stops: c.sign_in_stops, work_stops: c.work_stops } }
+    calls.with { mut c => Call { kind, stops: c.stops, sign_in_stops: c.sign_in_stops, work_stops: c.work_stops, accounts: c.accounts } }
 }
+
+/// The same call, for the account that is signed in now.
+priv fn for_new_account(calls: std.sync.Mutex<Calls>, call: Call) -> Call { calls.with { mut c => Call { accounts: c.accounts, ..call } } }
 
 /// Whether somebody has ended `call`.
 priv fn is_ended(calls: std.sync.Mutex<Calls>, call: Call) -> bool { calls.with { mut c => ended_in(c, call) } }
 
 priv fn ended_in(c: Calls, call: Call) -> bool {
-    c.stops != call.stops || (call.kind == .SignIn && c.sign_in_stops != call.sign_in_stops) || (call.kind == .Work && c.work_stops != call.work_stops)
+    c.stops != call.stops || (call.kind == .SignIn && c.sign_in_stops != call.sign_in_stops) || (call.kind == .Work && (c.work_stops != call.work_stops || c.accounts != call.accounts))
 }
 
 /// Ends every call.
@@ -67,27 +72,51 @@ priv fn end_for_parting(calls: std.sync.Mutex<Calls>) needs { web.Transport } {
     })
 }
 
+/// Ends the work for an account that is not signed in any more.
+priv fn end_for_account(calls: std.sync.Mutex<Calls>) needs { web.Transport } {
+    close_requests(calls.with { mut c =>
+        c.accounts += 1
+        c.open.filter { o => o.1 == .Work }
+    })
+}
+
 priv fn close_requests(open: Vec<(u64, Kind)>) needs { web.Transport } { for o in open { web.Transport.close(o.0) } }
 
 /// Sends `request` once and waits for the whole answer.
-priv fn send(calls: std.sync.Mutex<Calls>, call: Call, request: web.Request) -> web.Answer needs { web.Transport } fails { Error } {
+priv fn send(calls: std.sync.Mutex<Calls>, call: Call, request: web.Request, max: u64 = MAX_ANSWER) -> web.Answer needs { web.Transport } fails { Error } {
+    let id = open_request(calls, call, request)?
+    defer close_request(calls, id)
+    answer_of(id, max)?
+}
+
+/// Prepares `request` in such a way that this package can end it. `close_request` must follow.
+priv fn open_request(calls: std.sync.Mutex<Calls>, call: Call, request: web.Request) -> u64 needs { web.Transport } fails { Error } {
     // This package ends its requests itself, and `stop` of another package must not lose a renewal.
     let id = web.Transport.open(web.Request { own_stop: true, ..request.clone() }) catch { e => fail transport_failed(e) }
-    defer web.Transport.close(id)
     let begun = calls.with { mut c =>
         let goes_on = !ended_in(c, call)
         if goes_on { c.open.push((id, call.kind)) }
         goes_on
     }
-    if !begun { fail .Stopped }
-    defer calls.with { mut c => c.open = c.open.filter { other => other.0 != id } }
-    web.whole_answer(id, MAX_ANSWER) catch {
+    if begun { return id }
+    web.Transport.close(id)
+    fail .Stopped
+}
+
+priv fn close_request(calls: std.sync.Mutex<Calls>, id: u64) needs { web.Transport } {
+    calls.with { mut c => c.open = c.open.filter { other => other.0 != id } }
+    web.Transport.close(id)
+}
+
+priv fn answer_of(id: u64, max: u64) -> web.Answer needs { web.Transport } fails { Error } {
+    web.whole_answer(id, max) catch {
         web.TooLarge { .. } => fail .BadAnswer,
-        // Somebody has ended this call.
-        web.TransportError.Closed => fail .Stopped,
-        e => fail transport_failed(e),
+        e => fail open_failed(e),
     }
 }
+
+/// What went wrong with a request that was open. Only somebody who ends the call closes it.
+priv fn open_failed(e: web.TransportError) -> Error { if e == .Closed { .Stopped } else { transport_failed(e) } }
 
 priv fn transport_failed(e: web.TransportError) -> Error {
     match e {
@@ -126,7 +155,43 @@ priv fn general_failure(answer: web.Answer) -> Option<Error> {
 }
 
 /// How long Google wants us to wait, a minute if it does not say.
-priv fn wait_of(answer: web.Answer) -> u32 {
-    let .Some(text) = web.header(answer.headers, "retry-after") else { return 60 }
-    std.num.min(std.num.parse_u64(text) ?? 60, 86400).to_u32()
+priv fn wait_of(answer: web.Answer) -> u32 { wished_wait(answer) ?? 60 }
+
+priv fn wished_wait(answer: web.Answer) -> Option<u32> {
+    let .Some(text) = web.header(answer.headers, "retry-after") else { return .None }
+    let seconds = std.num.parse_u64(text) ?? { return .None }
+    .Some(std.num.min(seconds, 86400).to_u32())
+}
+
+// --- Trying again ---
+
+/// So many times something is tried again in a row.
+priv const MAX_REPEATS: u32 = 5
+/// Nobody waits longer than this for a time that Google names: the caller is told.
+priv const MAX_WISHED_S: u32 = 60
+
+/// Whether the same request may work a moment later.
+priv fn may_pass(e: Error) -> bool {
+    match e {
+        .Offline | .TimedOut | .Lost | .Server { .. } | .RateLimited { .. } => true,
+        _ => false,
+    }
+}
+
+/// Waits before the try after `repeats` others: 1, 2, 4, 8 and 16 seconds, and up to one more, so
+/// that several devices do not come back at the same moment. `wished_s` is what Google asked for.
+/// Fails with `why` when it is time to give up, and with `Stopped` after `stop`.
+priv fn wait_after(site: Site, calls: std.sync.Mutex<Calls>, call: Call, repeats: u32, why: Error, wished_s: Option<u32>) needs { std.sys.Clock, std.sys.Random } fails { Error } {
+    let wished = wished_s ?? 0
+    if repeats >= MAX_REPEATS || wished > MAX_WISHED_S || !may_pass(why) { fail why }
+    let random = std.sys.Random.bytes(2) catch { std.os.Errno { .. } => Vec.filled<u8>(2, 0) }
+    let extra = (random[0].to_u64() * 256 + random[1].to_u64()) * site.wait_ms / 65536
+    let wait_ms = std.num.max(site.wait_ms * (1u64 << repeats.to_u64()) + extra, wished.to_u64() * 1000)
+    let end = std.sys.Clock.now() + wait_ms * 1000000
+    while true {
+        if is_ended(calls, call) { fail .Stopped }
+        let now = std.sys.Clock.now()
+        if now >= end { return () }
+        std.sys.Clock.sleep(std.time.millis(std.num.min((end - now) / 1000000 + 1, 50).to_i64()))
+    }
 }

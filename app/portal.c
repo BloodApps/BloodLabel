@@ -1,4 +1,4 @@
-// Asks the desktop portal for a folder: org.freedesktop.portal.FileChooser over D-Bus.
+// Asks the desktop portal for a folder or for files: org.freedesktop.portal.FileChooser over D-Bus.
 //
 // libdbus-1 is loaded at run time, so the program starts without it. The few types and constants
 // below are those of its public, stable ABI.
@@ -6,8 +6,8 @@
 
 #if !defined(__linux__)
 
-int64_t bl_portal_pick(const uint8_t *title, int64_t title_len, uint8_t *out, int64_t out_cap) {
-    (void)title; (void)title_len; (void)out; (void)out_cap;
+int64_t bl_portal_pick(uint8_t files, const uint8_t *title, int64_t title_len, uint8_t *out, int64_t out_cap) {
+    (void)files; (void)title; (void)title_len; (void)out; (void)out_cap;
     return -2;
 }
 void bl_portal_stop(void) {}
@@ -108,8 +108,9 @@ static void watch(DBusConnection *bus, const char *path) {
     p_dbus_bus_add_match(bus, rule, NULL);
 }
 
-// The first of the chosen addresses in the answer `(u response, a{sv} results)`.
-static int64_t chosen(DBusMessage *message, uint8_t *out, int64_t out_cap) {
+// The chosen addresses in the answer `(u response, a{sv} results)`, one per line. A percent-encoded
+// address has no line break. Without `many`, only the first.
+static int64_t chosen(DBusMessage *message, int many, uint8_t *out, int64_t out_cap) {
     Iter top, results, entry, variant, list;
     uint32_t response = 2;
     if (!p_dbus_message_iter_init(message, &top) || p_dbus_message_iter_get_arg_type(&top) != 'u') return UNAVAILABLE;
@@ -125,13 +126,20 @@ static int64_t chosen(DBusMessage *message, uint8_t *out, int64_t out_cap) {
             p_dbus_message_iter_recurse(&entry, &variant);
             if (p_dbus_message_iter_get_arg_type(&variant) != 'a') return UNAVAILABLE;
             p_dbus_message_iter_recurse(&variant, &list);
-            if (p_dbus_message_iter_get_arg_type(&list) != 's') return CANCELLED;
-            const char *uri = NULL;
-            p_dbus_message_iter_get_basic(&list, &uri);
-            size_t len = strlen(uri);
-            if ((int64_t)len > out_cap) return UNAVAILABLE;
-            memcpy(out, uri, len);
-            return (int64_t)len;
+            int64_t length = 0;
+            while (p_dbus_message_iter_get_arg_type(&list) == 's') {
+                const char *uri = NULL;
+                p_dbus_message_iter_get_basic(&list, &uri);
+                size_t len = strlen(uri);
+                // The line break and the address must fit.
+                // What no longer fits is left out. The room is far more than the app takes in one go.
+                if (len >= (size_t)(out_cap - length)) break;
+                if (length) out[length++] = '\n';
+                memcpy(out + length, uri, len);
+                length += (int64_t)len;
+                if (!many || !p_dbus_message_iter_next(&list)) break;
+            }
+            return length ? length : CANCELLED;
         }
         p_dbus_message_iter_next(&results);
     }
@@ -154,7 +162,7 @@ static int64_t seconds(void) {
 }
 
 // Sends the call that opens the dialog. Returns its serial number, 0 when it cannot be sent.
-static uint32_t open_dialog(DBusConnection *bus, const char *title, const char *token) {
+static uint32_t open_dialog(DBusConnection *bus, int files, const char *title, const char *token) {
     DBusMessage *call = p_dbus_message_new_method_call(PORTAL, "/org/freedesktop/portal/desktop", "org.freedesktop.portal.FileChooser", "OpenFile");
     if (!call) return 0;
     Iter args, dict;
@@ -165,7 +173,7 @@ static uint32_t open_dialog(DBusConnection *bus, const char *title, const char *
     p_dbus_message_iter_append_basic(&args, 's', &title);
     p_dbus_message_iter_open_container(&args, 'a', "{sv}", &dict);
     option(&dict, "handle_token", "s", 's', &token);
-    option(&dict, "directory", "b", 'b', &yes);
+    option(&dict, files ? "multiple" : "directory", "b", 'b', &yes);
     option(&dict, "modal", "b", 'b', &yes);
     p_dbus_message_iter_close_container(&args, &dict);
     if (!p_dbus_connection_send(bus, call, &serial)) serial = 0;
@@ -173,7 +181,7 @@ static uint32_t open_dialog(DBusConnection *bus, const char *title, const char *
     return serial;
 }
 
-static int64_t ask(DBusConnection *bus, const char *title, uint8_t *out, int64_t out_cap) {
+static int64_t ask(DBusConnection *bus, int files, const char *title, uint8_t *out, int64_t out_cap) {
     static unsigned count;
     char token[64], sender[256], path[400];
     // The unique name of the portal, known from its reply. Only it may answer.
@@ -187,7 +195,7 @@ static int64_t ask(DBusConnection *bus, const char *title, uint8_t *out, int64_t
     snprintf(path, sizeof path, "/org/freedesktop/portal/desktop/request/%s/%s", sender, token);
     // Watched before the call, so that a quick answer is not missed.
     watch(bus, path);
-    uint32_t serial = open_dialog(bus, title, token);
+    uint32_t serial = open_dialog(bus, files, title, token);
     if (!serial) return UNAVAILABLE;
     int64_t started = seconds();
     // An answer that came before the reply to the call.
@@ -227,7 +235,7 @@ static int64_t ask(DBusConnection *bus, const char *title, uint8_t *out, int64_t
                     continue;
                 }
                 if (strcmp(from, portal) == 0) {
-                    result = chosen(message, out, out_cap);
+                    result = chosen(message, files, out, out_cap);
                     p_dbus_message_unref(message);
                     goto end;
                 }
@@ -243,9 +251,10 @@ end:
     return result;
 }
 
-// Waits until the user chose a folder or closed the dialog. Writes the `file://` address of the
-// folder into `out` and returns its length, -1 when the user chose none, -2 without a portal.
-int64_t bl_portal_pick(const uint8_t *title, int64_t title_len, uint8_t *out, int64_t out_cap) {
+// Waits until the user chose a folder, or with `files` several files, or closed the dialog. Writes
+// the `file://` addresses into `out`, one per line, and returns their length, -1 when the user chose
+// none, -2 without a portal.
+int64_t bl_portal_pick(uint8_t files, const uint8_t *title, int64_t title_len, uint8_t *out, int64_t out_cap) {
     pthread_once(&once, load);
     if (!loaded || title_len < 0 || title_len > 200) return UNAVAILABLE;
     char text[201];
@@ -256,7 +265,7 @@ int64_t bl_portal_pick(const uint8_t *title, int64_t title_len, uint8_t *out, in
     DBusConnection *bus = p_dbus_bus_get_private(0, &error);
     if (!bus) { p_dbus_error_free(&error); return UNAVAILABLE; }
     p_dbus_connection_set_exit_on_disconnect(bus, 0);
-    int64_t result = ask(bus, text, out, out_cap);
+    int64_t result = ask(bus, files != 0, text, out, out_cap);
     p_dbus_connection_close(bus);
     p_dbus_connection_unref(bus);
     return result;
