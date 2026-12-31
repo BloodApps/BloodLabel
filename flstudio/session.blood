@@ -165,7 +165,7 @@ priv fn state_of(hello: Hello, s: Session) -> State {
 /// Whether FL Studio says that there is something to save, or we have changed something since the last save.
 priv fn unsaved(hello: Hello, s: Session) -> bool { hello.changed || s.link.changes != s.saved_changes }
 
-/// Whether this title of FL Studio's window is that of the file `project`. The script has the same rule.
+/// Whether this title of FL Studio's window is that of the file `project`.
 priv fn shows(title: str, project: str) -> bool { title == project || title.starts_with("$project - FL Studio") }
 
 priv fn is_our_project(hello: Hello, s: Session) -> bool { shows(hello.title, s.project) && hello.loads == s.loads }
@@ -181,29 +181,32 @@ priv struct OurWindows {
 }
 
 priv fn our_windows(s: Session) -> OurWindows needs { Machine, Desk } fails { Error } {
-    let project = ""
-    let other = ""
-    let project_off = false
-    let other_off = false
-    let front: Option<str> = .None
-    let behind: Option<str> = .None
+    let all: Vec<Window> = []
     for r in all_running()? {
         if r.token != .Some(s.token.clone()) { continue }
-        for x in Desk.windows(r.pid) catch { why => fail desk_trouble(why) } {
-            if shows(x.title, s.project) {
-                project = x.title.clone()
-                project_off = x.disabled
-            } else if x.title.starts_with("FL Studio") || x.title.contains(" - FL Studio") {
-                other = x.title.clone()
-                other_off = x.disabled
-            } else if !x.title.is_empty() && !x.disabled {
-                if x.focused { front = .Some(x.title.clone()) } else { behind = .Some(x.title.clone()) }
-            }
+        for x in Desk.windows(r.pid) catch { why => fail desk_trouble(why) } { all.push(x.clone()) }
+    }
+    let project: Option<Window> = .None
+    let program: Option<Window> = .None
+    for x in all {
+        if shows(x.title, s.project) {
+            project = .Some(x.clone())
+        } else if x.title.starts_with("FL Studio") || x.title.contains(" - FL Studio") {
+            // Before the project is open, a dialog can be named like the program, too. The main window
+            // is then the one that is switched off.
+            if !(program is .Some(main) && main.disabled && !x.disabled) { program = .Some(x.clone()) }
         }
     }
-    let off = if project.is_empty() { other_off } else { project_off }
-    let dialog: Option<str> = if off { .Some(front ?? (behind ?? "")) } else { .None }
-    OurWindows { title: if project.is_empty() { other } else { project }, dialog }
+    let shown = if project.is_some() { project } else { program }
+    let .Some(main) = shown else { return OurWindows { title: "", dialog: .None } }
+    if !main.disabled { return OurWindows { title: main.title.clone(), dialog: .None } }
+    let front: Option<str> = .None
+    let behind: Option<str> = .None
+    for x in all {
+        if x.id == main.id || x.disabled || x.title.is_empty() { continue }
+        if x.focused { front = .Some(x.title.clone()) } else { behind = .Some(x.title.clone()) }
+    }
+    OurWindows { title: main.title.clone(), dialog: .Some(front ?? (behind ?? "")) }
 }
 
 /// The size of a file and when it was written.
@@ -237,8 +240,9 @@ priv fn hello_within(mut s: Session, limits: Limits, w: Watch, ms: u64) -> Optio
     hello.title = windows.title.clone()
     // With some of its dialogs, such as File > Open, FL Studio tells the script that all is well.
     if windows.dialog is .Some(title) {
+        // What the script says stays, if it knows that FL Studio waits.
+        if hello.safe { hello.form = title.clone() }
         hello.safe = false
-        hello.form = title.clone()
         hello.modal = true
     }
     // No window says nothing about the project, so it is no doubt, and nothing can be done either.
@@ -268,6 +272,16 @@ priv fn hear(mut s: Session, limits: Limits, w: Watch) -> Hello needs { Midi, Ma
         if dialog_of(s, true) is .Some(window) { fail .Blocked { window } }
         fail .NotAnswering
     }
+}
+
+/// Sends one order that changes something, once the windows say that no dialog is open: with some of
+/// them the script would run it. A dialog that opens in the instant between the two is not seen.
+priv fn send_change(mut s: Session, w: Watch, call: Call) needs { Midi, Machine, Desk, std.sys.Clock } fails { Error } {
+    if our_windows(s)?.dialog is .Some(window) {
+        show(w, .Blocked { window: window.clone() })
+        fail .Blocked { window }
+    }
+    change(mut s.link, w, call, s.loads)?
 }
 
 /// The title of the window in which FL Studio says that it could not open plugins of a project. FL

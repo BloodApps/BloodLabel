@@ -146,7 +146,7 @@ Then two things must happen within 60 seconds: FL Studio says that nothing is le
 
 FL Studio may show a dialog at any time, also when it is asked to close. The state is then `Blocked` and the user decides.
 
-With some dialogs, such as File > Open, the script goes on answering and calls it safe to change something. Such a dialog switches the main window off, as Windows does with every modal dialog, and Wine then takes the close button from the hints that it gives the window manager (`_MOTIF_WM_HINTS`). BloodLabel reads that through X11 before it believes the script, and sends no order while it is so. The mark was tried with the file dialog of Notepad under Wine 9.0.
+With some dialogs, such as File > Open, the script goes on answering and calls it safe to change something. Such a dialog switches the main window off, as Windows does with every modal dialog, and Wine then takes the close button from the hints that it gives the window manager (`_MOTIF_WM_HINTS`). BloodLabel reads that through X11 before it believes the script. It looks again right before each order that changes, saves or closes something, and sends none while it is so. Seen with the File > Open of FL Studio 26.2.3 on Wine 11.23, and with the file dialog of Notepad under Wine 9.0.
 
 With other dialogs the script may not answer. So if no answer comes, BloodLabel looks at the windows of our FL Studio: one with a title that is not the main window counts as the dialog, at once if it has the focus, and otherwise after five seconds. A mixer or plugin in a window of its own can be taken for a dialog like that, but only while FL Studio does not answer. BloodLabel never ends FL Studio by force. The copy in `work/` stays.
 
@@ -155,19 +155,18 @@ The window is found through X11. That also works on a Wayland desktop, because W
 ## What is not protected
 
 - A program that runs as the same user can change the script, `setup.json` or the settings, and can send messages to the MIDI ports. BloodLabel compares the script only when it checks the setup.
-- Between a look and the change after it lies a short moment. If another project is opened just then, the script refuses the order, because a load has been counted. If ours is saved under the same name in another folder just then, one order can still arrive there.
+- Between a look and the change after it lies a short moment. A dialog that opens just then is not seen, and the order still reaches our copy. If another project is opened just then, the script refuses the order, because a load has been counted. If ours is saved under the same name in another folder just then, one order can still arrive there.
 - **File > Save As with the same name while FL Studio marks nothing as changed is not noticed.** The title shows no folder, and no mark goes away. BloodLabel then goes on in the user's file. Right after a change, before BloodLabel has looked again, it is the same. Only a `save` finds out, because the copy in `work/` does not change, but by then it has written to that file. So the app should say that a project named `BloodLabel-...` belongs to it, and offer its own way to save a copy.
 - The mark that shows whose FL Studio runs is a variable of the process. It protects against mistakes, not against a program that copies it.
 
 ## Not known yet
 
-Only the real FL Studio can show these. The tour answers those of the first list:
+The tour with FL Studio 26.2.3 showed among other things that File > New counts as a load, and that `Enable MIDI output` is needed: without it no answer comes.
 
-- Whether File > New, or opening another project, counts as a load. The title of the window changes then, so it is noticed either way.
-- Whether File > Open switches the main window off, so that it is noticed.
+Still open, and only the real FL Studio can show it. The tour answers these:
+
 - Whether 500 mixer tracks are read fast enough. Only the few of a small project were tried.
 - Whether FL Studio refuses changes now and then. That would be `Refused`.
-- Whether `Enable MIDI output` is needed, if you switch it off when the tour asks.
 
 For these a person has to look, see the list below:
 

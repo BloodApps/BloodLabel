@@ -50,6 +50,11 @@ pub enum Fault {
     /// A dialog with this title opens right after the next hello was answered, until `Setting.Waits`
     /// ends it.
     DialogAfterHello { title: str },
+    /// The same, but only after the hello after the next one.
+    DialogAfterNextHello { title: str },
+    /// A dialog with this title opens right after the script has run the next change, until
+    /// `Setting.Waits` ends it.
+    DialogAfterChange { title: str },
     /// The next FL Studio that starts ends at once.
     EndsAtOnce,
     /// The next file that is handed to a running FL Studio gets lost.
@@ -740,6 +745,14 @@ priv fn next(mut s: State, now: u64) -> Next {
 /// What a fault has in store for the moment after a hello.
 priv fn after_hello(mut s: State) {
     for k in 0..s.faults.len() {
+        if s.faults[k] is .DialogAfterNextHello { title } {
+            let kept = title.clone()
+            s.faults = without(s.faults, k)
+            s.faults.push(.DialogAfterHello { title: kept })
+            return ()
+        }
+    }
+    for k in 0..s.faults.len() {
         let taken = true
         match s.faults[k] {
             .OpensAfterHello { title } => user_opens(mut s, title),
@@ -930,6 +943,13 @@ priv fn work_in(mut s: State, i: u64, now_ms: u64) -> Option<Vec<u8>> {
         s.programs[i].fl.calls = calls
     }
     if changed {
+        for k in 0..s.faults.len() {
+            if s.faults[k] is .DialogAfterChange { title } {
+                shows_dialog(mut s.programs[i].fl, title)
+                s.faults = without(s.faults, k)
+                break
+            }
+        }
         let reads: Option<u32> = .None
         for k in 0..s.faults.len() { if s.faults[k] is .Lags { reads: n } { reads = .Some(n) } }
         if reads is .Some(n) {

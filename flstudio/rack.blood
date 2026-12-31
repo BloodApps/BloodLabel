@@ -181,7 +181,7 @@ priv fn check_channel(change: ChannelChange) fails { Error } {
     if change.pan is .Some(pan) { check_range("pan", pan, -1.0, 1.0)? }
 }
 
-priv fn write_channel(mut s: Session, w: Watch, index: u32, change: ChannelChange) -> Channel needs { Midi, std.sys.Clock } fails { Error } {
+priv fn write_channel(mut s: Session, w: Watch, index: u32, change: ChannelChange) -> Channel needs { Midi, Machine, Desk, std.sys.Clock } fails { Error } {
     if index >= channel_count(mut s, w)? { fail .BadValue { field: "index" } }
     if change.track is .Some(track) && track > last_track(mut s, w)? { fail .BadValue { field: "track" } }
     let at: Arg = .Int(index.to_i64())
@@ -226,7 +226,7 @@ priv fn check_track(change: TrackChange) fails { Error } {
     if change.pan is .Some(pan) { check_range("pan", pan, -1.0, 1.0)? }
 }
 
-priv fn write_track(mut s: Session, w: Watch, index: u32, change: TrackChange) -> Track needs { Midi, std.sys.Clock } fails { Error } {
+priv fn write_track(mut s: Session, w: Watch, index: u32, change: TrackChange) -> Track needs { Midi, Machine, Desk, std.sys.Clock } fails { Error } {
     // The one after the last is "Current", which is whatever track the user has selected.
     if index > last_track(mut s, w)? { fail .BadValue { field: "index" } }
     let at: Arg = .Int(index.to_i64())
@@ -334,14 +334,14 @@ priv fn read_parameters_at(mut s: Session, w: Watch, of: Plugin, from: u32, coun
 
 /// A switch goes to one of its steps, so there is no telling which value is right. It is done when the
 /// value is the one asked for, or another one than before twice in a row, or after `settle_ms`.
-priv fn write_parameter(mut s: Session, w: Watch, of: Plugin, index: u32, value: f64) -> Parameter needs { Midi, std.sys.Clock } fails { Error } {
+priv fn write_parameter(mut s: Session, w: Watch, of: Plugin, index: u32, value: f64) -> Parameter needs { Midi, Machine, Desk, std.sys.Clock } fails { Error } {
     if index >= check_plugin(mut s, w, of)? { fail .BadValue { field: "index" } }
     let reading = plugin_call("getParamValue", [.Int(index.to_i64())], of)
     let a = ask_one(mut s, w, reading)?
     let before = next_number(mut a)?
     let last = before
     // The 0 is for no pickup: the value counts at once.
-    change(mut s.link, w, plugin_call_with("setParamValue", [.Num(value), .Int(index.to_i64())], of, [.Int(0)]), s.loads)?
+    send_change(mut s, w, plugin_call_with("setParamValue", [.Num(value), .Int(index.to_i64())], of, [.Int(0)]))?
     let start = now_ms()
     loop {
         let b = ask_one(mut s, w, reading)?

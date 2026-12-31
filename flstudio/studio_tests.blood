@@ -304,6 +304,19 @@ test "a dialog that the script does not know about is noticed in the windows" {
     }
 }
 
+test "a dialog with the name of the program is no main window" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        flstudio_fake.Fake.set(.IdlesInDialogs)
+        flstudio_fake.Fake.set(.SafeInDialogs)
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.set(.Waits { ms: 1_000_000, window: "FL Studio" })
+            assert Studio.check() == .Blocked { window: "FL Studio" }
+        }
+    }
+}
+
 test "a second window of FL Studio is no dialog" {
     provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?

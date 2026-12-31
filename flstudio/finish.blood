@@ -11,7 +11,7 @@ priv fn save_copy(mut s: Session, limits: Limits, w: Watch) needs { Midi, Machin
     if !unsaved(hello, s) { return () }
     let before = file_mark(s.copy)
     let changes = s.link.changes
-    match try change(mut s.link, w, fl_call("save", []), s.loads) {
+    match try send_change(mut s, w, fl_call("save", [])) {
         // A large project can take longer than an order may. What counts is what comes of it.
         .Ok(_) | .Err(.Unknown) | .Err(.Stopped) => {}
         .Err(e) => fail e.clone()
@@ -71,6 +71,8 @@ priv fn close_window(mut s: Session, limits: Limits, w: Watch) needs { Midi, Mac
         nap(limits)
     }
     let window = our_window(s)?
+    // A dialog may have opened since the last look.
+    if our_windows(s)?.dialog is .Some(title) { fail .Blocked { window: title } }
     Desk.close(window) catch { why => fail desk_trouble(why) }
     let start = now_ms()
     loop {

@@ -18,7 +18,8 @@ pub enum State {
     Ready { changed: bool },
     /// Ours waits, for example for an answer in a dialog. `window` is the title of the
     /// window in front, or "" while something loads. It can be private: show it, but do not store it. If
-    /// the script does not answer, it comes from the list of windows and is only the most likely one.
+    /// the script does not answer, or does not know about the dialog, it comes from the list of windows and
+    /// is only the most likely one.
     Blocked { window: str },
     /// Ours runs and has not answered for `Limits.silent_ms`.
     NotAnswering,

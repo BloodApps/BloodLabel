@@ -501,3 +501,25 @@ test "a stopped save is still checked by the next look" {
         }
     }
 }
+
+test "a dialog that the script does not know about stops saving and closing" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        flstudio_fake.Fake.set(.IdlesInDialogs)
+        flstudio_fake.Fake.set(.SafeInDialogs)
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            let _ = Studio.set_tempo(99.0)?
+            flstudio_fake.Fake.forget_calls()
+            // It opens between the first look of `save` and its order.
+            flstudio_fake.Fake.fault(.DialogAfterNextHello { title: "Example file window" })
+            assert (try Studio.save()).err() == .Some(.Blocked { window: "Example file window" })
+            assert runs_of("save") == 0
+            assert (try Studio.close()).err() == .Some(.Blocked { window: "Example file window" })
+            flstudio_fake.Fake.set(.Waits { ms: 0, window: "Example file window" })
+            assert Studio.check() == .Ready { changed: true }
+            Studio.save()?
+            Studio.close()?
+        }
+    }
+}
