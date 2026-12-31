@@ -13,6 +13,8 @@ pub enum Fault {
     DropAfter,
     /// Sends half of the answer.
     Cut,
+    /// The tool says that the file is still being prepared, without any work.
+    Processing,
     /// Refuses with this status, without any work.
     Status { code: u16, reason: str, retry_after_s: Option<u32> },
     /// Does the work and still answers with this status.
@@ -317,6 +319,7 @@ priv fn respond(mut w: World, r: Incoming) -> Reply {
             .DropBefore => Reply { status: 0, drop: true },
             .DropAfter => { let _ = work(mut w, r, message, method, tool, arguments); Reply { status: 0, drop: true } }
             .Cut => { let reply = work(mut w, r, message, method, tool, arguments); reply.cut = true; reply }
+            .Processing => result_reply(w, message, tool_result(w, "{\"id\":${quoted(field(arguments, "id"))},\"status\":\"processing\"}", false)),
             .Status { code, reason, retry_after_s } => {
                 let reply = json_reply(code, "{\"error\":\"Example refusal\",\"code\":${quoted(reason)},\"reason\":${quoted(reason)}}")
                 if retry_after_s is .Some(s) { reply.headers.push("Retry-After: $s\r\n") }

@@ -290,6 +290,27 @@ test "a lost answer after accept asks again without confirming" {
     }
 }
 
+test "when nobody learns what a yes did, accept says so and not why the second look failed" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                make_songs()?
+                suno_fake.Fake.set(.SongNeedsCredit { on: true })
+                let .NeedsCredit { offer } = Suno.download("song-1", .Mp3)? else { fail Error.BadAnswer }
+                // The yes is booked and its answer lost, then Suno is too busy for the second look.
+                suno_fake.Fake.fault("audio-download", .DropAfter)
+                suno_fake.Fake.fault("audio-download", .Status { code: 429, reason: "rate_limited", retry_after_s: .None })
+                assert (try Suno.accept(move offer)).err() == .Some(.Lost)
+                assert suno_fake.Fake.counts().downloads_spent == 1
+            }
+        }
+    }
+}
+
 test "a download that is being prepared says so" {
     provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {

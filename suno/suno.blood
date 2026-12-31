@@ -90,6 +90,8 @@ pub shareable service Suno {
     fn sign_out() -> SignedOut
     /// Ends a waiting `sign_in` and every running request. For closing the app.
     fn stop()
+    /// Ends a `sign_in` that waits for the user, and nothing else: a download goes on.
+    fn stop_sign_in()
     /// The plan, the credits and the models.
     fn account() -> Account fails { Error }
     /// A page of voices. Start with `.None`, then pass `Voices.next`.
@@ -165,6 +167,8 @@ pub layer Suno.Live(site: Site): Suno needs { Transport, Browser, secrets.Secret
         Transport.stop_all()
     }
 
+    fn stop_sign_in() { let _ = stops.fetch_add(1, .SeqCst) }
+
     fn account() -> Account fails { Error } {
         read_account(call_tool(site, tokens, view, dialect, "account-usage", "{}", site.tool_ms, false)?)?
     }
@@ -194,7 +198,13 @@ pub layer Suno.Live(site: Site): Suno needs { Transport, Browser, secrets.Secret
         }
         if first is .Err(e) && is_doubt(e) {
             // The credit may be spent. Without `confirm` this cannot spend another one.
-            return read_download(site, id, format, call_tool(site, tokens, view, dialect, "audio-download", download_arguments(id, format, false)?, site.wait_ms, false)?)?
+            let second = try {
+                read_download(site, id, format, call_tool(site, tokens, view, dialect, "audio-download", download_arguments(id, format, false)?, site.wait_ms, false)?)?
+            }
+            // Why the second look failed says nothing about the credit, so the caller learns
+            // what happened to the yes.
+            if second is .Err(_) { fail e.clone() }
+            return second?
         }
         first?
     }
