@@ -74,7 +74,7 @@ priv fn used_sound(song: Entry<Song>) -> Option<str> needs { std.sys.Fs } fails 
 
 /// The ending of a sound file of this format.
 priv fn ending(format: SoundFormat) -> str {
-    match format { .Wav => ".wav", .Mp3 => ".mp3", .Flac => ".flac", .Aiff => ".aiff" }
+    match format { .Wav => ".wav", .Mp3 => ".mp3", .Flac => ".flac", .Aiff => ".aiff", .Ogg => ".ogg", .Opus => ".opus" }
 }
 
 /// The path of the sound of the version with the id `id`, if it is on the computer. A version
@@ -161,7 +161,7 @@ pub fn Library.choose(lib: Library, mut song: Entry<Song>, id: str, sound: [u8])
 }
 
 /// The endings of the sounds of versions that keep their own, the one that counts first.
-priv fn sound_extensions() -> Vec<str> { [".wav", ".mp3", ".flac", ".aiff"] }
+priv fn sound_extensions() -> Vec<str> { [".wav", ".mp3", ".flac", ".aiff", ".ogg", ".opus"] }
 
 /// The endings of Suno's download.
 priv fn download_extensions() -> Vec<str> { [".wav", ".mp3"] }
@@ -229,6 +229,11 @@ priv fn sound_extension(sound: [u8]) -> str fails { Error } {
     if starts_at(sound, 0, "RIFF") && starts_at(sound, 8, "WAVE") { return ".wav" }
     if starts_at(sound, 0, "fLaC") { return ".flac" }
     if starts_at(sound, 0, "FORM") && (starts_at(sound, 8, "AIFF") || starts_at(sound, 8, "AIFC")) { return ".aiff" }
+    if starts_at(sound, 0, "OggS") && sound.len() > 26 {
+        let body = 27 + sound[26].to_u64()
+        if starts_at(sound, body, "\u{1}vorbis") { return ".ogg" }
+        if starts_at(sound, body, "OpusHead") { return ".opus" }
+    }
     if starts_at(sound, 0, "ID3") { return ".mp3" }
     // Without a title in front, a frame begins with 11 set bits, a version and "layer 3". Other
     // layers and AAC begin almost the same.

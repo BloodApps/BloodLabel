@@ -10,13 +10,17 @@ pub enum SoundFormat {
     Mp3,
     Flac,
     Aiff,
+    /// Vorbis in an OGG file.
+    Ogg,
+    /// Opus in an OGG file.
+    Opus,
 }
 
 /// A sound file on the computer.
 @derive(Eq, Show)
 pub struct Sound {
     pub path: str,
-    /// Read from how the file begins, not from its name. `.None` if it is not WAV, MP3, FLAC or AIFF.
+    /// Read from how the file begins, not from its name. `.None` if it is not WAV, MP3, FLAC, AIFF, OGG Vorbis or Opus.
     pub format: Option<SoundFormat>,
     /// The size of the file.
     pub bytes: u64,
@@ -154,6 +158,7 @@ priv fn measure(path: str) -> Sound needs { std.sys.Fs } fails { std.sys.IoError
         .Some(.Mp3) => mp3_seconds(file, size)?,
         .Some(.Flac) => flac_seconds(file)?,
         .Some(.Aiff) => aiff_seconds(file)?,
+        .Some(.Ogg) | .Some(.Opus) => ogg_seconds(file, size)?,
         .None => .None,
     }
     Sound { path: path.clone(), format, bytes: size, seconds }
@@ -161,15 +166,25 @@ priv fn measure(path: str) -> Sound needs { std.sys.Fs } fails { std.sys.IoError
 
 /// The format of a file with this ending, one of `sound_extensions`.
 priv fn format_of(extension: str) -> SoundFormat {
-    if extension == ".wav" { .Wav } else if extension == ".flac" { .Flac } else if extension == ".aiff" { .Aiff } else { .Mp3 }
+    match extension {
+        ".wav" => .Wav,
+        ".flac" => .Flac,
+        ".aiff" => .Aiff,
+        ".ogg" => .Ogg,
+        ".opus" => .Opus,
+        _ => .Mp3,
+    }
 }
+
+/// The bytes that tell what kind a sound is: an OGG file names its codec behind its page header.
+priv const SOUND_START: u64 = 64
 
 /// The ending for the sound in `file`, from how it begins. Some programs put the tag of an MP3 in
 /// front of a FLAC file, so it looks behind a tag.
 priv fn file_sound_extension(file: std.os.Fd) -> str needs { std.sys.Fs } fails { std.sys.IoError, Error } {
     let behind = tag_length(file)?
     if behind > 0 && peek(file, behind, 4)?.view_of() == std.bytes.of_str("fLaC").view_of() { return ".flac" }
-    sound_extension(peek(file, 0, 12)?.view_of())?
+    sound_extension(peek(file, 0, SOUND_START)?.view_of())?
 }
 
 /// How many bytes an ID3v2 tag at the start of the file takes, 0 without one.
@@ -215,6 +230,32 @@ priv fn aiff_seconds(file: std.os.Fd) -> Option<u32> needs { std.sys.Fs } fails 
     .None
 }
 
+/// An OGG file is a row of pages, and each says how many samples end with it. So the last page
+/// says how long the sound is. Vorbis counts at its own rate, Opus at 48000 Hz and with a few
+/// samples in front that are not heard.
+priv fn ogg_seconds(file: std.os.Fd, size: u64) -> Option<u32> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let start = peek(file, 0, SOUND_START)?
+    if start.len() < 27 { return .None }
+    let body = 27 + start[26].to_u64()
+    if body + 16 > start.len() { return .None }
+    let opus = start[body..body + 8] == std.bytes.of_str("OpusHead").view_of()
+    let rate = if opus { 48000u64 } else { little_number(start[body + 12..body + 16]) }
+    let unheard = if opus { little_number(start[body + 10..body + 12]) } else { 0 }
+    // A page is less than 64 KiB long.
+    let from = size - std.num.min(size, 65536)
+    let end = peek(file, from, size - from)?
+    let at = end.len()
+    while at > 0 {
+        at -= 1
+        if at + 14 > end.len() || end[at..at + 4] != std.bytes.of_str("OggS").view_of() || end[at + 4] != 0 { continue }
+        let samples = little_number(end[at + 6..at + 14])
+        // All bits set: no packet ends on this page.
+        if samples == std.u64.MAX { continue }
+        return rounded(samples - std.num.min(samples, unheard), rate)
+    }
+    .None
+}
+
 /// Up to `len` bytes of the file from `at`.
 priv fn peek(file: std.os.Fd, at: u64, len: u64) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
     let bytes = std.bytes.Bytes.new()
@@ -233,11 +274,12 @@ priv fn number(bytes: [u8]) -> u64 {
 
 /// The number that the bytes spell, the first one the lowest, as in WAV files.
 priv fn little_number(bytes: [u8]) -> u64 {
+    // From the highest byte down, so that nothing grows past eight bytes.
     let sum: u64 = 0
-    let worth: u64 = 1
-    for byte in bytes {
-        sum += byte.to_u64() * worth
-        worth *= 256
+    let at = bytes.len()
+    while at > 0 {
+        at -= 1
+        sum = sum * 256 + bytes[at].to_u64()
     }
     sum
 }

@@ -87,7 +87,7 @@ priv fn source_sign(source: library.Source) -> controls.Icon {
 }
 
 priv fn format_name(format: library.SoundFormat) -> str {
-    match format { .Wav => "WAV", .Mp3 => "MP3", .Flac => "FLAC", .Aiff => "AIFF" }
+    match format { .Wav => "WAV", .Mp3 => "MP3", .Flac => "FLAC", .Aiff => "AIFF", .Ogg => "OGG", .Opus => "Opus" }
 }
 
 priv fn state_text(state: library.State) -> Text {
