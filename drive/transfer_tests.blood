@@ -300,6 +300,91 @@ test "a damaged file does not stay when the bin fails at first" {
     }
 }
 
+test "a newer version of another device does not go into the bin" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                // Two pieces, one piece and nothing.
+                for (size, disconnect) in [(600000u64, false), (600000, true), (1000, false), (0, false)] {
+                    let sum = new_song(size, 39)?
+                    let name = "a $size $disconnect"
+                    let place = Place.New { parent: root.clone(), name: name.clone() }
+                    // Google has all of it, but the last look fails.
+                    trouble_after("file", 1)
+                    assert upload_error(place) == .Some(.Server { status: 503 })
+                    if disconnect {
+                        let _ = Drive.disconnect(.ThisDevice)
+                        Drive.connect()?
+                    }
+                    let .Some(mine) = standing_file(name) else { fail Wrong {} }
+                    drive_fake.Fake.change_file(mine.id, .Write { text: "newer" })
+                    assert upload_error(place) == .Some(.Changed)
+                    let .Some(there) = standing_file(name) else { fail Wrong {} }
+                    assert there.id == mine.id && there.size == 5
+                    // That file is not this call's any more.
+                    assert sent(root, name, sum)? && ever(name) == 2
+                }
+            }
+        }
+    }
+}
+
+test "a newer version in the place of a damaged one does not go into the bin" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let _ = new_song(600000, 40)?
+                for md5 in [false, true] {
+                    drive_fake.Fake.set(.OnlyMd5 { on: md5 })
+                    let name = "a $md5"
+                    let place = Place.New { parent: root.clone(), name: name.clone() }
+                    drive_fake.Fake.set(.Damage { on: true })
+                    // The bin fails twice. Until then the content is still the damaged one.
+                    for _ in 0..2 {
+                        trouble_after("change", 0)
+                        assert upload_error(place) == .Some(.Server { status: 503 })
+                    }
+                    drive_fake.Fake.set(.Damage { on: false })
+                    let .Some(mine) = standing_file(name) else { fail Wrong {} }
+                    drive_fake.Fake.change_file(mine.id, .Write { text: "newer" })
+                    assert upload_error(place) == .Some(.Changed)
+                    assert standing_file(name).is_some()
+                }
+            }
+        }
+    }
+}
+
+test "a damaged file goes into the bin although the last answer got lost" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let _ = new_song(600000, 41)?
+                drive_fake.Fake.set(.Damage { on: true })
+                drive_fake.Fake.fault("piece", .Slow { ms: 0 })
+                drive_fake.Fake.fault("piece", .DropAfter)
+                assert upload_error(.New { parent: root, name: "a" }) == .Some(.Damaged)
+                assert standing_file("a").is_none() && ever("a") == 1
+            }
+        }
+    }
+}
+
 test "a failure before the first piece does not forget what is there" {
     provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
         scope {
@@ -952,7 +1037,7 @@ test "the address of an upload is kept only while its account is connected" {
     defer { let _ = std.sync.Mutex.into_inner(move view) }
     let sessions = new_sessions()
     defer { let _ = std.sync.Mutex.into_inner(move sessions) }
-    let session = Session { path: SONG, to: .New { parent: "a", name: "b" }, sha256: "", account: "fake-account-1", id: "c", address: .Some(std.Redacted.new("fake-session-1")) }
+    let session = Session { path: SONG, to: .New { parent: "a", name: "b" }, sha256: "", account: "fake-account-1", id: "c", address: .Some(std.Redacted.new("fake-session-1")), damaged: .None }
     for (id, drive, address) in [("fake-account-2", Connection.On, false), ("fake-account-1", .Off, false), ("fake-account-1", .On, true)] {
         view.with { mut v => v.access = .SignedIn { account: Account { id: id.clone(), name: "", email: "" }, drive, kept: .Keyring } }
         keep_session(view, sessions, session)

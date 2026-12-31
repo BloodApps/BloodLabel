@@ -15,6 +15,8 @@ priv struct Session {
     id: str
     // Nothing when Google has forgotten the session, or the user has disconnected.
     address: Option<std.Redacted<str>>
+    // What arrived damaged and is not in the bin yet: SHA-256 and MD5, as far as Google knows them.
+    damaged: Option<(str, str)>
 }
 
 /// More failed uploads than this are not kept, the oldest go first.
@@ -108,17 +110,20 @@ priv fn upload_file(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex
             .None => Option<Session>.None,
         }
     }
-    let session = known ?? Session { path: path.clone(), to: to.clone(), sha256: source.sha256.clone(), account, id: "", address: .None }
+    let session = known ?? Session { path: path.clone(), to: to.clone(), sha256: source.sha256.clone(), account, id: "", address: .None, damaged: .None }
     let result = try bring(site, held, view, calls, call, file, source, mut session, told)
     // Otherwise the next call would make a second file, or leave a damaged one where it is.
-    if result is .Err(why) && why != .NotFound && why != .Damaged { keep_session(view, sessions, session) }
+    if result is .Err(why) && why != .NotFound && why != .Damaged && !session.id.is_empty() { keep_session(view, sessions, session) }
     result?
 }
 
 /// Everything that must be right before the upload is forgotten: the content is there and is the same.
+/// Without an id in `session` afterwards there is nothing to go on with.
 priv fn bring(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, file: std.os.Fd, source: Source, mut session: Session, told: std.sync.Channel<u64>) -> Entry needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
     // An earlier call may have finished the file, although it failed afterwards.
     let complete = false
+    // Whether this call sent the end of the content. Only then other content means damage on the way.
+    let mine = false
     match session.to {
         .New { parent, .. } => {
             check_parent(site, held, view, calls, call, parent)?
@@ -137,13 +142,29 @@ priv fn bring(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State
             session.id = id.clone()
         }
     }
-    if complete { tell(told, source.size) } else { send_content(site, held, view, calls, call, file, source, session.to, session.id, mut session.address, told)? }
+    if complete { tell(told, source.size) } else { send_content(site, held, view, calls, call, file, source, session.to, session.id, mut session.address, mut mine, told)? }
     let there = item_by_id(site, held, view, calls, call, session.id)?
     // Somebody has moved the folder or the file into the bin meanwhile.
     if there.trashed { fail .NotFound }
     if is_content(file, source.size, source.sha256, there)? { return there.entry.clone() }
-    if session.to is .New { .. } { move_to_bin(site, held, view, calls, call, session.id)? }
+    if session.to is .New { .. } {
+        if !mine && !is_damaged(there, session.damaged) {
+            // Another device has replaced it since an earlier call, so it is not ours to remove.
+            session.id = ""
+            fail .Changed
+        }
+        // The bin may fail, and the next call must know what may go there.
+        session.damaged = .Some((there.entry.sha256.clone(), there.md5.clone()))
+        move_to_bin(site, held, view, calls, call, session.id)?
+    }
     fail .Damaged
+}
+
+/// Whether the content is the damaged one that an earlier call saw. Without a checksum nobody can say.
+priv fn is_damaged(there: Item, damaged: Option<(str, str)>) -> bool {
+    let .Some((sha256, md5)) = damaged else { return false }
+    if !sha256.is_empty() && !there.entry.sha256.is_empty() { return there.entry.sha256 == sha256 }
+    !md5.is_empty() && there.md5 == md5
 }
 
 /// Whether the content at Google is the one that the caller knows. Without a SHA-256 nobody can say.
@@ -162,7 +183,8 @@ priv fn keep_session(view: std.sync.Mutex<State>, sessions: std.sync.Mutex<Vec<S
 }
 
 /// Sends the content until Google has all of it. `address` is the session, also after a failure.
-priv fn send_content(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, file: std.os.Fd, source: Source, to: Place, id: str, mut address: Option<std.Redacted<str>>, told: std.sync.Channel<u64>) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+/// `mine` says whether the end of the content was sent here, and not by an earlier call.
+priv fn send_content(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, file: std.os.Fd, source: Source, to: Place, id: str, mut address: Option<std.Redacted<str>>, mut mine: bool, told: std.sync.Channel<u64>) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
     let at: u64 = 0
     // Whether `at` comes from Google's last answer.
     let sure = false
@@ -171,6 +193,8 @@ priv fn send_content(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mute
     let restarts: u32 = 0
     while true {
         let wished: Option<u32> = .None
+        // Also when the answer gets lost. Google finishes an empty file with the first request.
+        if address.is_some() && sure && (at < source.size || source.size == 0) && at + site.piece >= source.size { mine = true }
         let result = if address is .Some(a) {
             try send_piece(site, held, view, calls, call, file, source, to, a, if sure { .Some(at) } else { .None }, mut wished)
         } else {

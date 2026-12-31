@@ -51,7 +51,8 @@ pub enum Error {
     /// Google does not take the request, for another reason than those above.
     Refused { status: u16 },
     /// The file at Google is not the one that `Place.Replace` names, or the local file changed while
-    /// it was sent. Nothing was replaced.
+    /// it was sent. Nothing was replaced. With `Place.New` also: an earlier call sent the file, but
+    /// something else is in it now, probably from another device. It stays where it is: list again.
     Changed,
     /// The content that arrived is not the content that was sent. A download is gone, a new file is in
     /// Drive's bin. After `Place.Replace` another device may also have been faster.
