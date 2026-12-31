@@ -321,8 +321,9 @@ priv fn download_file(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mut
     let part = "$path.part"
     let out = std.sys.Fs.open(part, .ReadWriteCreateNoFollow) catch { std.sys.IoError { .. } => fail .LocalFile }
     defer std.sys.Fs.close_quiet(move out)
-    let (at, _) = size_and_time(out)?
     claim(out, part)?
+    // Only now nobody else writes to it.
+    let (at, _) = size_and_time(out)?
     if at > file.size {
         cut(out)?
         at = 0
