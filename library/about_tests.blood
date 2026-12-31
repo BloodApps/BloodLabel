@@ -226,3 +226,26 @@ test "an id from a file never leaves the song" {
         assert lib.about(first_song()?).page == .None
     }
 }
+
+test "the length of FLAC and AIFF" {
+    provide { std.sys.MemFs } {
+        // 44100 Hz, 2 channels, 16 bits and 441000 samples.
+        let packed: u64 = 44100 << 44 | 1 << 41 | 15 << 36 | 441000
+        let info = joined(Vec.filled<u8>(10, 0), joined(big((packed >> 32).to_u32()), big((packed & 0xffff_ffff).to_u32())))
+        let flac = joined(chunk_start("fLaC"), joined(big(34), joined(info, zeros(16))))
+        assert says(flac.clone(), .Flac, .Some(10))
+        assert says(joined(id3(5), flac), .Flac, .Some(10))
+        // 2 channels, 96000 frames of 16 bits at 48000 Hz.
+        let common = joined([0u8, 2], joined(big(96000), joined([0u8, 16, 0x40, 0x0e, 0xbb, 0x80], zeros(6))))
+        let body = joined(chunk_start("AIFF"), joined(chunk_start("COMM"), joined(big(18), common)))
+        let aiff = joined(chunk_start("FORM"), joined(big(body.len().to_u32()), body))
+        assert says(aiff, .Aiff, .Some(2))
+        assert says(chunk_start("fLaC"), .Flac, .None)
+    }
+}
+
+priv fn chunk_start(name: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_str(name)
+    out
+}
