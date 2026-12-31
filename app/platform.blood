@@ -1,0 +1,27 @@
+/// Which parts of the app a system has. How the parts are laid out is a matter of the width of the
+/// window (`App.is_phone`). What can be done at all is a matter of the system, and is said here.
+namespace app
+
+/// The system the app runs on.
+@derive(Eq, Copy, Show)
+pub enum System { Desktop, Android, Ios }
+
+/// A part of the app that not every system has. Songs and their sound are not one: they show and
+/// play everywhere, whatever they were made with.
+@derive(Eq, Copy, Show)
+pub enum Part {
+    /// Choosing where the label lives. A phone keeps it in the folder of the app.
+    LabelFolder,
+    /// Writing lyrics with a model that runs on the same machine.
+    LocalModel,
+    /// Making songs in FL Studio, which runs on a computer only.
+    FlStudio,
+}
+
+pub fn System.has(s: System, part: Part) -> bool {
+    match part {
+        .LabelFolder | .LocalModel | .FlStudio => s is .Desktop,
+    }
+}
+
+pub fn App.has(s: App, part: Part) -> bool { s.system.has(part) }

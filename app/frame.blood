@@ -392,9 +392,12 @@ priv fn tooltip(mut v: ui.View<Msg>, s: App, text: str, at: ui.Rect) {
     let font = l.font(.Small, text)
     let wide: f32 = 0.0
     for line in text.split("\n") { wide = std.f32.max(wide, v.measure_text(line, font)) }
-    let w = std.f32.min(wide + 26.0, 420.0)
+    let w = std.f32.min(std.f32.min(wide + 26.0, 420.0), s.size.w - 16.0)
     let left = std.f32.max(std.f32.min(at.x, s.size.w - w - 8.0), 8.0)
-    let high = font.line_height * text.split("\n").len().to_f32() * (if wide + 26.0 > w { 2.0 } else { 1.0 }) + 10.0
+    // How many lines the text takes once it is wrapped, so that a tooltip at the bottom goes above.
+    let lines: f32 = 0.0
+    for line in text.split("\n") { lines += std.f32.max(std.f32.ceil(v.measure_text(line, font) / std.f32.max(w - 26.0, 1.0)), 1.0) }
+    let high = font.line_height * lines + 10.0
     let below = at.y + at.h + 6.0
     let top = if below + high > s.size.h - 8.0 { std.f32.max(at.y - high - 6.0, 8.0) } else { below }
     v.col("tip", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>

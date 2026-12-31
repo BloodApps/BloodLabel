@@ -1,0 +1,67 @@
+namespace drive
+
+// The client file says to Google which app asks. It lies outside the repository.
+
+/// Why the client file cannot be used.
+@derive(Copy, Eq, Show)
+pub enum ClientFault {
+    /// There is no such file.
+    Missing,
+    /// The file cannot be read, is no client file of Google or is damaged.
+    Unreadable,
+    /// The file belongs to a client of the type "Web application". It must be "Desktop app".
+    NotDesktop,
+    /// Google does not know this client, or its secret is wrong.
+    Refused,
+}
+
+/// An empty secret means that the file has none.
+priv struct Client { id: str, secret: std.Redacted<str> }
+
+priv const MAX_CLIENT_FILE: u64 = 16384
+
+/// The usual place of the client file: below `config_home` (`XDG_CONFIG_HOME`), or `.config` in the
+/// home folder, beside the settings of the app. "" when neither is a whole path.
+pub fn client_file(config_home: str, home: str) -> str {
+    if config_home.starts_with("/") { return "$config_home/bloodlabel/google-client.json" }
+    if home.starts_with("/") { "$home/.config/bloodlabel/google-client.json" } else { "" }
+}
+
+/// Reads the first of `paths` that exists.
+priv fn read_client(paths: Vec<str>) -> Result<Client, ClientFault> needs { std.sys.Fs } {
+    for path in paths {
+        if path.is_empty() { continue }
+        match try std.sys.Fs.read_regular_bounded(path, MAX_CLIENT_FILE) {
+            .Ok(bytes) => return parse_client(bytes),
+            .Err(e) => if e.kind != .NotFound { return .Err(.Unreadable) },
+        }
+    }
+    .Err(.Missing)
+}
+
+priv fn parse_client(bytes: std.bytes.Bytes) -> Result<Client, ClientFault> {
+    let v = std.json.decode_value_bytes(bytes, 8) ?? { return .Err(.Unreadable) }
+    let .Some(installed) = v.get_view("installed") else {
+        return .Err(if v.get_view("web").is_some() { .NotDesktop } else { .Unreadable })
+    }
+    let id = text_field(installed, "client_id")
+    let secret = text_field(installed, "client_secret")
+    if !is_plain(id) || (!secret.is_empty() && !is_plain(secret)) { return .Err(.Unreadable) }
+    .Ok(Client { id, secret: std.Redacted.new(secret) })
+}
+
+priv fn same_client(a: Client, b: Client) -> bool { a.id == b.id && a.secret.expose() == b.secret.expose() }
+
+/// A text field, or nothing.
+priv fn text_field(v: std.json.Value, name: str) -> str {
+    let .Some(f) = v.get_view(name) else { return "" }
+    f.as_str() ?? ""
+}
+
+/// Plain visible text, as tokens and ids are. Anything else has no place in a header.
+priv fn is_plain(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) <= 32 || text.byte(i) >= 127 { return false }
+    }
+    !text.is_empty() && text.len() <= 65536
+}
