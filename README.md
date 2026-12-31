@@ -1,10 +1,15 @@
 # BloodLabel
 
-BloodLabel is a desktop app that works like a small record label of your own: you create bands and artists, write their songs and make the music with your own Suno account, which is required. Mastering and release preparation with LANDR are planned as optional extras.
+BloodLabel is a desktop app to create bands and artists and to make songs with your own Suno account.
+
+It works like a small record label of your own and needs your own Suno account. It runs on Linux x64. Mastering and release preparation with LANDR are planned as optional extras.
 
 It ships empty: no artists, songs, keys or account data come with it. Your data belongs in a data folder on your computer, never in this repository.
 
-**What works today:** the first start and the settings, including the sign-in to Suno. You can sign bands and see them in your roster. Everything else is planned, see [docs/architecture.md](docs/architecture.md).
+**State:** early development, no release yet.
+
+- **Works:** the first start and the settings with the sign-in to Suno, signing bands and seeing them in your roster, and a list of songs that plays them and downloads the ones from Suno.
+- **Not yet:** making a song, writing lyrics or adding your own sound files in the app. A new label therefore has no songs to list. The rest is planned, see [docs/architecture.md](docs/architecture.md).
 
 BloodLabel is written in [Blood](https://blood-lang.org/) ([source](https://github.com/anomalyco/blood)). Another language is also called Blood (`jkindrix/blood`), and its documentation does not apply here. Blood is early pre-alpha, so the version is pinned in `workspace.blood`.
 
@@ -50,6 +55,8 @@ Without `xvfb` and `weston`, the window shows up on your desktop for a moment. W
 
 ## Security and private data
 
+Report security problems privately, see [SECURITY.md](SECURITY.md).
+
 Keys, tokens, account data, e-mail addresses, paths from your home folder and real artists or songs never go into the repository. Tests use invented examples only.
 
 ## Layout
@@ -65,6 +72,10 @@ Keys, tokens, account data, e-mail addresses, paths from your home folder and re
 | `ui-patch/` | Our Linux patch of Blood's window library `ui` |
 
 `setup.sh`, `ui.sh`, `ui-patch/`, `check.sh` and `sound/` come from [BloodRunner](https://github.com/BloodApps/BloodRunner) (MIT). Its `docs/window.md` explains the patch.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md). The [Code of Conduct](https://github.com/BloodApps/BloodRunner/blob/main/CODE_OF_CONDUCT.md) of BloodApps applies.
 
 ## License
 
