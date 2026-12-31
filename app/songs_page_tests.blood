@@ -779,3 +779,29 @@ test "a screen reader hears the whole question about a credit" {
     d.turn(mut s)
     assert s.credit_words() == "Download for 1 credit? Downloading “Slow Morning” costs 1 of your 7 download credits. An earlier answer got lost. The first credit may already be spent."
 }
+
+test "an answer that was on its way when a yes was said is asked for again" {
+    let s = from_suno(.English)
+    s.bands[0].songs[0].about.sound = .None
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .Song { ix: 0 })
+    d.click(mut s, .Song { ix: 1 })
+    s.answer(.CreditNeeded { song: PAPER, left: .Some(1), again: false, version: "v0", mp3: false })
+    d.turn(mut s)
+    d.click(mut s, .Done)
+    s.suno_jobs = []
+    // Made before the yes, so its number is old.
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(1), again: false, version: "v1", mp3: false })
+    d.turn(mut s)
+    assert s.dialog == .None && s.suno_jobs == [asked(false, .Wav)] && row_of(s, 1).sound == .Loading
+    // The answer to that one is current.
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(5), again: false, version: "v1", mp3: false })
+    d.turn(mut s)
+    assert s.dialog == .Some(.Credit)
+}
+
+test "the first start leaves no reading of the label open" {
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    s.start_setup()
+    assert s.jobs.is_empty() && s.reads == 0
+}

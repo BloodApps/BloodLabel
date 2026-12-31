@@ -144,12 +144,18 @@ pub layer Suno.Live(site: Site): Suno needs { Transport, Browser, secrets.Secret
         let result = try run_sign_in(site,
             { url, opened => view.with { mut v => v = .Some(.SigningIn { url: url.clone(), opened }) } },
             { => stops.load(.SeqCst) != before })
+        // Cancelled while the tokens came: they are given back, not kept.
+        let cancelled = stops.load(.SeqCst) != before
         tokens.with { mut h =>
-            if result is .Ok(t) { keep(site, mut h, t) } else { load(site, mut h) }
+            if result is .Ok(t) && !cancelled { keep(site, mut h, t) } else { load(site, mut h) }
             view.with { mut v => v = .Some(state_of(h)) }
         }
         dialect.with { mut d => d.version = "" }
         if result is .Err(e) { fail e.clone() }
+        if result is .Ok(t) && cancelled {
+            let _ = revoke(site, t)
+            fail .Stopped
+        }
     }
 
     fn sign_out() -> SignedOut {

@@ -11,6 +11,8 @@ pub struct Load {
     pub now: LoadState
     /// The version a question about a credit is for, empty while there is none.
     pub version: str = ""
+    /// A yes was said after this download was asked for: what it answers about credits is old.
+    pub stale: bool = false
 }
 
 /// How far a download is.
@@ -102,7 +104,8 @@ pub fn App.download_moved(mut s: App, song: str, percent: u32) {
 
 /// Suno wants a credit: the question comes as soon as nothing else is open.
 pub fn App.credit_needed(mut s: App, song: str, version: str, asks: LoadState) {
-    if s.load_of(song) is .Some(.Running { percent: _ }) {
+    if s.loads.any({ load => load.song == song && load.stale }) { s.send_download(song, .Wav, false, "") }
+    else if s.load_of(song) is .Some(.Running { percent: _ }) {
         s.loads.retain(|load| load.song != song)
         s.loads.push(Load { song: song.clone(), now: asks, version: version.clone() })
     }
@@ -188,11 +191,18 @@ pub fn App.ask_next(mut s: App) -> bool {
     true
 }
 
-// What the other questions say about the credits is old after a yes: their songs are asked for
-// again, after the one that was agreed to.
-priv fn App.ask_anew(mut s: App) {
+// What the other questions say about the credits is old after a yes to `agreed`: their songs are
+// asked for again, after it. So are those whose answer is still on its way.
+priv fn App.ask_anew(mut s: App, agreed: str) {
     let waiting: Vec<str> = []
-    for load in s.loads { if load.now is .Asks { left: _, again: _, mp3: _ } { waiting.push(load.song.clone()) } }
+    for i in 0..s.loads.len() {
+        if s.loads[i].song == agreed { continue }
+        match s.loads[i].now {
+            .Asks { left: _, again: _, mp3: _ } => waiting.push(s.loads[i].song.clone()),
+            .Running { percent: _ } => s.loads[i].stale = true,
+            .Failed { problem: _ } => (),
+        }
+    }
     for song in waiting { s.send_download(song, .Wav, false, "") }
 }
 
@@ -204,7 +214,7 @@ pub fn App.answer_question(mut s: App, yes: bool) {
     if question is .Some(q) {
         if yes {
             s.send_download(q.song, if q.mp3 { .Mp3 } else { .Wav }, true, q.version.clone())
-            s.ask_anew()
+            s.ask_anew(q.song)
         } else { s.loads.retain(|load| load.song != q.song) }
     }
     s.close_dialog()

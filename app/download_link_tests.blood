@@ -27,7 +27,7 @@ priv fn downloaded(move todo: Vec<DownloadJob>) -> Vec<Answer> needs { suno.Suno
     let closing = std.sync.Atomic.new(false)
     for job in move todo { let _ = jobs.try_send(move job) }
     let _ = jobs.try_send(.Quit)
-    download_work(jobs, answers, closing)
+    download_work(jobs, answers, closing, std.sync.Atomic.new(false))
     let out: Vec<Answer> = []
     while answers.try_recv() is .Ok(answer) { out.push(move answer) }
     out
@@ -146,12 +146,14 @@ test "a lost connection leaves no half file, and the next try works" {
                 suno_fake.Fake.fault("audio-download", .DropBefore)
                 assert ends(downloaded([get(label, song)])) == [.DownloadFailed { song: song.clone(), problem: .Offline }]
 
-                // What a closed app left behind does not stand in the way. It is not touched: another
-                // copy of the app could still be writing it.
-                std.sys.Fs.write("$song/.download-1", std.bytes.of_str("half"))?
+                // What a closed app left behind does not stand in the way. A fresh half file is not
+                // touched: another copy of the app could still be writing it. An old one goes.
+                let fresh = "$song/.download-${std.sys.Clock.wall().ns}"
+                std.sys.Fs.write(fresh, std.bytes.of_str("half"))?
+                std.sys.Fs.write("$song/.download-1", std.bytes.of_str("old"))?
                 let done = ends(downloaded([get(label, song)]))
                 assert done.len() == 1 && done[0] is .Downloaded { song: _, about: _ }
-                assert parts(song) == 1 && std.sys.Fs.read("$song/.download-1")?.len() == 4
+                assert parts(song) == 1 && std.sys.Fs.read(fresh)?.len() == 4
             }
         }
     }
@@ -471,8 +473,53 @@ test "a job that waits when the app closes is not begun" {
                 defer std.sync.Channel.release(move answers)
                 let _ = jobs.try_send(get(label, song))
                 let _ = jobs.try_send(.Quit)
-                download_work(jobs, answers, std.sync.Atomic.new(true))
+                download_work(jobs, answers, std.sync.Atomic.new(true), std.sync.Atomic.new(false))
                 assert answers.try_recv() is .Err(_) && suno_fake.Fake.seen().len() == before
+            }
+        }
+    }
+}
+
+test "an empty kept file is no success, and the note about the credit stays" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                std.sys.Fs.write("$song/.unsaved-song-1", std.bytes.of_str(""))?
+                std.sys.Fs.write("$song/.credit-song-1", std.bytes.of_str("wav"))?
+                assert ends(downloaded([get(label, song)])) == [.DownloadFailed { song: song.clone(), problem: .Other }]
+                assert !std.sys.Fs.exists("$song/.unsaved-song-1")? && std.sys.Fs.exists("$song/.credit-song-1")?
+            }
+        }
+    }
+}
+
+test "a refused yes keeps the format of an older one" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                suno_fake.Fake.set(.SongNeedsCredit { on: true })
+                suno_fake.Fake.fault("audio-download", .Slow { ms: 0 })
+                suno_fake.Fake.fault("audio-download", .DropBefore)
+                suno_fake.Fake.fault("audio-download", .DropBefore)
+                let _ = downloaded([get_yes(label, song, .Mp3)])
+                suno_fake.Fake.fault("audio-download", .Slow { ms: 0 })
+                suno_fake.Fake.fault("audio-download", .Status { code: 429, reason: "rate_limited", retry_after_s: .None })
+                let _ = downloaded([get_yes(label, song, .Wav)])
+                assert std.sys.Fs.read("$song/.credit-song-1")?.view_of() == std.bytes.of_str("mp3").view_of()
             }
         }
     }

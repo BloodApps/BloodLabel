@@ -353,6 +353,7 @@ pub fn App.start_setup(mut s: App) {
     s.setup = true
     s.pen = Pen.of(s.settings)
     s.jobs = []
+    s.reads = 0
     s.label = .Ready
 }
 
