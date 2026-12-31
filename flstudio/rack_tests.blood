@@ -1,0 +1,255 @@
+namespace flstudio
+
+// Channels, mixer tracks and plugins of the fake FL Studio.
+
+/// Three channels, the second one in a group that is not shown, and one plugin on a mixer track.
+priv fn fill_rack() needs { flstudio_fake.Fake } {
+    flstudio_fake.Fake.set(.Channel { channel: flstudio_fake.Channel { name: "Kick" } })
+    flstudio_fake.Fake.set(.Channel { channel: flstudio_fake.Channel { name: "Bass", kind: 2, track: 3, hidden: true } })
+    flstudio_fake.Fake.set(.Channel { channel: flstudio_fake.Channel { name: "Breite", kind: 5, pan: -0.5, muted: true } })
+    let knobs = [flstudio_fake.Knob { name: "Example size", value: 0.25 }, flstudio_fake.Knob { name: "Example mode", value: 0.0, steps: 2 }, flstudio_fake.Knob { name: "" }]
+    flstudio_fake.Fake.set(.Plugin { of: .Channel { index: 1 }, name: "Example synth", knobs: knobs.to_vec(), texts: false })
+    flstudio_fake.Fake.set(.Plugin { of: .Effect { track: 2, slot: 9 }, name: "Example echo", knobs: knobs.to_vec(), texts: true })
+}
+
+test "channels in other groups are found" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            assert Studio.channels()?.is_empty()
+            fill_rack()
+            assert Studio.channels()? == [
+                Channel { index: 0, name: "Kick", kind: .Sampler, volume: 0.78125, pan: 0.0, muted: false, track: 0, plugin: .None },
+                Channel { index: 1, name: "Bass", kind: .Generator, volume: 0.78125, pan: 0.0, muted: false, track: 3, plugin: .Some("Example synth") },
+                Channel { index: 2, name: "Breite", kind: .AutomationClip, volume: 0.78125, pan: -0.5, muted: true, track: 0, plugin: .None },
+            ]
+            // The number is the same for reading and changing.
+            assert Studio.change_channel(1, ChannelChange { name: .Some("Tiefbass") })?.name == "Tiefbass"
+            assert flstudio_fake.Fake.world().channels.map({ c => c.name.clone() }) == ["Kick", "Tiefbass", "Breite"]
+        }
+    }
+}
+
+test "each kind of channel has its name" {
+    assert [kind_of(k) for k in 0u32..7] == [.Sampler, .Hybrid, .Generator, .Layer, .AudioClip, .AutomationClip, .Other]
+}
+
+test "each value of a channel can be read and set" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            fill_rack()
+            let start = Studio.channels()?[1].clone()
+            assert Studio.change_channel(1, ChannelChange { name: .Some("Tiefbass") })? == Channel { name: "Tiefbass", ..start.clone() }
+            assert Studio.change_channel(1, ChannelChange { volume: .Some(0.5) })?.volume == 0.5
+            assert Studio.change_channel(1, ChannelChange { pan: .Some(-1.0) })?.pan == -1.0
+            for _ in 0..2 { assert Studio.change_channel(1, ChannelChange { muted: .Some(true) })?.muted }
+            assert !Studio.change_channel(1, ChannelChange { muted: .Some(false) })?.muted
+            let last = Studio.change_channel(1, ChannelChange { track: .Some(499) })?
+            assert last == Channel { index: 1, name: "Tiefbass", kind: .Generator, volume: 0.5, pan: -1.0, muted: false, track: 499, plugin: .Some("Example synth") }
+            assert Studio.channels()?[1] == last
+            // Only this one has changed.
+            assert Studio.channels()?[0].name == "Kick" && !Studio.channels()?[0].muted
+        }
+    }
+}
+
+test "each value of a mixer track can be read and set" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            let tracks = Studio.tracks()?
+            // The master and 499 more. FL Studio does not count the master.
+            assert tracks.len() == 500
+            assert tracks[0] == Track { index: 0, name: "Master", volume: 0.8, pan: 0.0, muted: false }
+            assert tracks[499] == Track { index: 499, name: "Insert 499", volume: 0.8, pan: 0.0, muted: false }
+            assert Studio.change_track(499, TrackChange { name: .Some("Chor") })? == Track { index: 499, name: "Chor", volume: 0.8, pan: 0.0, muted: false }
+            assert Studio.change_track(499, TrackChange { volume: .Some(0.25) })?.volume == 0.25
+            assert Studio.change_track(499, TrackChange { pan: .Some(1.0) })?.pan == 1.0
+            for _ in 0..2 { assert Studio.change_track(499, TrackChange { muted: .Some(true) })?.muted }
+            assert Studio.tracks()?[499] == Track { index: 499, name: "Chor", volume: 0.25, pan: 1.0, muted: true }
+            assert !Studio.change_track(499, TrackChange { muted: .Some(false) })?.muted
+            assert Studio.change_track(0, TrackChange { volume: .Some(1.0) })?.volume == 1.0
+        }
+    }
+}
+
+test "names with umlauts, quotes and an emoji are set and read" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            fill_rack()
+            for name in ["Süße \"Höhen\" \\ 🎹", std.text.repeat("🎹", 128)] {
+                assert Studio.change_channel(0, ChannelChange { name: .Some(name.clone()) })?.name == name
+                assert Studio.change_track(1, TrackChange { name: .Some(name.clone()) })?.name == name
+                assert Studio.channels()?[0].name == name && Studio.tracks()?[1].name == name
+                assert flstudio_fake.Fake.world().channels[0].name == name && flstudio_fake.Fake.world().tracks[1].name == name
+            }
+        }
+    }
+}
+
+test "a change with several fields sends one order for each" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            fill_rack()
+            let _ = Studio.change_channel(1, ChannelChange { name: .Some("Tiefbass"), volume: .Some(0.5), pan: .Some(0.25), muted: .Some(true), track: .Some(4) })?
+            assert changes_made() == [
+                "channels.setChannelName(1, \"Tiefbass\", true)", "channels.setChannelVolume(1, 0.5, 0, true)", "channels.setChannelPan(1, 0.25, 0, true)",
+                "channels.muteChannel(1, 1, true)", "channels.setTargetFxTrack(1, 4, true)",
+            ]
+            flstudio_fake.Fake.forget_calls()
+            let _ = Studio.change_track(7, TrackChange { name: .Some("Chor"), volume: .Some(0.5), pan: .Some(0.25), muted: .Some(true) })?
+            assert changes_made() == ["mixer.setTrackName(7, \"Chor\")", "mixer.setTrackVolume(7, 0.5)", "mixer.setTrackPan(7, 0.25)", "mixer.muteTrack(7, 1)"]
+            flstudio_fake.Fake.forget_calls()
+            assert Studio.change_track(7, TrackChange {})?.name == "Chor" && Studio.change_channel(1, ChannelChange {})?.track == 4
+            assert changes_made().is_empty()
+
+            // The fields before the one that fails stay changed, and the ones after it do not follow.
+            flstudio_fake.Fake.fault(.Ignores { call: "mixer.setTrackPan" })
+            assert (try Studio.change_track(8, TrackChange { volume: .Some(0.5), pan: .Some(0.25), muted: .Some(true) })).err() == .Some(.NotDone { what: "pan", asked: "0.25", found: "0" })
+            let track = Studio.tracks()?[8].clone()
+            assert track.volume == 0.5 && track.pan == 0.0 && !track.muted
+            for (call, what) in [("channels.setChannelName", "name"), ("channels.setChannelVolume", "volume"), ("channels.setChannelPan", "pan"), ("channels.muteChannel", "muted"), ("channels.setTargetFxTrack", "track")] {
+                flstudio_fake.Fake.fault(.Ignores { call: call.clone() })
+                let all = ChannelChange { name: .Some("Neu"), volume: .Some(0.1), pan: .Some(0.1), muted: .Some(false), track: .Some(9) }
+                assert (try Studio.change_channel(1, all)).err() is .Some(.NotDone { what: found, .. }) && found == what
+            }
+        }
+    }
+}
+
+test "the effects of a mixer track are found" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            fill_rack()
+            flstudio_fake.Fake.set(.Plugin { of: .Effect { track: 2, slot: 0 }, name: "Höhen", knobs: [], texts: false })
+            assert Studio.effects(2)? == [Effect { slot: 0, name: "Höhen" }, Effect { slot: 9, name: "Example echo" }]
+            assert Studio.effects(1)?.is_empty() && Studio.effects(499)?.is_empty()
+        }
+    }
+}
+
+test "a parameter of a channel and of an effect can be read and set" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            fill_rack()
+            let synth: Plugin = .Channel { index: 1 }
+            let echo: Plugin = .Effect { track: 2, slot: 9 }
+            // Only some plugins have texts for their values.
+            assert Studio.parameters(synth, 0, 200)? == [
+                Parameter { index: 0, name: "Example size", value: 0.25, shown: "" }, Parameter { index: 1, name: "Example mode", value: 0.0, shown: "" }, Parameter { index: 2, name: "", value: 0.0, shown: "" },
+            ]
+            assert Studio.parameters(echo, 0, 1)? == [Parameter { index: 0, name: "Example size", value: 0.25, shown: "25 %" }]
+            assert Studio.set_parameter(synth, 0, 0.75)? == Parameter { index: 0, name: "Example size", value: 0.75, shown: "" }
+            assert Studio.set_parameter(echo, 0, 1.0)? == Parameter { index: 0, name: "Example size", value: 1.0, shown: "100 %" }
+            assert Studio.parameters(synth, 0, 1)?[0].value == 0.75 && Studio.parameters(echo, 0, 1)?[0].value == 1.0
+            assert changes_made() == ["plugins.setParamValue(0.75, 0, 1, -1, 0, true)", "plugins.setParamValue(1.0, 0, 2, 9, 0, false)"]
+            // A new one that comes late.
+            flstudio_fake.Fake.fault(.Lags { reads: 3 })
+            assert Studio.set_parameter(synth, 0, 0.5)?.value == 0.5
+        }
+    }
+}
+
+test "a parameter with steps returns the step" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            fill_rack()
+            let echo: Plugin = .Effect { track: 2, slot: 9 }
+            // Its two steps are 0 and 1. It does not wait as long as it may.
+            let since = now_ms()
+            assert Studio.set_parameter(echo, 1, 0.8)? == Parameter { index: 1, name: "Example mode", value: 1.0, shown: "100 %" }
+            assert now_ms() - since < Limits.short().settle_ms
+            flstudio_fake.Fake.fault(.Lags { reads: 3 })
+            assert Studio.set_parameter(echo, 1, 0.1)?.value == 0.0
+            // Nothing changes: it is at the nearest step already.
+            assert Studio.set_parameter(echo, 1, 0.2)?.value == 0.0
+            assert runs_of("plugins.setParamValue") == 3
+        }
+    }
+}
+
+test "4000 parameters arrive in pages" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            fill_rack()
+            let knobs = [flstudio_fake.Knob { name: "Größe $i" } for i in 0..4000]
+            flstudio_fake.Fake.set(.Plugin { of: .Channel { index: 0 }, name: "Example synth", knobs, texts: false })
+            let of: Plugin = .Channel { index: 0 }
+            let from: u32 = 0
+            loop {
+                let page = Studio.parameters(of, from, 200)?
+                for i in 0..page.len() { assert page[i].index == from + i.to_u32() && page[i].name == "Größe ${from + i.to_u32()}" }
+                from += page.len().to_u32()
+                if page.len() < 200 { break }
+            }
+            assert from == 4000
+            assert Studio.parameters(of, 3990, 200)?.len() == 10
+            assert Studio.parameters(of, 4000, 200)?.is_empty() && Studio.parameters(of, 4_000_000_000, 200)?.is_empty()
+            assert flstudio_fake.Fake.world().longest <= 2048
+            for count in [0u32, 201] { assert (try Studio.parameters(of, 0, count)).err() == .Some(.BadValue { field: "count" }) }
+        }
+    }
+}
+
+test "an index that does not exist is refused" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            fill_rack()
+            assert (try Studio.change_channel(3, ChannelChange { volume: .Some(0.5) })).err() == .Some(.BadValue { field: "index" })
+            // The track is wrong, so the good name does not go out either.
+            assert (try Studio.change_channel(1, ChannelChange { name: .Some("Tiefbass"), track: .Some(500) })).err() == .Some(.BadValue { field: "track" })
+            assert (try Studio.change_track(500, TrackChange { volume: .Some(0.5) })).err() == .Some(.BadValue { field: "index" })
+            assert (try Studio.effects(500)).err() == .Some(.BadValue { field: "track" })
+            for (of, field) in [
+                (Plugin.Channel { index: 3 }, "channel"), (Plugin.Effect { track: 500, slot: 0 }, "track"), (Plugin.Effect { track: 2, slot: 10 }, "slot"),
+                // These are there but have no plugin.
+                (Plugin.Channel { index: 0 }, "plugin"), (Plugin.Effect { track: 2, slot: 1 }, "plugin"),
+            ] {
+                assert (try Studio.parameters(of, 0, 1)).err() == .Some(.BadValue { field: field.clone() })
+                assert (try Studio.set_parameter(of, 0, 0.5)).err() == .Some(.BadValue { field: field.clone() })
+            }
+            assert (try Studio.set_parameter(.Channel { index: 1 }, 3, 0.5)).err() == .Some(.BadValue { field: "index" })
+            assert changes_made().is_empty()
+        }
+    }
+}
+
+test "wrong values for the rack are refused before sending" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            fill_rack()
+            for value in [-0.1f64, 1.1, std.f64.NAN] {
+                assert (try Studio.change_channel(1, ChannelChange { name: .Some("Tiefbass"), volume: .Some(value) })).err() == .Some(.BadValue { field: "volume" })
+                assert (try Studio.change_track(1, TrackChange { name: .Some("Chor"), volume: .Some(value) })).err() == .Some(.BadValue { field: "volume" })
+                assert (try Studio.set_parameter(.Channel { index: 1 }, 0, value)).err() == .Some(.BadValue { field: "value" })
+            }
+            for value in [-1.1f64, 1.1, std.f64.NAN] {
+                assert (try Studio.change_channel(1, ChannelChange { name: .Some("Tiefbass"), pan: .Some(value) })).err() == .Some(.BadValue { field: "pan" })
+                assert (try Studio.change_track(1, TrackChange { name: .Some("Chor"), pan: .Some(value) })).err() == .Some(.BadValue { field: "pan" })
+            }
+            assert (try Studio.change_channel(1, ChannelChange { name: .Some("") })).err() == .Some(.BadValue { field: "name" })
+            assert (try Studio.change_track(1, TrackChange { name: .Some("") })).err() == .Some(.BadValue { field: "name" })
+            assert changes_made().is_empty()
+        }
+    }
+}
