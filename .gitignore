@@ -35,3 +35,6 @@ token*.json
 
 *.log
 *.part
+
+# The fonts of the pinned BloodTheme, copied here by ui.sh
+/app/fonts/

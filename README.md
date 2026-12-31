@@ -67,7 +67,7 @@ Keys, tokens, account data, e-mail addresses, paths from your home folder and re
 
 | Folder | What it is |
 |---|---|
-| `app/` | The app: its window, look, pages and texts. `app/fonts/` holds the fonts of BloodTheme with their licences |
+| `app/` | The app: its window, look, pages and texts. `ui.sh` puts the fonts of BloodTheme and their licences into `app/fonts/` |
 | `sound/` | Plays and records sound through PulseAudio or PipeWire |
 | `player/` | Plays songs from files and streams, and measures them for pictures |
 | `secrets/` | Keeps tokens and keys in the system keyring through libsecret |
@@ -85,4 +85,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). The [Code of Conduct](https://github.com
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The window library `ui` and its patch have their own licence, see [ui-patch/LICENSE-ui](ui-patch/LICENSE-ui). The fonts in `app/fonts/` are under the SIL Open Font License, and the licence of each one lies beside it. The MP3 decoder `player/minimp3/minimp3.h` is CC0, and the Wayland protocol files in `ui-patch/files/linux/third_party/` carry their own notice.
+MIT, see [LICENSE](LICENSE). The window library `ui` and its patch have their own licence, see [ui-patch/LICENSE-ui](ui-patch/LICENSE-ui). The fonts that come with BloodTheme into `app/fonts/` are under the SIL Open Font License, and the licence of each one lies beside it. The MP3 decoder `player/minimp3/minimp3.h` is CC0, and the Wayland protocol files in `ui-patch/files/linux/third_party/` carry their own notice.
