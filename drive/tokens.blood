@@ -1,0 +1,266 @@
+namespace drive
+
+// The account and its tokens while the app runs, and as an entry in the keyring. `held` is locked
+// during a renewal, so there is only one at a time. `view` is what `state` shows, so `state` never
+// waits for a renewal or for the keyring.
+
+/// A sign-in as it lies in the keyring. `access` and `refresh` may be empty.
+priv struct Entry {
+    sub: str
+    name: str
+    email: str
+    // The client that the tokens belong to.
+    client: str
+    drive: Connection
+    access: str
+    refresh: str
+    expires_s: u64
+}
+
+priv struct Held {
+    // False until the keyring was read.
+    loaded: bool
+    client: Result<Client, ClientFault>
+    // Google refused this client. It counts as refused until the file has another one.
+    refused: Option<Client>
+    entry: Option<Entry>
+    // Why the keyring could not be read.
+    broken: Option<secrets.Error>
+    kept: secrets.Kept
+}
+
+priv struct Tokens { access: str, refresh: str, expires_s: u64, scope: str }
+
+priv const ACCOUNT_NAME: str = "https://accounts.google.com"
+priv const DRIVE_SCOPE: str = "https://www.googleapis.com/auth/drive.file"
+
+/// Renew this long before the end.
+priv const EARLY_S: u64 = 60
+
+priv fn new_held() -> std.sync.Mutex<Held> {
+    std.sync.Mutex.new(Held { loaded: false, client: .Err(.Missing), refused: .None, entry: .None, broken: .None, kept: .Keyring })
+}
+
+priv fn new_view() -> std.sync.Mutex<State> { std.sync.Mutex.new(State { access: .Unread, attempt: .None }) }
+
+// --- The entry in the keyring ---
+
+priv fn entry_to_json(e: Entry) -> str {
+    let q: fn(str) -> str = { s => std.json.encode(s) }
+    let drive = match e.drive { .Off => "off", .On => "on", .Ended => "ended" }
+    "{\"v\":1,\"sub\":${q(e.sub)},\"name\":${q(e.name)},\"email\":${q(e.email)},\"client\":${q(e.client)},\"drive\":\"$drive\",\"access\":${q(e.access)},\"refresh\":${q(e.refresh)},\"expires_s\":${e.expires_s}}"
+}
+
+/// `None` for damaged text and for another version.
+priv fn entry_from_json(text: str) -> Option<Entry> {
+    let v = std.json.Value.parse(text) ?? { return .None }
+    let number: fn(std.json.Value, str) -> u64 = { v, name => if v.get_view(name) is .Some(n) { n.as_u64() ?? 0 } else { 0 } }
+    let drive = match text_field(v, "drive") {
+        "off" => Connection.Off,
+        "on" => Connection.On,
+        "ended" => Connection.Ended,
+        _ => return .None,
+    }
+    let e = Entry {
+        sub: text_field(v, "sub"), name: text_field(v, "name"), email: text_field(v, "email"), client: text_field(v, "client"), drive,
+        access: text_field(v, "access"), refresh: text_field(v, "refresh"), expires_s: number(v, "expires_s"),
+    }
+    let fits: fn(str) -> bool = { token => token.is_empty() || is_plain(token) }
+    if number(v, "v") != 1 || !is_plain(e.sub) || !is_plain(e.client) || !fits(e.access) || !fits(e.refresh) { return .None }
+    .Some(e)
+}
+
+priv fn read_keyring() -> Option<Entry> needs { secrets.Secrets } fails { secrets.Error } {
+    let .Some(secret) = secrets.Secrets.find(ACCOUNT_NAME)? else { return .None }
+    let text = secret.expose().to_owned()
+    entry_from_json(text)
+}
+
+/// Reads the client file, and the keyring the first time or after a failure: the user may have
+/// unlocked it.
+priv fn look(site: Site, mut h: Held) needs { secrets.Secrets, std.sys.Fs } {
+    h.client = read_client(site.client_files)
+    if h.entry.is_some() || (h.loaded && h.broken.is_none()) { return () }
+    h.loaded = true
+    try {
+        h.entry = read_keyring()?
+        h.broken = .None
+        h.kept = .Keyring
+    } catch { e => h.broken = .Some(e) }
+}
+
+/// Takes what a second copy of the app has left in the keyring. Otherwise a renewal here could
+/// bring back what the user has disconnected there.
+priv fn catch_up(mut h: Held) needs { secrets.Secrets } {
+    if h.kept is .Memory { .. } { return () }
+    if (try read_keyring()) is .Ok(now) { h.entry = now.clone() }
+}
+
+/// Keeps `e` and returns why the keyring refused.
+priv fn keep(mut h: Held, e: Entry) -> Option<secrets.Error> needs { secrets.Secrets } {
+    h.kept = secrets.Secrets.keep(ACCOUNT_NAME, std.Redacted.new(entry_to_json(e)))
+    h.entry = .Some(e.clone())
+    h.loaded = true
+    h.broken = .None
+    if h.kept is .Memory { why } { .Some(why) } else { .None }
+}
+
+/// Forgets the account here and in the keyring. Returns why the keyring refused.
+priv fn forget(mut h: Held) -> Option<secrets.Error> needs { secrets.Secrets } {
+    h.entry = .None
+    h.loaded = true
+    h.broken = .None
+    (try secrets.Secrets.forget(ACCOUNT_NAME)).err()
+}
+
+// --- What the app sees ---
+
+/// The client, unless Google has refused it or there is none.
+priv fn usable_client(h: Held) -> Result<Client, ClientFault> {
+    if h.client is .Ok(c) && h.refused is .Some(bad) && same_client(c, bad) { return .Err(.Refused) }
+    h.client.clone()
+}
+
+/// Tokens of another client do not work with this one.
+priv fn connection_of(h: Held, e: Entry) -> Connection {
+    if e.drive == .On && h.client is .Ok(c) && c.id != e.client { .Ended } else { e.drive }
+}
+
+priv fn access_of(h: Held) -> Access {
+    if usable_client(h) is .Err(why) { return .NotSetUp { why } }
+    let .Some(e) = h.entry else { return .SignedOut { keyring: h.broken } }
+    .SignedIn { account: Account { name: e.name.clone(), email: e.email.clone(), id: e.sub.clone() }, drive: connection_of(h, e), kept: h.kept }
+}
+
+priv fn show(view: std.sync.Mutex<State>, h: Held) {
+    let access = access_of(h)
+    view.with { mut v => v.access = access.clone() }
+}
+
+// --- Tokens ---
+
+priv fn now_s() -> u64 needs { std.sys.Clock } {
+    let ns = std.sys.Clock.wall().ns
+    if ns < 0 { 0 } else { (ns / 1000000000).to_u64() }
+}
+
+/// The values that say to Google which app asks.
+priv fn client_values(client: Client) -> Vec<(str, str)> {
+    [("client_id", client.id.clone()), ("client_secret", client.secret.expose().to_owned())]
+}
+
+/// Reads an answer of the token address. `Refused` as an error of the client, `None` when Google
+/// does not know the code or the refresh token any more.
+priv fn read_tokens(answer: web.Answer, now: u64) -> Option<Tokens> fails { Error } {
+    if general_failure(answer) is .Some(e) { fail e }
+    if answer.status != 200 {
+        let v = std.json.decode_value_bytes(answer.body, 32) ?? std.json.Value.Null
+        let reason = text_field(v, "error")
+        if reason == "invalid_client" || reason == "unauthorized_client" || reason == "deleted_client" { fail .NotSetUp }
+        if reason == "invalid_grant" { return .None }
+        fail .SignInRefused
+    }
+    let v = json_of(answer)?
+    let access = text_field(v, "access_token")
+    let refresh = text_field(v, "refresh_token")
+    if !is_plain(access) || std.text.ascii_lower_str(text_field(v, "token_type")) != "bearer" { fail .BadAnswer }
+    if !refresh.is_empty() && !is_plain(refresh) { fail .BadAnswer }
+    let life: u64 = 3600
+    if v.get_view("expires_in") is .Some(e) && e.as_u64() is .Some(seconds) { life = std.num.min(seconds, 86400) }
+    .Some(Tokens { access, refresh, expires_s: now + life, scope: text_field(v, "scope") })
+}
+
+/// A token for Drive that works for the next minute. `failed` is one that Google refused.
+priv fn drive_token(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, failed: str) -> str needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Fs } fails { Error } {
+    held.with { mut h =>
+        look(site, mut h)
+        let result = try token_or_new(site, mut h, calls, call, failed)
+        show(view, h)
+        result?
+    }
+}
+
+/// The entry, if Drive is connected.
+priv fn connected(h: Held) -> Entry fails { Error } {
+    let .Some(e) = h.entry else { fail .SignedOut }
+    if connection_of(h, e) != .On { fail .NotConnected }
+    e.clone()
+}
+
+priv fn is_usable(e: Entry, failed: str, now: u64) -> bool { e.access != failed && !e.access.is_empty() && e.expires_s > now + EARLY_S }
+
+priv fn token_or_new(site: Site, mut h: Held, calls: std.sync.Mutex<Calls>, call: Call, failed: str) -> str needs { web.Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+    let .Ok(client) = usable_client(h) else { fail .NotSetUp }
+    let now = now_s()
+    if (try connected(h)) is .Ok(first) && is_usable(first, failed, now) { return first.access.clone() }
+    catch_up(mut h)
+    let e = connected(h)?
+    if is_usable(e, failed, now) { return e.access.clone() }
+    if e.refresh.is_empty() { return end_connection(mut h, e)? }
+    let values = client_values(client)
+    values.push(("grant_type", "refresh_token"))
+    values.push(("refresh_token", e.refresh.clone()))
+    let request = post_form(site, site.token_url, values)
+    // Google does not replace the refresh token, so asking again after a lost answer does no harm.
+    let answer = send(calls, call, request) catch {
+        Error.Lost | Error.TimedOut => send(calls, call, request)?,
+        _ => ?,
+    }
+    let renewed = read_tokens(answer, now) catch { why => {
+        if why == .NotSetUp { h.refused = .Some(client.clone()) }
+        // Nobody is signing in here.
+        fail if why == .SignInRefused { Error.BadAnswer } else { why }
+    } }
+    let .Some(t) = renewed else { return end_connection(mut h, e)? }
+    if !t.scope.is_empty() && !has_drive(t.scope) { return end_connection(mut h, e)? }
+    let refresh = if t.refresh.is_empty() { e.refresh.clone() } else { t.refresh.clone() }
+    let _ = keep(mut h, Entry { access: t.access.clone(), refresh, expires_s: t.expires_s, ..e.clone() })
+    t.access.clone()
+}
+
+/// Google has taken the access back: the account stays, so that the app can say who has to connect again.
+priv fn end_connection(mut h: Held, e: Entry) -> str needs { secrets.Secrets } fails { Error } {
+    let _ = keep(mut h, without_tokens(e, .Ended))
+    fail .NotConnected
+}
+
+priv fn without_tokens(e: Entry, drive: Connection) -> Entry { Entry { drive, access: "", refresh: "", expires_s: 0, ..e.clone() } }
+
+priv fn has_drive(scope: str) -> bool { scope.split(" ").contains(DRIVE_SCOPE) }
+
+/// Ends all tokens of the user for this app at Google. True when Google has confirmed it.
+priv fn revoke(site: Site, calls: std.sync.Mutex<Calls>, call: Call, e: Entry) -> bool needs { web.Transport } {
+    let token = if e.refresh.is_empty() { e.access.clone() } else { e.refresh.clone() }
+    if token.is_empty() { return false }
+    let answer = try send(calls, call, post_form(site, site.revoke_url, [("token", token)]))
+    answer.ok() is .Some(a) && a.status == 200
+}
+
+/// Asks Drive for something small. A refused token is renewed once.
+priv fn ask_drive(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Fs } fails { Error } {
+    let token = drive_token(site, held, view, calls, call, "")?
+    let answer = send(calls, call, get(site, site.about_url, token))?
+    if answer.status == 401 {
+        let next = drive_token(site, held, view, calls, call, token)?
+        answer = send(calls, call, get(site, site.about_url, next))?
+    }
+    if answer.status != 200 { fail drive_refusal(answer) }
+    let _ = json_of(answer)?
+}
+
+/// The error for an answer of Drive that is not a success. Google's words are not kept.
+priv fn drive_refusal(answer: web.Answer) -> Error {
+    if general_failure(answer) is .Some(e) { return e }
+    if answer.status != 401 && answer.status != 403 { return .BadAnswer }
+    let reason = short_reason(answer)
+    if reason == "rateLimitExceeded" || reason == "userRateLimitExceeded" { .RateLimited { wait_s: wait_of(answer) } } else { .NotAllowed }
+}
+
+/// `error.errors[0].reason` of an answer of Drive.
+priv fn short_reason(answer: web.Answer) -> str {
+    let v = std.json.decode_value_bytes(answer.body, 32) ?? { return "" }
+    let .Some(error) = v.get_view("error") else { return "" }
+    let .Some(errors) = error.get_view("errors") else { return "" }
+    let .Some(first) = errors.at_view(0) else { return "" }
+    text_field(first, "reason")
+}

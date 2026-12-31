@@ -1,0 +1,207 @@
+namespace drive
+
+/// Why something did not work. No value contains a token, a code, an address or anything about the user.
+@derive(Copy, Eq, Show)
+pub enum Error {
+    /// There is no client file that can be used. `Access.NotSetUp` says why.
+    NotSetUp,
+    /// Nobody is signed in.
+    SignedOut,
+    /// Drive is `Off` or `Ended`: `connect` helps.
+    NotConnected,
+    /// The user said no, or the answers did not fit together.
+    SignInRefused,
+    /// The user did not finish in time.
+    SignInTimedOut,
+    /// Another `sign_in` or `connect` is still going on.
+    AlreadySigningIn,
+    /// The sign-in worked, but the user did not tick the box for Drive.
+    DriveRefused,
+    /// `connect` came back with another account than the one that is signed in. Nothing changed.
+    OtherAccount,
+    /// libcurl is not installed, or this is not Linux.
+    NoLibrary,
+    /// Google cannot be reached and has not seen the request.
+    Offline,
+    /// The encryption failed: no trusted certificate, or something in between.
+    Tls,
+    /// The answer took too long.
+    TimedOut,
+    /// The connection broke. Google may have seen the request.
+    Lost,
+    /// `stop`, `stop_sign_in`, `disconnect` or `sign_out` ended it.
+    Stopped,
+    /// Google answered with something this package does not understand.
+    BadAnswer,
+    /// Google has a problem.
+    Server { status: u16 },
+    /// Too many calls. Wait this long.
+    RateLimited { wait_s: u32 },
+    /// Google refuses this although Drive is connected, for example because the project at Google
+    /// has no Drive API.
+    NotAllowed,
+}
+
+/// The connection to the user's Drive.
+@derive(Copy, Eq, Show)
+pub enum Connection {
+    Off,
+    On,
+    /// Google took the access back, or the client file belongs to another client. `connect` helps.
+    Ended,
+}
+
+/// Whose Google account it is. `Show` prints only `Account`, so that no log has a name.
+@derive(Eq)
+pub struct Account {
+    /// As in the Google account, on one line and at most 200 characters. May be empty.
+    pub name: str
+    /// Only to show. It can change, so it does not identify the account.
+    pub email: str
+    priv id: str
+}
+
+impl Show for Account {
+    fn show(_x: Account, mut s: str) { s.push("Account") }
+}
+
+/// Whether somebody is signed in.
+@derive(Eq, Show)
+pub enum Access {
+    /// Before the first `load`.
+    Unread,
+    /// Google cannot be asked without a client file. The rest of the app works.
+    NotSetUp { why: ClientFault },
+    /// `keyring` says why it could not be read, for example `Locked`. Then somebody may be signed
+    /// in, and the next call tries again. `None`: nobody is signed in.
+    SignedOut { keyring: Option<secrets.Error> },
+    /// With `kept: Memory` the sign-in is gone when the app ends. Tell the user.
+    SignedIn { account: Account, drive: Connection, kept: secrets.Kept },
+}
+
+/// What an attempt is for.
+@derive(Copy, Eq, Show)
+pub enum Goal { SignIn, ConnectDrive }
+
+/// How far an attempt is.
+@derive(Eq, Show)
+pub enum Step {
+    Starting,
+    /// The user has to agree in the browser. `opened` is false when no browser started: show `url`.
+    /// `Show` leaves `url` out, because it does not belong in a log.
+    InBrowser { @std.Show(show: hide) url: str, opened: bool },
+    /// The user agreed, and the tokens are on their way.
+    Finishing,
+    Worked,
+    Failed { why: Error },
+}
+
+priv fn hide(_url: str, mut s: str) { s.push("...") }
+
+/// The latest `sign_in` or `connect`. `number` goes up with each one.
+@derive(Eq, Show)
+pub struct Attempt { pub number: u64, pub goal: Goal, pub step: Step }
+
+/// What the app shows: who is signed in, and how the latest attempt goes.
+@derive(Eq, Show)
+pub struct State { pub access: Access, pub attempt: Option<Attempt> }
+
+/// How far a disconnection reaches.
+@derive(Copy, Eq, Show)
+pub enum Reach {
+    /// Only forgets the tokens here. Google is not asked. The safe choice.
+    ThisDevice,
+    /// Also ends all access of BloodLabel to the account at Google, so also on the user's other devices.
+    Everywhere,
+}
+
+/// How a disconnection went. The tokens are gone from this app in any case.
+@derive(Copy, Eq, Show)
+pub struct Parted {
+    /// Google confirmed that no token works any more. False with `ThisDevice`, and when there was
+    /// no token or Google could not be reached: then point the user to the Google account.
+    pub revoked: bool
+    /// Why the keyring did not remove them. Then the next start may still find them.
+    pub keyring: Option<secrets.Error>
+}
+
+/// The user's Google account and its Drive. Everything but `state`, `stop` and `stop_sign_in` may
+/// wait, so call it in a background task. Several calls may run at once.
+pub shareable service Drive {
+    /// Never waits, neither for the network nor for the keyring.
+    fn state() -> State
+    /// Reads the client file and the keyring. Call it once at the start, and after the user has
+    /// put the client file in its place or unlocked the keyring. The other functions do it, too.
+    fn load()
+    /// Opens the browser and waits up to 5 minutes. Meanwhile `state` shows the steps. A connection
+    /// to Drive of the same account stays.
+    fn sign_in() fails { Error }
+    /// The same, and asks for Drive, too. Also works when nobody is signed in.
+    fn connect() fails { Error }
+    /// Asks Drive whether the connection still works. `NotConnected` and `Connection.Ended` say that
+    /// Google has taken the access back.
+    fn check() fails { Error }
+    /// Ends the connection to Drive and a waiting `connect`. The account stays signed in, and the
+    /// files stay in Drive.
+    fn disconnect(reach: Reach) -> Parted
+    /// Forgets the account, its tokens and a waiting `sign_in`. The files stay in Drive.
+    fn sign_out(reach: Reach) -> Parted
+    /// Ends a `sign_in` or `connect` that waits, and nothing else.
+    fn stop_sign_in()
+    /// Ends every waiting call of this package. For closing the app.
+    fn stop()
+}
+
+/// Talks to the Google of `site`.
+pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secrets.Secrets, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+    let held: std.sync.Mutex<Held> = new_held()
+    let view: std.sync.Mutex<State> = new_view()
+    let calls: std.sync.Mutex<Calls> = new_calls()
+    let busy: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+
+    fn state() -> State { view.with { mut v => v.clone() } }
+
+    fn load() {
+        held.with { mut h =>
+            look(site, mut h)
+            catch_up(mut h)
+            show(view, h)
+        }
+    }
+
+    fn sign_in() fails { Error } { attempt(site, held, view, calls, busy, .SignIn)? }
+    fn connect() fails { Error } { attempt(site, held, view, calls, busy, .ConnectDrive)? }
+    fn check() fails { Error } { ask_drive(site, held, view, calls, begin(calls))? }
+
+    fn disconnect(reach: Reach) -> Parted {
+        end_sign_in(calls)
+        let call = begin(calls)
+        held.with { mut h =>
+            look(site, mut h)
+            catch_up(mut h)
+            let parted = Parted { revoked: false, keyring: .None }
+            if h.entry.clone() is .Some(e) {
+                if reach == .Everywhere { parted.revoked = revoke(site, calls, call, e) }
+                parted.keyring = keep(mut h, without_tokens(e, .Off))
+            }
+            show(view, h)
+            parted
+        }
+    }
+
+    fn sign_out(reach: Reach) -> Parted {
+        end_sign_in(calls)
+        let call = begin(calls)
+        held.with { mut h =>
+            look(site, mut h)
+            catch_up(mut h)
+            let revoked = reach == .Everywhere && h.entry is .Some(e) && revoke(site, calls, call, e)
+            let keyring = forget(mut h)
+            show(view, h)
+            Parted { revoked, keyring }
+        }
+    }
+
+    fn stop_sign_in() { end_sign_in(calls) }
+    fn stop() { end_all(calls) }
+}

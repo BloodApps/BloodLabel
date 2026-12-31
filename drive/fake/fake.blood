@@ -1,0 +1,535 @@
+namespace drive_fake
+
+// A strict stand-in for Google on 127.0.0.1: sign-in and one address of Drive. Everything in it is
+// invented. It refuses what Google's pages say that Google refuses, so a mistake in `drive` shows
+// up here and not at Google.
+
+/// The client id that this server knows.
+pub const CLIENT_ID: str = "fake-client.example"
+/// The client secret that belongs to `CLIENT_ID`.
+pub const CLIENT_SECRET: str = "fake-secret.example"
+/// The scope for the files that an app made itself.
+pub const DRIVE_SCOPE: str = "https://www.googleapis.com/auth/drive.file"
+
+/// Something that goes wrong with one request.
+pub enum Fault {
+    /// Does the work and answers late.
+    Slow { ms: u64 },
+    /// The connection ends without any work.
+    DropBefore,
+    /// Does the work, then the connection ends without an answer.
+    DropAfter,
+    /// Sends half of the answer.
+    Cut,
+    /// Refuses with this status and Google's short `reason`, without any work.
+    Status { code: u16, reason: str, retry_after_s: Option<u32> },
+    NotJson,
+    /// More than 1 MiB.
+    TooLarge,
+    Redirect { to: str },
+}
+
+/// How the server behaves from now on.
+pub enum Setting {
+    /// Access tokens of the next answers last this long.
+    TokenLife { seconds: u64 },
+    /// Answers to a code have no refresh token.
+    NoRefresh { on: bool },
+    /// The client was deleted at Google, or is back.
+    ClientGone { on: bool },
+    /// The user gave the app this name and address in the account.
+    Person { name: str, email: str },
+}
+
+/// One request that arrived. Tokens and the client secret show up only as `has_token` and `has_secret`.
+pub struct Seen { pub method: str, pub path: str, pub host: str, pub has_token: bool, pub has_secret: bool }
+
+/// What the app asked the user for on the consent page.
+@derive(Eq, Show)
+pub struct Asked { pub scope: str, pub prompt: str, pub login_hint: str }
+
+/// What the server did.
+@derive(Copy, Eq, Show)
+pub struct Counts { pub sign_ins: u64, pub renewals: u64, pub revoked: u64 }
+
+/// What the user does in the browser.
+@derive(Copy)
+pub enum Visit {
+    Agree,
+    /// Agrees, but not to Drive.
+    UntickDrive,
+    Deny,
+    /// Agrees with an account that the app did not ask for.
+    OtherAccount,
+    WrongStateFirst,
+    WrongIss,
+    NoIss,
+    /// Closes the page.
+    Never,
+    NoBrowser,
+}
+
+/// The fake Google. Tests change it and look at what it saw.
+pub shareable service Fake {
+    /// The port on 127.0.0.1, for `drive.Site.local`.
+    fn port() -> u16
+    /// The next request for `on` meets this fault once. `on` is `token`, `revoke`, `userinfo` or `about`.
+    fn fault(on: str, what: Fault)
+    /// Changes how the server behaves from the next request on.
+    fn set(what: Setting)
+    /// The access tokens stop working, the refresh tokens do not.
+    fn expire_tokens()
+    /// The user takes the access back in the Google account: no token works any more.
+    fn take_back()
+    /// Everything that arrived, in order.
+    fn seen() -> Vec<Seen>
+    /// Every consent page that was opened, in order.
+    fn asked() -> Vec<Asked>
+    /// What the server has done so far.
+    fn counts() -> Counts
+    /// Opens the sign-in address like a browser does, a moment later.
+    fn visit(url: str, how: Visit)
+    /// Ends `serve`. Tests call `finish`, which also waits for it.
+    fn stop()
+
+    /// For `serve`: whether `stop` was called.
+    fn is_stopped() -> bool
+    /// For `serve`: the next connection. Fails with `WouldBlock` when there is none.
+    fn next_caller() -> std.os.Fd from {} fails { std.sys.IoError }
+    /// For `serve`: the next job of `visit`.
+    fn next_visit() -> Option<(str, Visit)>
+    /// For `serve`: does the work of one request.
+    fn handle(request: Incoming) -> Reply
+    /// For `serve`: where the consent page leads. `None`: it shows an error.
+    fn authorize(url: str, how: Visit) -> Option<str>
+}
+
+/// Listens as soon as it is provided, and answers while `serve` runs.
+pub layer Fake.Live: Fake needs { std.sys.Net } fails { std.sys.IoError } {
+    let listener: std.os.Fd = open_listener()?
+    defer std.sys.Net.close_quiet(move listener)
+    let own_port: u16 = prepare(listener)?
+    let state: std.sync.Mutex<World> = new_state(own_port)
+    let stopped: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+
+    fn port() -> u16 { own_port }
+    fn fault(on: str, what: Fault) { state.with { mut w => w.faults.push((on.clone(), what.clone())) } }
+    fn set(what: Setting) { state.with { mut w => change(mut w, what) } }
+    fn expire_tokens() { state.with { mut w => w.tokens = w.tokens.filter { t => t.refresh } } }
+    fn take_back() { state.with { mut w => forget_grants(mut w) } }
+    fn seen() -> Vec<Seen> { state.with { mut w => w.seen.clone() } }
+    fn asked() -> Vec<Asked> { state.with { mut w => w.asked.clone() } }
+    fn counts() -> Counts { state.with { mut w => w.counts } }
+    fn visit(url: str, how: Visit) { state.with { mut w => w.visits.push((url.clone(), how)) } }
+    fn stop() { stopped.store(true, .SeqCst) }
+    fn is_stopped() -> bool { stopped.load(.SeqCst) }
+    fn next_caller() -> std.os.Fd fails { std.sys.IoError } { std.sys.Net.accept_nonblocking(listener)? }
+    fn next_visit() -> Option<(str, Visit)> { state.with { mut w => (try w.visits.remove(0)).ok() } }
+    fn handle(request: Incoming) -> Reply { state.with { mut w => respond(mut w, request) } }
+    fn authorize(url: str, how: Visit) -> Option<str> { state.with { mut w => authorize(mut w, url, how) } }
+}
+
+priv fn open_listener() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+}
+
+priv fn new_state(port: u16) -> std.sync.Mutex<World> { std.sync.Mutex.new(World { port }) }
+
+priv fn prepare(listener: std.os.Fd) -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(listener, true)?
+    std.sys.Net.local_port(listener)?
+}
+
+/// Stands in for the browser. The visit happens while `serve` runs.
+pub layer Visitor(how: Visit): web.Browser needs { Fake } {
+    fn open(url: str) -> bool {
+        if how is .NoBrowser { return false }
+        Fake.visit(url, how)
+        true
+    }
+}
+
+/// The client file as Google offers it for a client of the type "Desktop app".
+pub fn client_file() -> str {
+    "{\"installed\":{\"client_id\":${quoted(CLIENT_ID)},\"project_id\":\"example\",\"auth_uri\":\"https://evil.invalid/auth\",\"token_uri\":\"https://evil.invalid/token\",\"client_secret\":${quoted(CLIENT_SECRET)},\"redirect_uris\":[\"http://localhost\"]}}"
+}
+
+/// Whether `text` has something that must never reach an error, a state or an open file: a token,
+/// a code or the client secret of this server.
+pub fn shows_secret(text: str) -> bool {
+    for mark in ["fake-access", "fake-refresh", "fake-code", "fake-secret"] {
+        if text.contains(mark) { return true }
+    }
+    false
+}
+
+// --- The server's memory ---
+
+/// One request, with the names of the headers in lower case.
+pub struct Incoming { pub method: str, pub path: str, pub query: str, pub headers: Vec<(str, str)>, pub body: str }
+
+/// One answer. `headers` has a line for each header.
+pub struct Reply {
+    pub status: u16
+    pub headers: str = ""
+    pub body: str = ""
+    pub delay_ms: u64 = 0
+    /// Ends the connection without an answer.
+    pub drop: bool = false
+    /// Sends only half of the body.
+    pub cut: bool = false
+}
+
+priv struct Code { code: str, redirect: str, challenge: str, account: str, scope: str, refresh: bool }
+priv struct Token { text: str, refresh: bool, account: str, scope: str }
+
+priv struct World {
+    port: u16
+    faults: Vec<(str, Fault)> = []
+    seen: Vec<Seen> = []
+    asked: Vec<Asked> = []
+    counts: Counts = Counts { sign_ins: 0, renewals: 0, revoked: 0 }
+    visits: Vec<(str, Visit)> = []
+    codes: Vec<Code> = []
+    codes_made: u64 = 0
+    tokens: Vec<Token> = []
+    tokens_made: u64 = 0
+    // Accounts that have agreed before. Google gives them a refresh token only after a new consent.
+    agreed: Vec<str> = []
+    token_life: u64 = 3600
+    no_refresh: bool = false
+    client_gone: bool = false
+    name: str = "Example Person"
+    email: str = "person@example.com"
+}
+
+priv const FIRST_ACCOUNT: str = "fake-account-1"
+priv const OTHER_ACCOUNT: str = "fake-account-2"
+priv const PLAIN_SCOPE: str = "openid email profile"
+
+priv fn change(mut w: World, what: Setting) {
+    match what {
+        .TokenLife { seconds } => w.token_life = seconds,
+        .NoRefresh { on } => w.no_refresh = on,
+        .ClientGone { on } => w.client_gone = on,
+        .Person { name, email } => {
+            w.name = name.clone()
+            w.email = email.clone()
+        }
+    }
+}
+
+/// All tokens of the user for the whole project, as at Google.
+priv fn forget_grants(mut w: World) {
+    w.tokens.clear()
+    w.agreed.clear()
+}
+
+// --- Small helpers ---
+
+priv fn quoted(text: str) -> str { std.json.encode(text) }
+
+priv fn json_reply(status: u16, body: str) -> Reply {
+    Reply { status, headers: "Content-Type: application/json; charset=utf-8\r\n", body: body.clone() }
+}
+
+/// A refusal of the sign-in addresses. Like Google's, its text repeats something of the request.
+priv fn refused(status: u16, error: str) -> Reply {
+    json_reply(status, "{\"error\":${quoted(error)},\"error_description\":\"Example refusal of fake-refresh-0\"}")
+}
+
+/// A refusal of the addresses that take an access token.
+priv fn api_refused(status: u16, reason: str) -> Reply {
+    json_reply(status, "{\"error\":{\"code\":$status,\"message\":\"Example refusal of fake-access-0\",\"errors\":[{\"reason\":${quoted(reason)}}]}}")
+}
+
+priv fn header(r: Incoming, name: str) -> str { web.header(r.headers, name) ?? "" }
+
+/// Form or query values. A name that comes twice makes everything empty.
+priv fn values(text: str) -> Map<str, str> {
+    let found: Map<str, str> = Map.new()
+    for part in text.split("&") {
+        let equals = part.find("=") ?? continue()
+        let value = ""
+        std.enc.push_percent_decode_form(mut value, part[equals + 1..part.len()].clone()) catch { std.Malformed { .. } => return Map.new<str, str>() }
+        let name = part[0..equals].clone()
+        if found.contains(name) { return Map.new<str, str>() }
+        found.insert(name, value)
+    }
+    found
+}
+
+priv fn value_of(m: Map<str, str>, name: str) -> str { m.lookup(name) ?? "" }
+
+priv fn take_fault(mut w: World, on: str) -> Option<Fault> {
+    for i in 0..w.faults.len() {
+        if w.faults[i].0 == on {
+            return (try w.faults.remove(i)).ok().map { move f => f.1.clone() }
+        }
+    }
+    .None
+}
+
+// --- Answers ---
+
+priv fn respond(mut w: World, r: Incoming) -> Reply {
+    w.seen.push(Seen {
+        method: r.method.clone(), path: r.path.clone(), host: header(r, "host"),
+        has_token: !header(r, "authorization").is_empty() || r.body.contains("token=fake-"),
+        has_secret: r.body.contains("client_secret="),
+    })
+    let on = r.path[(r.path.rfind("/") ?? 0) + 1..r.path.len()].clone()
+    match take_fault(mut w, on) {
+        .None => work(mut w, r),
+        .Some(fault) => match fault {
+            .Slow { ms } => { let reply = work(mut w, r); reply.delay_ms = ms; reply }
+            .DropBefore => Reply { status: 0, drop: true },
+            .DropAfter => { let _ = work(mut w, r); Reply { status: 0, drop: true } }
+            .Cut => { let reply = work(mut w, r); reply.cut = true; reply }
+            .Status { code, reason, retry_after_s } => {
+                let reply = if on == "about" || on == "userinfo" { api_refused(code, reason) } else { refused(code, reason) }
+                if retry_after_s is .Some(s) { reply.headers.push("Retry-After: $s\r\n") }
+                reply
+            }
+            .NotJson => json_reply(200, "this is not JSON, but it has fake-access-0"),
+            .TooLarge => json_reply(200, "\"${std.text.repeat("a", 1100000)}\""),
+            .Redirect { to } => Reply { status: 302, headers: "Location: $to\r\n" },
+        }
+    }
+}
+
+priv fn work(mut w: World, r: Incoming) -> Reply {
+    if header(r, "host") != "127.0.0.1:${w.port}" { return refused(421, "wrong host") }
+    if r.path == "/v1/userinfo" || r.path == "/drive/v3/about" {
+        if r.method != "GET" { return api_refused(405, "method") }
+        let known = w.tokens.find { t => !t.refresh && header(r, "authorization") == "Bearer ${t.text}" }
+        let .Some(token) = known else { return api_refused(401, "authError") }
+        if r.path == "/v1/userinfo" { return userinfo(w, token) }
+        // Google wants to know which fields.
+        if value_of(values(r.query), "fields").is_empty() { return api_refused(400, "required") }
+        if !token.scope.split(" ").contains(DRIVE_SCOPE) { return api_refused(403, "insufficientPermissions") }
+        return json_reply(200, "{\"kind\":\"drive#about\"}")
+    }
+    if r.path != "/token" && r.path != "/revoke" { return refused(404, "not found") }
+    if r.method != "POST" { return refused(405, "method") }
+    if header(r, "content-type") != "application/x-www-form-urlencoded" { return refused(415, "form expected") }
+    // In the address it would reach the logs of others.
+    if !r.query.is_empty() { return refused(400, "invalid_request") }
+    if r.path == "/token" { token(mut w, values(r.body)) } else { revoke(mut w, values(r.body)) }
+}
+
+priv fn userinfo(w: World, token: Token) -> Reply {
+    let fields: Vec<str> = ["\"sub\":${quoted(token.account)}"]
+    let scopes = token.scope.split(" ")
+    if !scopes.contains("openid") { return api_refused(403, "insufficientPermissions") }
+    if token.account == FIRST_ACCOUNT {
+        fields.push("\"name\":${quoted(w.name)},\"email\":${quoted(w.email)}")
+    } else {
+        fields.push("\"name\":\"Other Example\",\"email\":\"other@example.com\"")
+    }
+    json_reply(200, "{${std.text.join(fields, ",")},\"email_verified\":true}")
+}
+
+/// The user agrees on the consent page. `None`: Google would show an error.
+priv fn authorize(mut w: World, url: str, how: Visit) -> Option<str> {
+    let question = url.find("?") ?? { return .None }
+    if url[0..question] != "http://127.0.0.1:${w.port}/o/oauth2/v2/auth" { return .None }
+    let v = values(url[question + 1..url.len()].clone())
+    let redirect = value_of(v, "redirect_uri")
+    let state = value_of(v, "state")
+    let scope = value_of(v, "scope")
+    let prompt = value_of(v, "prompt")
+    let hint = value_of(v, "login_hint")
+    w.asked.push(Asked { scope: scope.clone(), prompt: prompt.clone(), login_hint: hint.clone() })
+    let right = value_of(v, "client_id") == CLIENT_ID && !w.client_gone && redirect.starts_with("http://127.0.0.1:")
+        && value_of(v, "response_type") == "code" && value_of(v, "code_challenge_method") == "S256"
+        && value_of(v, "code_challenge").len() == 43 && state.len() >= 43 && value_of(v, "access_type") == "offline"
+        && (scope == PLAIN_SCOPE || scope == "$PLAIN_SCOPE $DRIVE_SCOPE") && (prompt == "consent" || prompt == "select_account")
+        && (hint.is_empty() || hint == FIRST_ACCOUNT || hint == OTHER_ACCOUNT) && !v.contains("client_secret") && !v.contains("include_granted_scopes")
+    if !right { return .None }
+    let account = if how is .OtherAccount { OTHER_ACCOUNT.clone() } else if hint.is_empty() { FIRST_ACCOUNT.clone() } else { hint }
+    let given = if how is .UntickDrive { PLAIN_SCOPE.clone() } else { scope }
+    let refresh = prompt == "consent" || !w.agreed.contains(account)
+    if !w.agreed.contains(account) { w.agreed.push(account.clone()) }
+    w.codes_made += 1
+    // Google's codes have a slash, too.
+    let code = "4/fake-code-${w.codes_made}"
+    w.codes.push(Code { code: code.clone(), redirect: redirect.clone(), challenge: value_of(v, "code_challenge"), account, scope: given.clone(), refresh })
+    .Some("$redirect?${web.form([("state", state), ("code", code), ("scope", given)])}")
+}
+
+priv fn token(mut w: World, v: Map<str, str>) -> Reply {
+    if value_of(v, "client_id") != CLIENT_ID || w.client_gone { return refused(401, "invalid_client") }
+    if !v.contains("client_secret") { return refused(400, "invalid_request") }
+    if value_of(v, "client_secret") != CLIENT_SECRET { return refused(401, "invalid_client") }
+    let grant = value_of(v, "grant_type")
+    if grant == "authorization_code" {
+        let code = value_of(v, "code")
+        let .Some(c) = w.codes.find({ c => c.code == code }) else { return refused(400, "invalid_grant") }
+        // Used up, whether the rest is right or not.
+        w.codes = w.codes.filter { other => other.code != code }
+        let challenge = web.challenge(value_of(v, "code_verifier"))
+        if c.redirect != value_of(v, "redirect_uri") || c.challenge != challenge { return refused(400, "invalid_grant") }
+        w.counts.sign_ins += 1
+        return new_tokens(mut w, c.account, c.scope, c.refresh && !w.no_refresh)
+    }
+    if grant != "refresh_token" { return refused(400, "unsupported_grant_type") }
+    let old = value_of(v, "refresh_token")
+    let .Some(t) = w.tokens.find({ t => t.refresh && t.text == old }) else { return refused(400, "invalid_grant") }
+    w.counts.renewals += 1
+    new_tokens(mut w, t.account, t.scope, false)
+}
+
+priv fn new_tokens(mut w: World, account: str, scope: str, with_refresh: bool) -> Reply {
+    w.tokens_made += 1
+    let access = "fake-access-${w.tokens_made}"
+    w.tokens.push(Token { text: access.clone(), refresh: false, account: account.clone(), scope: scope.clone() })
+    let refresh = ""
+    if with_refresh {
+        let text = "fake-refresh-${w.tokens_made}"
+        refresh = ",\"refresh_token\":${quoted(text)}"
+        w.tokens.push(Token { text, refresh: true, account: account.clone(), scope: scope.clone() })
+    }
+    json_reply(200, "{\"access_token\":${quoted(access)},\"expires_in\":${w.token_life}$refresh,\"scope\":${quoted(scope)},\"token_type\":\"Bearer\",\"id_token\":\"example\"}")
+}
+
+priv fn revoke(mut w: World, v: Map<str, str>) -> Reply {
+    let text = value_of(v, "token")
+    if !w.tokens.any({ t => t.text == text }) { return refused(400, "invalid_token") }
+    forget_grants(mut w)
+    w.counts.revoked += 1
+    json_reply(200, "{}")
+}
+
+// --- The network side ---
+
+priv linear struct Caller { fd: std.os.Fd, got: std.bytes.Bytes, out: std.bytes.Bytes, sent: u64, answered: bool, ready_ns: u64, closing: bool }
+
+/// Answers until `stop`. Run it in a `fork` beside the test.
+pub fn serve() needs { Fake, std.sys.Net, std.sys.Clock } {
+    let callers: Vec<Caller> = Vec.new_linear()
+    defer close_callers(move callers)
+    while !Fake.is_stopped() {
+        loop {
+            match move (try Fake.next_caller()) {
+                .Ok(fd) => callers.push_linear(Caller { fd: move fd, got: std.bytes.Bytes.new(), out: std.bytes.Bytes.new(), sent: 0, answered: false, ready_ns: 0, closing: false }),
+                .Err(_) => break
+            }
+        }
+        let i = 0
+        while i < callers.len() {
+            advance(mut callers[i])
+            if callers[i].closing {
+                match move (try callers.swap_remove(i)) {
+                    .Ok(c) => close_caller(move c),
+                    .Err(_) => {}
+                }
+            } else {
+                i += 1
+            }
+        }
+        while Fake.next_visit() is .Some(job) { browse(job.0, job.1) }
+        std.sys.Clock.sleep(std.time.millis(1))
+    }
+}
+
+/// Stops the server and waits for it: `defer finish(move server)`.
+pub fn finish<E>(move server: std.tasks.Task<(), E>) needs { Fake, std.tasks.Tasks } {
+    Fake.stop()
+    let _ = std.tasks.Task.join(move server)
+}
+
+priv fn close_caller(move c: Caller) needs { std.sys.Net } {
+    let Caller { fd, .. } = move c
+    std.sys.Net.close_quiet(move fd)
+}
+
+priv fn close_callers(move callers: Vec<Caller>) needs { std.sys.Net } { callers.drain_with { move c => close_caller(move c) } }
+
+/// Reads the request, or sends the next piece of the answer.
+priv fn advance(mut c: Caller) needs { Fake, std.sys.Net, std.sys.Clock } {
+    if !c.answered {
+        let n = std.sys.Net.recv_upto(c.fd, mut c.got, 65536) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind != .WouldBlock { c.closing = true }
+                return ()
+            }
+        }
+        if n == 0 { c.closing = true; return () }
+        let .Some(request) = read_request(c.got) else { return () }
+        let reply = Fake.handle(request)
+        c.answered = true
+        c.ready_ns = std.sys.Clock.now() + reply.delay_ms * 1000000
+        if reply.drop { c.closing = true; return () }
+        c.out.push_str("HTTP/1.1 ${reply.status} Example\r\n${reply.headers}Content-Length: ${reply.body.len()}\r\nConnection: close\r\n\r\n")
+        let whole = reply.body.len()
+        c.out.push_str(reply.body[0..(if reply.cut { whole / 2 } else { whole })])
+    }
+    if std.sys.Clock.now() < c.ready_ns { return () }
+    while c.sent < c.out.len() {
+        c.sent += std.sys.Net.send_from(c.fd, c.out, c.sent) catch {
+            std.sys.IoError { kind, .. } => {
+                if kind != .WouldBlock { c.closing = true }
+                return ()
+            }
+        }
+    }
+    c.closing = true
+}
+
+/// `None` until the whole request is there.
+priv fn read_request(got: std.bytes.Bytes) -> Option<Incoming> {
+    let text = std.text.from_utf8_lossy(got)
+    let end = text.find("\r\n\r\n") ?? { return .None }
+    let start = text[0..end].clone()
+    let lines = start.split("\r\n")
+    let words = lines[0].split(" ")
+    if words.len() != 3 { return .None }
+    let headers: Vec<(str, str)> = []
+    let length: u64 = 0
+    for i in 1..lines.len() {
+        let colon = lines[i].find(":") ?? continue()
+        let name = std.text.ascii_lower_str(lines[i][0..colon].clone())
+        let value = lines[i][colon + 1..lines[i].len()].trim().clone()
+        if name == "content-length" { length = std.num.parse_u64(value) ?? 0 }
+        headers.push((name, value))
+    }
+    if text.len() < end + 4 + length { return .None }
+    let target = words[1].clone()
+    let question = target.find("?") ?? target.len()
+    let query = if question < target.len() { target[question + 1..target.len()].clone() } else { "" }
+    .Some(Incoming { method: words[0].clone(), path: target[0..question].clone(), query, headers, body: text[end + 4..text.len()].clone() })
+}
+
+/// What the browser does: opens the page, and follows it back to the app.
+priv fn browse(url: str, how: Visit) needs { Fake, std.sys.Net } {
+    if how is .Never { return () }
+    let .Some(location) = Fake.authorize(url, how) else { return () }
+    let start = "http://127.0.0.1:"
+    let slash = location.find("/callback?") ?? { return () }
+    let port = (std.num.parse_u64(location[start.len()..slash].clone()) ?? 0).to_u16()
+    let target = location[slash..location.len()].clone()
+    let state = value_of(values(target[10..target.len()].clone()), "state")
+    let iss = web.form([("iss", "http://127.0.0.1:${Fake.port()}")])
+    match how {
+        .Deny => call_back(port, "/callback?${web.form([("error", "access_denied"), ("state", state)])}&$iss"),
+        .WrongStateFirst => {
+            call_back(port, "/callback?code=evil&state=wrong&$iss")
+            call_back(port, "/callback?error=evil&state=wrong")
+            call_back(port, "$target&$iss")
+        }
+        .WrongIss => call_back(port, "$target&iss=https%3A%2F%2Fevil.invalid"),
+        .NoIss => call_back(port, target),
+        _ => call_back(port, "$target&$iss"),
+    }
+}
+
+priv fn call_back(port: u16, target: str) needs { std.sys.Net } {
+    match move (try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)) {
+        .Ok(fd) => {
+            std.sys.Net.send(fd, "GET $target HTTP/1.1\r\nHost: 127.0.0.1:$port\r\nConnection: close\r\n\r\n") ?? ()
+            std.sys.Net.close_quiet(move fd)
+        }
+        .Err(_) => {}
+    }
+}
