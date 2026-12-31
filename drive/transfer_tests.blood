@@ -1002,6 +1002,74 @@ test "a part that became the result of another download is not touched" {
     }
 }
 
+test "a file that changes before it is sent begins no upload" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let _ = new_song(600000, 36)?
+                // From here on every call needs a new token, and that takes time.
+                drive_fake.Fake.set(.TokenLife { seconds: 1 })
+                drive_fake.Fake.expire_tokens()
+                Drive.check()?
+                drive_fake.Fake.fault("token", .Slow { ms: 300 })
+                let place = Place.New { parent: root, name: "song.wav" }
+                let before = drive_fake.Fake.seen().filter({ s => s.path == "/token" }).len()
+                let (error, _) = all {
+                    upload_error(place),
+                    {
+                        while drive_fake.Fake.seen().filter({ s => s.path == "/token" }).len() == before { pause(5) }
+                        overwrite(SONG, 1000)?
+                        std.sys.Fs.set_times(SONG, .Now, .At { value: std.time.Timestamp { ns: 5 } })?
+                    }
+                }
+                assert error == .Some(.Changed)
+                assert starts() == 0
+            }
+        }
+    }
+}
+
+test "only a regular file goes up or is replaced" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.Curl, drive_fake.Fake.Live, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("drive-regular")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let client = dir.join("google-client.json")?
+            let song = dir.join("song.wav")?
+            let link = dir.join("link.wav")?
+            let pipe = dir.join("pipe.wav")?
+            let folder = dir.join("folder")?
+            std.sys.write_text(client, drive_fake.client_file())?
+            std.sys.write_text(song, "content")?
+            std.sys.Fs.symlink(song, link)?
+            std.sys.Fs.create_dir(folder)?
+            let _ = std.sys.Process.run(std.sys.argv_command(["mkfifo", pipe.clone(), "${song}.part"]))?
+            provide { Drive.Live(Site.local(drive_fake.Fake.port(), [client.clone()])) } {
+                Drive.connect()?
+                let place = Place.New { parent: Drive.app_folder()?.id, name: "song.wav" }
+                let told = std.sync.Channel.unbounded<u64>()
+                defer std.sync.Channel.release(move told)
+                let entry = Drive.upload(song, place, told)?
+                for path in [link.clone(), pipe.clone(), folder.clone()] {
+                    assert (try Drive.upload(path, place, told)).err() == .Some(.LocalFile)
+                    assert (try Drive.download(entry, path, told)).err() == .Some(.LocalFile)
+                }
+                // Here the part is a pipe.
+                assert (try Drive.download(entry, song, told)).err() == .Some(.LocalFile)
+                assert starts() == 1 && downloads() == 0
+                assert std.sys.Fs.stat(link)?.kind == .Symlink && std.sys.Fs.read_text(song)? == "content"
+            }
+        }
+    }
+}
+
 test "how much Google has" {
     let says: fn(str) -> web.Answer = { range => web.Answer { status: 308, headers: [(if range.is_empty() { "other" } else { "range" }, range.clone())], body: std.bytes.Bytes.new() } }
     assert received(says(""), 100)? == 0

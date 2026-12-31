@@ -93,12 +93,12 @@ priv fn connected_account(view: std.sync.Mutex<State>) -> str fails { Error } {
 }
 
 priv fn upload_file(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, sessions: std.sync.Mutex<Vec<Session>>, path: str, to: Place, told: std.sync.Channel<u64>) -> Entry needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
-    // So that a pipe does not hold this up for ever.
-    let file = std.sys.Fs.open(path, .ReadNonBlock) catch { std.sys.IoError { .. } => fail .LocalFile }
+    // A pipe does not hold this up for ever, and a link does not send what lies elsewhere.
+    let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow) catch { std.sys.IoError { .. } => fail .LocalFile }
     defer std.sys.Fs.close_quiet(move file)
+    let (size, modified_ns) = size_and_time(file)?
     let _ = drive_token(site, held, view, calls, call, "")?
     let account = connected_account(view)?
-    let (size, modified_ns) = size_and_time(file)?
     let source = Source { size, modified_ns, sha256: hash_of(calls, call, file, size)? }
     check_source(file, source)?
 

@@ -216,9 +216,10 @@ pub shareable service Drive {
     /// along everything in it, also what `list` cannot show, such as files that the user has put
     /// there without the app. The app folder itself is refused with `NotAllowed`.
     fn bin(id: str) fails { Error }
-    /// Sends the file at `path`. `told` gets the number of bytes that Google has so far, best
-    /// through a channel made with `unbounded`. After a failure the same call goes on where it
-    /// stopped, as long as this app runs and the file is the same. Do not change the file meanwhile.
+    /// Sends the file at `path`, which must not be a link. `told` gets the number of bytes that
+    /// Google has so far, best through a channel made with `unbounded`. After a failure the same call
+    /// goes on where it stopped, as long as this app runs and the file is the same. Do not change
+    /// the file meanwhile.
     fn upload(path: str, to: Place, told: std.sync.Channel<u64>) -> Entry fails { Error }
     /// Fetches the content of `file`, an entry of `list`, to `path`, and checks it. It writes to
     /// `path` with `.part` behind it, and only a whole and right file takes the place of the one at
