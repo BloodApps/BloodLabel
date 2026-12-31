@@ -1,0 +1,221 @@
+/// The downloads as the list of songs shows them, and the question before a credit is spent.
+///
+/// Nothing is downloaded by itself: a job goes out only after a press on the download button of a
+/// row, and one that may spend a credit only after Download in the question.
+namespace app
+
+/// A download that was asked for here, by the folder of its song.
+@derive(Eq, Show)
+pub struct Load {
+    pub song: str
+    pub now: LoadState
+    /// The version a question about a credit is for, empty while there is none.
+    pub version: str = ""
+    /// A yes was said after this download was asked for: what it answers about credits is old.
+    pub stale: bool = false
+}
+
+/// How far a download is.
+@derive(Copy, Eq, Show)
+pub enum LoadState {
+    Running { percent: u32 },
+    /// Suno wants a credit, and the user has not answered yet.
+    /// `mp3`: the question starts with MP3 chosen, because an earlier yes was for that.
+    Asks { left: Option<u64>, again: bool, mp3: bool },
+    Failed { problem: DownloadProblem },
+}
+
+/// The question that is open: whether to spend a credit on a song.
+@derive(Eq, Show)
+pub struct Question {
+    pub song: str
+    /// The version the credit would be spent on.
+    pub version: str
+    pub title: str
+    /// How many download credits the account has, if Suno says it.
+    pub left: Option<u64>
+    /// An earlier yes may have cost a credit already.
+    pub again: bool
+    /// MP3 is chosen instead of WAV.
+    pub mp3: bool = false
+    /// When the question appeared, see `ANSWER_AFTER_NS`.
+    pub since_ns: u64 = 0
+}
+
+/// How long a new question takes no yes. A double click, or a click that was meant for what was
+/// there before, must not spend a credit.
+priv const ANSWER_AFTER_NS: u64 = 400_000_000
+
+/// The line of a row whose download failed.
+pub fn problem_line(p: DownloadProblem) -> Text {
+    match p {
+        .SignedOut => .DownloadSignedOut,
+        .Offline => .DownloadOffline,
+        .NoCredits => .DownloadNoCredits,
+        .NeedsPlan => .DownloadNeedsPlan,
+        .Busy => .DownloadBusy,
+        .Gone => .DownloadGone,
+        .Disk => .DownloadDisk,
+        .Other => .DownloadOther,
+    }
+}
+
+/// The download of the song in the folder `song`, if one was asked for and is not done.
+pub fn App.load_of(s: App, song: str) -> Option<LoadState> {
+    for load in s.loads { if load.song == song { return .Some(load.now) } }
+    .None
+}
+
+priv fn App.set_load(mut s: App, song: str, now: LoadState) {
+    s.loads.retain(|load| load.song != song)
+    s.loads.push(Load { song: song.clone(), now })
+}
+
+priv fn App.has_song(s: App, song: str) -> bool {
+    for b in s.bands { for t in b.songs { if t.folder == song { return true } } }
+    false
+}
+
+priv fn App.send_download(mut s: App, song: str, format: suno.AudioFormat, yes: bool, move version: str) {
+    s.set_load(song, .Running { percent: 0 })
+    s.suno_jobs.push(.Download { job: .Get { label: s.folder.clone(), song: song.clone(), format, yes, version } })
+}
+
+/// The download button of a row: asks Suno for the file, without a yes to any cost. While the
+/// download runs or its question waits, it does nothing.
+pub fn App.press_download(mut s: App, song: str) {
+    match s.load_of(song) {
+        .Some(.Running { percent: _ }) | .Some(.Asks { left: _, again: _, mp3: _ }) => (),
+        _ => if s.has_song(song) { s.send_download(song, .Wav, false, "") },
+    }
+}
+
+/// The link of a row: shows the page of the song in the browser.
+pub fn App.open_song_page(mut s: App, song: str) {
+    let page: Option<str> = .None
+    for b in s.bands { for t in b.songs { if t.folder == song { page = t.about.page.clone() } } }
+    if page is .Some(url) { s.suno_jobs.push(.Open { url: url.clone() }) }
+}
+
+/// Takes over how far a download is.
+pub fn App.download_moved(mut s: App, song: str, percent: u32) {
+    if s.load_of(song) is .Some(.Running { percent: _ }) { s.set_load(song, .Running { percent }) }
+}
+
+/// Suno wants a credit: the question comes as soon as nothing else is open.
+pub fn App.credit_needed(mut s: App, song: str, version: str, asks: LoadState) {
+    if s.loads.any({ load => load.song == song && load.stale }) { s.send_download(song, .Wav, false, "") }
+    else if s.load_of(song) is .Some(.Running { percent: _ }) {
+        s.loads.retain(|load| load.song != song)
+        s.loads.push(Load { song: song.clone(), now: asks, version: version.clone() })
+    }
+}
+
+// The song whose row the keyboard is on at `spot`.
+priv fn App.song_at(s: App, spot: Spot) -> Option<str> {
+    let ix: u64 = match spot {
+        .Song { ix } | .SongLink { ix } => ix,
+        _ => return .None,
+    }
+    let places = s.shown_songs()
+    if ix >= places.len() { return .None }
+    .Some(s.bands[places[ix].band].songs[places[ix].song].folder.clone())
+}
+
+// Where the row of `song` is now, in the column of `spot`. A row that left the list passes the
+// keyboard to the filter that hid it, and never to another song.
+priv fn App.spot_after(s: App, spot: Spot, song: str) -> Spot {
+    let places = s.shown_songs()
+    for ix in 0..places.len() {
+        if s.bands[places[ix].band].songs[places[ix].song].folder == song {
+            return if spot is .SongLink { ix: _ } { .SongLink { ix } } else { .Song { ix } }
+        }
+    }
+    if s.filter.missing { .Missing } else { .Search }
+}
+
+/// The sound of the song is in the label now.
+pub fn App.downloaded(mut s: App, song: str, about: library.About) {
+    // The rows count from the top: the keyboard is put back on the song it was on.
+    let held = s.song_at(s.focus)
+    let back = s.song_at(s.back)
+    s.loads.retain(|load| load.song != song)
+    for b in 0..s.bands.len() {
+        for t in 0..s.bands[b].songs.len() {
+            if s.bands[b].songs[t].folder == song { s.bands[b].songs[t].about = about.clone() }
+        }
+    }
+    if held is .Some(folder) {
+        let spot = s.spot_after(s.focus, folder)
+        if spot != s.focus { s.go_to(spot) }
+    }
+    if back is .Some(folder) { s.back = s.spot_after(s.back, folder) }
+    // A reading that is on its way was begun without this file.
+    if s.reads > 0 { s.read_again() }
+}
+
+pub fn App.download_failed(mut s: App, song: str, problem: DownloadProblem) {
+    if s.load_of(song) is .Some(_) { s.set_load(song, .Failed { problem }) }
+}
+
+/// Forgets the downloads of songs that are not there any more, after the label was read or left.
+pub fn App.tidy_loads(mut s: App) {
+    let kept: Vec<Load> = []
+    for load in s.loads { if s.has_song(load.song) { kept.push(load.clone()) } }
+    s.loads = move kept
+    // A question about a song that is gone cannot be answered any more.
+    if s.question is .Some(q) && s.load_of(q.song) is .None {
+        s.question = .None
+        if s.dialog is .Some(.Credit) { s.close_dialog() }
+    }
+}
+
+/// Opens the next question about a credit, once no dialog and no menu is in the way. Says whether
+/// it did.
+pub fn App.ask_next(mut s: App) -> bool {
+    if s.dialog is .Some(_) || s.menu || s.tongues || s.open_filter is .Some(_) || s.setup { return false }
+    let found: Option<Question> = .None
+    for load in s.loads {
+        if load.now is .Asks { left, again, mp3 } {
+            for b in s.bands { for t in b.songs {
+                if t.folder == load.song && found is .None { found = .Some(Question { song: load.song.clone(), version: load.version.clone(), title: s.song_title(t.title), left, again, mp3, since_ns: s.movement.now_ns }) }
+            } }
+        }
+    }
+    if found is .None { return false }
+    s.question = move found
+    s.back = s.focus
+    s.open_dialog(.Credit)
+    // Where nothing is spent.
+    s.go_to(.Cancel)
+    true
+}
+
+// What the other questions say about the credits is old after a yes to `agreed`: their songs are
+// asked for again, after it. So are those whose answer is still on its way.
+priv fn App.ask_anew(mut s: App, agreed: str) {
+    let waiting: Vec<str> = []
+    for i in 0..s.loads.len() {
+        if s.loads[i].song == agreed { continue }
+        match s.loads[i].now {
+            .Asks { left: _, again: _, mp3: _ } => waiting.push(s.loads[i].song.clone()),
+            .Running { percent: _ } => s.loads[i].stale = true,
+            .Failed { problem: _ } => (),
+        }
+    }
+    for song in waiting { s.send_download(song, .Wav, false, "") }
+}
+
+/// Closes the question. With `yes` the download goes on and may spend one credit. A yes to a
+/// question that has just appeared does not count.
+pub fn App.answer_question(mut s: App, yes: bool) {
+    if yes && s.question is .Some(shown) && s.movement.now_ns - shown.since_ns < ANSWER_AFTER_NS { return }
+    let question = std.mem.replace(mut s.question, .None)
+    if question is .Some(q) {
+        if yes {
+            s.send_download(q.song, if q.mp3 { .Mp3 } else { .Wav }, true, q.version.clone())
+            s.ask_anew(q.song)
+        } else { s.loads.retain(|load| load.song != q.song) }
+    }
+    s.close_dialog()
+}

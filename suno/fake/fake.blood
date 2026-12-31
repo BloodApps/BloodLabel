@@ -13,6 +13,8 @@ pub enum Fault {
     DropAfter,
     /// Sends half of the answer.
     Cut,
+    /// The tool says that the file is still being prepared, without any work.
+    Processing,
     /// Refuses with this status, without any work.
     Status { code: u16, reason: str, retry_after_s: Option<u32> },
     /// Does the work and still answers with this status.
@@ -59,6 +61,8 @@ pub enum Setting {
     SongNeedsCredit { on: bool },
     /// So many downloads answer that the file is being prepared.
     Preparing { calls: u64 },
+    /// The account has this many download credits left.
+    DownloadsLeft { left: u64 },
 }
 
 /// One request that arrived. A token shows up only as `has_token`.
@@ -210,6 +214,7 @@ priv struct World {
     second_fails: bool = false
     needs_credit: bool = false
     preparing: u64 = 0
+    downloads_left: u64 = 10
     songs: Vec<FakeSong> = []
     paid: Vec<Paid> = []
 }
@@ -232,6 +237,7 @@ priv fn change(mut w: World, what: Setting) {
         .SecondFails { on } => w.second_fails = on,
         .SongNeedsCredit { on } => w.needs_credit = on,
         .Preparing { calls } => w.preparing = calls,
+        .DownloadsLeft { left } => w.downloads_left = left,
     }
 }
 
@@ -313,6 +319,7 @@ priv fn respond(mut w: World, r: Incoming) -> Reply {
             .DropBefore => Reply { status: 0, drop: true },
             .DropAfter => { let _ = work(mut w, r, message, method, tool, arguments); Reply { status: 0, drop: true } }
             .Cut => { let reply = work(mut w, r, message, method, tool, arguments); reply.cut = true; reply }
+            .Processing => result_reply(w, message, tool_result(w, "{\"id\":${quoted(field(arguments, "id"))},\"status\":\"processing\"}", false)),
             .Status { code, reason, retry_after_s } => {
                 let reply = json_reply(code, "{\"error\":\"Example refusal\",\"code\":${quoted(reason)},\"reason\":${quoted(reason)}}")
                 if retry_after_s is .Some(s) { reply.headers.push("Retry-After: $s\r\n") }
@@ -579,7 +586,7 @@ priv struct Refusal { code: str, reason: str }
 
 priv fn run_tool(mut w: World, tool: str, a: std.json.Value) -> str fails { Refusal } {
     match tool {
-        "account-usage" => "{\"plan\":\"api\",\"suno_account\":{\"plan\":\"Example Plan\",\"credits_remaining\":${500 - w.counts.credits_spent},\"downloads_remaining\":${10 - w.counts.downloads_spent},\"renews_on\":\"2030-01-31\"},\"allowed_models\":[\"example-1\"],\"features\":[\"audio.download\"]}",
+        "account-usage" => "{\"plan\":\"api\",\"suno_account\":{\"plan\":\"Example Plan\",\"credits_remaining\":${500 - w.counts.credits_spent},\"downloads_remaining\":${w.downloads_left},\"renews_on\":\"2030-01-31\"},\"allowed_models\":[\"example-1\"],\"features\":[\"audio.download\"]}",
         "voices-list" => {
             if field(a, "cursor").is_empty() {
                 "{\"voices\":[{\"id\":\"voice-1\",\"name\":\"Example Voice\",\"description\":\"calm\",\"image_url\":\"https://files.example.invalid/1.png\",\"is_owned\":true}],\"next_cursor\":\"page-2\"}"
@@ -661,6 +668,7 @@ priv fn download(mut w: World, a: std.json.Value) -> str fails { Refusal } {
         if !confirmed { return "{\"id\":${quoted(w.songs[i].id)},\"status\":\"requires_credit\"}" }
         w.songs[i].paid = true
         w.counts.downloads_spent += 1
+        w.downloads_left -= std.num.min(1u64, w.downloads_left)
     }
     if w.preparing > 0 {
         w.preparing -= 1
@@ -671,10 +679,16 @@ priv fn download(mut w: World, a: std.json.Value) -> str fails { Refusal } {
 
 // --- Files ---
 
-/// The bytes of every fake song file: a counter, not music.
-pub fn file_bytes() -> std.bytes.Bytes {
+/// The bytes of a fake MP3 file: the mark of its beginning and a counter, not music.
+pub fn file_bytes() -> std.bytes.Bytes { counted("ID3") }
+
+/// The bytes of a fake WAV file, of the same length.
+pub fn wav_bytes() -> std.bytes.Bytes { counted("RIFF\0\0\0\0WAVE") }
+
+priv fn counted(start: str) -> std.bytes.Bytes {
     let b = std.bytes.Bytes.new()
-    for i in 0..4096 { b.push_byte((i % 251).to_u8()) }
+    b.push_str(start)
+    for i in start.len()..4096 { b.push_byte((i % 251).to_u8()) }
     b
 }
 
@@ -683,6 +697,7 @@ priv fn file(w: World, r: Incoming) -> Reply {
     if r.query != "signature=fake-signature" { return refused(403, "signature") }
     // Like a content server that wants no other sign-in beside its own signature.
     if !header(r, "authorization").is_empty() { return refused(400, "authorization") }
+    if r.path.ends_with(".wav") { return Reply { status: 200, headers: "Content-Type: audio/wav\r\n", body: wav_bytes() } }
     Reply { status: 200, headers: "Content-Type: audio/mpeg\r\n", body: file_bytes() }
 }
 

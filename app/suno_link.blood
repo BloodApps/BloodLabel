@@ -1,11 +1,12 @@
 /// The work with Suno, on a task of its own.
 ///
 /// A sign-in waits for the user for up to 5 minutes, so the window never calls Suno itself: it
-/// puts a `SunoJob` into a queue, `suno_work` does it, and an `Answer` comes back.
+/// puts a `SunoJob` into a queue, `suno_work` does it, and an `Answer` comes back. Downloads go on
+/// to a task of their own, `download_work`, so that neither waits for the other.
 namespace app
 
 /// Something to do at Suno.
-@derive(Copy, Eq, Show)
+@derive(Eq, Show)
 pub enum SunoJob {
     /// Say whether somebody is signed in.
     Check,
@@ -13,6 +14,9 @@ pub enum SunoJob {
     /// Stop a sign-in that waits.
     Cancel,
     SignOut,
+    /// Show the page of a song in the browser. It downloads nothing.
+    Open { url: str },
+    Download { job: DownloadJob },
     Quit,
 }
 
@@ -40,25 +44,56 @@ pub fn sign_in_problem(e: suno.Error) -> Option<SignInProblem> {
 }
 
 /// Does jobs until `SunoJob.Quit`. While a sign-in waits, `SunoJob.Cancel` and `SunoJob.Quit` end it.
-pub fn suno_work(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>) needs { suno.Suno, std.sys.Clock, std.tasks.Tasks } {
+/// `SunoJob.Quit` also ends a download that runs.
+pub fn suno_work(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>) needs { suno.Suno, suno.Browser, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let downloads: std.sync.Channel<DownloadJob> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move downloads)
+    let closing = std.sync.Atomic.new(false)
+    let over = std.sync.Atomic.new(false)
+    let busy = std.sync.Atomic.new(false)
+    scope {
+        let loading = fork {
+            download_work(downloads, answers, closing, busy)
+            over.store(true, .SeqCst)
+        }
+        take_jobs(jobs, answers, downloads, busy)
+        closing.store(true, .SeqCst)
+        let _ = downloads.try_send(.Quit)
+        // Again and again: a request that starts just now would be missed.
+        while !over.load(.SeqCst) {
+            suno.Suno.stop()
+            std.sys.Clock.sleep(std.time.millis(20))
+        }
+        std.tasks.Task.join_ok(move loading)
+    }
+}
+
+// Takes the jobs until the app closes.
+priv fn take_jobs(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>, downloads: std.sync.Channel<DownloadJob>, busy: std.sync.Atomic<bool>) needs { suno.Suno, suno.Browser, std.sys.Clock, std.tasks.Tasks } {
     loop {
         let .Ok(job) = try jobs.recv() else { return }
-        match job {
+        match move job {
             .Check => { let _ = answers.try_send(.Suno { state: suno.Suno.state() }) }
-            .SignIn => if sign_in(jobs, answers) { return },
+            .SignIn => if sign_in(jobs, answers, downloads, busy) { return },
             .SignOut => {
                 let signed_in = suno.Suno.state() is .SignedIn { kept: _ }
                 let gone = suno.Suno.sign_out()
                 let _ = answers.try_send(.SignedOut { state: suno.Suno.state(), stuck: gone.keyring is .Some(_), unconfirmed: signed_in && !gone.revoked })
             }
+            .Open { url } => open_page(url, answers),
+            .Download { job } => { let _ = downloads.try_send(move job) }
             .Cancel => (),
             .Quit => return,
         }
     }
 }
 
+priv fn open_page(url: str, answers: std.sync.Channel<Answer>) needs { suno.Browser } {
+    if !suno.Browser.open(url) { let _ = answers.try_send(.NotOpened) }
+}
+
 // Waits for the sign-in and passes on what there is to show. Says whether the app is closing.
-priv fn sign_in(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>) -> bool needs { suno.Suno, std.sys.Clock, std.tasks.Tasks } {
+priv fn sign_in(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>, downloads: std.sync.Channel<DownloadJob>, busy: std.sync.Atomic<bool>) -> bool needs { suno.Suno, suno.Browser, std.sys.Clock, std.tasks.Tasks } {
     let done = std.sync.Atomic.new(false)
     let quit = false
     let problem: Option<SignInProblem> = .None
@@ -73,11 +108,19 @@ priv fn sign_in(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answe
         let shown: Option<suno.State> = .None
         while !done.load(.SeqCst) {
             while jobs.try_recv() is .Ok(job) {
-                if job is .Cancel { cancelled = true }
-                if job is .Quit { cancelled = true; quit = true }
+                match move job {
+                    .Cancel => cancelled = true,
+                    .Quit => { cancelled = true; quit = true }
+                    .Open { url } => open_page(url, answers),
+                    .Download { job: next } => { let _ = downloads.try_send(move next) }
+                    // There is nothing to check or to end while the sign-in runs.
+                    .Check | .SignIn | .SignOut => (),
+                }
             }
-            // Again and again: a stop before the sign-in has begun would be lost.
-            if cancelled { suno.Suno.stop() }
+            // Again and again: a stop before the sign-in has begun would be lost. Cancel ends every
+            // request, so that it does not wait for a slow one, unless a download runs. Closing
+            // the app ends everything.
+            if quit || (cancelled && !busy.load(.SeqCst)) { suno.Suno.stop() } else if cancelled { suno.Suno.stop_sign_in() }
             let now = suno.Suno.state()
             if now is .SigningIn { url: _, opened: _ } && !cancelled && shown != .Some(now.clone()) {
                 let _ = answers.try_send(.Suno { state: now.clone() })

@@ -30,9 +30,28 @@ pub fn App.shown_songs(s: App) -> Vec<Place> {
 /// The name of the row of a song. It stays with the song when the list changes.
 pub fn row_key(folder: str) -> str { "song $folder" }
 
-/// Whether the row of a song has a button: only a song whose sound is on the computer can be used
-/// yet. Downloading comes with #112.
-pub fn App.can_use(s: App, p: Place) -> bool { s.bands[p.band].songs[p.song].about.sound.is_some() }
+/// Whether the row of a song has a button: its sound is on the computer, or can be downloaded.
+pub fn App.can_use(s: App, p: Place) -> bool {
+    let about = s.bands[p.band].songs[p.song].about
+    about.sound.is_some() || can_download(about)
+}
+
+/// Whether the row at `p` has a link to the page of its song.
+pub fn App.has_link(s: App, p: Place) -> bool { s.bands[p.band].songs[p.song].about.page.is_some() }
+
+// Only a song from Suno can be downloaded, and only one with a page has an id that Suno knows.
+priv fn can_download(about: library.About) -> bool { about.source == .Some(.Suno) && about.page.is_some() }
+
+/// Like `next_usable`, and in the column of the links only the rows that have one.
+pub fn App.next_in_column(s: App, places: Vec<Place>, from: u64, back: bool, column: Spot) -> Option<u64> {
+    let at = from
+    loop {
+        let .Some(ix) = s.next_usable(places, at, back) else { return .None }
+        if !(column is .SongLink { ix: _ }) || s.has_link(places[ix]) { return .Some(ix) }
+        if back { if ix == 0 { return .None }; at = ix - 1 }
+        else { if ix + 1 == places.len() { return .None }; at = ix + 1 }
+    }
+}
 
 /// The first place in `places` from `from` on whose row has a button, going down, or up with `back`.
 pub fn App.next_usable(s: App, places: Vec<Place>, from: u64, back: bool) -> Option<u64> {
@@ -72,7 +91,11 @@ priv fn song_words(s: App) -> controls.RowWords {
         play: s.say(.Play)
         resume: s.say(.Resume)
         pause: s.say(.Pause)
+        download: s.say(.Download)
+        retry: s.say(.DownloadRetry)
+        open: s.say(.OpenAtSuno)
         unavailable: s.say(.NoSoundFile)
+        loading: s.say(.Downloading)
         unknown: s.say(.Unknown)
         title: s.say(.ColumnTitle)
         source: s.say(.FilterSource)
@@ -112,9 +135,24 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
                 _ => .Ready,
             }
         }
+    } else if can_download(about) {
+        row.sound = .Missing
+        match s.load_of(song.folder) {
+            .Some(.Running { percent }) => {
+                row.sound = .Loading
+                row.percent = percent
+                row.subtitle = s.language.fill(.DownloadingPercent, "p", "$percent")
+            }
+            .Some(.Failed { problem }) => {
+                row.sound = .Failed
+                row.subtitle = s.say(problem_line(problem))
+            }
+            _ => (),
+        }
     } else {
         row.subtitle = "${band.name} · ${s.say(.NoSoundFile)}"
     }
+    row.link = about.page.is_some()
     row
 }
 
@@ -132,6 +170,7 @@ priv fn song_line(mut v: ui.View<Msg>, s: App, places: Vec<Place>, ix: u64, word
     let folder = song.folder.clone()
     controls.media_row(mut v, key, s.song_row(p), words, look, wide) { action => .Row { folder: folder.clone(), action } }
     if s.can_use(p) { mark(mut v, controls.media_sound_id(v.scope_id(), key), .Song { ix }, "") }
+    if s.has_link(p) { mark(mut v, controls.media_link_id(v.scope_id(), key), .SongLink { ix }, "") }
 }
 
 /// One row per song in `places`, below the names of the columns with `head`. Only the rows that can
@@ -143,7 +182,7 @@ pub fn song_rows(mut v: ui.View<Msg>, s: App, places: Vec<Place>, wide: f32, scr
     let step = controls.MEDIA_ROW_HEIGHT
     let count = places.len()
     let (from, to) = seen_rows(count, step, s.size.h, scrolled)
-    let kept: Option<u64> = if s.focus is .Song { ix } && ix < count && (ix < from || ix >= to) { Option.Some(ix) } else { Option.None }
+    let kept: Option<u64> = if s.focused_row() is .Some(ix) && ix < count && (ix < from || ix >= to) { Option.Some(ix) } else { Option.None }
     v.col("song rows", ui.Box { w: .Fixed(wide) }) { mut v =>
         mark(mut v, v.scope_id(), .SongRows, "")
         if head { song_head(mut v, s, wide) }

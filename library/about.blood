@@ -43,12 +43,8 @@ pub struct About {
 /// hide the others: what cannot be read counts as not known. `versions` reports the problems of
 /// the version files.
 pub fn Library.about(lib: Library, song: Entry<Song>) -> About needs { std.sys.Fs } {
-    let chosen = song.value.chosen_version.clone()
-    let version = match chosen {
-        .Some(id) => version_of(song, id),
-        .None => last_version(lib, song),
-    }
-    let id = chosen ?? if version is .Some(found) { found.key() } else { "" }
+    let version = standing(lib, song)
+    let id = song.value.chosen_version.clone() ?? if version is .Some(found) { found.key() } else { "" }
     let source: Option<Source> = if id.is_empty() {
         .None
     } else if id.starts_with(own_prefix(.File)) {
@@ -67,6 +63,24 @@ pub fn Library.about(lib: Library, song: Entry<Song>) -> About needs { std.sys.F
     let measured: Option<u32> = if sound is .Some(found) { found.seconds } else { .None }
     let seconds: Option<u32> = if measured.is_some() { measured } else { noted }
     About { source, page, sound: move sound, seconds }
+}
+
+/// The id of the version that stands for the song: the chosen one, or the last one of
+/// `Library.versions` while none is chosen. `.None` for a song without a version. It is the id
+/// that `Library.choose` takes, and the one of Suno for a version from there.
+pub fn Library.standing_version(lib: Library, song: Entry<Song>) -> Option<str> needs { std.sys.Fs } {
+    if song.value.chosen_version is .Some(id) { return .Some(id.clone()) }
+    match last_version(lib, song) {
+        .Some(found) => .Some(found.key()),
+        .None => .None,
+    }
+}
+
+priv fn standing(lib: Library, song: Entry<Song>) -> Option<Version> needs { std.sys.Fs } {
+    match song.value.chosen_version.clone() {
+        .Some(id) => version_of(song, id),
+        .None => last_version(lib, song),
+    }
 }
 
 /// Where the sound of the version `id` is, or the download if no version with its own sound

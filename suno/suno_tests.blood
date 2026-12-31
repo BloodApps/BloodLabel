@@ -213,3 +213,27 @@ test "the system browser gets the address, or says that there is none" {
         assert !start_browser("false", "https://example.invalid/")
     }
 }
+
+test "a sign-in that is cancelled while its tokens come does not sign in" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                suno_fake.Fake.fault("token", .Slow { ms: 600 })
+                let (first, _) = all {
+                    (try Suno.sign_in()).err(),
+                    {
+                        while !suno_fake.Fake.seen().any({ s => s.path == "/auth/token" }) { pause(5) }
+                        Suno.stop_sign_in()
+                    }
+                }
+                assert first == .Some(.Stopped)
+                assert Suno.state() == .SignedOut { keyring: .None }
+                // What came is given back.
+                assert suno_fake.Fake.counts().revoked == 1
+            }
+        }
+    }
+}

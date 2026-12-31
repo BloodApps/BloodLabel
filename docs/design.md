@@ -1,6 +1,6 @@
 # The design of the app
 
-How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Sign a new band", the first start and Settings, with the choice of who writes the lyrics, and [All songs](#all-songs) without the Suno link and the download. Nothing writes lyrics yet. Not built yet: the song page, "Create music", "Add a member", adding files and the trash with Undo.
+How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Sign a new band", the first start and Settings, with the choice of who writes the lyrics, and [All songs](#all-songs) with the Suno link and the download. Nothing writes lyrics yet. Not built yet: the song page, "Create music", "Add a member", adding files and the trash with Undo.
 
 The owner approved the screens on 2026-12-30: roster, empty roster, new band, band page and song page in the [mockups](https://claude.ai/artifact/MMQU17NHLmFcXBWW6aHCzi), and "Create music", "Add a member", Settings and first start in [BloodLabel app screens](https://canva.link/zgy8wk7fzu3ikwv) (both private). The list of all songs and adding files were approved the same day in [the song list screens](https://claude.ai/artifact/NRKV5MuXrjgdRVncfMZLW3) (private), see [All songs](#all-songs). Where they and this page differ, this page wins, see [Differences](#differences-from-the-approved-pictures). Every band, person and song in the pictures is a placeholder: **the app never shows sample data**.
 
@@ -201,6 +201,16 @@ The button at the start of a row says what can be done with the sound:
 - **Format and size** show only when the sound is there. An unknown length or size is a dash.
 - **Link:** only songs from Suno have it, "Open at Suno" / "Bei Suno öffnen". It opens the browser and never downloads.
 - **A download that costs a credit** asks first, in a dialog for questions: "Download for 1 credit?" / "Download für 1 Credit?", "Downloading “{title}” costs 1 of your {n} download credits." / "«{title}» herunterzuladen kostet 1 deiner {n} Download-Credits.", "As" / "Als" with the chips WAV (preselected) and MP3, [Cancel] [Download]. A free download starts at once, as WAV. If the answer to an earlier yes got lost, the question also says that the first credit may already be spent (`docs/suno.md`).
+  - With one credit left it says "costs your last download credit", and if Suno does not say how many are left, "costs 1 download credit". With none left there is no question.
+  - The keyboard starts on Cancel. A yes in the first moment (400 ms) does not count, so that a double click cannot spend a credit.
+  - While another dialog or a menu is open, the question waits.
+  - A yes counts for the version of the song that was asked about. If another version stands for the song by then, the app asks again. After a yes, the other questions that wait are asked again too, so that their number of credits is right.
+  - That a yes may have cost a credit is noted beside the song before it is sent. It is still said after a restart, and the next try asks for the same format.
+  - The dialog is named after all it says, so a screen reader reads the cost and the warning.
+- **A file that came but cannot be saved** is kept beside the song and saved at the next try, without asking Suno again. Until the sound is in the label, a version that was added meanwhile is not switched back.
+- **Other reasons for a failed download** have their own line: not signed in, no credit left, not in the plan, Suno busy, the song is not at Suno, the file cannot be saved, and "Try again" for the rest.
+- **A sound that was deleted by hand** is noticed when All songs is opened, at the next start, or when playing it fails. Then the row offers the download again.
+- **Keyboard:** the list has two Tab stops, the button of the row that has the keyboard and its link. Up and Down stay in the same column. When the row with the keyboard leaves the list, for example with "Sound missing" on and its download done, the keyboard goes to that switch and not to the next song.
 
 ### Adding files
 

@@ -90,6 +90,8 @@ pub shareable service Suno {
     fn sign_out() -> SignedOut
     /// Ends a waiting `sign_in` and every running request. For closing the app.
     fn stop()
+    /// Ends a `sign_in` that waits for the user, and nothing else: a download goes on.
+    fn stop_sign_in()
     /// The plan, the credits and the models.
     fn account() -> Account fails { Error }
     /// A page of voices. Start with `.None`, then pass `Voices.next`.
@@ -110,6 +112,9 @@ pub shareable service Suno {
     fn accept(move offer: Offer) -> Download fails { Error }
     /// Writes a new file and returns its length. An existing file is an error, a failed one is removed.
     fn save(link: Link, path: str) -> u64 fails { Error }
+    /// Like `save`, and says on `told` how many percent are there, each number once and only higher
+    /// ones. It says nothing while the server does not say how long the file is.
+    fn save_telling(link: Link, path: str, told: std.sync.Channel<u32>) -> u64 fails { Error }
     /// Only for the real test: may this sign-in call Suno's stream address?
     fn try_stream(id: str) -> StreamCheck fails { Error }
 }
@@ -139,12 +144,18 @@ pub layer Suno.Live(site: Site): Suno needs { Transport, Browser, secrets.Secret
         let result = try run_sign_in(site,
             { url, opened => view.with { mut v => v = .Some(.SigningIn { url: url.clone(), opened }) } },
             { => stops.load(.SeqCst) != before })
+        // Cancelled while the tokens came: they are given back, not kept.
+        let cancelled = stops.load(.SeqCst) != before
         tokens.with { mut h =>
-            if result is .Ok(t) { keep(site, mut h, t) } else { load(site, mut h) }
+            if result is .Ok(t) && !cancelled { keep(site, mut h, t) } else { load(site, mut h) }
             view.with { mut v => v = .Some(state_of(h)) }
         }
         dialect.with { mut d => d.version = "" }
         if result is .Err(e) { fail e.clone() }
+        if result is .Ok(t) && cancelled {
+            let _ = revoke(site, t)
+            fail .Stopped
+        }
     }
 
     fn sign_out() -> SignedOut {
@@ -161,6 +172,8 @@ pub layer Suno.Live(site: Site): Suno needs { Transport, Browser, secrets.Secret
         let _ = stops.fetch_add(1, .SeqCst)
         Transport.stop_all()
     }
+
+    fn stop_sign_in() { let _ = stops.fetch_add(1, .SeqCst) }
 
     fn account() -> Account fails { Error } {
         read_account(call_tool(site, tokens, view, dialect, "account-usage", "{}", site.tool_ms, false)?)?
@@ -191,12 +204,20 @@ pub layer Suno.Live(site: Site): Suno needs { Transport, Browser, secrets.Secret
         }
         if first is .Err(e) && is_doubt(e) {
             // The credit may be spent. Without `confirm` this cannot spend another one.
-            return read_download(site, id, format, call_tool(site, tokens, view, dialect, "audio-download", download_arguments(id, format, false)?, site.wait_ms, false)?)?
+            let second = try {
+                read_download(site, id, format, call_tool(site, tokens, view, dialect, "audio-download", download_arguments(id, format, false)?, site.wait_ms, false)?)?
+            }
+            // Why the second look failed says nothing about the credit, so the caller learns
+            // what happened to the yes.
+            if second is .Err(_) { fail e.clone() }
+            return second?
         }
         first?
     }
 
-    fn save(link: Link, path: str) -> u64 fails { Error } { save_file(site, link, path)? }
+    fn save(link: Link, path: str) -> u64 fails { Error } { save_file(site, link, path, { _ => })? }
+
+    fn save_telling(link: Link, path: str, told: std.sync.Channel<u32>) -> u64 fails { Error } { save_file(site, link, path, { percent => let _ = told.try_send(percent) })? }
 
     fn try_stream(id: str) -> StreamCheck fails { Error } {
         let origin = check_address(site, site.server)?.origin

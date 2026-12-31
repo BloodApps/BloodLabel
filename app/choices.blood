@@ -376,6 +376,43 @@ priv fn dialog_head(mut v: ui.View<Msg>, s: App, title: str, line: str, wide: f3
     }
 }
 
+// What the download costs, in words.
+priv fn App.credit_line(s: App, q: Question) -> str {
+    match q.left {
+        .Some(1) => s.language.fill(.CreditLineLast, "title", q.title),
+        .Some(n) => s.language.fill(.CreditLine, "n", "$n").replace("{title}", q.title),
+        .None => s.language.fill(.CreditLineOne, "title", q.title),
+    }
+}
+
+/// All that the question about a credit says, as the name of the dialog for a screen reader.
+pub fn App.credit_words(s: App) -> str {
+    let .Some(q) = s.question else { return "" }
+    let words = "${s.say(.CreditTitle)} ${s.credit_line(q)}"
+    if q.again { "$words ${s.say(.CreditAgain)}" } else { words }
+}
+
+/// The question before a download credit is spent: what it costs, and as which file it comes.
+pub fn credit_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let .Some(q) = s.question else { return }
+    let l = s.look
+    dialog_head(mut v, s, s.say(.CreditTitle), s.credit_line(q), wide, pad)
+    if q.again {
+        v.col("again", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+            let text = s.say(.CreditAgain)
+            let _ = write_lines(mut v, "text", text, l.font(.Text, text), l.p.bad, wide, 4)
+        }
+    }
+    v.col("as", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        write(mut v, s, "label", s.say(.CreditAs), .Label, l.p.text)
+        v.row("formats", ui.Box { gap: l.d.space.s.to_f32() }) { mut v =>
+            chip(mut v, s, .Format { ix: 0 }, "wav", "WAV", !q.mp3)
+            chip(mut v, s, .Format { ix: 1 }, "mp3", "MP3", q.mp3)
+        }
+    }
+    dialog_buttons(mut v, s, s.say(.Download), pad)
+}
+
 // Cancel on the left and the action on the right.
 priv fn dialog_buttons(mut v: ui.View<Msg>, s: App, action: str, pad: f32) {
     v.row("buttons", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>

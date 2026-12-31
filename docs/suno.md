@@ -11,7 +11,7 @@ BloodLabel uses the user's own Suno account through [Suno's official MCP server]
 | The user's voices | `voices` |
 | Make two songs, without paying twice | `create` with an `Order` |
 | Follow songs | `wait`, `song` |
-| Download as MP3 or WAV, and spend a download credit only after a yes | `download`, `accept`, `save` |
+| Download as MP3 or WAV, and spend a download credit only after a yes | `download`, `accept`, `save`, `save_telling` (says how far it is) |
 
 **Listening:** `song_url` is a web page and not a sound file. Suno's stream address answered our sign-in with 403, so the app cannot stream a song. To listen, the app opens the song's page in the browser, which the owner chose on 2026-12-30 over downloading first. Downloading stays an extra and can cost a download credit.
 
@@ -24,7 +24,7 @@ A program provides `{ secrets.Host, suno.Curl, suno.Browser.System, suno.Suno.Li
 - **Make an `Order`, save it, then call `create`.** Remove the saved order once you have the ids or a refusal.
 - **`Unknown` means that Suno may have made the songs.** Send the same `Order` again, never a new one.
 - **`OrderTooOld` means that nothing was sent.** Suno may have forgotten the order, and sending it could cost credits again. Show the user's library at Suno instead.
-- **Ask before `accept`.** `download` never spends a credit. When it answers `NeedsCredit`, ask the user, then pass the offer on. If the answer to `accept` gets lost and Suno still wants a credit, a new offer comes back. The new question must say that the first credit may already be spent.
+- **Ask before `accept`.** `download` never spends a credit. When it answers `NeedsCredit`, ask the user, then pass the offer on. If the answer to `accept` gets lost and Suno still wants a credit, a new offer comes back. The new question must say that the first credit may already be spent. If the second look fails too, `accept` fails with what happened to the yes (for example `Lost`), so a refusal it reports is always about the yes itself.
 - **`RateLimited`** is never repeated by itself. Wait `wait_s` seconds.
 
 ## How it works

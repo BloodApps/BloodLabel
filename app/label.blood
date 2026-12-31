@@ -66,6 +66,16 @@ pub enum Answer {
     KeyForgotten { failed: Option<secrets.Error> },
     /// The dialog for a folder was closed, or there is none.
     Picked { picked: Picked },
+    /// How far the download of the song in the folder `song` is, from 0 to 100.
+    Downloading { song: str, percent: u32 },
+    /// Suno wants a download credit for this song. `left` is how many there are, if Suno says it.
+    /// `again`: an earlier yes may have cost one already.
+    CreditNeeded { song: str, left: Option<u64>, again: bool, version: str, mp3: bool },
+    /// The sound of the song is in the label now, and `about` is how the song is.
+    Downloaded { song: str, about: library.About },
+    DownloadFailed { song: str, problem: DownloadProblem },
+    /// No browser started for the page that was to be shown.
+    NotOpened,
 }
 
 /// Does jobs until `Job.Quit`. Runs on a task of its own.

@@ -36,6 +36,8 @@ pub enum Dialog {
     FolderAsk,
     /// Asks before an empty label is created where the missing one was.
     FolderCreate,
+    /// Asks before a download credit is spent, see `App.question`.
+    Credit,
 }
 
 /// Whether the bands were read.
@@ -198,6 +200,16 @@ pub struct App {
     pub known: bool = false
     pub label: LabelState = .Reading { since_ns: 0 }
     pub bands: Vec<Band> = []
+    /// The downloads that were asked for here and are not done.
+    pub loads: Vec<Load> = []
+    /// What the question about a download credit is about, while it is open.
+    pub question: Option<Question> = .None
+    /// How many readings of the label were asked for and have not answered yet.
+    pub reads: u64 = 0
+    /// What the last message about unreadable entries counted, so that reading the label again
+    /// does not repeat it.
+    pub told_unreadable: u64 = 0
+    pub told_songs: u64 = 0
     /// The place of the band that was opened last.
     pub last_band: u64 = 0
 
@@ -321,6 +333,7 @@ pub fn App.new(language: Language, move folder: str, move home: str, known: bool
         movement: Movement { now_ns, curve: look.d.motion.curve }
         look
         jobs: [Job.Read { folder: folder.clone() }]
+        reads: 1
         folder, home, known
         label: .Reading { since_ns: now_ns }
         draft: Draft { about: Area.new() }
@@ -340,6 +353,7 @@ pub fn App.start_setup(mut s: App) {
     s.setup = true
     s.pen = Pen.of(s.settings)
     s.jobs = []
+    s.reads = 0
     s.label = .Ready
 }
 
@@ -390,7 +404,8 @@ pub fn App.tick(mut s: App, now_ns: u64) -> bool {
     }
     s.notes.retain(|n| n.stays() || n.left_ns > 0)
     if s.notes.len() != before { s.make_room() }
-    moved || s.notes.len() != before || now_ns < s.room_until_ns || s.is_flowing()
+    let asked = s.ask_next()
+    asked || moved || s.notes.len() != before || now_ns < s.room_until_ns || s.is_flowing()
 }
 
 /// Whether something on the screen moves without an end: the progress of a song or the glass.
@@ -466,13 +481,13 @@ priv fn App.open_new_band(mut s: App) {
     s.go_to(.Name)
 }
 
-priv fn App.open_dialog(mut s: App, dialog: Dialog) {
+pub fn App.open_dialog(mut s: App, dialog: Dialog) {
     s.dialog = .Some(dialog)
     s.movement.go(.Dialog, .Open, 0.0, 0.0, 0)
     s.movement.go(.Dialog, .Open, 0.0, 1.0, s.look.d.motion.open_ms)
 }
 
-priv fn App.close_dialog(mut s: App) {
+pub fn App.close_dialog(mut s: App) {
     s.dialog = .None
     s.go_back()
     if std.mem.replace(mut s.later, .None) is .Some(picked) { s.take_picked(move picked) }
@@ -522,26 +537,41 @@ priv fn App.sign(mut s: App) {
 /// Reads the label again.
 priv fn App.read(mut s: App) {
     s.label = .Reading { since_ns: s.movement.now_ns }
+    s.read_again()
+}
+
+/// Reads the label again while what is known of it stays on screen.
+pub fn App.read_again(mut s: App) {
+    s.reads += 1
     s.jobs.push(.Read { folder: s.folder.clone() })
 }
+
+// One reading of the label has answered.
+priv fn App.was_read(mut s: App) { s.reads -= std.num.min(s.reads, 1) }
 
 /// Takes what came back from the disk.
 pub fn App.answer(mut s: App, move a: Answer) {
     match move a {
         .Bands { bands, unreadable, songs } => {
+            s.was_read()
             s.bands = move bands
             s.forget_gone_band()
+            s.tidy_loads()
             s.label = .Ready
             s.known = true
-            if unreadable > 0 { let _ = s.notify(.Warn, s.language.count(.UnreadableOne, .UnreadableMany, unreadable)) }
-            if songs > 0 { let _ = s.notify(.Warn, s.language.count(.UnreadableSongOne, .UnreadableSongMany, songs)) }
+            if unreadable > 0 && unreadable != s.told_unreadable { let _ = s.notify(.Warn, s.language.count(.UnreadableOne, .UnreadableMany, unreadable)) }
+            if songs > 0 && songs != s.told_songs { let _ = s.notify(.Warn, s.language.count(.UnreadableSongOne, .UnreadableSongMany, songs)) }
+            s.told_unreadable = unreadable
+            s.told_songs = songs
         }
         .Missing => {
+            s.was_read()
             s.drop_menu()
             s.bands = []
+            s.tidy_loads()
             s.label = if s.known { .Missing } else { .Ready }
         }
-        .Broken => { s.drop_menu(); s.bands = []; s.label = .Broken }
+        .Broken => { s.was_read(); s.drop_menu(); s.bands = []; s.tidy_loads(); s.label = .Broken }
         .Signed { band } => {
             let text = s.language.fill(.Signed, "band", band.name)
             let folder = band.folder.clone()
@@ -579,6 +609,11 @@ pub fn App.answer(mut s: App, move a: Answer) {
             if stuck { let _ = s.notify(.Warn, s.say(.KeyringStuck)) }
             s.take_suno(move state)
         }
+        .Downloading { song, percent } => s.download_moved(song, percent),
+        .CreditNeeded { song, left, again, version, mp3 } => s.credit_needed(song, version, .Asks { left, again, mp3 }),
+        .Downloaded { song, about } => s.downloaded(song, about),
+        .DownloadFailed { song, problem } => s.download_failed(song, problem),
+        .NotOpened => { let _ = s.notify(.Warn, s.say(.BrowserNotOpened)) }
         .Picked { picked } => {
             s.picking = false
             if s.dialog is .Some(_) || s.finishing { s.later = .Some(picked) } else { s.take_picked(move picked) }
@@ -606,6 +641,9 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.folder = move folder
             s.known = true
             s.bands = []
+            s.tidy_loads()
+            s.told_unreadable = 0
+            s.told_songs = 0
             s.last_band = 0
             // What was searched for belongs to the other label.
             s.drop_menu()
@@ -656,6 +694,8 @@ pub fn App.follow(mut s: App, m: player.Moment, info: Option<player.SongInfo>) -
     s.deck.position_ms = m.position_ms
     s.deck.loaded_ms = loaded
     s.deck.complete = complete
+    // The file can have been deleted by hand: the list is read again, and offers the download.
+    if problem != s.deck.problem && problem is .Some(.Unreadable { detail: _ }) && s.label is .Ready { s.read_again() }
     s.deck.problem = move problem
     !same || silent != told
 }
@@ -788,6 +828,7 @@ priv fn App.done(mut s: App) {
             s.close_dialog()
             s.open_folder(move folder)
         }
+        .Some(.Credit) => s.answer_question(true),
         _ => (),
     }
 }
@@ -803,6 +844,7 @@ priv fn App.cancel(mut s: App) {
         }
         .Some(.Writer) => { s.pen.key = ""; s.close_dialog() }
         .Some(.FolderPath) | .Some(.FolderAsk) | .Some(.FolderCreate) => s.close_dialog(),
+        .Some(.Credit) => s.answer_question(false),
         _ => (),
     }
 }
@@ -811,7 +853,11 @@ priv fn App.cancel(mut s: App) {
 priv fn App.act(mut s: App, spot: Spot) {
     match spot {
         .Roster => if !s.setup { s.show(.Roster) },
-        .AllSongs => if !s.setup { s.show(.Songs) },
+        .AllSongs => if !s.setup {
+            // A sound can have been deleted by hand since the label was read.
+            if !(s.page is .Songs) && s.label is .Ready { s.read_again() }
+            s.show(.Songs)
+        },
         .ClearFilters | .ClearFiltersHere => {
             s.filter = Filter {}
             s.turn_to_top()
@@ -887,6 +933,11 @@ priv fn App.act(mut s: App, spot: Spot) {
             s.draft.genre = if was == .Some(ix) { .None } else { s.movement.go(spot, .On, 0.0, 1.0, ms); .Some(ix) }
         },
         .Cancel => s.cancel(),
+        .Format { ix } => if s.question is .Some(q) {
+            let next = q.clone()
+            next.mp3 = ix == 1
+            s.question = .Some(next)
+        },
         .Sign => if s.dialog is .Some(.NewBand) { s.sign() },
         .KeepWriting => if s.dialog is .Some(.Discard) { s.closing = false; s.open_dialog(.NewBand); s.go_to(s.inside) },
         .Discard => if s.dialog is .Some(.Discard) { s.close_dialog(); if s.closing { s.gone = true } },
@@ -907,6 +958,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if next is .Genre { ix } && s.draft.genre != .Some(ix) { s.act(next) }
             if next is .ThemeCard { ix: _ } || next is .Mode { ix: _ } { s.act(next) }
             if next is .Choice { ix } && s.pen.way != ix { s.act(next) }
+            if next is .Format { ix: _ } { s.act(next) }
             s.go_to(next)
         }
         .Escape => {
@@ -976,7 +1028,7 @@ priv fn App.forget_gone_band(mut s: App) {
 // songs without sound are seen and not jumped over.
 priv fn App.turn_songs(mut s: App, up: bool) -> bool {
     if s.dialog is .Some(_) { return false }
-    let at: u64 = if s.focus is .Song { ix } { ix } else { return false }
+    let .Some(at) = s.focused_row() else { return false }
     let places = s.shown_songs()
     if at >= places.len() { return false }
     let step = controls.MEDIA_ROW_HEIGHT
@@ -995,7 +1047,7 @@ priv fn App.turn_songs(mut s: App, up: bool) -> bool {
     let onward = if up { ix < at && ix <= from } else { ix > at && ix >= from }
     if !onward { return false }
     s.by_key = true
-    s.go_to(.Song { ix })
+    s.go_to(s.same_column(places, ix))
     true
 }
 
@@ -1031,21 +1083,24 @@ priv fn App.turn_to_top(mut s: App) {
 }
 
 priv fn App.take_row(mut s: App, folder: str, action: controls.RowAction) {
-    let found: Option<(str, str, str)> = .None
-    for b in s.bands {
-        for t in b.songs {
-            if t.folder != folder { continue }
-            if t.about.sound is .Some(sound) { found = .Some((sound.path.clone(), s.song_title(t.title), b.name.clone())) }
-        }
-    }
-    // The song or its sound is gone since the picture.
-    let .Some((path, title, band)) = found else { return }
     match action {
-        .Play => if s.deck.path == path && s.deck.state is .Paused { s.orders.push(.Resume) } else {
-            s.orders.push(.Play { path, title, band })
-        },
-        .Pause => s.orders.push(.Pause),
-        // Downloading and opening the song at Suno come with #112.
-        .Download | .Open | .Wait => (),
+        .Download => s.press_download(folder),
+        .Open => s.open_song_page(folder),
+        .Play | .Pause => {
+            let found: Option<(str, str, str)> = .None
+            for b in s.bands {
+                for t in b.songs {
+                    if t.folder != folder { continue }
+                    if t.about.sound is .Some(sound) { found = .Some((sound.path.clone(), s.song_title(t.title), b.name.clone())) }
+                }
+            }
+            // The song or its sound is gone since the picture.
+            let .Some((path, title, band)) = found else { return }
+            if action is .Pause { s.orders.push(.Pause) }
+            else if s.deck.path == path && s.deck.state is .Paused { s.orders.push(.Resume) }
+            else { s.orders.push(.Play { path, title, band }) }
+        }
+        // The ring of a download that runs: there is nothing to do.
+        .Wait => (),
     }
 }

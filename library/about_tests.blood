@@ -129,6 +129,7 @@ test "a song without anything" {
         let song = library_with_song()?
         let lib = Library.open("/l")?
         assert lib.about(song) == About { source: .None, page: .None, sound: .None, seconds: .None }
+        assert lib.standing_version(song) == .None
     }
 }
 
@@ -161,7 +162,9 @@ test "the chosen version stands for the song, else the last one" {
         let _ = lib.create_version(song, Version { suno_id: "new", made_at: "2026-02-01T00:00:00Z", seconds: .Some(2) })?
         let _ = lib.create_version(song, Version { suno_id: "old", made_at: "2026-01-01T00:00:00Z", seconds: .Some(1) })?
         assert lib.about(song).seconds == .Some(2)
+        assert lib.standing_version(song) == .Some("new")
         lib.choose(mut song, "old", [])?
+        assert lib.standing_version(song) == .Some("old")
         assert lib.about(song).page == .Some("https://suno.com/song/old")
         assert lib.about(song).seconds == .Some(1)
 
