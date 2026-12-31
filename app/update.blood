@@ -76,7 +76,8 @@ pub fn App.new_version(s: App) -> bool {
     if !s.can_update() { return false }
     let .Some(running) = s.version else { return false }
     let .Some(installed) = s.updates.installed else { return false }
-    installed.commit != running.commit
+    // Git gives more digits when the short ones are ambiguous.
+    !(installed.commit.starts_with(running.commit) || running.commit.starts_with(installed.commit))
 }
 
 /// The line of the row "Updates" in Settings.

@@ -49,8 +49,9 @@ background shows up too.
 ### A new version
 
 A new version is ready when the commit that the updater reports differs from the commit of the
-running program. The side bar and Settings then offer "Restart". A development version has no
-commit to compare with, so it never offers a restart.
+running program. Two ids of the same commit may differ in length, so one that begins with the
+other counts as the same. The side bar and Settings then offer "Restart". A development version
+has no commit to compare with, so it offers no updates at all.
 
 ### Restart
 

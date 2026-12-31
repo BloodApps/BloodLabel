@@ -83,8 +83,9 @@ pub fn start(o: Options) -> App needs { std.sys.Env, std.sys.Fs } {
     let known = read.is_some() || !o.folder.is_empty()
     let app = App.new(language, move folder, home, known, std.perf.now_ns())
     app.version = read_app_version()
-    // A measured window runs no updater.
-    if o.frames == 0 { app.updates.program = updater_from(env("BLOODLABEL_UPDATER")) }
+    // A measured window runs no updater. A development version could not tell whether an update
+    // changed anything, so it offers none.
+    if o.frames == 0 && app.version.is_some() { app.updates.program = updater_from(env("BLOODLABEL_UPDATER")) }
     app.config = move path
     app.system = o.system
     let first = read.is_none() && o.frames == 0

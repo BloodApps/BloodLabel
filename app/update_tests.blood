@@ -246,7 +246,6 @@ test "the side bar and Settings work with the keyboard" {
         e.turn(mut t)
         e.key(mut t, .Enter)
         assert t.updates.check is .Checking && t.focus == .Update
-        assert t.updates.check is .Checking && t.focus == .Update
         t.answer(.Updated { version: newer(), at: "14:05" })
         e.turn(mut t)
         assert t.focus == .Update

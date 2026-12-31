@@ -3,6 +3,7 @@ Package {
     // `.Env` for the arguments, the home folder and the language, `.Fs` for the library, songs and
     // settings, `.Scheduler` for the tasks that play songs, read the library and talk to Suno.
     // `.Clock`, `.Net`, `.Process` and `.Random` are for the sign-in at Suno, see `suno`.
+    // `.Process` also runs the updater, see `docs/version.md`.
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     // The tests sign in at the fake Suno, which needs `openssl`, too.
     test_deps: [Dep { name: "suno_fake", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
