@@ -77,6 +77,7 @@ test "purge refuses what came back or was replaced" {
         lib.purge(lib.delete_artist(lib.artists()?.entries[0])?)?
         let other = lib.delete_artist(band(lib, "Neon Harbor")?)?
         assert missing(lib, again[0])?
+        assert try { lib.undo(again[0])?; false } catch { std.sys.IoError { .. } => true, _ => ? }
         assert lib.deleted_artists()? == [move other]
     }
 }
