@@ -8,8 +8,8 @@ It ships empty: no artists, songs, keys or account data come with it. Your data 
 
 **State:** early development, no release yet.
 
-- **Works:** the first start and the settings with the sign-in to Suno, signing bands and seeing them in your roster, and a list of songs that plays them and downloads the ones from Suno.
-- **Not yet:** making a song, writing lyrics or adding your own sound files in the app. A new label therefore has no songs to list. The rest is planned, see [docs/architecture.md](docs/architecture.md).
+- **Works:** the first start and the settings with the sign-in to Suno, signing bands and seeing them in your roster, and a list of songs that plays them and can download the ones from Suno. Downloading has only been tested against a fake Suno.
+- **Not yet:** adding solo artists or band members, making a song, writing lyrics or adding your own sound files in the app. A new label therefore has no songs to list. The rest is planned, see [docs/architecture.md](docs/architecture.md).
 
 BloodLabel is written in [Blood](https://blood-lang.org/) ([source](https://github.com/anomalyco/blood)). Another language is also called Blood (`jkindrix/blood`), and its documentation does not apply here. Blood is early pre-alpha, so the version is pinned in `workspace.blood`.
 
@@ -79,4 +79,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). The [Code of Conduct](https://github.com
 
 ## License
 
-MIT, see [LICENSE](LICENSE). The window library `ui` and its patch have their own licence, see [ui-patch/LICENSE-ui](ui-patch/LICENSE-ui). The fonts in `app/fonts/` are under the SIL Open Font License, and the licence of each one lies beside it.
+MIT, see [LICENSE](LICENSE). The window library `ui` and its patch have their own licence, see [ui-patch/LICENSE-ui](ui-patch/LICENSE-ui). The fonts in `app/fonts/` are under the SIL Open Font License, and the licence of each one lies beside it. The MP3 decoder `player/minimp3/minimp3.h` is CC0, and the Wayland protocol files in `ui-patch/files/linux/third_party/` carry their own notice.

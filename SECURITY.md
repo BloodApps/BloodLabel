@@ -22,4 +22,4 @@ Only the current `main` is supported. There is no release yet.
 
 ## What the app protects
 
-The sign-in to Suno and the key for Claude lie in the keyring of your system. [docs/suno.md](docs/suno.md) says what is not protected.
+The sign-in to Suno and the key for Claude lie in the keyring of your system, or only in memory until the app closes if there is no usable keyring. [docs/suno.md](docs/suno.md) says what is not protected, and [docs/writer.md](docs/writer.md) how the key is used.
