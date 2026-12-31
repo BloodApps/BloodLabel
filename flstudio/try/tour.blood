@@ -1,0 +1,593 @@
+namespace flstudio_try
+
+// The tour: everything that `flstudio` can do, once, against the fake or the real FL Studio. The real
+// one runs on somebody's computer, and its output may be passed on. So this prints states, numbers
+// and times, and never a name of anything that is on the computer.
+
+/// The parts of the tour by how they went.
+priv struct Tally { right: Vec<str> = [], wrong: Vec<str> = [], skipped: Vec<str> = [] }
+
+/// How a part ended that was not wrong.
+priv enum Went {
+    Right { what: str },
+    /// Something for it is missing, or the person did not want it.
+    Skipped { why: str },
+}
+
+priv fn now_ms() -> u64 needs { std.sys.Clock } { std.sys.Clock.now() / 1_000_000 }
+
+priv fn pause(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+
+/// Notes and prints how a part went that began at `since`. True: right.
+priv fn note(mut t: Tally, part: str, since: u64, result: Result<Went, Wrong>) -> bool needs { Guide, std.sys.Clock } {
+    let took = now_ms() - since
+    match result {
+        .Ok(.Right { what }) => {
+            t.right.push(part.clone())
+            Guide.print("right    $part: $what ($took ms)")
+            return true
+        }
+        .Ok(.Skipped { why }) => {
+            t.skipped.push(part.clone())
+            Guide.print("skipped  $part: $why")
+        }
+        .Err(Wrong { what }) => {
+            t.wrong.push(part.clone())
+            Guide.print("WRONG    $part: $what ($took ms)")
+        }
+    }
+    false
+}
+
+/// The result of a call, or its error in words that have no private name.
+priv fn done<T>(move result: Result<T, flstudio.Error>) -> T fails { Wrong } {
+    match move result {
+        .Ok(value) => value
+        .Err(e) => fail Wrong { what: plain(e) }
+    }
+}
+
+priv fn plain(e: flstudio.Error) -> str {
+    match e {
+        // These can have a name from the project or the title of a window.
+        .NotDone { what, asked, found } => if what == "name" { "FL Studio has another name than asked for" } else { "$what should be $asked and is $found" }
+        .Blocked { .. } => "a window of FL Studio waits for an answer"
+        _ => "$e"
+    }
+}
+
+priv fn expect(right: bool, what: str) fails { Wrong } { if !right { fail Wrong { what: what.clone() } } }
+
+priv fn is_near(a: f64, b: f64, within: f64) -> bool { std.f64.abs(a - b) <= within }
+
+/// A number with at most three digits after the point.
+priv fn short(x: f64) -> str {
+    let text = "${std.f64.round(x * 1000.0) / 1000.0}"
+    if text.ends_with(".0") { text[0..text.len() - 2].clone() } else { text }
+}
+
+/// How many files and settings a change of the setup had.
+priv fn counted(changes: Vec<flstudio.Change>) -> str {
+    let files = changes.filter({ c => c.kind == .File }).len()
+    let settings = changes.filter({ c => c.kind == .Setting }).len()
+    "$settings settings and $files file"
+}
+
+/// The whole tour. The caller provides a new `Studio` for the same place and folder. `rounds`: how much
+/// FL Studio gets to do under load, `ROUNDS` for the real one.
+priv fn tour(place: flstudio.Place, folder: str, template: str, rounds: u64) -> Tally needs { Guide, flstudio.Studio, flstudio.Machine, std.sys.Fs, std.sys.Clock } {
+    let t = Tally {}
+    let since = now_ms()
+    if !note(mut t, "the preparations", since, try prepare(place, folder, template)) { return t }
+    if !Guide.agree(.Install, "This puts the script and its settings into FL Studio, takes them out again to compare, and puts them in once more. `flstudio_try real plan` shows each change.") {
+        Guide.print("Nothing was changed")
+        return Tally {}
+    }
+    let copies: Vec<str> = []
+    let look = FirstLook { lines: flstudio.settings_of(place, folder) ?? [], ours: [] }
+    let since = now_ms()
+    let set_up = note(mut t, "the setup", since, try round_trip(place, folder, mut look))
+    if set_up && Guide.agree(.Start, "This starts FL Studio with a copy of the template and changes values in it. Do not touch it until it is closed again.") { first_session(mut t, template, rounds, mut copies) }
+    if set_up && t.right.contains("the start") && let_go() && Guide.agree(.StartAgain, "The other parts need your hands. This starts FL Studio with a copy of what was saved, so you can also look at it. Each part can be skipped.") {
+        let saved = copies[0].clone()
+        second_session(mut t, saved, mut copies)
+    }
+    let _ = let_go()
+    if Guide.agree(.Remove, "This takes the script and its settings out again.") {
+        let since = now_ms()
+        let _ = note(mut t, "removing", since, try take_out(place, folder, look))
+    } else { Guide.print("The script stays in FL Studio. `flstudio_try real remove` takes it out") }
+    // Nobody needs them any more.
+    for copy in copies { std.sys.Fs.remove(copy) ?? () }
+    Guide.print("${t.right.len()} right, ${t.wrong.len()} wrong, ${t.skipped.len()} skipped")
+    t
+}
+
+priv fn running() -> Vec<flstudio.Running> needs { flstudio.Machine } fails { Wrong } {
+    match try flstudio.Machine.running() {
+        .Ok(list) => list.clone()
+        .Err(_) => fail Wrong { what: "the system does not say what runs" }
+    }
+}
+
+priv fn prepare(place: flstudio.Place, folder: str, template: str) -> Went needs { flstudio.Machine, std.sys.Fs } fails { Wrong } {
+    expect(running()?.is_empty(), "an FL Studio runs. Save your work and close it first")?
+    expect(template.starts_with("/") && template.ends_with(".flp") && (std.sys.Fs.exists(template) ?? false), "the template is not there. Give its whole path")?
+    match done(try flstudio.setup_state(place, folder))? {
+        .Missing => .Right { what: "nothing runs, and FL Studio has settings but no script" }
+        // It could be the setup of the app, and the tour ends with taking it out.
+        .Ready | .Outdated => fail Wrong { what: "the script is installed already. Take it out first, with `flstudio_try real remove` or in the app" }
+        .NeverStarted => fail Wrong { what: "FL Studio has no settings yet. Start it once and close it" }
+    }
+}
+
+// --- The setup ---
+
+/// The settings before anything was changed, and the lines that the setup changes.
+priv struct FirstLook { lines: Vec<str>, ours: Vec<str> }
+
+/// Lines that only one of the lists has.
+priv fn differences(a: Vec<str>, b: Vec<str>) -> Vec<str> {
+    // There can be some ten thousand.
+    let in_a: std.Set<str> = std.Set.new()
+    for x in a { let _ = in_a.insert(x.clone()) }
+    let in_b: std.Set<str> = std.Set.new()
+    for x in b { let _ = in_b.insert(x.clone()) }
+    let list = a.filter { x => !in_b.contains(x) }
+    list.append_cloned(b.filter { x => !in_a.contains(x) })
+    list
+}
+
+priv fn round_trip(place: flstudio.Place, folder: str, mut look: FirstLook) -> Went needs { flstudio.Machine, std.sys.Fs } fails { Wrong } {
+    let before = look.lines.clone()
+    expect(!before.is_empty(), "the settings of FL Studio cannot be read")?
+    let changes = done(try flstudio.install(place, folder))?
+    expect(done(try flstudio.setup_state(place, folder))? == .Ready, "it is not set up after the install")?
+    let with = done(try flstudio.settings_of(place, folder))?
+    look.ours = differences(before, with)
+    let _ = done(try flstudio.remove(place, folder))?
+    let after = done(try flstudio.settings_of(place, folder))?
+    let left = differences(before, after).len()
+    expect(left == 0, "$left lines of the settings differ after removing")?
+    let _ = done(try flstudio.install(place, folder))?
+    .Right { what: "${counted(changes)} went in and out, and all ${before.len()} lines of the settings were as before. Now they are in" }
+}
+
+priv fn take_out(place: flstudio.Place, folder: str, first: FirstLook) -> Went needs { flstudio.Machine, std.sys.Fs } fails { Wrong } {
+    let before = done(try flstudio.settings_of(place, folder))?
+    let changes = done(try flstudio.remove(place, folder))?
+    let after = done(try flstudio.settings_of(place, folder))?
+    expect(done(try flstudio.setup_state(place, folder))? == .Missing, "something of the setup is still there")?
+    for line in first.ours { expect(after.contains(line) == first.lines.contains(line), "a setting of the setup is not as it was before")? }
+    // FL Studio may have written its own values into our keys, which went with them.
+    let others = differences(before, after).filter { x => !first.ours.contains(x) && !x.contains("BloodLabel") }
+    expect(others.is_empty(), "removing changed ${others.len()} lines that are not ours")?
+    let own = differences(first.lines, after).len()
+    .Right { what: "${counted(changes)} are out. FL Studio itself has changed $own line${if own == 1 { "" } else { "s" }} of its settings since the start" }
+}
+
+// --- With the first copy ---
+
+/// Closes our FL Studio, or asks the person to do that. False: one still runs.
+priv fn let_go() -> bool needs { Guide, flstudio.Studio, flstudio.Machine } {
+    let gone = closed()
+    // Only then `Studio` notices the end and gives the setup free.
+    let _ = flstudio.Studio.check()
+    gone
+}
+
+priv fn closed() -> bool needs { Guide, flstudio.Studio, flstudio.Machine } {
+    if (try running()) is .Ok(list) && list.is_empty() { return true }
+    if (try flstudio.Studio.close()).is_ok() { return true }
+    let _ = Guide.please(.ClosesFl, "Close FL Studio yourself now, as always. A project named BloodLabel-... is only a copy, which need not be saved.")
+    flstudio.Studio.wait_closed(300_000) ?? false
+}
+
+priv fn first_session(mut t: Tally, template: str, rounds: u64, mut copies: Vec<str>) needs { Guide, flstudio.Studio, flstudio.Machine, std.sys.Fs, std.sys.Clock } {
+    let since = now_ms()
+    if !note(mut t, "the start", since, try start(template, mut copies)) { return () }
+    let since = now_ms()
+    let _ = note(mut t, "the answers", since, try answers())
+    let since = now_ms()
+    let _ = note(mut t, "the tempo", since, try tempo())
+    let since = now_ms()
+    let _ = note(mut t, "the patterns", since, try patterns())
+    let since = now_ms()
+    let _ = note(mut t, "the transport", since, try transport())
+    let since = now_ms()
+    let _ = note(mut t, "the length of a beat", since, try beat())
+    let since = now_ms()
+    let _ = note(mut t, "the channels", since, try channels())
+    let since = now_ms()
+    let _ = note(mut t, "the mixer", since, try mixer())
+    let since = now_ms()
+    let _ = note(mut t, "the plugins", since, try plugins())
+    let since = now_ms()
+    let _ = note(mut t, "a heavy load", since, try heavy_load(rounds))
+    let since = now_ms()
+    let _ = note(mut t, "saving", since, try saving(copies[copies.len() - 1]))
+    let since = now_ms()
+    let _ = note(mut t, "small changes", since, try small_changes(copies[copies.len() - 1]))
+    let since = now_ms()
+    let _ = note(mut t, "closing", since, try closing())
+}
+
+priv fn start(template: str, mut copies: Vec<str>) -> Went needs { flstudio.Studio, flstudio.Machine, std.sys.Fs } fails { Wrong } {
+    let before = mark(template)
+    copies.push(done(try flstudio.Studio.start(template))?)
+    expect(mark(template) == before, "the template has changed")?
+    let list = running()?
+    expect(list.all({ r => r.token.is_some() }), "a process of FL Studio does not show that it is ours")?
+    let report = if flstudio.Studio.missing_plugin() { ". LOOK: FL Studio could not open a plugin of the template, and BloodLabel closed its report" } else { "" }
+    .Right { what: "FL Studio has the copy open. It has ${list.len()} process${if list.len() == 1 { "" } else { "es" }}, and all show that they are ours$report" }
+}
+
+/// The size of a file and when it was written.
+priv fn mark(path: str) -> Option<(u64, i64)> needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(path)) is .Ok(stat) { .Some((stat.len, stat.modified.ns)) } else { .None }
+}
+
+priv fn is_ready() -> bool needs { flstudio.Studio } { flstudio.Studio.check() is .Ready { .. } }
+
+/// How FL Studio is, without the title of a window.
+priv fn state_text() -> str needs { flstudio.Studio } {
+    match flstudio.Studio.state() {
+        .Blocked { .. } => "Blocked"
+        state => "$state"
+    }
+}
+
+priv fn answers() -> Went needs { flstudio.Studio, std.sys.Clock } fails { Wrong } {
+    let slowest: u64 = 0
+    let start = now_ms()
+    for _ in 0..20 {
+        let since = now_ms()
+        expect(is_ready(), "the state is ${state_text()}")?
+        slowest = std.num.max(slowest, now_ms() - since)
+    }
+    .Right { what: "20 questions took ${(now_ms() - start) / 20} ms each, the slowest $slowest ms" }
+}
+
+priv fn tempo() -> Went needs { flstudio.Studio } fails { Wrong } {
+    let before = done(try flstudio.Studio.tempo())?
+    let found: Vec<str> = []
+    for bpm in [120.5f64, 87.3, 120.0] {
+        let now = done(try flstudio.Studio.set_tempo(bpm))?
+        expect(is_near(now, bpm, 0.01), "$bpm came back as $now")?
+        found.push("$bpm came back as $now")
+    }
+    .Right { what: "it was ${short(before)}. ${std.text.join(found, ", ")}" }
+}
+
+/// Umlauts, quotes and an emoji have to arrive, too.
+priv const NAME: str = "BloodLabel Übung \"1\" 🎹"
+
+priv fn patterns() -> Went needs { flstudio.Studio, std.sys.Clock } fails { Wrong } {
+    let since = now_ms()
+    let before = done(try flstudio.Studio.patterns())?
+    let took = now_ms() - since
+    // Not a length that a new pattern has anyway.
+    let new = done(try flstudio.Studio.new_pattern("BloodLabel", 3))?
+    expect(new.beats == 3 && new.selected, "a new pattern of 3 beats has ${new.beats}")?
+    let changed = done(try flstudio.Studio.change_pattern(new.number, flstudio.PatternChange { name: .Some(NAME), beats: .Some(8) }))?
+    expect(changed.name == NAME, "a name with umlauts, quotes and an emoji came back changed")?
+    expect(changed.beats == 8, "8 beats came back as ${changed.beats}")?
+    expect(done(try flstudio.Studio.patterns())?.contains(changed), "the new pattern is not in the list")?
+    if new.number > 1 {
+        expect(done(try flstudio.Studio.select_pattern(1))?.selected, "pattern 1 is not selected")?
+        let _ = done(try flstudio.Studio.select_pattern(new.number))?
+    }
+    .Right { what: "${before.len()} read in $took ms. 8 beats came back as 8, and a name with umlauts, quotes and an emoji as it was" }
+}
+
+/// In the pattern that `patterns` has made, because in an empty song there is no position.
+priv fn transport() -> Went needs { flstudio.Studio, std.sys.Clock } fails { Wrong } {
+    for mode in [flstudio.Mode.Song, flstudio.Mode.Pattern] { let _ = done(try flstudio.Studio.set_transport(flstudio.TransportChange { mode: .Some(mode) }))? }
+    let there = done(try flstudio.Studio.set_transport(flstudio.TransportChange { position: .Some(0.5) }))?
+    let first = done(try flstudio.Studio.set_transport(flstudio.TransportChange { playing: .Some(true) }))?
+    pause(300)
+    expect(is_ready(), "while it plays the state is ${state_text()}")?
+    let second = done(try flstudio.Studio.transport())?
+    let last = done(try flstudio.Studio.set_transport(flstudio.TransportChange { playing: .Some(false) }))?
+    expect(first.position != second.position, "it plays, but the position does not move")?
+    expect(!last.playing, "it does not stop")?
+    .Right { what: "both modes. The position 0.5 came back as ${short(there.position)}. It played, and the title of the window still had our name" }
+}
+
+/// FL Studio's manual says that the length of a pattern is in beats, others say in steps. Reading back
+/// what was written cannot tell, but the time that the pattern takes can.
+priv fn beat() -> Went needs { flstudio.Studio, std.sys.Clock } fails { Wrong } {
+    let _ = done(try flstudio.Studio.set_tempo(120.0))?
+    let _ = done(try flstudio.Studio.set_transport(flstudio.TransportChange { mode: .Some(.Pattern), playing: .Some(true) }))?
+    // The first moments after the start do not count.
+    pause(200)
+    let start = now_ms()
+    let first = done(try flstudio.Studio.transport())?.position
+    let half = now_ms()
+    pause(1000)
+    let since = now_ms()
+    let second = done(try flstudio.Studio.transport())?.position
+    let end = now_ms()
+    let _ = done(try flstudio.Studio.set_transport(flstudio.TransportChange { playing: .Some(false) }))?
+    // Each position is from some moment during its call.
+    let seconds = ((since + end) - (start + half)).to_f64() / 2000.0
+    let way = if second >= first { second - first } else { second - first + 1.0 }
+    expect(way > 0.001, "it does not play, so there is nothing to measure")?
+    let beats = seconds * 2.0 / way
+    let text = "${std.f64.round(beats * 10.0) / 10.0}"
+    if is_near(beats, 8.0, 1.5) { return .Right { what: "8 beats are 8 beats: at 120 BPM the pattern played like one of $text" } }
+    fail Wrong { what: if is_near(beats, 32.0, 6.0) { "8 beats became about 32, so FL Studio counts pattern lengths in beats and not in steps" } else { "8 beats played like $text" } }
+}
+
+priv fn channels() -> Went needs { flstudio.Studio, std.sys.Clock } fails { Wrong } {
+    let since = now_ms()
+    let list = done(try flstudio.Studio.channels())?
+    let took = now_ms() - since
+    if list.is_empty() { return .Skipped { why: "the template has none" } }
+    let c = done(try flstudio.Studio.change_channel(0, flstudio.ChannelChange { name: .Some(NAME), volume: .Some(0.5), pan: .Some(-0.25), muted: .Some(true), track: .Some(1) }))?
+    expect(c.name == NAME && is_near(c.volume, 0.5, 0.002) && is_near(c.pan, -0.25, 0.002) && c.muted && c.track == 1, "a channel has other values than asked for")?
+    let back = done(try flstudio.Studio.change_channel(0, flstudio.ChannelChange { muted: .Some(false) }))?
+    expect(!back.muted, "a channel stays muted")?
+    .Right { what: "${list.len()} read in $took ms. Name, volume ${short(c.volume)}, pan ${short(c.pan)}, mute and track could be set" }
+}
+
+priv fn mixer() -> Went needs { Guide, flstudio.Studio, std.sys.Clock } fails { Wrong } {
+    let since = now_ms()
+    let list = done(try flstudio.Studio.tracks())?
+    let took = now_ms() - since
+    let lost = Guide.please(.LosesAnswer, "")
+    let _ = done(try flstudio.Studio.change_track(1, flstudio.TrackChange { pan: .Some(-0.25) }))?
+    let c = done(try flstudio.Studio.change_track(1, flstudio.TrackChange { name: .Some(NAME), volume: .Some(0.5), muted: .Some(true) }))?
+    expect(c.name == NAME && is_near(c.volume, 0.5, 0.002) && is_near(c.pan, -0.25, 0.002) && c.muted, "a mixer track has other values than asked for")?
+    let back = done(try flstudio.Studio.change_track(1, flstudio.TrackChange { muted: .Some(false) }))?
+    expect(!back.muted, "a mixer track stays muted")?
+    .Right { what: "${list.len()} tracks read in $took ms. Name, volume ${short(c.volume)}, pan ${short(c.pan)} and mute could be set${if lost { ", although one answer got lost" } else { "" }}" }
+}
+
+// --- Plugins ---
+
+/// How many mixer tracks are searched for effects. All of them would take long.
+priv const SEARCHED: u32 = 10
+/// How many plugins of channels and how many effects are read, and how many parameters are tried.
+priv const READ: u64 = 3
+priv const TRIED: u64 = 5
+
+priv fn plugins() -> Went needs { Guide, flstudio.Studio, std.sys.Clock } fails { Wrong } {
+    let found: Vec<flstudio.Plugin> = []
+    for c in done(try flstudio.Studio.channels())? { if c.plugin.is_some() && found.len() < READ { found.push(.Channel { index: c.index }) } }
+    let instruments = found.len()
+    for track in 0u32..SEARCHED + 1 {
+        for e in done(try flstudio.Studio.effects(track))? { if found.len() < instruments + READ { found.push(.Effect { track, slot: e.slot }) } }
+    }
+    if found.is_empty() { return .Skipped { why: "the template has none in its channels and the first $SEARCHED mixer tracks" } }
+    let texts: u64 = 0
+    let changed: u64 = 0
+    let tried: u64 = 0
+    for i in 0..found.len() {
+        let list = all_parameters(i + 1, found[i], mut texts)?
+        for k in 0..std.num.min(TRIED, list.len()) {
+            tried += 1
+            let before = list[k]
+            let asked = if before.value < 0.5 { 1.0 } else { 0.0 }
+            let now = done(try flstudio.Studio.set_parameter(found[i], before.index, asked))?
+            if !is_near(now.value, before.value, 0.0001) { changed += 1 }
+            let _ = done(try flstudio.Studio.set_parameter(found[i], before.index, before.value))?
+        }
+    }
+    expect(tried > 0, "no plugin has a parameter")?
+    expect(changed > 0, "none of $tried parameters took another value")?
+    .Right { what: "$changed of $tried parameters took another value. ${if texts > 0 { "$texts values came as a text" } else { "LOOK: no value came as a text. Do these plugins show any?" }}" }
+}
+
+/// Reads all parameters of plugin number `n` and prints how many there are and how long that took.
+priv fn all_parameters(n: u64, of: flstudio.Plugin, mut texts: u64) -> Vec<flstudio.Parameter> needs { Guide, flstudio.Studio, std.sys.Clock } fails { Wrong } {
+    let list: Vec<flstudio.Parameter> = []
+    let start = now_ms()
+    let slowest: u64 = 0
+    loop {
+        let since = now_ms()
+        let page = done(try flstudio.Studio.parameters(of, list.len().to_u32(), flstudio.MAX_PARAMETERS))?
+        slowest = std.num.max(slowest, now_ms() - since)
+        list.append_cloned(page)
+        if page.len() < flstudio.MAX_PARAMETERS.to_u64() { break }
+    }
+    let named = list.filter({ p => !p.name.is_empty() }).len()
+    let shown = list.filter({ p => !p.shown.is_empty() }).len()
+    texts += shown
+    Guide.print("         plugin $n, ${if of is .Channel { .. } { "an instrument" } else { "an effect" }}: ${list.len()} parameters, $named with a name and $shown with a text, in ${now_ms() - start} ms. The slowest ${flstudio.MAX_PARAMETERS} took $slowest ms")
+    list
+}
+
+// --- Many large orders ---
+
+/// Each round reads all mixer tracks, which are some 40 orders of nearly the full size, and sets the
+/// longest name there is and reads it `READS` times, which are large answers. After a minute it is enough.
+priv const ROUNDS: u64 = 60
+priv const READS: u64 = 10
+
+/// Others report that FL Studio froze when a script answered large messages while it played. Our script
+/// answers in another way because of that, and this shows whether it is enough.
+priv fn heavy_load(rounds: u64) -> Went needs { flstudio.Studio, std.sys.Clock } fails { Wrong } {
+    let .Some(pattern) = done(try flstudio.Studio.patterns())?.find({ p => p.name == NAME }) else { return .Skipped { why: "it needs the new pattern" } }
+    let number = pattern.number
+    let _ = done(try flstudio.Studio.set_transport(flstudio.TransportChange { mode: .Some(.Pattern), playing: .Some(true) }))?
+    let start = now_ms()
+    let slowest: u64 = 0
+    let made: u64 = 0
+    let tracks: u64 = 0
+    while made < rounds && now_ms() - start < 60_000 {
+        let since = now_ms()
+        tracks = done(try flstudio.Studio.tracks())?.len()
+        let long = std.text.repeat(if made % 2 == 0 { "🎹" } else { "🎵" }, 128)
+        let now = done(try flstudio.Studio.change_pattern(number, flstudio.PatternChange { name: .Some(long.clone()) }))?
+        expect(now.name == long, "a long name came back changed")?
+        for _ in 1..READS { expect(done(try flstudio.Studio.select_pattern(number))?.name == long, "a long name came back changed")? }
+        slowest = std.num.max(slowest, now_ms() - since)
+        made += 1
+    }
+    let took = now_ms() - start
+    expect(done(try flstudio.Studio.transport())?.playing, "it does not play any more")?
+    let _ = done(try flstudio.Studio.set_transport(flstudio.TransportChange { playing: .Some(false) }))?
+    let _ = done(try flstudio.Studio.change_pattern(number, flstudio.PatternChange { name: .Some(NAME) }))?
+    expect(is_ready(), "afterwards the state is ${state_text()}")?
+    .Right { what: "while it played, $made times all $tracks tracks and ${READS} times a name of 128 characters went through in $took ms, the slowest in $slowest ms" }
+}
+
+// --- Saving and closing ---
+
+priv fn saving(copy: str) -> Went needs { flstudio.Studio, std.sys.Fs, std.sys.Clock } fails { Wrong } {
+    expect(flstudio.Studio.check() == .Ready { changed: true }, "FL Studio does not say that there are changes: ${state_text()}")?
+    expect((try flstudio.Studio.close()) == .Err(.Unsaved), "closing with changes was not refused")?
+    let before = mark(copy)
+    let since = now_ms()
+    done(try flstudio.Studio.save())?
+    let took = now_ms() - since
+    let after = mark(copy)
+    expect(after is .Some(_) && after != before, "the file has not changed")?
+    done(try flstudio.Studio.save())?
+    expect(mark(copy) == after, "a second save has written again")?
+    .Right { what: "it took $took ms, and the file has changed. Closing before that was refused" }
+}
+
+/// Others report that FL Studio does not mark a new name of a pattern as a change. So nothing else is
+/// changed before each save here.
+priv fn small_changes(copy: str) -> Went needs { flstudio.Studio, std.sys.Fs } fails { Wrong } {
+    let .Some(pattern) = done(try flstudio.Studio.patterns())?.find({ p => p.name == NAME }) else { return .Skipped { why: "it needs the new pattern" } }
+    let number = pattern.number
+    let _ = done(try flstudio.Studio.change_pattern(number, flstudio.PatternChange { name: .Some("BloodLabel") }))?
+    saves(copy, "a new name of a pattern")?
+    let _ = done(try flstudio.Studio.set_transport(flstudio.TransportChange { mode: .Some(.Song) }))?
+    saves(copy, "the song mode")?
+    let _ = done(try flstudio.Studio.set_transport(flstudio.TransportChange { mode: .Some(.Pattern) }))?
+    let _ = done(try flstudio.Studio.change_pattern(number, flstudio.PatternChange { name: .Some(NAME) }))?
+    saves(copy, "the old name of a pattern")?
+    .Right { what: "only a new name of a pattern was saved, and so was only another mode" }
+}
+
+/// Saves after a change and looks whether the file is another one.
+priv fn saves(copy: str, change: str) needs { flstudio.Studio, std.sys.Fs } fails { Wrong } {
+    let before = mark(copy)
+    match try flstudio.Studio.save() {
+        .Ok(_) => {}
+        .Err(e) => fail Wrong { what: "$change was not saved: ${plain(e)}" }
+    }
+    expect(mark(copy) != before, "$change was not saved, although FL Studio says so")?
+}
+
+priv fn closing() -> Went needs { flstudio.Studio, flstudio.Machine } fails { Wrong } {
+    done(try flstudio.Studio.close())?
+    expect(running()?.is_empty(), "a process of FL Studio is left")?
+    .Right { what: "FL Studio has ended without a question" }
+}
+
+// --- With the hands of a person ---
+
+priv fn second_session(mut t: Tally, saved: str, mut copies: Vec<str>) needs { Guide, flstudio.Studio, flstudio.Machine, std.sys.Fs, std.sys.Clock } {
+    let since = now_ms()
+    if note(mut t, "the second start", since, try start(saved, mut copies)) {
+        if t.right.contains("saving") {
+            let since = now_ms()
+            let _ = note(mut t, "what was saved", since, try what_was_saved())
+        }
+        let since = now_ms()
+        let _ = note(mut t, "a dialog", since, try dialog())
+        let since = now_ms()
+        let _ = note(mut t, "the MIDI output", since, try midi_output())
+        let since = now_ms()
+        let _ = note(mut t, "another project", since, try another_project())
+    }
+    // After another project nothing works any more in the old one, so this needs a new one.
+    if let_go() && Guide.agree(.SaveAs, "This starts FL Studio once more, to see whether BloodLabel notices File > Save As.") {
+        let since = now_ms()
+        if note(mut t, "the third start", since, try start(saved, mut copies)) {
+            let since = now_ms()
+            let _ = note(mut t, "a save as another file", since, try save_as(copies[copies.len() - 1]))
+        }
+    }
+    if let_go() {
+        let since = now_ms()
+        let _ = note(mut t, "your own FL Studio", since, try own_studio(saved))
+    }
+}
+
+/// Whether the changes of the first copy are in the file.
+priv fn what_was_saved() -> Went needs { flstudio.Studio } fails { Wrong } {
+    expect(is_near(done(try flstudio.Studio.tempo())?, 120.0, 0.01), "the tempo is another one")?
+    let kept = done(try flstudio.Studio.patterns())?.filter({ p => p.name == NAME && p.beats == 8 })
+    expect(kept.len() == 1, "the new pattern is not there")?
+    let track = done(try flstudio.Studio.tracks())?[1].clone()
+    expect(track.name == NAME && is_near(track.volume, 0.5, 0.002) && is_near(track.pan, -0.25, 0.002), "the mixer track is another one")?
+    .Right { what: "tempo, pattern and mixer track are there again" }
+}
+
+/// Looks for some seconds until FL Studio is as `right` says.
+priv fn comes(right: flstudio.State -> bool) -> bool needs { flstudio.Studio, std.sys.Clock } {
+    for _ in 0..20 {
+        if right(flstudio.Studio.check()) { return true }
+        pause(250)
+    }
+    false
+}
+
+priv fn unwanted() -> Went { .Skipped { why: "you did not want it" } }
+
+priv fn dialog() -> Went needs { Guide, flstudio.Studio, std.sys.Clock } fails { Wrong } {
+    if !Guide.please(.OpensDialog, "In FL Studio choose File > Open, and leave that window open.") { return unwanted() }
+    let asked = now_ms()
+    expect(comes({ s => s is .Blocked { .. } }), "FL Studio does not say that it waits: ${state_text()}")?
+    let took = now_ms() - asked
+    let refused = (try flstudio.Studio.set_tempo(99.0)) is .Err(.Blocked { .. })
+    let _ = Guide.please(.ClosesDialog, "Cancel that window.")
+    expect(comes({ s => s is .Ready { .. } }), "FL Studio still waits: ${state_text()}")?
+    expect(refused && !is_near(done(try flstudio.Studio.tempo())?, 99.0, 0.01), "a change was not refused while the window was open")?
+    .Right { what: "nothing was changed while the window was open, and it goes on afterwards. It took $took ms to notice the window. 1000 ms or more mean that the script is silent while a window is open, less that it answers" }
+}
+
+priv fn midi_output() -> Went needs { Guide, flstudio.Studio, std.sys.Clock } fails { Wrong } {
+    if !Guide.please(.SwitchesOutputOff, "In FL Studio switch off `Enable MIDI output`, in the menu Options. If it is not there, type skip.") { return unwanted() }
+    let answers: u64 = 0
+    for _ in 0..3 {
+        if (try flstudio.Studio.tempo()).is_ok() { answers += 1 }
+    }
+    let _ = Guide.please(.SwitchesOutputOn, "Switch `Enable MIDI output` on again.")
+    expect(comes({ s => s is .Ready { .. } }), "FL Studio does not answer any more: ${state_text()}")?
+    .Right { what: if answers == 0 { "it is needed: without it no answer came" } else { "it is NOT needed: without it $answers of 3 answers came" } }
+}
+
+priv fn another_project() -> Went needs { Guide, flstudio.Studio, flstudio.Machine, std.sys.Clock } fails { Wrong } {
+    if !Guide.please(.OpensProject, "In FL Studio choose File > New, or open a project that you do not need.") { return unwanted() }
+    expect(comes({ s => s == .NotOurs { whose: .TakenOver } }), "it was not noticed: ${state_text()}")?
+    refuses_all()?
+    .Right { what: "it was not changed, saved or closed" }
+}
+
+/// The title of the window most likely stays the same, so this is the hardest case to notice.
+priv fn save_as(copy: str) -> Went needs { Guide, flstudio.Studio, flstudio.Machine, std.sys.Fs, std.sys.Clock } fails { Wrong } {
+    let _ = done(try flstudio.Studio.set_tempo(101.0))?
+    let before = mark(copy)
+    if !Guide.please(.SavesAs, "In FL Studio choose File > Save as, go to another folder where you will find the file again, and keep the name. You can delete that file after the tour.") { return unwanted() }
+    expect(comes({ s => s == .NotOurs { whose: .TakenOver } }), "it was not noticed: ${state_text()}")?
+    refuses_all()?
+    expect(mark(copy) == before, "the copy was written")?
+    .Right { what: "it was noticed, and nothing was changed, saved or closed after it" }
+}
+
+/// Whether nothing works any more in a project that is not ours.
+priv fn refuses_all() needs { flstudio.Studio, flstudio.Machine } fails { Wrong } {
+    let taken: flstudio.Error = .NotOurs { whose: .TakenOver }
+    expect((try flstudio.Studio.set_tempo(99.0)).err() == .Some(taken.clone()), "a change was not refused")?
+    expect((try flstudio.Studio.save()).err() == .Some(taken.clone()), "saving was not refused")?
+    expect((try flstudio.Studio.close()).err() == .Some(taken), "closing was not refused")?
+    expect(!running()?.is_empty(), "FL Studio is gone")?
+}
+
+priv fn own_studio(template: str) -> Went needs { Guide, flstudio.Studio, flstudio.Machine } fails { Wrong } {
+    if !Guide.please(.StartsOwn, "Start FL Studio yourself as always, and wait until it is ready.") { return unwanted() }
+    let user: flstudio.Error = .NotOurs { whose: .User }
+    let before = running()?.len()
+    let refused = (try flstudio.Studio.start(template)).err() == .Some(user)
+    let after = running()?.len()
+    expect(refused, "a start was not refused while yours runs")?
+    expect(before > 0 && after == before, "the number of processes has changed")?
+    .Right { what: "nothing was started or sent. Look at it: nothing may have changed there" }
+}

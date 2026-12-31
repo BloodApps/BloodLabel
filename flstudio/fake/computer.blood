@@ -17,7 +17,7 @@ pub layer Fake.Computer: flstudio.Machine needs { Fake, std.sys.Fs } {
         // `Fake` has no files of its own, so a saved project reaches the disk here.
         for file in Fake.written() {
             let path = file[2..file.len()].clone().replace("\\", "/")
-            std.sys.write_text(path, "${std.text.from_utf8_lossy(std.sys.Fs.read(path) ?? [])} saved")?
+            std.sys.write_text(path, "${std.text.from_utf8_lossy(std.sys.Fs.read(path) ?? [])}$SAVED")?
         }
         running
     }
@@ -29,7 +29,8 @@ pub layer Fake.Computer: flstudio.Machine needs { Fake, std.sys.Fs } {
         // A file that is not there opens nothing.
         if at + 1 < words.len() && std.sys.Fs.exists(unix(prefix_of(words), words[at + 1]))? { file = .Some(words[at + 1].clone()) }
         if at + 1 < words.len() && file.is_none() { return () }
-        Fake.start(token, file)
+        let saved = if file is .Some(f) { std.text.from_utf8_lossy(std.sys.Fs.read(unix(prefix_of(words), f))?).contains(SAVED) } else { false }
+        Fake.start(token, file, saved)
     }
     fn run(words: Vec<str>, limit_ms: u64) -> flstudio.Ran fails { std.sys.IoError } {
         let .Some(at) = words.find_index({ w => w == "wine" }) else { return ended(127) }
@@ -40,6 +41,9 @@ pub layer Fake.Computer: flstudio.Machine needs { Fake, std.sys.Fs } {
         move ran
     }
 }
+
+/// The fake FL Studio adds this to a project file when it saves.
+priv const SAVED: str = " saved"
 
 priv fn turned_off() -> bool needs { Fake } {
     Fake.turn_off()

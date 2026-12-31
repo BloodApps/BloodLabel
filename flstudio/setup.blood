@@ -108,6 +108,29 @@ priv fn do_plan_install(place: Place, folder: str) -> Vec<Change> needs { std.sy
     changes_to_install(now, edits)
 }
 
+/// All settings of this FL Studio, a line for each key and each value, and the files in the folder of
+/// our script. Comparing two of these shows what has changed between them. The lines have names of
+/// devices and folders of the user: do not show or store them. Changes nothing.
+pub fn settings_of(place: Place, folder: str) -> Vec<str> needs { std.sys.Fs, Machine } fails { Error } {
+    try { do_settings_of(place, folder)? } catch {
+        std.sys.IoError { kind, .. } => fail trouble(kind)
+        e => fail e
+    }
+}
+
+priv fn do_settings_of(place: Place, folder: str) -> Vec<str> needs { std.sys.Fs, Machine } fails { Error, std.sys.IoError } {
+    let now = look(place, folder)?
+    let lines: Vec<str> = []
+    for key in now.keys {
+        // Below the key of this FL Studio.
+        let path = key.path[std.num.min(now.root.len() + 1, key.path.len())..key.path.len()].clone()
+        lines.push(path.clone())
+        for value in key.values { lines.push("$path\\${value.name} = ${value.data}") }
+    }
+    if now.script is .Some(f) && is_dir(f) { for entry in std.sys.Fs.list(f)? { lines.push("file ${entry.name}") } }
+    lines
+}
+
 /// Installs the script and its MIDI assignment, and returns what changed. FL Studio uses them from
 /// its next start on. Fails with `NotOurs` if any FL Studio runs, and with `NotSetUp` if this one
 /// never ran. After any other failure `remove` undoes what was done, or `install` can be repeated.

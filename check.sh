@@ -156,6 +156,7 @@ for program in $programs; do
     scene.example) [ "$(uname -s)" = Linux ] || continue ;;
     flstudio_try)
       limited "$out" </dev/null
+      limited "$out" midi </dev/null
       # The only Python here. It runs inside FL Studio, so this finds no more than wrong syntax.
       "$out" script >build/device_BloodLabel.py
       if ! has python3; then echo "FL Studio: the script was NOT compiled (it needs python3)"

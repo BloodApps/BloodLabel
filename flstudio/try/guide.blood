@@ -1,0 +1,107 @@
+namespace flstudio_try
+
+// Whoever sits in front of the computer: a person, or for the fake a program that plays one.
+
+/// What the tour asks before it goes on.
+@derive(Copy, Eq, Show)
+pub enum Ask { Install, Start, StartAgain, SaveAs, Remove }
+
+/// What only a person can do in FL Studio.
+@derive(Copy, Eq, Show)
+pub enum Hand {
+    OpensDialog,
+    ClosesDialog,
+    SwitchesOutputOff,
+    SwitchesOutputOn,
+    /// Opens another project in our FL Studio.
+    OpensProject,
+    /// Saves our project under the same name in another folder.
+    SavesAs,
+    /// Starts an FL Studio of their own.
+    StartsOwn,
+    ClosesFl,
+    /// The next answer of FL Studio gets lost. No person can do that.
+    LosesAnswer,
+}
+
+/// Whoever answers the questions of the tour.
+pub shareable service Guide {
+    fn print(text: str)
+    /// Whether the person agrees. Only a typed "yes" does.
+    fn agree(what: Ask, question: str) -> bool
+    /// Asks the person to do something. False: they do not want to, or cannot.
+    fn please(what: Hand, wish: str) -> bool
+}
+
+/// The person at the terminal.
+pub layer Guide.Terminal: Guide needs { std.sys.Stdio } {
+    let input: std.sync.Mutex<std.io.StdinLineReader> = open_input()
+
+    fn print(text: str) { say(text) }
+    fn agree(_what: Ask, question: str) -> bool { answer(input, "$question\nType yes to go on: ") == "yes" }
+    fn please(what: Hand, wish: str) -> bool {
+        if what == .LosesAnswer { return false }
+        let said = answer(input, "$wish\nPress Enter when that is done, or type skip: ")
+        said != "skip" && said != "no"
+    }
+}
+
+priv fn open_input() -> std.sync.Mutex<std.io.StdinLineReader> { std.sync.Mutex.new(std.io.StdinLineReader.new(std.io.Options {})) }
+
+/// The line that the person types, or "no" when there is no more input.
+priv fn answer(input: std.sync.Mutex<std.io.StdinLineReader>, question: str) -> str needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out(question) ?? ()
+    let line: Option<str> = input.with { mut r => r.next_line() ?? .None }
+    if line is .Some(text) { text.trim() } else { "no" }
+}
+
+/// How the fake tour goes. By default everybody agrees and nothing goes wrong.
+pub struct Plan {
+    /// Questions with "no" as the answer.
+    pub no: Vec<Ask> = []
+    /// Nobody helps.
+    pub unwilling: bool = false
+    /// Things that the person says they have done, but have not.
+    pub lazy: Vec<Hand> = []
+    /// What goes wrong after the "yes" to a question.
+    pub spoil: Vec<(Ask, flstudio_fake.Fault)> = []
+    /// What goes wrong after a part of the tour that was right.
+    pub after: Vec<(str, flstudio_fake.Fault)> = []
+    /// How FL Studio is from then on.
+    pub sets: Vec<(Ask, flstudio_fake.Setting)> = []
+    /// The template has no channels and plugins.
+    pub bare: bool = false
+}
+
+/// Plays the person for the fake FL Studio.
+pub layer Guide.Puppet(plan: Plan): Guide needs { flstudio_fake.Fake, std.sys.Stdio } {
+    fn print(text: str) {
+        say(text)
+        for s in plan.after { if text.starts_with("right    ${s.0}: ") { flstudio_fake.Fake.fault(s.1) } }
+    }
+    fn agree(what: Ask, question: str) -> bool {
+        if plan.no.contains(what) { return false }
+        for s in plan.spoil { if s.0 == what { flstudio_fake.Fake.fault(s.1) } }
+        for s in plan.sets { if s.0 == what { flstudio_fake.Fake.set(s.1) } }
+        say(question)
+        true
+    }
+    fn please(what: Hand, _wish: str) -> bool {
+        if plan.unwilling && what != .ClosesFl && what != .LosesAnswer { return false }
+        if plan.lazy.contains(what) { return true }
+        match what {
+            .OpensDialog => flstudio_fake.Fake.set(.Waits { ms: 100_000_000, window: "Example private window" }),
+            .ClosesDialog => flstudio_fake.Fake.set(.Waits { ms: 0, window: "Example window" }),
+            // Then nothing answers any more, as if FL Studio hung.
+            .SwitchesOutputOff => flstudio_fake.Fake.fault(.Hang { ms: 100_000_000 }),
+            .SwitchesOutputOn => flstudio_fake.Fake.fault(.Hang { ms: 0 }),
+            .OpensProject => flstudio_fake.Fake.user(.OpensProject { title: "Example private song" }),
+            // Into the home folder of the fake.
+            .SavesAs => flstudio_fake.Fake.user(.SavesAs { file: "Z:\\home\\a\\${flstudio_fake.Fake.world().title.replace(" - FL Studio", "")}" }),
+            .StartsOwn => flstudio_fake.Fake.user(.StartsOwn { unsaved: true }),
+            .ClosesFl => flstudio_fake.Fake.user(.ClosesFl),
+            .LosesAnswer => flstudio_fake.Fake.fault(.LoseAnswer),
+        }
+        true
+    }
+}

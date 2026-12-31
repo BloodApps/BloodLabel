@@ -30,6 +30,13 @@ test "save writes the copy and nothing else" {
             assert Studio.state() == .Ready { changed: false }
             assert size_of(copy) > before && runs_of("save") == 1
             assert std.sys.Fs.read_text(TEMPLATE)? == "an example, not a real project"
+            // What was saved is there when a copy of it is opened.
+            Studio.close()?
+            let _ = Studio.start(copy)?
+            assert Studio.tempo()? == 121.0
+            Studio.close()?
+            let _ = Studio.start(TEMPLATE)?
+            assert Studio.tempo()? == 130.0
         }
     }
 }

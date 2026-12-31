@@ -558,3 +558,16 @@ test "settings that a killed program has left are deleted" {
         for path in mine { assert std.sys.Fs.exists(path)? }
     }
 }
+
+test "the settings can be compared before and after" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        let before = settings_of(place, FOLDER)?
+        assert before.contains("Devices\\MIDI input\\Übungs-Klavier\\Port = \"7\"") && before.contains("Devices\\MIDI input")
+        let _ = install(place, FOLDER)?
+        let with = settings_of(place, FOLDER)?
+        assert with.contains("Devices\\MIDI input\\BloodLabel - to FL\\ScriptFolder = \"BloodLabel\"") && with.contains("file device_BloodLabel.py")
+        let _ = remove(place, FOLDER)?
+        assert settings_of(place, FOLDER)? == before
+    }
+}
