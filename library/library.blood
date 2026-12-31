@@ -129,6 +129,44 @@ pub fn Library.create_artist(lib: Library, move artist: Artist) -> Entry<Artist>
     create_folder(lib, lib.root, name, Shape { file: "artist.json", subfolder: "songs" }, move artist)?
 }
 
+/// Copies `artist` into a new folder under `name`. The copy keeps the words, members, colours
+/// and picture, and other files in the artist folder. Songs stay with the original, so the copy
+/// starts with an empty `songs` folder. Names that start with a dot and links are left out.
+/// Never changes the original. If the folder name is taken, the copy gets ` (2)` and so on.
+/// Fails with `Missing` if the artist is gone, and with `Link` if its folder is a link.
+pub fn Library.copy_artist(lib: Library, artist: Entry<Artist>, name: str) -> Entry<Artist> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    let folder = artist.folder()
+    if is_link(folder)? { fail .Link { path: folder.clone() } }
+    // What the file says counts. The caller can have changed `artist.value`.
+    let source = read_entry<Artist>(artist.file)?
+    let value = source.value
+    value.name = name.clone()
+    let old = parsed(source.file, source.seen.view_of())?
+    let text = to_text("$folder/artist.json", value, old)?
+    let seen = std.bytes.of_str(text)
+    let slot = staging(lib)?
+    defer discard(slot)
+    let new = "$slot/new"
+    std.sys.Fs.create_dir(new)?
+    std.sys.Fs.write_durable("$new/artist.json", seen.view_of(), std.os.SyncMode.Stable)?
+    std.sys.Fs.create_dir("$new/songs")?
+    copy_artist_files(folder, new)?
+    sync_dir(new)?
+    let placed = place_folder(new, lib.root, folder_name(name))?
+    Entry { value: move value, file: "$placed/artist.json", seen: move seen }
+}
+
+/// Copies the files of an artist folder, except `artist.json` and `songs`. Links and names that
+/// start with a dot stay behind.
+priv fn copy_artist_files(from: str, to: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for item in list_or_empty(from)? {
+        if item.name.starts_with(".") || item.name == "artist.json" || item.name == "songs" { continue }
+        if item.kind is .File { copy_durable("$from/${item.name}", "$to/${item.name}")? }
+    }
+}
+
 /// Saves `artist`, then names its folder after its name. Songs that were read before still have
 /// the old folder, so list them again. If only the second step fails, the new name is saved and
 /// `artist` can be used further.
