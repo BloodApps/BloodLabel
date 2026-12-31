@@ -9,6 +9,7 @@ priv const SMALL: ui.Size = ui.Size { w: 320.0, h: 640.0 }
 
 priv fn small_label(language: Language) -> App {
     let s = App.new(language, "/l", "/users/x", false, 0)
+    s.system = .Android
     s.jobs = []
     let sound: library.Sound = library.Sound { path: "/l/a/songs/Paper Boats/song.wav", format: .Some(.Wav), bytes: 33_000_000, seconds: .Some(189) }
     s.answer(.Bands { bands: [
@@ -109,6 +110,7 @@ test "the form for a new band fills the phone, and the cross closes it" {
 
 test "the first start on a phone has two steps and two writers" {
     let s = App.new(.German, "/l", "/users/x", false, 0)
+    s.system = .Android
     s.start_setup()
     let d = phone_shown(mut s, PHONE)
     assert phone_faults(d, "first start") == ""

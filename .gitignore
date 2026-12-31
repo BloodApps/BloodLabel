@@ -29,6 +29,7 @@ BloodLabel/
 *.pem
 *.key
 client_secret*.json
+google-client*.json
 credentials*.json
 token*.json
 

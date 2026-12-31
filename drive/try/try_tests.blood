@@ -1,0 +1,74 @@
+namespace drive_try
+
+/// What the terminal showed.
+priv shareable service Shown { fn text() -> str }
+
+/// Gives these answers one after another, then no more input.
+priv layer Script(answers: Vec<str>): Console, Shown {
+    let next: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    let shown: std.sync.Mutex<str> = std.sync.Mutex.new("")
+
+    fn print(text: str) {
+        shown.with { mut s =>
+            s.push(text)
+            s.push("\n")
+        }
+    }
+    fn ask(question: str) -> Option<str> {
+        shown.with { mut s => s.push(question) }
+        answers.get_cloned(next.fetch_add(1, .SeqCst))
+    }
+    fn text() -> str { shown.with { mut s => s.clone() } }
+}
+
+priv bundle Desk = { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.MemFs, std.tasks.PoolTasks, web.Curl, drive_fake.Fake.Live }
+
+test "every command works, and nothing shows a token or the user" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            std.sys.write_text("/client.json", drive_fake.client_file())?
+            let site = drive.Site.local(drive_fake.Fake.port(), ["/client.json"])
+            let answers: Vec<str> = ["state", "check", "sign-in", "connect", "check", "disconnect here", "connect", "disconnect everywhere", "yes", "sign-out here", "nonsense", "quit", "sign-in"]
+            provide { drive.Drive.Live(site), Script(answers) } {
+                real("/client.json")
+                let shown = Shown.text()
+                for line in ["Nobody is signed in", "Did not work: Error.SignedOut", "Agree in your browser", "Signed in, Drive is Off", "Signed in, Drive is On", "Drive answers", "Google has ended all access"] {
+                    assert shown.contains(line)
+                }
+                assert !drive_fake.shows_secret(shown)
+                assert !shown.contains("Example Person") && !shown.contains("example.com")
+                assert drive_fake.Fake.counts() == drive_fake.Counts { sign_ins: 3, renewals: 0, revoked: 1 }
+            }
+        }
+    }
+}
+
+test "access everywhere is only ended after the typed yes" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            std.sys.write_text("/client.json", drive_fake.client_file())?
+            let site = drive.Site.local(drive_fake.Fake.port(), ["/client.json"])
+            let answers: Vec<str> = ["connect", "disconnect everywhere", "y", "sign-out everywhere", "", "check"]
+            provide { drive.Drive.Live(site), Script(answers) } {
+                real("/client.json")
+                assert drive_fake.Fake.counts().revoked == 0
+                assert Shown.text().contains("Drive answers")
+            }
+        }
+    }
+}
+
+test "a missing client file is explained with its place" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        let site = drive.Site.local(drive_fake.Fake.port(), ["/client.json"])
+        provide { drive.Drive.Live(site), Script(["sign-in"]) } {
+            real("/client.json")
+            assert Shown.text().contains("The client file is Missing: /client.json")
+            assert drive_fake.Fake.seen().is_empty()
+        }
+    }
+}

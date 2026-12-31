@@ -61,12 +61,18 @@ test "the filters work together with the search" {
 }
 
 test "a size is short and in the unit that fits" {
-    assert size_text(0) == "1 KB"
-    assert size_text(410_000) == "410 KB"
-    assert size_text(9_600_000) == "9.6 MB"
-    assert size_text(9_949_999) == "9.9 MB"
-    assert size_text(9_950_000) == "10 MB"
-    assert size_text(33_400_000) == "33 MB"
+    assert size_text(0, .English) == "1 KB"
+    assert size_text(410_000, .English) == "410 KB"
+    assert size_text(9_600_000, .English) == "9.6 MB"
+    assert size_text(9_949_999, .English) == "9.9 MB"
+    assert size_text(9_950_000, .English) == "10 MB"
+    assert size_text(33_400_000, .English) == "33 MB"
+}
+
+test "a size has a comma in German" {
+    assert size_text(9_600_000, .German) == "9,6 MB"
+    assert size_text(410_000, .German) == "410 KB"
+    assert size_text(33_400_000, .German) == "33 MB"
 }
 
 test "the songs of the label come with their source and whether their sound is there" {
