@@ -562,7 +562,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.bands = move bands
             s.forget_gone_band()
             s.tidy_loads()
-            s.leave_gone_format()
+            s.leave_gone_stops()
             s.label = .Ready
             s.known = true
             if unreadable > 0 && unreadable != s.told_unreadable { let _ = s.notify(.Warn, s.language.count(.UnreadableOne, .UnreadableMany, unreadable)) }
@@ -1030,9 +1030,10 @@ priv fn App.drop_menu(mut s: App) {
     s.go_to(.AllSongs)
 }
 
-// The label can have changed so that a row has no choice of a format any more: the keyboard goes
-// to the button of that row.
-priv fn App.leave_gone_format(mut s: App) {
+// The label can have changed so that a row has no choice of a format any more, or the open question
+// no chips: the keyboard goes to the button of that row, or to Cancel.
+priv fn App.leave_gone_stops(mut s: App) {
+    if s.focus is .Format { ix: _ } && s.question is .Some(q) && !s.asks_format(q.song) { s.go_to(.Cancel) }
     if s.focus is .SongFormat { ix } {
         let places = s.shown_songs()
         if !(ix < places.len() && s.has_format(places[ix])) { s.go_to(.Song { ix }) }

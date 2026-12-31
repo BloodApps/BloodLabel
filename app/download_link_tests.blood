@@ -690,3 +690,23 @@ test "the job that switches formats uses the other file" {
         }
     }
 }
+
+test "a yes for one format keeps the doubt about an earlier yes for the other" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                suno_fake.Fake.set(.SongNeedsCredit { on: true })
+                std.sys.Fs.write("$song/.credit-song-1", std.bytes.of_str("mp3").view_of().to_vec())?
+                assert arrived_as(downloaded([get_yes(label, song, .Wav)]), song, "song.wav")
+                assert std.sys.Fs.read("$song/.credit-song-1")?.view_of() == std.bytes.of_str("mp3").view_of()
+            }
+        }
+    }
+}

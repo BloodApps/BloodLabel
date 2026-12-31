@@ -12,7 +12,8 @@
 /// - `.download-<time>`: a file that is being loaded. Each download has its own, because a
 ///   second copy of the app can load the same song. One left behind is removed after a day.
 /// - `.unsaved-<version>`: a whole file that could not be saved. The next try saves it.
-/// - `.credit-<version>`: a yes may have cost a credit and no file came. It holds `wav` or `mp3`.
+/// - `.credit-<version>`: a yes may have cost a credit and no file came. It holds `wav`, `mp3` or
+///   both: the formats whose yes is in doubt.
 namespace app
 
 /// What the task for downloads is to do.
@@ -134,10 +135,17 @@ priv fn get_sound(label: str, song: str, format: suno.AudioFormat, yes: bool, as
     }
 }
 
-// Notes that a yes for the version `id` as `format` may cost a credit. Says whether it is written.
-priv fn write_note(song: str, id: str, format: suno.AudioFormat) -> bool needs { std.sys.Fs } {
-    let note = std.bytes.of_str(if format is .Mp3 { "mp3" } else { "wav" })
-    (try std.sys.Fs.write_durable("$song/$CREDIT-$id", note.view_of(), std.os.SyncMode.Stable)) is .Ok(_)
+// Notes beside the song for which formats a yes for the version `id` may have cost a credit. With
+// none, the note goes. Says whether it is written.
+priv fn write_note(song: str, id: str, formats: Vec<library.SoundFormat>) -> bool needs { std.sys.Fs } {
+    let path = "$song/$CREDIT-$id"
+    if formats.is_empty() {
+        std.sys.Fs.remove(path) ?? ()
+        return true
+    }
+    let text = if formats.len() > 1 { "wav mp3" } else if formats[0] == .Mp3 { "mp3" } else { "wav" }
+    let note = std.bytes.of_str(text)
+    (try std.sys.Fs.write_durable(path, note.view_of(), std.os.SyncMode.Stable)) is .Ok(_)
 }
 
 /// Makes the file of `format` the one that is used for the song in the folder `song` of the label
@@ -156,12 +164,16 @@ priv fn Answer.or_failed(move answer: Answer, song: str) -> Answer {
     if answer is .SwitchFailed { .DownloadFailed { song: song.clone(), problem: .Disk } } else { answer }
 }
 
-// The format that a yes for the version `id` was for, if it may have cost a credit.
-priv fn paid_format(song: str, id: str) -> Option<suno.AudioFormat> needs { std.sys.Fs } {
+// The formats that a yes for the version `id` was for, while it may have cost a credit. A note that
+// cannot be read counts as one for WAV: the doubt stays.
+priv fn noted(song: str, id: str) -> Vec<library.SoundFormat> needs { std.sys.Fs } {
     let path = "$song/$CREDIT-$id"
-    if !(std.sys.Fs.exists(path) ?? false) { return .None }
-    let .Ok(text) = try std.sys.Fs.read(path) else { return .Some(.Wav) }
-    if text.view_of() == std.bytes.of_str("mp3").view_of() { .Some(.Mp3) } else { .Some(.Wav) }
+    if !(std.sys.Fs.exists(path) ?? false) { return [] }
+    let text = std.sys.Fs.read_text(path) ?? "wav"
+    let out: Vec<library.SoundFormat> = []
+    if text.contains("wav") || !text.contains("mp3") { out.push(.Wav) }
+    if text.contains("mp3") { out.push(.Mp3) }
+    out
 }
 
 // Removes what was kept for the version `id`, once its sound is in the label.
@@ -170,12 +182,13 @@ priv fn forget(song: str, id: str, about: library.About) needs { std.sys.Fs } {
     std.sys.Fs.remove("$song/$UNSAVED-$id") ?? ()
 }
 
-// Removes the note about a credit once the file it was for is here. A file of the other format says
-// nothing about that yes.
+// Takes the formats whose file is here out of the note about a credit. A file of the other format
+// says nothing about that yes.
 priv fn settle_note(song: str, id: str, about: library.About) needs { std.sys.Fs } {
-    let .Some(paid) = paid_format(song, id) else { return }
-    let kind: library.SoundFormat = if paid is .Mp3 { .Mp3 } else { .Wav }
-    if about.formats.contains(kind) { std.sys.Fs.remove("$song/$CREDIT-$id") ?? () }
+    let older = noted(song, id)
+    let left: Vec<library.SoundFormat> = []
+    for format in older { if !about.formats.contains(format) { left.push(format) } }
+    if left.len() != older.len() { let _ = write_note(song, id, left) }
 }
 
 // Whether this answer to a yes says for certain that no credit was spent.
@@ -205,13 +218,16 @@ priv fn file_at(song: str, id: str, format: suno.AudioFormat, yes: bool, closing
                     .Err(e) => return .Failed { problem: download_problem(e) },
                 }
                 if left == .Some(0) { return .Failed { problem: .NoCredits } }
-                let older = paid_format(song, id)
-                if !agreed { return .Ask { left, again: older is .Some(_) } }
+                let older = noted(song, id)
+                if !agreed { return .Ask { left, again: !older.is_empty() } }
                 agreed = false
                 // Written before the yes goes out: until the file is in the label, nobody knows
                 // for sure whether it cost a credit, also after the app was closed. Without this
                 // note nothing is spent.
-                if !write_note(song, id, format) { return .Failed { problem: .Disk } }
+                let kind: library.SoundFormat = if format is .Mp3 { .Mp3 } else { .Wav }
+                let doubt = older.clone()
+                if !doubt.contains(kind) { doubt.push(kind) }
+                if !write_note(song, id, doubt) { return .Failed { problem: .Disk } }
                 match move (try suno.Suno.accept(move offer)) {
                     .Ok(.Ready { link }) => .Some(link),
                     .Ok(.Processing) => .None,
@@ -219,12 +235,7 @@ priv fn file_at(song: str, id: str, format: suno.AudioFormat, yes: bool, closing
                     .Ok(.NeedsCredit { offer: _ }) => return .Ask { left, again: true },
                     .Err(e) => {
                         // Nothing was spent: the note is again what it was.
-                        if refused(e) {
-                            match older {
-                                .Some(before) => { let _ = write_note(song, id, before) }
-                                .None => std.sys.Fs.remove("$song/$CREDIT-$id") ?? (),
-                            }
-                        }
+                        if refused(e) { let _ = write_note(song, id, older) }
                         return .Failed { problem: download_problem(e) }
                     }
                 }

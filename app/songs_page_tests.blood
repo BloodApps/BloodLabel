@@ -1023,6 +1023,8 @@ test "the question offers no format whose file is here already" {
     d.turn(mut s)
     assert s.dialog == .Some(.Credit)
     assert s.id_of(.Format { ix: 0 }) is .None && s.id_of(.Format { ix: 1 }) is .None
+    // Without the chips the question still says which file the credit is for.
+    assert said(d, "As MP3") && s.credit_words().ends_with("As MP3")
     // Tab goes between the two answers only.
     d.key(mut s, .Tab)
     assert s.focus == .Done
@@ -1056,4 +1058,37 @@ test "a question that is asked anew keeps MP3" {
     d.click(mut s, .Done)
     d.turn(mut s)
     assert s.suno_jobs == [.Download { job: .Get { label: "/l", song: SLOW, format: .Wav, yes: true, version: "v1" } }, picked(.Mp3)]
+}
+
+test "the keyboard stays in the question when its chips go" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.fetch(mut s, 1)
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(3), again: false, version: "v1", mp3: false })
+    d.turn(mut s)
+    d.focus_on(mut s, .Format { ix: 0 })
+    // The label is read again, and a file of the song has appeared in its folder.
+    let fresh = from_suno(.English)
+    fresh.bands[0].songs[1].about = arrived()
+    let bands = std.mem.replace(mut fresh.bands, [])
+    s.answer(.Bands { bands, unreadable: 0, songs: 0 })
+    d.turn(mut s)
+    assert s.dialog == .Some(.Credit) && s.focus == .Cancel
+}
+
+test "an old answer about MP3 is asked for again as MP3" {
+    let s = from_suno(.English)
+    s.bands[0].songs[0].about.sound = .None
+    s.bands[0].songs[0].about.formats = []
+    let d = on_songs(mut s, WINDOW)
+    d.fetch(mut s, 0)
+    d.click(mut s, .Song { ix: 1 })
+    d.click(mut s, .FormatItem { ix: 1 })
+    s.answer(.CreditNeeded { song: PAPER, left: .Some(2), again: false, version: "v0", mp3: false })
+    d.turn(mut s)
+    d.click(mut s, .Done)
+    s.suno_jobs = []
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(2), again: false, version: "v1", mp3: true })
+    d.turn(mut s)
+    assert s.suno_jobs == [asked(false, .Mp3)]
 }

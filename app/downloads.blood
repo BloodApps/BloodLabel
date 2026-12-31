@@ -149,8 +149,7 @@ priv fn App.spot_after(s: App, spot: Spot, song: str) -> Spot {
 
 /// The sound of the song is in the label now, and its download is over.
 pub fn App.downloaded(mut s: App, song: str, about: library.About) {
-    // The rows count from the top: the keyboard is put back on the song it was on. Found before the
-    // load goes, because a failed row can be all that kept its song in a filtered list.
+    // The rows count from the top: the keyboard is put back on the song it was on.
     let held = s.song_at(s.focus)
     let back = s.song_at(s.back)
     s.loads.retain(|load| load.song != song)
