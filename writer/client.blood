@@ -72,8 +72,8 @@ priv fn new_jobs() -> std.sync.Mutex<Jobs> {
     std.sync.Mutex.new(Jobs { made: 0, idle: Map.new(), control: Map.new(), opus: "", keys: 0 })
 }
 
-/// Asks Claude or a local model through `suno.Transport`, the libcurl of the system.
-pub layer Writer.Live(claude: Site): Writer needs { suno.Transport, secrets.Secrets } {
+/// Asks Claude or a local model through `web.Transport`, the libcurl of the system.
+pub layer Writer.Live(claude: Site): Writer needs { web.Transport, secrets.Secrets } {
     let jobs: std.sync.Mutex<Jobs> = new_jobs()
 
     fn keep_key(key: std.Redacted<str>) -> secrets.Kept fails { Error } {
@@ -136,7 +136,7 @@ pub layer Writer.Live(claude: Site): Writer needs { suno.Transport, secrets.Secr
 
     fn stop(job: u64) {
         let request = jobs.with { mut j => mark_stopped(mut j, job) }
-        if request is .Some(id) { suno.Transport.close(id) }
+        if request is .Some(id) { web.Transport.close(id) }
     }
 
     fn tokens(job: u64) -> Tokens {
@@ -153,7 +153,7 @@ pub layer Writer.Live(claude: Site): Writer needs { suno.Transport, secrets.Secr
             let _ = j.idle.remove(job)
             r
         }
-        if request is .Some(id) { suno.Transport.close(id) }
+        if request is .Some(id) { web.Transport.close(id) }
     }
 }
 
@@ -185,15 +185,15 @@ priv fn stopped(jobs: std.sync.Mutex<Jobs>, job: u64) -> bool {
     }
 }
 
-priv fn drop_request(jobs: std.sync.Mutex<Jobs>, job: u64, work: Job) needs { suno.Transport } {
-    if work.now is .Some(a) { suno.Transport.close(a.request) }
+priv fn drop_request(jobs: std.sync.Mutex<Jobs>, job: u64, work: Job) needs { web.Transport } {
+    if work.now is .Some(a) { web.Transport.close(a.request) }
     jobs.with { mut j =>
         if j.control.lookup(job) is .Some(c) { j.control.insert(job, Control { request: .None, stopped: c.stopped, input: c.input, output: c.output }) }
     }
 }
 
 /// Sends the request of the next attempt and reads the start of the answer.
-priv fn start(claude: Site, jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job) needs { suno.Transport, secrets.Secrets } fails { Error } {
+priv fn start(claude: Site, jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job) needs { web.Transport, secrets.Secrets } fails { Error } {
     let request = match work.way.clone() {
         .Claude { model } => {
             let key = stored_key()?
@@ -210,22 +210,22 @@ priv fn start(claude: Site, jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job)
         .Hand => fail .ByHand,
     }
     if stopped(jobs, job) { fail .Stopped }
-    let id = suno.Transport.open(request) catch { e => fail transport_failed(e) }
-    errdefer suno.Transport.close(id)
+    let id = web.Transport.open(request) catch { e => fail transport_failed(e) }
+    errdefer web.Transport.close(id)
     if !track(jobs, job, id) { fail .Stopped }
-    let head = suno.Transport.head(id) catch { e => fail transport_failed(e) }
+    let head = web.Transport.head(id) catch { e => fail transport_failed(e) }
     if head.status != 200 { fail error_answer(id, head) }
     work.attempts += 1
     work.now = .Some(Attempt { request: id, lines: Lines { line: std.bytes.Bytes.new() }, answer: std.bytes.Bytes.new(), shown: 0, input: 0, output: 0, stop: "", waiting: [], done: 0 })
 }
 
 /// Reads until there is something to tell.
-priv fn advance(jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job) -> Step needs { suno.Transport } fails { Error } {
+priv fn advance(jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job) -> Step needs { web.Transport } fails { Error } {
     let .Some(taken) = std.mem.take(mut work.now) else { fail .UnknownJob }
     let attempt = move taken
     let piece = read_on(jobs, job, mut work, mut attempt) catch { e =>
         {
-            suno.Transport.close(attempt.request)
+            web.Transport.close(attempt.request)
             fail e
         }
     }
@@ -237,7 +237,7 @@ priv fn advance(jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job) -> Step nee
 }
 
 /// The next piece of text to show, or `.None` when the answer is complete.
-priv fn read_on(jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job, mut attempt: Attempt) -> Option<str> needs { suno.Transport } fails { Error } {
+priv fn read_on(jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job, mut attempt: Attempt) -> Option<str> needs { web.Transport } fails { Error } {
     let claude = work.way is .Claude { .. }
     let buffer = Vec.filled<u8>(16384, 0)
     loop {
@@ -261,7 +261,7 @@ priv fn read_on(jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job, mut attempt
             }
             if event.end { return .None }
         }
-        let n = suno.Transport.read(attempt.request, mut buffer.items.slice_mut(0, buffer.len())) catch { e => fail transport_failed(e) }
+        let n = web.Transport.read(attempt.request, mut buffer.items.slice_mut(0, buffer.len())) catch { e => fail transport_failed(e) }
         if n == 0 {
             // Some local servers end without `[DONE]`, but never without a reason to stop.
             if !claude && !attempt.stop.is_empty() { return .None }
@@ -286,8 +286,8 @@ priv fn count(jobs: std.sync.Mutex<Jobs>, job: u64, mut attempt: Attempt, event:
 }
 
 /// The answer is complete: it is good, gets a second attempt or is reported.
-priv fn finish(jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job, move attempt: Attempt) -> Step needs { suno.Transport } fails { Error } {
-    suno.Transport.close(attempt.request)
+priv fn finish(jobs: std.sync.Mutex<Jobs>, job: u64, mut work: Job, move attempt: Attempt) -> Step needs { web.Transport } fails { Error } {
+    web.Transport.close(attempt.request)
     if attempt.stop == "refusal" { fail .Refused }
     let answer = std.text.from_utf8_lossy(attempt.answer)
     let cut = attempt.stop == "max_tokens" || attempt.stop == "model_context_window_exceeded"

@@ -1,4 +1,4 @@
-namespace suno
+namespace web
 
 // The one page the browser shows when it comes back from the sign-in. It loads nothing and takes
 // nothing from the request: style and drawing are inside it. Colours are BloodTheme's Vein, dark or
