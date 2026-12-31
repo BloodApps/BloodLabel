@@ -4,11 +4,11 @@
          return 1.0f;
      }
      float scale = (float)density / 160.0f;
-+    // BloodLabel: its pages are made for a desktop window. On a small screen everything is drawn
-+    // smaller, so that a window of at least 1100 by 600 points fits.
++    // BloodLabel: below 600 points the app draws its phone layout. A wider screen that is too
++    // small for the desktop pages, such as a tablet, draws them smaller.
 +    int32_t wide = AConfiguration_getScreenWidthDp(config);
 +    int32_t high = AConfiguration_getScreenHeightDp(config);
-+    if (wide > 0 && high > 0) {
++    if (wide >= 600 && high > 0) {
 +        float fit = fminf((float)wide / 1100.0f, (float)high / 600.0f);
 +        if (fit < 1.0f) scale *= fit;
 +    }
