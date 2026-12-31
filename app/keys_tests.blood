@@ -98,7 +98,7 @@ test "Tab goes through the window in the order on the screen, and back" {
         let d = desk(size)
         d.turn(mut s)
         let bands: Spot = if size.w >= SIDE_FROM { .Band { ix: 0 } } else { .BandsMenu }
-        let way = [Spot.Roster, .AllSongs, bands, .AddBand, .Trash, .Settings, .SignNew, .OpenBand { ix: 0 }, .OpenBand { ix: 1 }, .OpenBand { ix: 2 }, .AddCard, .Play, .Progress]
+        let way = [Spot.Roster, .AllSongs, bands, .AddBand, .Trash, .Settings, .SignNew, .RosterSearch, .OpenBand { ix: 0 }, .OpenBand { ix: 1 }, .OpenBand { ix: 2 }, .AddCard, .Play, .Progress]
         assert round(mut d, mut s, false) == way
         let back: Vec<Spot> = [Spot.Progress]
         for i in 1..way.len() { back.push(way[way.len() - 1 - i]) }
@@ -131,7 +131,7 @@ test "F6 jumps between the areas" {
     d.turn(mut s)
     let seen: Vec<Spot> = []
     for _i in 0..6u64 { d.key(mut s, .F { n: 6 }); seen.push(s.focus) }
-    assert seen == [Spot.Roster, .SignNew, .OpenBand { ix: 0 }, .Hide { id: 1 }, .Play, .Roster]
+    assert seen == [Spot.Roster, .SignNew, .RosterSearch, .Hide { id: 1 }, .Play, .Roster]
     d.shift(mut s, .F { n: 6 })
     assert s.focus == .Play
 }
@@ -1487,4 +1487,72 @@ test "the folder of a band keeps its name while one of its songs is in the playe
     let songs = s.bands[0].songs.clone()
     s.band_saved("/l/0", Band { folder: "/l/0", name: "New", songs })
     assert s.deck.band == "New"
+}
+
+fn ready_label(n: u64) -> App {
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    s.jobs = []
+    s.answer(.Bands { bands: some_bands(n), unreadable: 0, songs: 0 })
+    s
+}
+
+fn on_screen_text(d: Desk, wanted: str) -> bool {
+    for (text, _) in texts_of(d.w) { if text.replace("\n", " ") == wanted { return true } }
+    false
+}
+
+test "an empty roster has no search, and one band can be found" {
+    let empty = ready_label(0)
+    let d0 = desk(WINDOW)
+    d0.turn(mut empty)
+    assert empty.label is .Ready && empty.bands.is_empty() && empty.id_of(.RosterSearch) is .None && empty.id_of(.SignNew) is .Some(_)
+    let s = ready_label(1)
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    assert s.id_of(.RosterSearch) is .Some(_) && s.id_of(.OpenBand { ix: 0 }) is .Some(_)
+    s.go_to(.RosterSearch)
+    d.run(mut s)
+    d.send(mut s, .Commit { text: "Band 100" })
+    assert s.roster_search == "Band 100" && s.shown_bands() == [0] && on_screen_text(d, "Band 100")
+    s.go_to(.RosterSearch)
+    d.run(mut s)
+    d.send(mut s, .Commit { text: "nobody" })
+    assert s.shown_bands().is_empty() && shows(d, s, .NoMatchRoster)
+    d.click(mut s, .ClearRosterSearchHere)
+    assert s.roster_search.is_empty() && s.shown_bands() == [0]
+}
+
+test "the roster search works with 200 bands, and a page shows rules, edit and copy" {
+    let s = label(200)
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    // Only the cards that can be seen are drawn, so the last of 200 is not on the first picture.
+    assert s.shown_bands().len() == 200 && s.id_of(.OpenBand { ix: 0 }) is .Some(_) && s.id_of(.OpenBand { ix: 199 }) is .None
+    s.roster_search = "Band 299"
+    d.turn(mut s)
+    assert s.shown_bands() == [199] && s.id_of(.OpenBand { ix: 0 }) is .None && s.id_of(.OpenBand { ix: 199 }) is .Some(_)
+    s.roster_search = ""
+    s.bands[0].writing_rules = ["Short lines"]
+    s.bands[0].voice = "warm"
+    s.page = .Band { folder: "/l/0" }
+    d.turn(mut s)
+    assert shows(d, s, .WritingRules) && on_screen_text(d, "Short lines") && on_screen_text(d, "warm")
+    assert s.id_of(.EditBand) is .Some(_) && s.id_of(.CopyBand) is .Some(_) && s.id_of(.DropBand) is .Some(_)
+    d.click(mut s, .CopyBand)
+    let .CopyBand { folder, band, name } = s.jobs.pop()? else { assert false; return }
+    assert folder == "/l" && band == "/l/0" && name == "Band 100 copy"
+    s.answer(.Copied { band: Band { folder: "/l/Band 100 copy", name: "Band 100 copy" } })
+    d.turn(mut s)
+    assert s.page == .Band { folder: "/l/Band 100 copy" } && s.bands.len() == 201
+}
+
+test "a solo artist can be edited and copied" {
+    let s = ready_label(0)
+    s.bands = [Band { folder: "/l/mira", name: "Mira Muster", solo: true, about: "Sings.", voice: "low" }]
+    s.page = .Band { folder: "/l/mira" }
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    assert s.id_of(.EditBand) is .Some(_) && s.id_of(.CopyBand) is .Some(_) && s.id_of(.AddMember) is .None
+    d.click(mut s, .EditBand)
+    assert s.dialog == .Some(.NewBand) && s.draft.name.value == "Mira Muster"
 }

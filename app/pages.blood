@@ -91,7 +91,7 @@ pub fn header_with(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str
 }
 
 // Whether the button of a header is what the page is for, and so has the accent.
-priv fn leads(spot: Spot) -> bool { !(spot is .ClearFilters || spot is .DropBand || spot is .EmptyTrash || spot is .EditBand) }
+priv fn leads(spot: Spot) -> bool { !(spot is .ClearFilters || spot is .ClearRosterSearch || spot is .DropBand || spot is .EmptyTrash || spot is .EditBand || spot is .CopyBand) }
 
 /// The font of the title of a page.
 pub fn App.title_font(s: App, text: str) -> ui.Font {
@@ -123,8 +123,15 @@ priv fn roster(mut v: ui.View<Msg>, s: App, wide: f32) {
     let empty = s.bands.is_empty()
     let phone = s.is_phone()
     // On a phone only the title is above the numbers, and the button for a new band below them.
+    let searching = s.roster_search_on()
+    let shown = s.shown_bands()
     if phone { header(mut v, s, wide, "", s.say(.RosterTitle), if empty { s.say(.RosterEmptyLine) } else { "" }, .None) }
-    else { header(mut v, s, wide, s.say(.LabelRoster), s.say(.RosterTitle), s.say(if empty { .RosterEmptyLine } else { .RosterLine }), if empty { .None } else { .Some((.SignNew, .SignNewBand)) }) }
+    else {
+        let actions: Vec<(Spot, Text)> = []
+        if !empty { actions.push((.SignNew, .SignNewBand)) }
+        if searching { actions.push((.ClearRosterSearch, .ClearSearch)) }
+        header_with(mut v, s, wide, s.say(.LabelRoster), s.say(.RosterTitle), s.say(if empty { .RosterEmptyLine } else { .RosterLine }), actions)
+    }
     if empty { empty_roster(mut v, s, wide); return }
     let people: u64 = 0
     let songs: u64 = 0
@@ -135,12 +142,22 @@ priv fn roster(mut v: ui.View<Msg>, s: App, wide: f32) {
         number(mut v, s, 2, songs, .StatSong, .StatSongs)
     }
     if phone { button_sized(mut v, s, .SignNew, "sign", s.say(.SignNewBand), true, wide) }
+    if phone && searching { button_sized(mut v, s, .ClearRosterSearch, "clear search", s.say(.ClearSearch), false, wide) }
     write(mut v, s, "heading", s.say(.Roster), .Title, l.p.text)
     v.describe_heading()
+    controls.filter_bar(mut v, "roster-filters", controls.Filters { search: s.roster_search.clone() }, controls.FilterWords { search: s.say(.SearchRoster), all: s.say(.FilterAll) }, l.controls_for(s.say(.SearchRoster), s.less_motion), wide) { move action => .RosterFilter { action } }
+    mark(mut v, controls.filter_search_id(v.scope_id(), "roster-filters"), .RosterSearch, "")
+    if searching {
+        write(mut v, s, "shown", s.language.fill(.RosterShown, "n", "${shown.len()}").replace("{m}", "${s.bands.len()}"), .Text, l.p.quiet)
+    }
+    if shown.is_empty() {
+        nothing_found(mut v, s, wide)
+        return
+    }
     // One more card, which adds a band. A phone has its button above.
     let (across, card) = columns(wide)
     let high = s.card_high()
-    let cells = if phone { s.bands.len() } else { s.bands.len() + 1 }
+    let cells = if phone { shown.len() } else { shown.len() + 1 }
     let rows = (cells + across - 1) / across
     let step = high + 16.0
     // The cards begin about 400 points down the page, and `seen_rows` draws that much more.
@@ -151,13 +168,27 @@ priv fn roster(mut v: ui.View<Msg>, s: App, wide: f32) {
         for row in from..to {
             v.row_ix(row, ui.Box { h: .Fixed(step), gap: 16.0 }) { mut v =>
                 for column in 0..across {
-                    let ix = row * across + column
-                    if ix < s.bands.len() { band_card(mut v, s, ix, card, high, sliding) }
-                    else if ix == s.bands.len() && !phone { add_card(mut v, s, card, high) }
+                    let at = row * across + column
+                    if at < shown.len() { band_card(mut v, s, shown[at], card, high, sliding) }
+                    else if at == shown.len() && !phone { add_card(mut v, s, card, high) }
                 }
             }
         }
         v.rect("below", ui.Box { h: .Fixed(step * (rows - to).to_f32()) })
+    }
+}
+
+// The dashed area when the search of the roster finds nothing.
+priv fn nothing_found(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    v.stack("nothing found", ui.Box { w: .Fixed(wide), h: .Fixed(EMPTY_HIGH) }) { mut v =>
+        dashes(mut v, s, wide, EMPTY_HIGH)
+        v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .Center, gap: 12.0, pad: ui.Insets.all(l.d.space.m.to_f32()) }) { mut v =>
+            write(mut v, s, "title", s.say(.NoMatchRoster), .Title, l.p.text)
+            v.describe_heading()
+            write(mut v, s, "line", s.say(.NoMatchRosterLine), .Text, l.p.quiet)
+            button(mut v, s, .ClearRosterSearchHere, "clear", s.say(.ClearSearch), true)
+        }
     }
 }
 
@@ -301,9 +332,19 @@ priv fn empty_roster(mut v: ui.View<Msg>, s: App, wide: f32) {
 
 priv fn band_page(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
     let l = s.look
-    let actions: Vec<(Spot, Text)> = [(.DropBand, .DropBand)]
-    if !b.solo { actions = [(.EditBand, .EditBandLabel), (.DropBand, .DropBand)] }
+    let actions: Vec<(Spot, Text)> = [(.EditBand, .EditBandLabel), (.CopyBand, .CopyBand), (.DropBand, .DropBand)]
     header_with(mut v, s, wide, b.genre, b.name, b.about, actions)
+    if !b.voice.is_empty() {
+        write(mut v, s, "voice label", s.say(.VoiceLabel), .Label, l.p.quiet)
+        write(mut v, s, "voice", b.voice, .Text, l.p.text)
+    }
+    if !b.writing_rules.is_empty() {
+        write(mut v, s, "rules", s.say(.WritingRules), .Title, l.p.text)
+        v.describe_heading()
+        for i in 0..b.writing_rules.len() {
+            write(mut v, s, "rule$i", b.writing_rules[i], .Text, l.p.text)
+        }
+    }
     if !b.solo { lineup(mut v, s, b, wide) }
     write(mut v, s, "songs", s.say(.Songs), .Title, l.p.text)
     v.describe_heading()
@@ -371,5 +412,15 @@ pub fn glass(mut v: ui.View<Msg>, s: App, key: str) {
 pub fn App.card_top(s: App, ix: u64) -> f32 {
     let wide = std.f32.min(s.size.w - (if s.is_wide() { SIDE_WIDE } else { 0.0 }) - s.page_pad() * 2.0, CARDS_WIDE)
     let (across, _) = columns(wide)
-    300.0 + (s.card_high() + 16.0) * (ix / across).to_f32()
+    let shown = s.shown_bands()
+    let at: u64 = 0
+    for i in 0..shown.len() { if shown[i] == ix { at = i } }
+    300.0 + (s.card_high() + 16.0) * (at / across).to_f32()
+}
+
+/// About where the card that adds a band begins on the roster.
+pub fn App.card_top_end(s: App) -> f32 {
+    let wide = std.f32.min(s.size.w - (if s.is_wide() { SIDE_WIDE } else { 0.0 }) - s.page_pad() * 2.0, CARDS_WIDE)
+    let (across, _) = columns(wide)
+    300.0 + (s.card_high() + 16.0) * (s.shown_bands().len() / across).to_f32()
 }

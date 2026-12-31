@@ -118,3 +118,40 @@ test "a band gets new words and its folder the new name, but not over a change o
         assert perform(.Read { folder }) == .Bands { bands: [kept], unreadable: 0, songs: 0 }
     }
 }
+
+test "a band is copied without its songs, with its picture, rules and voice" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("app-")?
+        let folder = "${temp.path()}/label"
+        defer close(move temp)
+        let artist = library.Artist { name: "Copper Lanterns", kind: .Band, style: "Folk", bio: "Two voices.", voice: "warm", writing_rules: ["Short lines"], colours: ["#5fbf8a"], members: [library.Member { name: "Ada Example", role: "Fiddle" }] }
+        let .Signed { band } = perform(.Sign { folder: folder.clone(), create: true, artist }) else { assert false; return }
+        assert band.voice == "warm" && band.writing_rules == ["Short lines"]
+        let lib = library.Library.open(folder)?
+        let found = lib.artists()?
+        let picture: Vec<u8> = [0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 'o', 'n', 'e']
+        lib.set_picture(found.entries[0], picture.view_of())?
+        let _ = lib.create_song(found.entries[0], library.Song { title: "Paper Boats" })?
+        let .Copied { band: copy } = perform(.CopyBand { folder: folder.clone(), band: band.folder.clone(), name: "Copper Lanterns copy" }) else { assert false; return }
+        assert copy.name == "Copper Lanterns copy" && copy.genre == "Folk" && copy.about == "Two voices." && copy.voice == "warm"
+        assert copy.writing_rules == ["Short lines"] && copy.members == band.members && copy.songs.is_empty() && copy.colour == band.colour
+        let again = library.Library.open(folder)?
+        let listed = again.artists()?
+        assert listed.entries.len() == 2
+        let copied = if listed.entries[0].value.name == copy.name { listed.entries[0] } else { listed.entries[1] }
+        let path = again.picture(copied)? ?? ""
+        assert std.sys.Fs.read(path)? == picture
+        let .Bands { bands } = perform(.Read { folder: folder.clone() }) else { assert false; return }
+        assert bands.len() == 2
+        assert perform(.CopyBand { folder: folder.clone(), band: "/gone", name: "Nobody" }) == .NotCopied
+    }
+}
+
+test "the roster search finds a name, a member or a rule, whatever the capitals" {
+    let bands = [
+        Band { folder: "/l/a", name: "Copper Lanterns", genre: "Folk", about: "Two voices.", members: [library.Member { name: "Ada Example" }], writing_rules: ["Short lines"] },
+        Band { folder: "/l/b", name: "Paper Boats", genre: "Rock", voice: "rough" },
+    ]
+    assert band_fits(bands[0], "") && band_fits(bands[0], "copper") && band_fits(bands[0], "ada") && band_fits(bands[0], "short")
+    assert !band_fits(bands[0], "paper") && band_fits(bands[1], "rough") && !band_fits(bands[1], "folk")
+}

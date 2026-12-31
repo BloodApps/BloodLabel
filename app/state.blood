@@ -189,6 +189,8 @@ pub enum Msg {
     PathTyped { change: ui.FieldChange },
     /// The search, a menu or a switch of the list of songs.
     Filter { action: controls.FilterAction },
+    /// The search of the roster.
+    RosterFilter { action: controls.FilterAction },
     /// A button of the row of a song.
     Row { folder: str, action: controls.RowAction },
     /// The choice between WAV and MP3 of a song.
@@ -269,6 +271,8 @@ pub struct App {
     pub page: Page = .Roster
     /// What the list of all songs is searched and filtered by.
     pub filter: Filter = Filter {}
+    /// What the roster is searched by. Capital letters do not matter.
+    pub roster_search: str = ""
     /// The open menu of the filter bar, and where its button is.
     pub open_filter: Option<u64> = .None
     pub filter_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
@@ -618,7 +622,6 @@ priv fn App.open_edit_band(mut s: App) {
     if !s.can_sign() || s.dialog is .Some(_) || s.switching > 0 { return }
     let .Some(ix) = s.open_band() else { return }
     let b = s.bands[ix]
-    if b.solo { return }
     let words = BandWords { name: b.name.clone(), genre: b.genre.clone(), about: b.about.clone() }
     s.back = .EditBand
     let draft = Draft { about: Area.new() }
@@ -918,6 +921,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
             // What was searched for belongs to the other label.
             s.drop_menu()
             s.filter = Filter {}
+            s.roster_search = ""
             if s.page is .Band { folder: _ } { s.show(.Roster) }
             // The buttons of the page for a missing folder are gone with it.
             if s.has_lost_folder() { s.go_to(.Roster) }
@@ -934,6 +938,8 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .MemberNotSaved => { s.member_not_saved(); s.read_again() }
         .BandSaved { was, band } => s.band_saved(was, move band),
         .BandNotSaved => s.band_not_saved(),
+        .Copied { band } => s.band_copied(move band),
+        .NotCopied => { let _ = s.notify(.Bad, s.say(.NotCopied)) },
         .NotSigned => {
             s.draft.saving = false
             s.draft.failed = true
@@ -1174,6 +1180,12 @@ priv fn App.act(mut s: App, spot: Spot) {
             s.turn_to_top()
             s.go_to(.Search)
         }
+        .ClearRosterSearch | .ClearRosterSearchHere => {
+            s.roster_search = ""
+            s.turn_to_top()
+            s.go_to(.RosterSearch)
+        }
+        .CopyBand => s.copy_open_band(),
         .Settings => if !s.setup { s.show(.Settings) },
         .AddFiles => s.add_files(),
         .LeaveOut { ix } => if s.dialog is .Some(.AddSongs) { s.leave_out(ix) },
@@ -1333,6 +1345,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.seek(if at < 0 { 0 } else { at.to_u64() })
         }
         .Filter { action } => s.take_filter(action),
+        .RosterFilter { action } => s.take_roster_filter(action),
         .Formats { action } => s.take_format(action),
         .SongTitle { ix, change } => s.type_title(ix, move change),
         .BandMenu { action } => s.take_band_menu(action),
@@ -1421,6 +1434,43 @@ priv fn App.take_filter(mut s: App, action: controls.FilterAction) {
         },
     }
     if typed { s.tell_count_soon(before) } else { s.tell_count(before) }
+}
+
+priv fn App.take_roster_filter(mut s: App, action: controls.FilterAction) {
+    match action {
+        .Search { text } => { s.roster_search = text.clone(); s.turn_to_top() }
+        _ => (),
+    }
+}
+
+/// The places of the bands that the roster search leaves, in the order of `App.bands`.
+pub fn App.shown_bands(s: App) -> Vec<u64> {
+    let want = std.text.lower(s.roster_search.trim())
+    let out: Vec<u64> = []
+    for i in 0..s.bands.len() { if band_fits(s.bands[i], want) { out.push(i) } }
+    out
+}
+
+/// Whether the roster search leaves anything out.
+pub fn App.roster_search_on(s: App) -> bool { !s.roster_search.trim().is_empty() }
+
+// Copies the band of the open page. The copy gets a new name and none of the songs.
+priv fn App.copy_open_band(mut s: App) {
+    if !s.can_sign() || s.dialog is .Some(_) || s.switching > 0 { return }
+    let .Some(ix) = s.open_band() else { return }
+    let b = s.bands[ix]
+    let name = s.language.fill(.CopyName, "band", b.name)
+    s.jobs.push(.CopyBand { folder: s.folder.clone(), band: b.folder.clone(), name })
+}
+
+fn App.band_copied(mut s: App, move band: Band) {
+    let text = s.language.fill(.Copied, "band", band.name)
+    let folder = band.folder.clone()
+    s.bands.push(move band)
+    s.bands.sort_by_key(|b| std.text.lower(b.name))
+    s.roster_search = ""
+    s.show(.Band { folder })
+    let _ = s.notify(.Ok, move text)
 }
 
 // A list that changed starts at its top again.

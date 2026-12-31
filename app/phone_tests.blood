@@ -94,7 +94,7 @@ test "the tabs and the cards lead to the pages, and the arrow and the back key t
 test "Tab goes through the phone window in its order" {
     let s = small_label(.English)
     let d = phone_shown(mut s, PHONE)
-    assert round(mut d, mut s, false) == [Spot.Roster, .AllSongs, .Settings, .SignNew, .OpenBand { ix: 0 }, .OpenBand { ix: 1 }]
+    assert round(mut d, mut s, false) == [Spot.Roster, .AllSongs, .Settings, .SignNew, .RosterSearch, .OpenBand { ix: 0 }, .OpenBand { ix: 1 }]
 }
 
 test "the form for a new band fills the phone, and the cross closes it" {
