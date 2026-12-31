@@ -1,0 +1,192 @@
+namespace drive_try
+
+// Without arguments: a tour through the sign-in of `drive` against the fake Google. It needs no
+// account, so check.sh runs it. With `real`: the same against Google, step by step, with the user's
+// own account. See docs/drive.md.
+
+/// Returns 0 when all went well, 1 when the tour found something wrong and 2 for wrong arguments.
+pub fn main() -> u8 {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.Curl } {
+        let words = std.os.args()
+        if words.len() == 1 && words[0] == "real" {
+            let path = drive.client_file(std.sys.Env.var("XDG_CONFIG_HOME") ?? "", std.sys.Env.var("HOME") ?? "")
+            provide { secrets.Host, web.Browser.System, drive.Drive.Live(drive.Site.google([path.clone()])), Console.Terminal } { real(path) }
+            return 0
+        }
+        if words.is_empty() {
+            return try {
+                provide { secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+                    scope {
+                        let server = fork { drive_fake.serve() }
+                        defer drive_fake.finish(move server)
+                        let dir = std.r#test.TempDir.with_prefix("drive-try")?
+                        defer std.r#test.TempDir.close_quiet(move dir)
+                        let path = dir.join("google-client.json")?
+                        std.sys.write_text(path, drive_fake.client_file())?
+                        provide { drive.Drive.Live(drive.Site.local(drive_fake.Fake.port(), [path])) } { tour()? }
+                    }
+                }
+                0
+            } catch {
+                Wrong { what } => { std.sys.Stdio.eprintln("drive_try: wrong: $what"); 1 }
+                std.sys.IoError { .. } => { std.sys.Stdio.eprintln("drive_try: this computer refused something"); 1 }
+                e => { std.sys.Stdio.eprintln("drive_try: $e"); 1 }
+            }
+        }
+        std.sys.Stdio.eprintln("Usage: drive_try         a tour against a fake Google\n       drive_try real    the real Google with your own account")
+        2
+    }
+}
+
+// --- The tour ---
+
+/// Prints a line, but never one with a token.
+priv fn say(text: str) needs { std.sys.Stdio } fails { Wrong } {
+    if drive_fake.shows_secret(text) { fail Wrong { what: "a line contains a token" } }
+    std.sys.Stdio.write_out("$text\n") ?? ()
+}
+
+priv struct Wrong { what: str }
+
+priv fn expect(right: bool, what: str) fails { Wrong } {
+    if !right { fail Wrong { what: what.clone() } }
+}
+
+priv fn connection() -> Option<drive.Connection> needs { drive.Drive } {
+    if drive.Drive.state().access is .SignedIn { drive: now, .. } { .Some(now) } else { .None }
+}
+
+priv fn tour() needs { drive.Drive, drive_fake.Fake, std.sys.Stdio } fails { drive.Error, Wrong } {
+    drive.Drive.load()
+    say("At the start: ${drive.Drive.state().access}")?
+    drive.Drive.sign_in()?
+    expect(connection() == .Some(.Off), "the sign-in")?
+    say("Signed in through the browser: ${drive.Drive.state().access}")?
+    drive.Drive.connect()?
+    drive.Drive.check()?
+    say("Connected, and Drive answers")?
+    drive_fake.Fake.expire_tokens()
+    drive.Drive.check()?
+    expect(drive_fake.Fake.counts().renewals == 1, "the renewal")?
+    say("The token had expired and was renewed")?
+    drive_fake.Fake.take_back()
+    expect((try drive.Drive.check()).err() == .Some(.NotConnected) && connection() == .Some(.Ended), "the end of the access")?
+    say("The user took the access back at Google: Drive is ${std.text.show(drive.Connection.Ended)}, the account stays")?
+    drive.Drive.connect()?
+    let parted = drive.Drive.disconnect(.ThisDevice)
+    expect(!parted.revoked && connection() == .Some(.Off) && drive_fake.Fake.counts().revoked == 0, "disconnecting this device")?
+    say("Disconnected on this device only")?
+    drive.Drive.connect()?
+    let out = drive.Drive.sign_out(.Everywhere)
+    expect(out.revoked && out.keyring.is_none() && drive_fake.Fake.counts().revoked == 1 && connection().is_none(), "the sign-out")?
+    say("Signed out everywhere, and the tokens do not work any more")?
+}
+
+// --- The real test ---
+
+/// The terminal, so that tests can answer the questions.
+priv shareable service Console {
+    fn print(text: str)
+    /// Shows `question` and returns the next line. `None`: there is no more input.
+    fn ask(question: str) -> Option<str>
+}
+
+priv layer Console.Terminal: Console needs { std.sys.Stdio } {
+    let input: std.sync.Mutex<std.io.StdinLineReader> = open_input()
+
+    fn print(text: str) { std.sys.Stdio.write_out("$text\n") ?? () }
+    fn ask(question: str) -> Option<str> {
+        std.sys.Stdio.write_out(question) ?? ()
+        input.with { mut r => r.next_line() ?? .None }
+    }
+}
+
+priv fn open_input() -> std.sync.Mutex<std.io.StdinLineReader> {
+    std.sync.Mutex.new(std.io.StdinLineReader.new(std.io.Options {}))
+}
+
+priv const HELP: str = "  sign-in                      opens your browser\n  connect                      the same, and asks for Drive\n  check                        does Drive answer?\n  state                        how it is now\n  disconnect here|everywhere   everywhere: also on your other devices\n  sign-out here|everywhere\n  quit"
+
+/// Reads commands until `quit`. All of it is one process, so it also works without a keyring.
+priv fn real(client_file: str) needs { drive.Drive, Console, std.sys.Clock, std.tasks.Tasks } {
+    Console.print("This is your real Google account.\n$HELP")
+    drive.Drive.load()
+    show_state(client_file)
+    while Console.ask("> ") is .Some(line) {
+        let words = line.split(" ").filter { w => !w.is_empty() }
+        if words.is_empty() { continue }
+        if words.len() == 1 && words[0] == "quit" { return () }
+        try { command(words, client_file)? } catch { e => Console.print("Did not work: $e") }
+    }
+}
+
+priv fn command(words: Vec<str>, client_file: str) needs { drive.Drive, Console, std.sys.Clock, std.tasks.Tasks } fails { drive.Error } {
+    match std.text.join(words, " ") {
+        "sign-in" => {
+            follow(.SignIn)?
+            show_state(client_file)
+        }
+        "connect" => {
+            follow(.ConnectDrive)?
+            show_state(client_file)
+        }
+        "check" => {
+            drive.Drive.check()?
+            Console.print("Drive answers")
+        }
+        "state" => {
+            drive.Drive.load()
+            show_state(client_file)
+        }
+        "disconnect here" => tell(drive.Drive.disconnect(.ThisDevice), client_file),
+        "disconnect everywhere" => if yes() { tell(drive.Drive.disconnect(.Everywhere), client_file) },
+        "sign-out here" => tell(drive.Drive.sign_out(.ThisDevice), client_file),
+        "sign-out everywhere" => if yes() { tell(drive.Drive.sign_out(.Everywhere), client_file) },
+        _ => Console.print(HELP),
+    }
+}
+
+priv fn yes() -> bool needs { Console } {
+    let answer = Console.ask("This ends the access of BloodLabel on all your devices. Type yes to go on: ") ?? ""
+    if answer != "yes" { Console.print("Nothing changed") }
+    answer == "yes"
+}
+
+/// The state without the name and the address of the user, so that it can be copied into a report.
+priv fn show_state(client_file: str) needs { drive.Drive, Console } {
+    Console.print(match drive.Drive.state().access {
+        .Unread => "Nothing was read yet",
+        .NotSetUp { why } => "The client file is ${std.text.show(why).replace("ClientFault.", "")}: $client_file",
+        .SignedOut { keyring: .None } => "Nobody is signed in",
+        .SignedOut { keyring: .Some(why) } => "Nobody is signed in, but the keyring cannot be read: $why",
+        .SignedIn { drive: now, kept, .. } => "Signed in, Drive is ${std.text.show(now).replace("Connection.", "")}${if kept is .Memory { why } { ". This lasts until you quit, because the keyring cannot be used: $why" } else { "" }}",
+    })
+}
+
+priv fn tell(parted: drive.Parted, client_file: str) needs { drive.Drive, Console } {
+    Console.print(if parted.revoked { "Google has ended all access" } else { "Forgotten here. Google was not asked, or has not confirmed it" })
+    if parted.keyring is .Some(why) { Console.print("The keyring may still have the tokens: $why") }
+    show_state(client_file)
+}
+
+/// Signs in and says what the user has to do meanwhile.
+priv fn follow(goal: drive.Goal) needs { drive.Drive, Console, std.sys.Clock, std.tasks.Tasks } fails { drive.Error } {
+    let done: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let (result, _) = all {
+        {
+            let result = try { if goal == .SignIn { drive.Drive.sign_in()? } else { drive.Drive.connect()? } }
+            done.store(true, .SeqCst)
+            result
+        },
+        {
+            while !done.load(.SeqCst) {
+                if drive.Drive.state().attempt is .Some(a) && a.step is .InBrowser { url, opened } {
+                    Console.print(if opened { "Agree in your browser" } else { "No browser started. Open this address:\n$url" })
+                    break
+                }
+                std.sys.Clock.sleep(std.time.millis(5))
+            }
+        }
+    }
+    result?
+}
