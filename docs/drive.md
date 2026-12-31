@@ -178,7 +178,7 @@ If the keyring is locked during `sign_out`, the entry stays there and `Parted.ke
 - **Visits** in the browser: `Agree`, `UntickDrive`, `Deny`, `OtherAccount`, `WrongStateFirst`, `WrongIss`, `NoIss`, `Never`, `NoBrowser`.
 - **Broken connections:** before the work, after the work without an answer, in the middle of an answer, silence.
 - **Refused and expired tokens:** short life, expired at once, `invalid_grant` because everything was revoked, `invalid_client`, no `refresh_token` in the answer. Any status with a reason, for example 401, 429 or 503.
-- **Transfers:** a break inside a piece or a download, less kept than was sent, sessions that are gone or lead to another server, a full Drive at the start or in the middle, damaged content, only MD5 or no checksum, no `Range`.
+- **Transfers:** a break inside a piece or a download, less kept than was sent, sessions that are gone or lead to another server, a full Drive at the start or in the middle, damaged content, only MD5 or no checksum, no `Range`, another part than the wanted one.
 - **Strange answers:** no JSON, too large, redirect, `incompleteSearch`.
 - **Other devices and the user:** `add` and `change_file` put, rename, move, overwrite and bin files; `Rival` makes the same folder at the same moment. Lists can be late (`HideNew`, `ShowBin`) and pages can overlap. Questions for a name ignore capital letters.
 

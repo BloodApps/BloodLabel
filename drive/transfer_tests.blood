@@ -1002,6 +1002,30 @@ test "a part that became the result of another download is not touched" {
     }
 }
 
+test "another part than the wanted one is not taken" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(600000, 35)?
+                let content = std.sys.Fs.read(SONG)?
+                let entry = upload(.New { parent: root, name: "song.wav" })?
+                std.sys.Fs.write(PART, content[0..100].to_vec())?
+                drive_fake.Fake.set(.WrongPart { on: true })
+                assert download_error(entry) == .Some(.BadAnswer)
+                assert std.sys.Fs.read(PART)?.len() == 100
+                drive_fake.Fake.set(.WrongPart { on: false })
+                download(entry)?
+                assert is_copy(sum)?
+            }
+        }
+    }
+}
+
 test "a file that changes before it is sent begins no upload" {
     provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
         scope {
@@ -1031,6 +1055,45 @@ test "a file that changes before it is sent begins no upload" {
                 assert starts() == 0
             }
         }
+    }
+}
+
+test "the same content at another path is another upload" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let _ = new_song(1300000, 37)?
+                let place = Place.New { parent: root, name: "song.wav" }
+                break_second()
+                assert upload_error(place) == .Some(.Lost)
+                std.sys.Fs.write("/other.wav", std.sys.Fs.read(SONG)?)?
+                let told = std.sync.Channel.unbounded<u64>()
+                defer std.sync.Channel.release(move told)
+                let _ = Drive.upload("/other.wav", place, told)?
+                assert starts() == 2
+                let _ = upload(place)?
+                assert starts() == 2
+            }
+        }
+    }
+}
+
+test "stop ends a call that reads a large file" {
+    provide { std.sys.MemFs, web.Curl } {
+        let calls = new_calls()
+        defer { let _ = std.sync.Mutex.into_inner(move calls) }
+        let sum = new_song(3000000, 38)?
+        let file = std.sys.Fs.open(SONG, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move file)
+        let call = begin(calls, .Work)
+        assert hash_of(calls, call, file, 3000000)? == sum
+        end_all(calls)
+        assert (try hash_of(calls, call, file, 3000000)).err() == .Some(.Stopped)
     }
 }
 

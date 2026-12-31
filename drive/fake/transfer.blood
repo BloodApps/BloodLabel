@@ -138,6 +138,7 @@ priv fn content(w: World, i: u64, r: Incoming) -> Reply {
         if !range.starts_with("bytes=") || !range.ends_with("-") { return api_refused(400, "invalid") }
         first = std.num.parse_u64(range[6..range.len() - 1].clone()) ?? { return api_refused(400, "invalid") }
         if first >= size { return api_refused(416, "requestedRangeNotSatisfiable") }
+        if w.wrong_part { first = 0 }
     }
     let part = w.files[i].content.view_of()[first..size].to_vec()
     if w.damage && !part.is_empty() { part[0] = part[0] ^ 1 }

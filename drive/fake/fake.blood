@@ -79,6 +79,8 @@ pub enum Setting {
     NoChecksum { on: bool },
     /// Downloads always begin at the first byte.
     NoRanges { on: bool },
+    /// Answers to `Range` name another part than the one that was asked for, and contain it.
+    WrongPart { on: bool },
 }
 
 /// One request that arrived. Tokens and the client secret show up only as `has_token` and
@@ -285,6 +287,7 @@ priv struct World {
     only_md5: bool = false
     no_checksum: bool = false
     no_ranges: bool = false
+    wrong_part: bool = false
 }
 
 priv const FIRST_ACCOUNT: str = "fake-account-1"
@@ -318,6 +321,7 @@ priv fn change(mut w: World, what: Setting) {
         .OnlyMd5 { on } => w.only_md5 = on,
         .NoChecksum { on } => w.no_checksum = on,
         .NoRanges { on } => w.no_ranges = on,
+        .WrongPart { on } => w.wrong_part = on,
     }
 }
 
