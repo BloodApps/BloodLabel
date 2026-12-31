@@ -23,7 +23,7 @@ test "create and list artists" {
     provide { std.sys.MemFs } {
         let lib = Library.create("/l")?
         assert lib.artists()?.entries.is_empty()
-        let band = Artist { name: "The Paper Boats", kind: .Band, members: [Person { name: "Mira Muster", role: "drums" }] }
+        let band = Artist { name: "The Paper Boats", kind: .Band, members: [Member { name: "Mira Muster", role: "drums" }] }
         let made = lib.create_artist(band.clone())?
         assert made.value == band
         assert made.folder() == "/l/The Paper Boats"
@@ -35,6 +35,32 @@ test "create and list artists" {
         assert listed.entries[0].value == band
         assert listed.entries[0].folder() == made.folder()
         assert is_tidy()?
+    }
+}
+
+test "details about a member are kept, and only they need format 2" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let plain = Member { name: "Ada Example", role: "Drums" }
+        let made = lib.create_artist(Artist { name: "Copper Lanterns", kind: .Band, members: [plain.clone()] })?
+        let file = "/l/Copper Lanterns/artist.json"
+        let text = std.sys.Fs.read_text(file)?
+        assert text.contains(r#""format": 1"#)
+        // Nothing that says nothing is written, so an older app can still read the file.
+        for key in ["story", "vocals", "tone"] { assert !text.contains(key) }
+        made.value.members.push(Member { name: "Theo Sample", role: "Vocals", story: "Sings on trains.", voice: "close and tired", vocals: .Some(.Male), tone: .Some(.Deep) })
+        lib.save(mut made)?
+        let detailed = std.sys.Fs.read_text(file)?
+        assert detailed.contains(r#""format": 2"#)
+        assert detailed.contains(r#""vocals": "male""#)
+        assert detailed.contains(r#""tone": "deep""#)
+        let again = lib.artists()?
+        assert again.problems.is_empty()
+        assert again.entries[0].value == made.value
+        // Without the details, it is a file of format 1 again.
+        made.value.members = [plain.clone()]
+        lib.save(mut made)?
+        assert std.sys.Fs.read_text(file)?.contains(r#""format": 1"#)
     }
 }
 
@@ -163,7 +189,7 @@ test "problems are reported and nothing is changed" {
         let lib = Library.create("/l")?
         let _ = lib.create_artist(mira())?
         by_hand("/l/a damaged/artist.json", "{")?
-        by_hand("/l/b newer/artist.json", r#"{"format":2,"who":"N"}"#)?
+        by_hand("/l/b newer/artist.json", r#"{"format":3,"who":"N"}"#)?
         std.sys.Fs.make_dir_all("/l/c missing/songs")?
         by_hand("/elsewhere/artist.json", r#"{"format":1,"name":"N"}"#)?
         std.sys.Fs.make_dir_all("/l/d link")?
@@ -175,7 +201,7 @@ test "problems are reported and nothing is changed" {
         assert [entry.value.name.clone() for entry in listed.entries] == ["Mira Muster"]
         assert listed.problems.len() == 6
         assert listed.problems[0] is Error.Damaged { path, .. } && path == "/l/a damaged/artist.json"
-        assert listed.problems[1] == Error.Newer { path: "/l/b newer/artist.json", format: 2 }
+        assert listed.problems[1] == Error.Newer { path: "/l/b newer/artist.json", format: 3 }
         assert listed.problems[2] == Error.Missing { path: "/l/c missing/artist.json" }
         assert listed.problems[3] == Error.Link { path: "/l/d link/artist.json" }
         assert listed.problems[4] is Error.Damaged { path, .. } && path == "/l/e folder/artist.json"
@@ -184,7 +210,7 @@ test "problems are reported and nothing is changed" {
         // Work on the good artist leaves them alone.
         let _ = lib.create_artist(Artist { name: "a damaged" })?
         assert std.sys.Fs.read_text("/l/a damaged/artist.json")? == "{"
-        assert std.sys.Fs.read_text("/l/b newer/artist.json")? == r#"{"format":2,"who":"N"}"#
+        assert std.sys.Fs.read_text("/l/b newer/artist.json")? == r#"{"format":3,"who":"N"}"#
         assert std.sys.Fs.read_link("/l/d link/artist.json")? == "/elsewhere/artist.json"
         assert std.sys.Fs.read_link("/l/f link")? == "/elsewhere"
         assert std.sys.Fs.read_text("/elsewhere/artist.json")? == r#"{"format":1,"name":"N"}"#

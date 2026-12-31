@@ -2,7 +2,7 @@
 
 The package `library` keeps artists, songs and versions in plain folders on the user's disk. Other programs can read them, and the user can edit them by hand.
 
-This page describes format versions 1 and 2. Version 2 is only for the version files of songs that are not from Suno. Where it says "the app", it means the app through this package.
+This page describes format versions 1 and 2. Version 2 is only for the version files of songs that are not from Suno, and for artists with details about a member. Where it says "the app", it means the app through this package.
 
 ## Where it is
 
@@ -45,7 +45,7 @@ The library folder is never inside the source code repository.
 
 ## Text files
 
-All text is UTF-8 without a byte order mark. The `.json` files are indented and end with a new line. Each holds `format`, the version of its format: `1`, or `2` for a version file that is not from Suno.
+All text is UTF-8 without a byte order mark. The `.json` files are indented and end with a new line. Each holds `format`, the version of its format: `1`, or `2` for a version file that is not from Suno and for an `artist.json` with details about a member.
 
 A key without "required" can be missing and then has the default. A value of the wrong type makes the file damaged.
 
@@ -53,16 +53,29 @@ A key without "required" can be missing and then has the default. A value of the
 
 | Key | Value | Default |
 |---|---|---|
-| `format` | `1` | required |
+| `format` | `1`, or `2` with details about a member | required |
 | `name` | the name, any text | required |
 | `kind` | `"band"` or `"solo"` | `"solo"` |
 | `bio` | text | `""` |
-| `members` | list of `{"name": "...", "role": "..."}` | `[]` |
+| `members` | list of members, see below | `[]` |
 | `style` | how the music sounds | `""` |
 | `voice` | how the voice sounds | `""` |
 | `voice_id` | id of a voice in the user's Suno account, or `null` | `null` |
 | `writing_rules` | list of texts, one rule each | `[]` |
 | `colours` | list of colours such as `"#e0483e"`, the main one first | `[]` |
+
+A member has these keys. Only `name` is required.
+
+| Key | Value | Default |
+|---|---|---|
+| `name` | the name, any text | required |
+| `role` | what the member does, any text, for example `"Drums"` | `""` |
+| `story` | who the member is | `""` |
+| `voice` | how the voice sounds, in your own words | `""` |
+| `vocals` | `"female"` or `"male"` | missing |
+| `tone` | `"airy"`, `"deep"`, `"rough"`, `"bright"` or `"soft"` | missing |
+
+The last four are details. A key that says nothing is not written. A file that holds one of them has format 2, so an older app leaves the artist alone and reports the file as Newer. A file without them has format 1.
 
 ```json
 {
@@ -285,4 +298,4 @@ Files are readable for all users of the computer (mode 0644), unless the folders
 - A new key at the top level that may be missing does not raise `format`. Older apps keep it.
 - Anything else does: a new key in `members`, `credits` or `ai_use`, a new allowed value, or a new meaning. Older apps then report the file as Newer and leave it alone.
 
-Version 2 added versions from FL Studio and own files. Only their version files have it, so a library with Suno songs alone is still in version 1, and nothing had to be converted. An app that knows only version 1 reports the new files as Newer. It reads a `chosen_version` such as `file-1`, finds no sound for it, and can lose nothing.
+Version 2 added versions from FL Studio and own files, and later the details about a member. Only their version files and those `artist.json` files have it, so a library with Suno songs alone and without such details is still in version 1, and nothing had to be converted. An app that knows only version 1 reports the new files as Newer. It reads a `chosen_version` such as `file-1`, finds no sound for it, and can lose nothing.
