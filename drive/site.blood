@@ -1,0 +1,41 @@
+namespace drive
+
+/// Which Google to talk to, with its addresses and time limits. The addresses are fixed here, so
+/// that no file and no answer can send a code or a token elsewhere.
+pub struct Site {
+    // Where the client file may be. The first that exists counts.
+    priv client_files: Vec<str>
+    priv local: bool
+    // How the server names itself in the callback.
+    priv issuer: str
+    priv authorize_url: str
+    priv token_url: str
+    priv revoke_url: str
+    priv userinfo_url: str
+    priv about_url: str
+    priv connect_ms: u32
+    priv total_ms: u32
+    priv callback_ms: u32
+}
+
+/// The real Google. `client_files` are the places of the client file, see `client_file`.
+pub fn Site.google(client_files: Vec<str>) -> Site {
+    Site {
+        client_files: client_files.clone(), local: false, issuer: "https://accounts.google.com",
+        authorize_url: "https://accounts.google.com/o/oauth2/v2/auth", token_url: "https://oauth2.googleapis.com/token",
+        revoke_url: "https://oauth2.googleapis.com/revoke", userinfo_url: "https://openidconnect.googleapis.com/v1/userinfo",
+        about_url: "https://www.googleapis.com/drive/v3/about?fields=kind",
+        connect_ms: 10000, total_ms: 30000, callback_ms: 300000,
+    }
+}
+
+/// A fake Google on this computer, without encryption and with short time limits. For tests and `drive_try`.
+pub fn Site.local(port: u16, client_files: Vec<str>) -> Site {
+    let server = "http://127.0.0.1:$port"
+    Site {
+        client_files: client_files.clone(), local: true, issuer: server.clone(),
+        authorize_url: "$server/o/oauth2/v2/auth", token_url: "$server/token", revoke_url: "$server/revoke",
+        userinfo_url: "$server/v1/userinfo", about_url: "$server/drive/v3/about?fields=kind",
+        connect_ms: 1000, total_ms: 4000, callback_ms: 5000,
+    }
+}
