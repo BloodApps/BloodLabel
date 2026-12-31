@@ -15,6 +15,12 @@ pub struct AppVersion {
     time: str,
 }
 
+/// The commit and the day, such as `0a1b2c3 · 02.01.2026`.
+pub fn AppVersion.short(v: AppVersion) -> str { "${v.commit} · ${v.day[8..10]}.${v.day[5..7]}.${v.day[0..4]}" }
+
+/// The commit, the day and the time, such as `0a1b2c3 · 02.01.2026, 03:04`.
+pub fn AppVersion.full(v: AppVersion) -> str { "${v.short()}, ${v.time}" }
+
 /// Reads the text of a `version` file: one line `<commit> <YYYY-MM-DD>T<HH:MM>`.
 ///
 /// Answers `.None` for anything else, so that a broken file is shown as a development version

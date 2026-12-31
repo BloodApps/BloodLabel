@@ -224,6 +224,14 @@ priv fn trash_sign(mut v: ui.View<Msg>, s: App) {
     if on { v.describe(ui.SELECTED, "") }
 }
 
+/// The line below "Settings" that says which version runs.
+pub fn App.version_text(s: App) -> str {
+    match s.version {
+        .Some(v) => "${s.say(.VersionName)} ${v.short()}",
+        .None => s.say(.DevVersion).clone(),
+    }
+}
+
 /// How high one band in the side bar is, with the gap below it.
 pub fn App.side_step(s: App) -> f32 { TWO_LINES + s.look.d.space.s.to_f32() }
 
@@ -231,7 +239,7 @@ pub fn App.side_step(s: App) -> f32 { TWO_LINES + s.look.d.space.s.to_f32() }
 pub fn App.side_list_high(s: App) -> f32 {
     let u = s.look.d.space.s.to_f32()
     let around = s.look.d.space.m.to_f32() * 2.0 + s.look.font(.Title, "").line_height + u * 2.0 + u + TWO_LINES * 2.0 + u * 2.0
-        + s.look.font(.SmallLabel, "").line_height + u + u + s.look.d.control_height.to_f32() * 3.0 + u * 3.0 + RING_ROOM
+        + s.look.font(.SmallLabel, "").line_height + u + u + s.look.d.control_height.to_f32() * 3.0 + u * 3.0 + s.look.font(.Small, "").line_height + u + RING_ROOM
     std.f32.max(std.f32.min(s.side_step() * s.bands.len().to_f32(), s.size.h - s.player_high() - around), s.side_step())
 }
 
@@ -254,6 +262,10 @@ priv fn side_bar(mut v: ui.View<Msg>, s: App) {
             v.spacer("room", .Fill, .Fill)
             v.row("trash", ui.Box { pad: side }) { mut v => trash_item(mut v, s, .Fill) }
             v.row("last", ui.Box { pad: side }) { mut v => settings_item(mut v, s, .Fill) }
+            v.row("version", ui.Box { pad: ui.Insets.xy(m + u, 0.0) }) { mut v =>
+                let text = s.version_text()
+                let _ = write_cut(mut v, "text", text, l.font(.Small, text), l.p.side_quiet, inner - u * 2.0)
+            }
         }
         v.rect("line", ui.Box { w: .Fixed(line), h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.line)) }) })
     }

@@ -281,7 +281,22 @@ pub fn settings_page(mut v: ui.View<Msg>, s: App, wide: f32) {
         }
     }
     // A phone keeps the label in the folder of the app.
-    if !s.has(.LabelFolder) { return }
+    if s.has(.LabelFolder) { folder_card(mut v, s, wide) }
+    group(mut v, s, "app", s.say(.AboutApp))
+    v.col("app card", ui.Box { w: .Fixed(wide), pad: ui.Insets.all(1.0), style: v.style(card_style(s)) }) { mut v =>
+        let value = match s.version {
+            .Some(version) => version.full(),
+            .None => s.say(.DevVersion).clone(),
+        }
+        let inner = wide - 2.0
+        let high = row_high(mut v, s, value, std.f32.max(inner - l.d.space.m.to_f32() * 2.0, 1.0))
+        v.row("version", ui.Box { h: .Fixed(high), align: .Center, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0) }) { mut v =>
+            row_words(mut v, s, s.say(.VersionName), value, std.f32.max(inner - l.d.space.m.to_f32() * 2.0, 1.0))
+        }
+    }
+}
+
+priv fn folder_card(mut v: ui.View<Msg>, s: App, wide: f32) {
     v.col("folder card", ui.Box { w: .Fixed(wide), pad: ui.Insets.all(1.0), style: v.style(card_style(s)) }) { mut v =>
         let change = s.say(.ChangeFolder)
         let reach = button_wide(mut v, s, change)

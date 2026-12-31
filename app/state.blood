@@ -235,6 +235,8 @@ pub struct App {
     /// The folder of the label, and the home folder, to shorten it.
     pub folder: str
     pub home: str = ""
+    /// The version of the program. `.None` for a development version.
+    pub version: Option<AppVersion> = .None
     /// The folder was there before, so a missing one is a problem and not a new label.
     pub known: bool = false
     pub label: LabelState = .Reading { since_ns: 0 }

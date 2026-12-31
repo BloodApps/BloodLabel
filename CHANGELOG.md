@@ -8,6 +8,7 @@
 
 ### Added
 
+- The side bar and Settings show which version of the app is running: the commit it was built from and its date.
 - Songs can be deleted with the bin in their row and bands with "Drop band" on their page. Both go to the trash, with Undo right after. The page Trash restores them or deletes them for good, after a question. Nothing is deleted at Suno.
 - "Edit band" on the page of a band changes its name, its genre and the words about it.
 - The page of a band shows its line-up as cards with story and voice. You can add a member and edit one: name, what they do, and for singers female or male vocals, a tone and a few words about the voice.
