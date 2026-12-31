@@ -205,6 +205,16 @@ The sounds in `versions` stay where they are, whatever is chosen.
 - A sound that is there but cannot be read is shown with its size only. A problem with one song never hides the others.
 - While there is no sound, the length is the `seconds` of the version, if the app noted it. For a Suno song it can note what Suno says.
 
+## What a sound file says about itself
+
+`read_tags` reads title, artist and cover from a sound file: ID3 in MP3, WAV and AIFF, the comments of FLAC, OGG Vorbis and Opus, and the text chunks of WAV and AIFF. It is what the app proposes when a file is added, and the user can change it. Nothing is written to the file. A cover becomes a PNG of at most 1200 pixels wide and high; what cannot be read is left out.
+
+## Adding a file as a new song
+
+- `look_into(path)` says what a file is before it is added: format, size, length and what the file says about itself. It refuses a file that is no sound the app plays, one without a length (cut off or broken), one over 256 MiB (MP3: 64 MiB) and one over 20 minutes. These are the limits of the player.
+- `Library.add_own_song` creates the song, copies the sound and writes the cover. If a step fails, for example on a full disk, the new song is removed again, not moved to the trash.
+- `Library.holder_of(path)` names a song that holds the same bytes, so that the app can say so before a file is added twice.
+
 ## Folder names
 
 The name of an artist or the title of a song is in the `.json` file. The folder name is made from it and is only a label:

@@ -40,6 +40,25 @@ pub enum Error {
     /// Google refuses this although Drive is connected, for example because the project at Google
     /// has no Drive API.
     NotAllowed,
+    /// The user's Google storage has no room left.
+    DriveFull,
+    /// Drive has no such file or folder, or BloodLabel may not see it.
+    NotFound,
+    /// More than one folder has the mark of the app folder, for example because the user took an older
+    /// one back out of Drive's bin, or because two devices make it right now. Nobody can say which one
+    /// counts. If it does not pass by itself, the user has to move all but one into the bin.
+    SeveralAppFolders,
+    /// Google does not take the request, for another reason than those above.
+    Refused { status: u16 },
+    /// The file at Google is not the one that `Place.Replace` names, or the local file changed while
+    /// it was sent. Nothing was replaced. With `Place.New` also: an earlier call sent the file, but
+    /// something else is in it now, probably from another device. It stays where it is: list again.
+    Changed,
+    /// The content that arrived is not the content that was sent. A download is gone, a new file is in
+    /// Drive's bin. After `Place.Replace` another device may also have been faster.
+    Damaged,
+    /// The local file cannot be read or written, or another download to the same place is running.
+    LocalFile,
 }
 
 /// The connection to the user's Drive.
@@ -107,6 +126,42 @@ pub struct Attempt { pub number: u64, pub goal: Goal, pub step: Step }
 @derive(Eq, Show)
 pub struct State { pub access: Access, pub attempt: Option<Attempt> }
 
+/// A file or a folder in Drive. `Show` prints the name, too, which the user has chosen.
+@derive(Eq, Show)
+pub struct Entry {
+    pub id: str
+    /// The id of the folder it lies in.
+    pub parent: str
+    /// As the user sees it in Drive, where it may have any characters and need not be unique. Check
+    /// it before you use it as the name of a local file.
+    pub name: str
+    pub folder: bool
+    pub size: u64
+    /// Milliseconds since 1970.
+    pub modified_ms: i64
+    /// Of the content, 64 small hexadecimal digits. Empty for folders, and if Google has none.
+    pub sha256: str
+}
+
+/// Where an upload goes.
+@derive(Eq, Show)
+pub enum Place {
+    /// A new file in the folder `parent`. Another one with this name there stays.
+    New { parent: str, name: str },
+    /// New content for the file `id`. `was` is its `Entry.sha256` as the caller knows it: if Google
+    /// has something else by now, or no SHA-256 for it, nothing is replaced.
+    Replace { id: str, was: str },
+}
+
+/// A folder that was found or made.
+@derive(Eq, Show)
+pub struct Folder {
+    pub id: str
+    /// This call has made it. Only a hint: false does not mean that the folder was in use before.
+    /// Another device may have made it a moment ago, or an earlier call that failed afterwards.
+    pub made: bool
+}
+
 /// How far a disconnection reaches.
 @derive(Copy, Eq, Show)
 pub enum Reach {
@@ -144,6 +199,35 @@ pub shareable service Drive {
     /// Asks Drive whether the connection still works. `NotConnected` and `Connection.Ended` say that
     /// Google has taken the access back.
     fn check() fails { Error }
+    /// Finds the folder `BloodLabel`, also when the user has renamed or moved it, or makes it. This
+    /// and the functions below try again for about half a minute when the connection breaks or
+    /// Google has trouble. Fails with `SeveralAppFolders` instead of choosing one.
+    ///
+    /// For a sync: remember the id of the folder that was synced last. Another id is a new Drive for
+    /// the sync, where nothing is missing or deleted, whatever `made` says.
+    fn app_folder() -> Folder fails { Error }
+    /// Finds the folder with exactly this `name` in the folder `parent`, or makes it. Of several it
+    /// takes the oldest. `NotFound`: there is no `parent`, or it is in the bin.
+    fn folder(parent: str, name: str) -> Folder fails { Error }
+    /// Everything below the app folder, without the bin and in no special order. The list is whole
+    /// or it fails. `NotFound` means that there is no app folder, `SeveralAppFolders` that there are
+    /// several.
+    fn list() -> Vec<Entry> fails { Error }
+    /// Moves a file or a folder to Drive's bin. Google keeps it there for 30 days. A folder takes
+    /// along everything in it, also what `list` cannot show, such as files that the user has put
+    /// there without the app. The app folder itself is refused with `NotAllowed`.
+    fn bin(id: str) fails { Error }
+    /// Sends the file at `path`, which must not be a link. `told` gets the number of bytes that
+    /// Google has so far, best through a channel made with `unbounded`. After a failure the same call
+    /// goes on where it stopped, as long as this app runs and the file is the same. Do not change
+    /// the file meanwhile.
+    fn upload(path: str, to: Place, told: std.sync.Channel<u64>) -> Entry fails { Error }
+    /// Fetches the content of `file`, an entry of `list`, to `path`, and checks it. It writes to
+    /// `path` with `.part` behind it, and only a whole and right file takes the place of the one at
+    /// `path`. After a failure `path` is as before, and the part stays, except after `Damaged`: the
+    /// next call goes on with it. So use a place of its own for each content. Two downloads to one
+    /// place at once do not work: the second one fails with `LocalFile`.
+    fn download(file: Entry, path: str, told: std.sync.Channel<u64>) fails { Error }
     /// Ends the connection to Drive. The account stays signed in, and the files stay in Drive. Every
     /// other call that is waiting ends with `Stopped`, a `sign_in` too; only a revocation goes on.
     fn disconnect(reach: Reach) -> Parted
@@ -161,20 +245,35 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
     let held: std.sync.Mutex<Held> = new_held()
     let view: std.sync.Mutex<State> = new_view()
     let calls: std.sync.Mutex<Calls> = new_calls()
+    let sessions: std.sync.Mutex<Vec<Session>> = new_sessions()
     let busy: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
 
     fn state() -> State { view.with { mut v => v.clone() } }
 
-    fn load() { read_again(site, held, view) }
+    fn load() { read_again(site, held, view, calls) }
 
     fn sign_in() fails { Error } { attempt(site, held, view, calls, busy, .SignIn)? }
     fn connect() fails { Error } { attempt(site, held, view, calls, busy, .ConnectDrive)? }
     fn check() fails { Error } {
         // Before the keyring is read, so that a `stop` in that time still counts.
         let call = begin(calls, .Work)
-        read_again(site, held, view)
-        ask_drive(site, held, view, calls, call)?
+        read_again(site, held, view, calls)
+        // Reading may have found another account.
+        let answer = ask_once(site, held, view, calls, for_new_account(calls, call), Ask { url: "${site.api}/drive/v3/about?fields=kind" })?
+        if answer.status != 200 { fail drive_refusal(answer) }
+        let _ = json_of(answer)?
     }
+
+    fn app_folder() -> Folder fails { Error } { find_or_make(site, held, view, calls, begin(calls, .Work), "", APP_FOLDER)? }
+    fn folder(parent: str, name: str) -> Folder fails { Error } {
+        let call = begin(calls, .Work)
+        check_parent(site, held, view, calls, call, parent)?
+        find_or_make(site, held, view, calls, call, parent, name)?
+    }
+    fn list() -> Vec<Entry> fails { Error } { list_all(site, held, view, calls, begin(calls, .Work))? }
+    fn bin(id: str) fails { Error } { bin_entry(site, held, view, calls, begin(calls, .Work), id)? }
+    fn upload(path: str, to: Place, told: std.sync.Channel<u64>) -> Entry fails { Error } { upload_file(site, held, view, calls, begin(calls, .Work), sessions, path, to, told)? }
+    fn download(file: Entry, path: str, told: std.sync.Channel<u64>) fails { Error } { download_file(site, held, view, calls, begin(calls, .Work), file, path, told)? }
 
     fn disconnect(reach: Reach) -> Parted {
         end_for_parting(calls)
@@ -184,9 +283,12 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
             catch_up(mut h)
             let old = h.entry.clone()
             let keyring = if old is .Some(e) { keep(mut h, without_tokens(e, .Off)) } else { Option<secrets.Error>.None }
-            show(view, h)
+            show(view, calls, h)
             (old, keyring)
         }
+        // After `show`, so that no upload can add one behind this. The ids are no secret, and with
+        // them a later call finds a file that was finished meanwhile.
+        sessions.with { mut all => for i in 0..all.len() { all[i].address = .None } }
         Parted { revoked: reach == .Everywhere && old is .Some(e) && revoke(site, calls, revocation, e), keyring }
     }
 
@@ -199,9 +301,10 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
             catch_up(mut h)
             let old = h.entry.clone()
             let keyring = forget(mut h)
-            show(view, h)
+            show(view, calls, h)
             (old, keyring)
         }
+        sessions.with { mut s => s.clear() }
         Parted { revoked: reach == .Everywhere && old is .Some(e) && revoke(site, calls, revocation, e), keyring }
     }
 
