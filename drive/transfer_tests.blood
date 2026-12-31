@@ -421,6 +421,40 @@ test "a file that changes while it is sent is not kept" {
     }
 }
 
+test "a file that changes while Google is asked for the last time replaces nothing" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let first = new_song(600000, 26)?
+                let old = upload(.New { parent: root, name: "song.wav" })?
+                let _ = new_song(500000, 27)?
+                let path = "/drive/v3/files/${old.id}"
+                let before = asked(path)
+                // The first question comes before the upload, the second before the last piece.
+                drive_fake.Fake.fault("file", .Slow { ms: 0 })
+                drive_fake.Fake.fault("file", .Slow { ms: 300 })
+                let place = Place.Replace { id: old.id.clone(), was: first.clone() }
+                let (error, _) = all {
+                    upload_error(place),
+                    {
+                        while asked(path) < before + 2 { pause(5) }
+                        overwrite(1000)?
+                        std.sys.Fs.set_times(SONG, .Now, .At { value: std.time.Timestamp { ns: 5 } })?
+                    }
+                }
+                assert error == .Some(.Changed)
+                let .Some(there) = standing_file("song.wav") else { fail Wrong {} }
+                assert there.sha256 == first
+            }
+        }
+    }
+}
+
 test "replacing keeps the id, and what another device wrote stays" {
     provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
         scope {

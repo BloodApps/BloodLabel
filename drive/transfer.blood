@@ -252,10 +252,11 @@ priv fn send_piece(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<
     let range = "bytes */${source.size}"
     if at is .Some(start) && start < source.size {
         let length = std.num.min(site.piece, source.size - start)
-        check_source(file, source)?
         // Drive has no locks, so this is as late as possible.
         if start + length == source.size && to is .Replace { id, was } && item_by_id(site, held, view, calls, call, id)?.entry.sha256 != was { fail .Changed }
         request.body = std.sys.Fs.read_exact_at(file, start, length) catch { std.sys.IoError { .. } => fail .LocalFile }
+        // After the question and after reading, because both take time.
+        check_source(file, source)?
         range = "bytes $start-${start + length - 1}/${source.size}"
     }
     request.headers = [("Content-Range", range), ("Content-Type", "application/octet-stream")]
