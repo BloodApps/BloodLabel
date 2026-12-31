@@ -232,14 +232,15 @@ The button at the start of a row says what can be done with the sound:
 |---|---|---|
 | there | play or pause (`accent` while it is the current song). No download icon | band and status |
 | missing, from Suno | download icon, which opens the choice of WAV or MP3 | band and status |
-| loading | progress ring, not a button | Downloading, {p} % / Wird heruntergeladen, {p} % |
+| loading | progress ring, not a button | Preparing the download / Download wird vorbereitet, and once there is a percent: Downloading, {p} % / Wird heruntergeladen, {p} % |
 | download failed | retry icon, edge `bad`, which opens the choice again | The download did not work. Check your internet. / Download hat nicht geklappt. Prüf dein Internet. (in `bad`; another reason gets its own sentence) |
 | missing, not from Suno | a dash, not a button | {band} · No sound file / {band} · Tondatei fehlt |
 
-- **Format and size** show only when the sound is there. An unknown length or size is a dash.
+- **Format and size** show only when the sound is there. An unknown length or size is a dash. A size below ten megabytes has one decimal place: "9.6 MB", in German "9,6 MB".
+- **Tooltips:** the button at the start of a row says what it does and the whole title ("Play: {title}"), which the row may have cut. The link says "Open at Suno" / "Bei Suno öffnen".
 - **WAV or MP3:** the download icon opens a menu under it, "Download WAV" / "WAV herunterladen" and "Download MP3" / "MP3 herunterladen". Once a Suno song has its sound, the format in the row is a button with a small arrow down ("Choose the format" / "Format wählen"). Its menu has both formats, with a check at the one in use; the one that is not there yet is offered as "Download {f}".
   - Choosing a format that is there switches to it at once. Suno is not asked.
-  - While the other format comes, the sound that is there stays usable, and the second line says "Downloading {f}, {p} %" / "{f} wird heruntergeladen, {p} %". If it does not come, the second line says why, in `warn`, and the format can be chosen again.
+  - While the other format comes, the sound that is there stays usable, and the second line says "Preparing {f}" / "{f} wird vorbereitet", then "Downloading {f}, {p} %" / "{f} wird heruntergeladen, {p} %". If it does not come, the second line says why, in `warn`, and the format can be chosen again.
   - Both files stay beside the song, and the chosen one is the song's sound, also after a restart. A song that plays stays the current one when its format changes, and the new format is used from the next start.
   - A song that is not from Suno has no download. If its folder has both files, the menu switches between them.
 - **Link:** only songs from Suno have it, "Open at Suno" / "Bei Suno öffnen". It opens the browser and never downloads.
@@ -254,6 +255,12 @@ The button at the start of a row says what can be done with the sound:
 - **Other reasons for a failed download** have their own line: not signed in, no credit left, not in the plan, Suno busy, the song is not at Suno, the file cannot be saved, and "Try again" for the rest.
 - **A sound that was deleted by hand** is noticed when All songs is opened, at the next start, or when playing it fails. Then the row offers the download again.
 - **Keyboard:** the list has three Tab stops in the row that has the keyboard: its button, its format (if that is a button) and its link. Up and Down stay in the same column, past rows that have nothing there. The menu of formats starts on the format in use, Up and Down move in it, and Escape closes it. When the row with the keyboard leaves the list, for example with "Sound missing" on and its download done, the keyboard goes to that switch and not to the next song.
+
+### What a screen reader is told
+
+Told without moving the keyboard: every message at the bottom of the window, the number of songs after the search or a filter changes it (for the search once the typing rests), a download that is done ("“{title}” is downloaded." / "«{title}» ist heruntergeladen.", also shown as a message) and why a download failed. `ui` marks live regions but does not announce them, so these go to the window's own announcement. Other live regions in the app, such as errors in dialogs, are still silent.
+
+`ui` has no screen reader support on Linux, where its bridge is compiled off, and none on Android. There nothing is read out, by any part of the app.
 
 ### Adding files
 

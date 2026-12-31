@@ -141,7 +141,7 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
     }
     if about.seconds is .Some(seconds) { row.length = clock_text(seconds.to_u64() * 1000) }
     if about.sound is .Some(sound) {
-        row.size = size_text(sound.bytes)
+        row.size = size_text(sound.bytes, s.language)
         if sound.format is .Some(format) { row.format = format_name(format) }
         row.sound = if s.deck.path != sound.path && !s.on_deck(song.folder) { .Ready } else {
             match s.deck.state {
@@ -155,7 +155,9 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
         match s.load_of(song.folder) {
             .Some(.Running { percent }) => {
                 let name = audio_name(s.asked_format(song.folder))
-                row.subtitle = s.language.fill(.DownloadingFormat, "f", name).replace("{p}", "$percent")
+                row.subtitle = if percent == 0 { s.language.fill(.PreparingFormat, "f", name) } else {
+                    s.language.fill(.DownloadingFormat, "f", name).replace("{p}", "$percent")
+                }
             }
             .Some(.Failed { problem }) => {
                 row.subtitle = s.say(problem_line(problem))
@@ -169,7 +171,8 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
             .Some(.Running { percent }) => {
                 row.sound = .Loading
                 row.percent = percent
-                row.subtitle = s.language.fill(.DownloadingPercent, "p", "$percent")
+                // Suno prepares the file first, which can take minutes: "0 %" would look stuck.
+                row.subtitle = if percent == 0 { s.say(.PreparingDownload) } else { s.language.fill(.DownloadingPercent, "p", "$percent") }
             }
             .Some(.Failed { problem }) => {
                 row.sound = .Failed
@@ -189,6 +192,20 @@ pub fn song_head(mut v: ui.View<Msg>, s: App, wide: f32) {
     controls.media_head(mut v, "head", song_words(s), s.look.controls_for(s.say(.ColumnTitle), s.less_motion), wide)
 }
 
+// The tooltip of the button that plays or downloads: what it does, and the whole title, which the
+// row may have cut.
+priv fn App.sound_tip(s: App, row: controls.MediaRow) -> str {
+    let word: Text = match row.sound {
+        .Playing => .Pause,
+        .Paused => .Resume,
+        .Missing => .Download,
+        .Failed => .DownloadRetry,
+        .Loading => if row.percent == 0 { .PreparingDownload } else { .Downloading },
+        _ => .Play,
+    }
+    "${s.say(word)}: ${row.title}"
+}
+
 // The row of the song at `ix` of `places`.
 priv fn song_line(mut v: ui.View<Msg>, s: App, places: Vec<Place>, ix: u64, words: controls.RowWords, wide: f32) {
     let p = places[ix]
@@ -196,10 +213,12 @@ priv fn song_line(mut v: ui.View<Msg>, s: App, places: Vec<Place>, ix: u64, word
     let key = row_key(song.folder)
     let look = s.look.controls_for(song.title, s.less_motion)
     let folder = song.folder.clone()
-    controls.media_row(mut v, key, s.song_row(p), words, look, wide) { action => .Row { folder: folder.clone(), action } }
-    if s.can_use(p) { mark(mut v, controls.media_sound_id(v.scope_id(), key), .Song { ix }, "") }
+    let row = s.song_row(p)
+    let tip = if s.can_use(p) { s.sound_tip(row) } else { "" }
+    controls.media_row(mut v, key, row, words, look, wide) { action => .Row { folder: folder.clone(), action } }
+    if s.can_use(p) { mark(mut v, controls.media_sound_id(v.scope_id(), key), .Song { ix }, tip) }
     if s.has_format(p) { mark(mut v, controls.media_format_id(v.scope_id(), key), .SongFormat { ix }, "") }
-    if s.has_link(p) { mark(mut v, controls.media_link_id(v.scope_id(), key), .SongLink { ix }, "") }
+    if s.has_link(p) { mark(mut v, controls.media_link_id(v.scope_id(), key), .SongLink { ix }, s.say(.OpenAtSuno)) }
 }
 
 /// One row per song in `places`, below the names of the columns with `head`. Only the rows that can
@@ -331,17 +350,21 @@ pub fn phone_songs(mut v: ui.View<Msg>, s: App, wide: f32) {
 /// How far the rows of the list begin below the top of what scrolls them.
 pub fn App.rows_offset(s: App) -> f32 { if s.page is .Songs && !s.is_phone() { 0.0 } else { s.rows_top } }
 
+/// The line under the title of the page: how many songs there are, or how many the filter shows.
+pub fn App.songs_line(s: App) -> str {
+    let (all, with_sound) = counted(s.bands)
+    if s.filter.is_on() { return s.language.fill(.SongsShown, "n", "${s.shown_songs().len()}").replace("{m}", "$all") }
+    let phone = s.is_phone()
+    s.language.count(if phone { Text.on_phone(.SongsLineOne) } else { .SongsLineOne }, if phone { Text.on_phone(.SongsLine) } else { .SongsLine }, all).replace("{m}", "$with_sound")
+}
+
 // The header of the page and the filter bar. Says whether there are songs to list.
 priv fn songs_top(mut v: ui.View<Msg>, s: App, inner: f32) -> bool {
     let l = s.look
-    let (all, with_sound) = counted(s.bands)
+    let (all, _) = counted(s.bands)
     let on = s.filter.is_on()
     let phone = s.is_phone()
-    let line = if on {
-        s.language.fill(.SongsShown, "n", "${s.shown_songs().len()}").replace("{m}", "$all")
-    } else {
-        s.language.count(if phone { Text.on_phone(.SongsLineOne) } else { .SongsLineOne }, if phone { Text.on_phone(.SongsLine) } else { .SongsLine }, all).replace("{m}", "$with_sound")
-    }
+    let line = s.songs_line()
     header(mut v, s, inner, if phone { "" } else { s.say(.Songs) }, s.say(.SongsTitle), line, if on { .Some((.ClearFilters, .ClearFilters)) } else { .None })
     if all == 0 {
         nothing(mut v, s, inner, .NoSongsTitle, .NoSongsLine, false)
@@ -517,7 +540,8 @@ pub fn format_layer(mut v: ui.View<Msg>, s: App) {
     for ix in 0..FORMATS.len() { mark(mut v, controls.choice_item_id(scope, "format menu", ix), .FormatItem { ix }, "") }
 }
 
-priv fn App.song_title_of(s: App, song: str) -> str {
+/// The title of the song in the folder `song`, as the list shows it.
+pub fn App.song_title_of(s: App, song: str) -> str {
     for b in s.bands { for t in b.songs { if t.folder == song { return s.song_title(t.title) } } }
     s.say(.Untitled)
 }

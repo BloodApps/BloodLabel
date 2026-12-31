@@ -289,6 +289,12 @@ pub struct App {
     pub notes: Vec<Note> = []
     /// The message under the mouse.
     pub on_note: Option<u64> = .None
+    /// What a screen reader is to be told. `ui` marks live regions but does not announce them, so
+    /// the loop in main.blood hands these texts to the window.
+    pub said: Vec<str> = []
+    /// A count of a search that is still to be told, after the typing: how many songs were shown
+    /// before it, and from when on it is told.
+    priv count_due: Option<(u64, u64)> = .None
     priv next_note: u64 = 1
     pub deck: Deck = Deck {}
     priv speaker_note: Option<u64> = .None
@@ -428,6 +434,7 @@ pub fn App.tick(mut s: App, now_ns: u64) -> bool {
     }
     s.notes.retain(|n| n.stays() || n.left_ns > 0)
     if s.notes.len() != before { s.make_room() }
+    if s.count_due is .Some((was, at)) && now_ns >= at { s.tell_count(was) }
     let asked = s.ask_next()
     asked || moved || s.notes.len() != before || now_ns < s.room_until_ns || s.is_flowing()
 }
@@ -439,9 +446,34 @@ pub fn App.is_flowing(s: App) -> bool {
 
 priv fn App.make_room(mut s: App) { s.room_until_ns = s.movement.now_ns + s.move_ms().to_u64() * 1_000_000 }
 
+/// Has a screen reader say `text`. Only the newest few wait, for a loop that does not take them.
+pub fn App.tell(mut s: App, move text: str) {
+    if s.said.len() >= SAID_MOST {
+        let kept: Vec<str> = []
+        for i in 1..s.said.len() { kept.push(s.said[i].clone()) }
+        s.said = move kept
+    }
+    s.said.push(move text)
+}
+
+// The list changed under the reader: how many songs it shows now is told, if that is another
+// number than `before`.
+priv fn App.tell_count(mut s: App, before: u64) {
+    let was = if s.count_due is .Some((first, _)) { first } else { before }
+    s.count_due = .None
+    if s.page is .Songs && s.shown_songs().len() != was { s.tell(s.songs_line()) }
+}
+
+// The same after typing: only once it rests, so that not every key is followed by a number.
+priv fn App.tell_count_soon(mut s: App, before: u64) {
+    let was = if s.count_due is .Some((first, _)) { first } else { before }
+    s.count_due = .Some((was, s.movement.now_ns + SEARCH_TOLD_MS * 1_000_000))
+}
+
 /// Shows a message. At most three are there, and the oldest gives way. A message that is still there
 /// is not shown twice: it fades in again.
 pub fn App.notify(mut s: App, kind: NoteKind, move text: str) -> u64 {
+    s.tell(text.clone())
     for i in 0..s.notes.len() {
         if s.notes[i].kind != kind || s.notes[i].text != text { continue }
         let id = s.notes[i].id
@@ -452,7 +484,13 @@ pub fn App.notify(mut s: App, kind: NoteKind, move text: str) -> u64 {
     }
     let id = s.next_note
     s.next_note += 1
-    if s.notes.len() >= 3 { let oldest = s.notes[0].id; s.notes.retain(|n| n.id != oldest) }
+    if s.notes.len() >= 3 {
+        // A message that goes away by itself gives way before one that stays until it is closed.
+        let gone = s.notes[0].id
+        let found = false
+        for n in s.notes { if !found && !n.stays() { gone = n.id; found = true } }
+        s.notes.retain(|n| n.id != gone)
+    }
     s.notes.push(Note { id, kind, text, left_ns: NOTE_MS * 1_000_000 })
     s.movement.go(.Note { id }, .Open, 0.0, 1.0, s.look.d.motion.open_ms)
     s.make_room()
@@ -905,7 +943,9 @@ priv fn App.act(mut s: App, spot: Spot) {
             s.show(.Songs)
         },
         .ClearFilters | .ClearFiltersHere => {
+            let before = s.shown_songs().len()
             s.filter = Filter {}
+            s.tell_count(before)
             s.turn_to_top()
             s.go_to(.Search)
         }
@@ -1117,6 +1157,8 @@ priv fn App.close_filter(mut s: App) {
 }
 
 priv fn App.take_filter(mut s: App, action: controls.FilterAction) {
+    let before = s.shown_songs().len()
+    let typed = action is .Search { text: _ }
     match action {
         .Search { text } => { s.filter.search = text.clone(); s.turn_to_top() }
         .Open { menu } => if s.open_filter == .Some(menu) { s.close_filter() } else {
@@ -1134,6 +1176,7 @@ priv fn App.take_filter(mut s: App, action: controls.FilterAction) {
             s.go_to(.FilterItem { ix: if down { std.num.min(at + 1, last) } else if at > 0 { at - 1 } else { 0 } })
         },
     }
+    if typed { s.tell_count_soon(before) } else { s.tell_count(before) }
 }
 
 // A list that changed starts at its top again.

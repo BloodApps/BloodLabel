@@ -262,6 +262,8 @@ priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, ans
         let moving = app.tick(began)
         let news = exchange(mut app, jobs, answers, p, mut playing)
         send_out(mut app, suno_jobs, folder_jobs, writer_jobs)
+        // Nothing happens where no screen reader listens, and on Linux `ui` has none yet.
+        for line in move std.mem.replace(mut app.said, []) { let _ = sh.a11y_announce(line, true) }
         prepare(mut app, mut w, mut sh, fonts)
         if moving || news || o.frames > 0 { w.invalidate() }
         let kind = w.step_host_with(app, mut sh, draw)

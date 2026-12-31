@@ -80,10 +80,13 @@ pub fn counted(bands: Vec<Band>) -> (u64, u64) {
 }
 
 /// The size of a file, such as "33 MB", "9.6 MB" or "410 KB". Below ten megabytes it has one place
-/// after the point.
-pub fn size_text(bytes: u64) -> str {
+/// after the point, which in German is a comma.
+pub fn size_text(bytes: u64, language: Language) -> str {
     if bytes < 1_000_000 { return "${std.num.max((bytes + 500) / 1_000, 1u64)} KB" }
     let tenths = (bytes + 50_000) / 100_000
-    if tenths < 100 { return "${tenths / 10}.${tenths % 10} MB" }
+    if tenths < 100 {
+        let point = match language { .English => ".", .German => "," }
+        return "${tenths / 10}$point${tenths % 10} MB"
+    }
     "${(bytes + 500_000) / 1_000_000} MB"
 }
