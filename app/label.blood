@@ -331,35 +331,14 @@ fn edit_band(folder: str, band: str, before: BandWords, move after: BandWords, r
     .BandNotSaved
 }
 
-// Copies a band under `name`. Songs stay with the original. The picture comes along when it is a
-// file, not a link.
+// Copies a band under `name`. Songs stay with the original.
 fn copy_band(folder: str, band: str, name: str) -> Answer needs { std.sys.Fs } {
     let .Ok(lib) = try library.Library.open(folder) else { return .NotCopied }
     let .Ok(found) = try lib.artists() else { return .NotCopied }
     for entry in found.entries {
         if entry.folder() != band { continue }
-        let a = entry.value
-        let artist = library.Artist {
-            name: name.clone()
-            kind: a.kind
-            bio: a.bio.clone()
-            members: a.members.clone()
-            style: a.style.clone()
-            voice: a.voice.clone()
-            voice_id: a.voice_id.clone()
-            writing_rules: a.writing_rules.clone()
-            colours: a.colours.clone()
-        }
-        let made: Option<library.Entry<library.Artist>> = try lib.create_artist(move artist)
+        let made: Option<library.Entry<library.Artist>> = try lib.copy_artist(entry, name)
         let .Some(copy) = move made else { return .NotCopied }
-        // A missing or unreadable picture does not stop the copy of the words.
-        let path = lib.picture(entry) catch { std.sys.IoError { .. } => .None }
-        if path is .Some(file) {
-            let png: Option<Vec<u8>> = try std.sys.Fs.read(file)
-            if png is .Some(bytes) {
-                try { lib.set_picture(copy, bytes.view_of())? } catch { e => { let _ = e } }
-            }
-        }
         return .Copied { band: band_of(lib, copy).0 }
     }
     .NotCopied
