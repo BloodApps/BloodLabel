@@ -62,7 +62,7 @@ test "Drive refuses a token without the scope, and revoking ends every token" {
     let ask: fn(str, str) -> Incoming = { path, query => Incoming { method: "GET", path: path.clone(), query: query.clone(), headers: [("host", "127.0.0.1:4000"), ("authorization", "Bearer fake-access-1")], body: "" } }
     assert respond(mut w, ask("/v1/userinfo", "")).status == 200
     assert respond(mut w, ask("/drive/v3/about", "fields=kind")).status == 403
-    assert respond(mut w, ask("/drive/v3/about", "")).status == 400
+    assert respond(mut w, ask("/drive/v3/files", "")).status == 403
     assert respond(mut w, post("/revoke", [("token", "fake-access-1")])).status == 200
     assert respond(mut w, ask("/v1/userinfo", "")).status == 401
     assert respond(mut w, post("/revoke", [("token", "fake-access-1")])).status == 400
@@ -76,4 +76,42 @@ test "what arrived shows no token and no secret" {
     assert w.seen[0].has_secret && !w.seen[0].has_token
     assert w.seen[1].has_token && !w.seen[1].has_secret
     for s in w.seen { assert !shows_secret("${s.method} ${s.path} ${s.host}") }
+}
+
+test "a question to Drive is read as Google reads it" {
+    let w = world()
+    let song = add_file(mut w, NewFile { name: "It's a\\b", parent: "folder" })
+    let mark = add_file(mut w, NewFile { name: "BloodLabel", folder: true, root: true })
+    let hits: fn(World, str) -> Vec<str> = { w, q =>
+        let conditions = read_question(q) ?? { return ["wrong"] }
+        let found: Vec<str> = []
+        for i in 0..w.files.len() { if fits(w, i, conditions) { found.push(w.files[i].id.clone()) } }
+        found
+    }
+    assert hits(w, "name = 'It\\'s a\\\\b' and 'folder' in parents and trashed = false") == [song]
+    assert hits(w, "appProperties has { key='bloodlabel' and value='root' }") == [mark.clone()]
+    assert hits(w, "mimeType = 'application/vnd.google-apps.folder'") == [mark]
+    assert hits(w, "trashed = true") == []
+    for wrong in ["", "trashed", "name = 'a", "name = 'a' or trashed = false", "name = 'It's'", "name = 'a\\b'", "trashed = false and "] { assert hits(w, wrong) == ["wrong"] }
+}
+
+test "Drive refuses unknown ids, ids used twice, unknown folders and DELETE" {
+    let w = world()
+    let _ = authorize(mut w, page("", ""), .Agree)
+    let _ = respond(mut w, exchange_with("", ""))
+    let ask: fn(str, str, str, str) -> Incoming = { method, path, query, body =>
+        Incoming { method: method.clone(), path: path.clone(), query: query.clone(), headers: [("host", "127.0.0.1:4000"), ("authorization", "Bearer fake-access-1"), ("content-type", "application/json; charset=UTF-8")], body: body.clone() }
+    }
+    let folder: fn(str, str) -> str = { id, parent => "{\"id\":\"$id\",\"name\":\"a\",\"mimeType\":\"$FOLDER_TYPE\",\"parents\":[\"$parent\"]}" }
+    assert respond(mut w, ask("POST", "/drive/v3/files", "fields=id", folder("fake-file_1", MY_DRIVE))).status == 400
+    assert respond(mut w, ask("GET", "/drive/v3/files/generateIds", "count=1&space=drive&type=files", "")).body.contains("fake-file_1")
+    assert respond(mut w, ask("POST", "/drive/v3/files", "fields=id", folder("fake-file_1", "nothing"))).status == 404
+    let root = folder("fake-file_1", "").replace(",\"parents\":[\"\"]", "")
+    assert respond(mut w, ask("POST", "/drive/v3/files", "fields=id", root)).status == 200
+    assert respond(mut w, ask("POST", "/drive/v3/files", "fields=id", root)).status == 409
+    assert respond(mut w, ask("GET", "/drive/v3/about", "", "")).status == 400
+    assert respond(mut w, ask("DELETE", "/drive/v3/files/fake-file_1", "fields=id", "")).status == 400
+    assert respond(mut w, ask("GET", "/drive/v3/files/fake-file_1", "", "")).status == 400
+    assert respond(mut w, ask("GET", "/drive/v3/files", "q=trashed+%3D+false&spaces=drive&pageSize=10&fields=files", "")).status == 400
+    assert w.files.len() == 1
 }

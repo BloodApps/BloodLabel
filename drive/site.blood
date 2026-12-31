@@ -12,10 +12,13 @@ pub struct Site {
     priv token_url: str
     priv revoke_url: str
     priv userinfo_url: str
-    priv about_url: str
+    // Where Drive is, without a slash at the end.
+    priv api: str
     priv connect_ms: u32
     priv total_ms: u32
     priv callback_ms: u32
+    // The first wait before something is tried again.
+    priv wait_ms: u64
 }
 
 /// The real Google. `client_files` are the places of the client file, see `client_file`.
@@ -24,8 +27,8 @@ pub fn Site.google(client_files: Vec<str>) -> Site {
         client_files: client_files.clone(), local: false, issuer: "https://accounts.google.com",
         authorize_url: "https://accounts.google.com/o/oauth2/v2/auth", token_url: "https://oauth2.googleapis.com/token",
         revoke_url: "https://oauth2.googleapis.com/revoke", userinfo_url: "https://openidconnect.googleapis.com/v1/userinfo",
-        about_url: "https://www.googleapis.com/drive/v3/about?fields=kind",
-        connect_ms: 10000, total_ms: 30000, callback_ms: 300000,
+        api: "https://www.googleapis.com",
+        connect_ms: 10000, total_ms: 30000, callback_ms: 300000, wait_ms: 1000,
     }
 }
 
@@ -35,7 +38,7 @@ pub fn Site.local(port: u16, client_files: Vec<str>) -> Site {
     Site {
         client_files: client_files.clone(), local: true, issuer: server.clone(),
         authorize_url: "$server/o/oauth2/v2/auth", token_url: "$server/token", revoke_url: "$server/revoke",
-        userinfo_url: "$server/v1/userinfo", about_url: "$server/drive/v3/about?fields=kind",
-        connect_ms: 1000, total_ms: 4000, callback_ms: 5000,
+        userinfo_url: "$server/v1/userinfo", api: server.clone(),
+        connect_ms: 1000, total_ms: 4000, callback_ms: 5000, wait_ms: 10,
     }
 }
