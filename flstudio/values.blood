@@ -109,9 +109,11 @@ priv fn settle(mut s: Session, w: Watch, field: str, what: Call, reading: Call, 
         let (fits, found) = compare(mut a, wanted)?
         if fits { return () }
         if now_ms() - start >= s.link.limits.settle_ms { fail .NotDone { what: field.clone(), asked: asked_text(wanted), found } }
-        std.sys.Clock.sleep(std.time.millis(std.num.min(30, s.link.limits.settle_ms / 8 + 1).to_i64()))
+        settle_nap(s)
     }
 }
+
+priv fn settle_nap(s: Session) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(std.num.min(30, s.link.limits.settle_ms / 8 + 1).to_i64())) }
 
 /// Fails unless `x` is a number from `low` to `high`.
 priv fn check_range(field: str, x: f64, low: f64, high: f64) fails { Error } {

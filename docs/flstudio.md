@@ -119,6 +119,7 @@ Tried with Wine 9.0 and another program in place of FL Studio: starting, the tok
 - After a change BloodLabel asks once more how things are. Only when it has seen that there is something to save, it can notice that somebody has saved the project as another file.
 - FL Studio only has toggles for "play" and for pattern or song mode. BloodLabel reads the value first and sends the toggle only if it is needed.
 - The length of a pattern goes to FL Studio in steps, four for a beat. Its manual says beats, but others measured steps with version 26.1.7. Not tried with the real FL Studio here yet.
+- A switch of a plugin goes to one of its steps. So a parameter is no error if it differs from what was asked for: the call returns the value it has.
 
 ## Undo it by hand
 

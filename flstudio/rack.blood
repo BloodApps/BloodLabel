@@ -1,0 +1,354 @@
+namespace flstudio
+
+// Channels, mixer tracks and plugins. Channels are counted over all groups, not only the one FL Studio
+// shows: every call says so with `useGlobalIndex`.
+
+/// What makes the sound of a channel.
+@derive(Copy, Eq, Show)
+pub enum ChannelKind {
+    Sampler,
+    /// A plugin of FL Studio that also plays samples.
+    Hybrid,
+    /// An instrument.
+    Generator,
+    /// Plays other channels.
+    Layer,
+    AudioClip,
+    AutomationClip,
+    /// One that BloodLabel does not know.
+    Other,
+}
+
+/// A channel of the channel rack.
+@derive(Eq, Show)
+pub struct Channel {
+    /// From 0, over all groups. It changes when the user moves or deletes channels.
+    pub index: u32
+    pub name: str
+    pub kind: ChannelKind
+    /// From 0 to 1.
+    pub volume: f64
+    /// From -1, left, to 1, right.
+    pub pan: f64
+    pub muted: bool
+    /// The mixer track it goes to. 0 is the master.
+    pub track: u32
+    /// The name of its plugin. It says which plugins the user has: show it, but do not store it.
+    pub plugin: Option<str>
+}
+
+/// What to change in a channel. `None` leaves a value as it is.
+@derive(Eq, Show)
+pub struct ChannelChange {
+    /// From 1 to 128 characters.
+    pub name: Option<str> = .None
+    pub volume: Option<f64> = .None
+    pub pan: Option<f64> = .None
+    pub muted: Option<bool> = .None
+    pub track: Option<u32> = .None
+}
+
+/// A track of the mixer.
+@derive(Eq, Show)
+pub struct Track {
+    /// 0 is the master.
+    pub index: u32
+    pub name: str
+    /// From 0 to 1. 0.8 is 0 dB.
+    pub volume: f64
+    /// From -1, left, to 1, right.
+    pub pan: f64
+    pub muted: bool
+}
+
+/// What to change in a mixer track. `None` leaves a value as it is.
+@derive(Eq, Show)
+pub struct TrackChange {
+    /// From 1 to 128 characters.
+    pub name: Option<str> = .None
+    pub volume: Option<f64> = .None
+    pub pan: Option<f64> = .None
+    pub muted: Option<bool> = .None
+}
+
+/// A plugin on a mixer track.
+@derive(Eq, Show)
+pub struct Effect {
+    /// From 0.
+    pub slot: u32
+    /// It says which plugins the user has: show it, but do not store it.
+    pub name: str
+}
+
+/// Where a plugin is.
+@derive(Copy, Eq, Show)
+pub enum Plugin {
+    /// See `Channel.index`.
+    Channel { index: u32 },
+    Effect { track: u32, slot: u32 },
+}
+
+/// A knob or switch of a plugin.
+@derive(Eq, Show)
+pub struct Parameter {
+    pub index: u32
+    /// "" if the plugin has none for it.
+    pub name: str
+    /// From 0 to 1.
+    pub value: f64
+    /// The value as the plugin shows it, for example with its unit. "" for the many that cannot say it.
+    pub shown: str
+}
+
+/// The most parameters of one `Studio.parameters`.
+pub const MAX_PARAMETERS: u32 = 200
+
+/// How far a volume or a pan may be from what was asked for.
+priv const CLOSE: f64 = 0.002
+
+/// The last value of every call for a channel.
+priv const ALL_GROUPS: Arg = .Flag(true)
+
+// --- Channels ---
+
+priv fn kind_of(number: u32) -> ChannelKind {
+    match number {
+        0 => .Sampler
+        1 => .Hybrid
+        2 => .Generator
+        3 => .Layer
+        4 => .AudioClip
+        5 => .AutomationClip
+        _ => .Other
+    }
+}
+
+priv fn count_of(mut s: Session, w: Watch, call: Call) -> u32 needs { Midi, std.sys.Clock } fails { Error } {
+    let a = ask_one(mut s, w, call)?
+    next_whole(mut a)?
+}
+
+priv fn channel_count(mut s: Session, w: Watch) -> u32 needs { Midi, std.sys.Clock } fails { Error } { count_of(mut s, w, fl_call("channels.channelCount", [ALL_GROUPS]))? }
+
+/// The index of the last mixer track. FL Studio counts neither the master nor "Current".
+priv fn last_track(mut s: Session, w: Watch) -> u32 needs { Midi, std.sys.Clock } fails { Error } { count_of(mut s, w, fl_call("mixer.getTrackCount", []))? }
+
+priv fn read_channels(mut s: Session, w: Watch) -> Vec<Channel> needs { Midi, std.sys.Clock } fails { Error } {
+    let count = channel_count(mut s, w)?
+    read_channels_at(mut s, w, [i for i in 0u32..count])?
+}
+
+priv fn channel_get(name: str, index: u32) -> Call { fl_call("channels.$name", [.Int(index.to_i64()), ALL_GROUPS]) }
+
+priv fn channel_volume(index: u32) -> Call { fl_call("channels.getChannelVolume", [.Int(index.to_i64()), .Int(0), ALL_GROUPS]) }
+
+priv fn read_channels_at(mut s: Session, w: Watch, indexes: Vec<u32>) -> Vec<Channel> needs { Midi, std.sys.Clock } fails { Error } {
+    let calls: Vec<Call> = []
+    for i in indexes {
+        calls.push(channel_get("getChannelName", i))
+        calls.push(channel_get("getChannelType", i))
+        calls.push(channel_volume(i))
+        calls.push(channel_get("getChannelPan", i))
+        calls.push(channel_get("isChannelMuted", i))
+        calls.push(channel_get("getTargetFxTrack", i))
+        calls.push(plugin_call("isValid", [], .Channel { index: i }))
+    }
+    let a = ask_all(mut s, w, calls)?
+    let list: Vec<Channel> = []
+    let with_plugin: Vec<Plugin> = []
+    for index in indexes {
+        list.push(Channel {
+            index, name: next_text(mut a)?, kind: kind_of(next_whole(mut a)?), volume: next_number(mut a)?, pan: next_number(mut a)?,
+            muted: next_flag(mut a)?, track: next_whole(mut a)?, plugin: .None,
+        })
+        if next_flag(mut a)? { with_plugin.push(.Channel { index }) }
+    }
+    // Asking for the name of a plugin that is not there would be an error.
+    let names = plugin_names(mut s, w, with_plugin)?
+    let at: u64 = 0
+    for i in 0..list.len() {
+        if at < with_plugin.len() && with_plugin[at] == (Plugin.Channel { index: list[i].index }) {
+            list[i].plugin = .Some(names[at].clone())
+            at += 1
+        }
+    }
+    list
+}
+
+priv fn check_channel(change: ChannelChange) fails { Error } {
+    if change.name is .Some(name) { check_name(name)? }
+    if change.volume is .Some(volume) { check_range("volume", volume, 0.0, 1.0)? }
+    if change.pan is .Some(pan) { check_range("pan", pan, -1.0, 1.0)? }
+}
+
+priv fn write_channel(mut s: Session, w: Watch, index: u32, change: ChannelChange) -> Channel needs { Midi, std.sys.Clock } fails { Error } {
+    if index >= channel_count(mut s, w)? { fail .BadValue { field: "index" } }
+    if change.track is .Some(track) && track > last_track(mut s, w)? { fail .BadValue { field: "track" } }
+    let at: Arg = .Int(index.to_i64())
+    if change.name is .Some(name) {
+        settle(mut s, w, "name", fl_call("channels.setChannelName", [at.clone(), .Text(name.clone()), ALL_GROUPS]), channel_get("getChannelName", index), .Text { value: name.clone() })?
+    }
+    // The 0 is for no pickup: the value counts at once.
+    if change.volume is .Some(volume) {
+        settle(mut s, w, "volume", fl_call("channels.setChannelVolume", [at.clone(), .Num(volume), .Int(0), ALL_GROUPS]), channel_volume(index), near(volume, CLOSE))?
+    }
+    if change.pan is .Some(pan) {
+        settle(mut s, w, "pan", fl_call("channels.setChannelPan", [at.clone(), .Num(pan), .Int(0), ALL_GROUPS]), channel_get("getChannelPan", index), near(pan, CLOSE))?
+    }
+    if change.muted is .Some(muted) {
+        settle(mut s, w, "muted", fl_call("channels.muteChannel", [at.clone(), .Int(if muted { 1 } else { 0 }), ALL_GROUPS]), channel_get("isChannelMuted", index), flag(muted))?
+    }
+    if change.track is .Some(track) {
+        settle(mut s, w, "track", fl_call("channels.setTargetFxTrack", [at, .Int(track.to_i64()), ALL_GROUPS]), channel_get("getTargetFxTrack", index), near(track.to_f64(), 0.0))?
+    }
+    read_channels_at(mut s, w, [index])?[0].clone()
+}
+
+// --- Mixer ---
+
+priv fn read_tracks(mut s: Session, w: Watch) -> Vec<Track> needs { Midi, std.sys.Clock } fails { Error } {
+    let last = last_track(mut s, w)?
+    read_tracks_at(mut s, w, [i for i in 0u32..last + 1])?
+}
+
+priv fn read_tracks_at(mut s: Session, w: Watch, indexes: Vec<u32>) -> Vec<Track> needs { Midi, std.sys.Clock } fails { Error } {
+    let calls: Vec<Call> = []
+    for i in indexes { for name in ["mixer.getTrackName", "mixer.getTrackVolume", "mixer.getTrackPan", "mixer.isTrackMuted"] { calls.push(call_at(name, i)) } }
+    let a = ask_all(mut s, w, calls)?
+    let list: Vec<Track> = []
+    for index in indexes { list.push(Track { index, name: next_text(mut a)?, volume: next_number(mut a)?, pan: next_number(mut a)?, muted: next_flag(mut a)? }) }
+    list
+}
+
+priv fn check_track(change: TrackChange) fails { Error } {
+    if change.name is .Some(name) { check_name(name)? }
+    if change.volume is .Some(volume) { check_range("volume", volume, 0.0, 1.0)? }
+    if change.pan is .Some(pan) { check_range("pan", pan, -1.0, 1.0)? }
+}
+
+priv fn write_track(mut s: Session, w: Watch, index: u32, change: TrackChange) -> Track needs { Midi, std.sys.Clock } fails { Error } {
+    // The one after the last is "Current", which is whatever track the user has selected.
+    if index > last_track(mut s, w)? { fail .BadValue { field: "index" } }
+    let at: Arg = .Int(index.to_i64())
+    if change.name is .Some(name) {
+        settle(mut s, w, "name", fl_call("mixer.setTrackName", [at.clone(), .Text(name.clone())]), call_at("mixer.getTrackName", index), .Text { value: name.clone() })?
+    }
+    if change.volume is .Some(volume) {
+        settle(mut s, w, "volume", fl_call("mixer.setTrackVolume", [at.clone(), .Num(volume)]), call_at("mixer.getTrackVolume", index), near(volume, CLOSE))?
+    }
+    if change.pan is .Some(pan) {
+        settle(mut s, w, "pan", fl_call("mixer.setTrackPan", [at.clone(), .Num(pan)]), call_at("mixer.getTrackPan", index), near(pan, CLOSE))?
+    }
+    if change.muted is .Some(muted) {
+        settle(mut s, w, "muted", fl_call("mixer.muteTrack", [at, .Int(if muted { 1 } else { 0 })]), call_at("mixer.isTrackMuted", index), flag(muted))?
+    }
+    read_tracks_at(mut s, w, [index])?[0].clone()
+}
+
+priv fn read_effects(mut s: Session, w: Watch, track: u32) -> Vec<Effect> needs { Midi, std.sys.Clock } fails { Error } {
+    if track > last_track(mut s, w)? { fail .BadValue { field: "track" } }
+    let count = count_of(mut s, w, call_at("mixer.getSlotCount", track))?
+    let slots: Vec<Plugin> = [Plugin.Effect { track, slot } for slot in 0u32..count]
+    let a = ask_all(mut s, w, [plugin_call("isValid", [], p) for p in slots])?
+    let used: Vec<Plugin> = []
+    for p in slots { if next_flag(mut a)? { used.push(p) } }
+    let names = plugin_names(mut s, w, used)?
+    let list: Vec<Effect> = []
+    for i in 0..used.len() { if used[i] is .Effect { slot, .. } { list.push(Effect { slot, name: names[i].clone() }) } }
+    list
+}
+
+// --- Plugins ---
+
+/// A function of `plugins`. `first` are its values before the place of the plugin.
+priv fn plugin_call(name: str, first: Vec<Arg>, of: Plugin) -> Call { plugin_call_with(name, first, of, []) }
+
+/// `between` are the values after the slot and before `useGlobalIndex`.
+priv fn plugin_call_with(name: str, first: Vec<Arg>, of: Plugin, between: Vec<Arg>) -> Call {
+    let args = first.clone()
+    match of {
+        .Channel { index } => {
+            args.push(.Int(index.to_i64()))
+            args.push(.Int(-1))
+        }
+        .Effect { track, slot } => {
+            args.push(.Int(track.to_i64()))
+            args.push(.Int(slot.to_i64()))
+        }
+    }
+    args.append_cloned(between)
+    args.push(.Flag(of is .Channel { .. }))
+    fl_call("plugins.$name", args)
+}
+
+/// The names that the plugins have themselves, not those that the user gave them.
+priv fn plugin_names(mut s: Session, w: Watch, of: Vec<Plugin>) -> Vec<str> needs { Midi, std.sys.Clock } fails { Error } {
+    let a = ask_all(mut s, w, [plugin_call_with("getPluginName", [], p, [.Int(0)]) for p in of])?
+    let names: Vec<str> = []
+    for _ in of { names.push(next_text(mut a)?) }
+    names
+}
+
+/// Fails unless there is a plugin, and returns how many parameters it has.
+priv fn check_plugin(mut s: Session, w: Watch, of: Plugin) -> u32 needs { Midi, std.sys.Clock } fails { Error } {
+    match of {
+        .Channel { index } => if index >= channel_count(mut s, w)? { fail .BadValue { field: "channel" } },
+        .Effect { track, slot } => {
+            if track > last_track(mut s, w)? { fail .BadValue { field: "track" } }
+            if slot >= count_of(mut s, w, call_at("mixer.getSlotCount", track))? { fail .BadValue { field: "slot" } }
+        }
+    }
+    let a = ask_one(mut s, w, plugin_call("isValid", [], of))?
+    if !next_flag(mut a)? { fail .BadValue { field: "plugin" } }
+    count_of(mut s, w, plugin_call("getParamCount", [], of))?
+}
+
+priv fn read_parameters(mut s: Session, w: Watch, of: Plugin, from: u32, count: u32) -> Vec<Parameter> needs { Midi, std.sys.Clock } fails { Error } {
+    let total = check_plugin(mut s, w, of)?
+    if from >= total { return [] }
+    read_parameters_at(mut s, w, of, from, std.num.min(count, total - from))?
+}
+
+priv fn read_parameters_at(mut s: Session, w: Watch, of: Plugin, from: u32, count: u32) -> Vec<Parameter> needs { Midi, std.sys.Clock } fails { Error } {
+    let calls: Vec<Call> = []
+    let texts: Vec<Call> = []
+    for i in from..from + count {
+        let first: Vec<Arg> = [.Int(i.to_i64())]
+        calls.push(plugin_call("getParamName", first, of))
+        calls.push(plugin_call("getParamValue", first, of))
+        texts.push(plugin_call("getParamValueString", first, of))
+    }
+    let a = ask_all(mut s, w, calls)?
+    // Only some plugins can do this, and for the others the function may fail.
+    let shown = match try ask_all(mut s, w, texts) {
+        .Ok(found) => found.values.clone()
+        .Err(.Refused { .. }) => []
+        .Err(e) => fail e.clone()
+    }
+    let list: Vec<Parameter> = []
+    for i in 0..count.to_u64() {
+        list.push(Parameter { index: from + i.to_u32(), name: next_text(mut a)?, value: next_number(mut a)?, shown: if i < shown.len() { shown[i].as_str() ?? "" } else { "" } })
+    }
+    list
+}
+
+/// A switch goes to one of its steps, so there is no telling which value is right. It is done when the
+/// value is the one asked for, or another one than before twice in a row, or after `settle_ms`.
+priv fn write_parameter(mut s: Session, w: Watch, of: Plugin, index: u32, value: f64) -> Parameter needs { Midi, std.sys.Clock } fails { Error } {
+    if index >= check_plugin(mut s, w, of)? { fail .BadValue { field: "index" } }
+    let reading = plugin_call("getParamValue", [.Int(index.to_i64())], of)
+    let a = ask_one(mut s, w, reading)?
+    let before = next_number(mut a)?
+    let last = before
+    // The 0 is for no pickup: the value counts at once.
+    change(mut s.link, w, plugin_call_with("setParamValue", [.Num(value), .Int(index.to_i64())], of, [.Int(0)]), s.project)?
+    let start = now_ms()
+    loop {
+        let b = ask_one(mut s, w, reading)?
+        let now = next_number(mut b)?
+        if std.f64.abs(now - value) < 0.0001 || (now != before && now == last) || now_ms() - start >= s.link.limits.settle_ms { break }
+        last = now
+        settle_nap(s)
+    }
+    read_parameters_at(mut s, w, of, index, 1)?[0].clone()
+}

@@ -78,6 +78,23 @@ pub shareable service Studio {
     /// Selects the first empty pattern and gives it this name and length. `Refused`: all are in use.
     fn new_pattern(name: str, beats: u32) -> Pattern fails { Error }
     fn change_pattern(number: u32, change: PatternChange) -> Pattern fails { Error }
+    /// Those of all groups, in their order.
+    fn channels() -> Vec<Channel> fails { Error }
+    /// `index` as in `Channel`. The fields go out one after the other, in the order of `ChannelChange`.
+    /// If one fails, those before it have changed and those after it have not.
+    fn change_channel(index: u32, change: ChannelChange) -> Channel fails { Error }
+    /// All of them, also those that nobody uses. The first one is the master.
+    fn tracks() -> Vec<Track> fails { Error }
+    /// As `change_channel`.
+    fn change_track(index: u32, change: TrackChange) -> Track fails { Error }
+    /// The plugins of a mixer track. A channel has at most one, see `Channel.plugin`.
+    fn effects(track: u32) -> Vec<Effect> fails { Error }
+    /// From 1 to `MAX_PARAMETERS` of them, beginning with number `from`. Fewer than `count` come only at
+    /// the end. `BadValue` names what is not there: `channel`, `track`, `slot` or `plugin`.
+    fn parameters(of: Plugin, from: u32, count: u32) -> Vec<Parameter> fails { Error }
+    /// `value` is from 0 to 1. A switch goes to one of its steps, so the value in the result can differ,
+    /// and nothing tells whether the plugin has ignored it.
+    fn set_parameter(of: Plugin, index: u32, value: f64) -> Parameter fails { Error }
 }
 
 /// Drives the FL Studio at `place`. `folder` is `flstudio` in BloodLabel's data folder, the same as for
@@ -209,6 +226,73 @@ pub layer Studio.Live(place: Place, folder: str, limits: Limits): Studio needs {
             let w = Watch { shown, before, silent_ms: limits.silent_ms }
             let s = ours(mut l, place, folder, limits, w)?
             let result = try write_pattern(mut s, w, number, change)
+            keep(mut l, limits, w, s, move result)?
+        }
+    }
+    fn channels() -> Vec<Channel> fails { Error } {
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try read_channels(mut s, w)
+            keep(mut l, limits, w, s, move result)?
+        }
+    }
+    fn change_channel(index: u32, change: ChannelChange) -> Channel fails { Error } {
+        check_channel(change)?
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try write_channel(mut s, w, index, change)
+            keep(mut l, limits, w, s, move result)?
+        }
+    }
+    fn tracks() -> Vec<Track> fails { Error } {
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try read_tracks(mut s, w)
+            keep(mut l, limits, w, s, move result)?
+        }
+    }
+    fn change_track(index: u32, change: TrackChange) -> Track fails { Error } {
+        check_track(change)?
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try write_track(mut s, w, index, change)
+            keep(mut l, limits, w, s, move result)?
+        }
+    }
+    fn effects(track: u32) -> Vec<Effect> fails { Error } {
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try read_effects(mut s, w, track)
+            keep(mut l, limits, w, s, move result)?
+        }
+    }
+    fn parameters(of: Plugin, from: u32, count: u32) -> Vec<Parameter> fails { Error } {
+        if count == 0 || count > MAX_PARAMETERS { fail .BadValue { field: "count" } }
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try read_parameters(mut s, w, of, from, count)
+            keep(mut l, limits, w, s, move result)?
+        }
+    }
+    fn set_parameter(of: Plugin, index: u32, value: f64) -> Parameter fails { Error } {
+        check_range("value", value, 0.0, 1.0)?
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try write_parameter(mut s, w, of, index, value)
             keep(mut l, limits, w, s, move result)?
         }
     }
