@@ -16,11 +16,13 @@ pub enum Part {
     LocalModel,
     /// Making songs in FL Studio, which runs on a computer only.
     FlStudio,
+    /// Choosing sound files of the user to add them. A phone has no dialog for that yet.
+    AddFiles,
 }
 
 pub fn System.has(s: System, part: Part) -> bool {
     match part {
-        .LabelFolder | .LocalModel | .FlStudio => s is .Desktop,
+        .LabelFolder | .LocalModel | .FlStudio | .AddFiles => s is .Desktop,
     }
 }
 

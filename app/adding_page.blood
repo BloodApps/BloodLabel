@@ -1,0 +1,141 @@
+/// The dialogs for adding sound files. `adding.blood` holds what they show.
+namespace app
+
+// Below this width the parts of a file stand one below the other.
+priv const SIDE_BY_SIDE: f32 = 560.0
+
+/// The content of the dialog "Add songs".
+pub fn adding_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let .Some(a) = s.adding else { return }
+    let l = s.look
+    let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
+    let high = l.d.control_height.to_f32()
+    let small = l.font(.Small, "").line_height
+    let label = l.font(.Label, "").line_height
+    let stacked = wide < SIDE_BY_SIDE
+    let refusals = s.refusals()
+    // The ring of the first and last part needs room inside the part that scrolls.
+    let room: f32 = 5.0
+    let each = label + high + small + u * 3.0 + if stacked { high * 3.0 + u * 2.0 } else { high } + m
+    let full = each * a.files.len().to_f32() + (small * 2.0 + u + m) * refusals.len().to_f32() + room * 2.0
+    let around = pad * 2.0 + l.font(.Title, "").line_height + l.font(.Text, "").line_height * 2.0 + m * 3.0 + high + small + 2.0
+    let list = std.f32.max(std.f32.min(full, s.size.h - DIALOG_ROOM * 2.0 - around), 80.0)
+    v.col("title", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        write(mut v, s, "title", s.say(.AddTitle), .Title, l.p.text)
+        v.describe_heading()
+        let line = s.say(.AddLine)
+        let _ = write_lines(mut v, "line", line, l.font(.Text, line), l.p.quiet, wide, 3)
+    }
+    if a.looking || a.writing {
+        v.row("busy", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+            write(mut v, s, "text", s.say(if a.looking { .AddLooking } else { .AddWriting }), .Small, l.p.quiet)
+            v.describe_live_polite()
+        }
+    }
+    v.scroll("files", ui.Box { h: .Fixed(list) }) { mut v =>
+        mark(mut v, v.scope_id(), .DialogScroll, "")
+        v.col("in", ui.Box { gap: m, pad: ui.Insets.xy(pad, room) }) { mut v =>
+            for i in 0..refusals.len() {
+                v.col_ix(i, ui.Box { pad: ui.Insets.all(u), style: v.style(ui.Style { border: .Some(ink(l.p.bad)), border_w: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32() }) }) { mut v =>
+                    let _ = write_lines(mut v, "why", refusals[i], l.font(.Small, refusals[i]), l.p.bad, wide - u * 2.0, 4)
+                }
+            }
+            for ix in 0..a.files.len() {
+                v.col_ix(refusals.len() + ix, ui.Box { gap: u }) { mut v =>
+                    let file = a.files[ix].title
+                    write(mut v, s, "label", s.say(.TitleName), .Label, l.p.text)
+                    title_field(mut v, s, ix, file, wide, high)
+                    write(mut v, s, "about", about_file(a.files[ix].format, a.files[ix].seconds, a.files[ix].bytes), .Small, l.p.quiet)
+                    if stacked {
+                        band_button(mut v, s, ix, a.files[ix].band)
+                        v.row("made", ui.Box { gap: u }) { mut v => made_with(mut v, s, ix, a.files[ix].fl) }
+                        v.row("out", ui.Box {}) { mut v => button(mut v, s, .LeaveOut { ix }, "leave", s.say(.LeaveOut), false) }
+                    } else {
+                        v.row("choices", ui.Box { gap: u, align: .Center }) { mut v =>
+                            band_button(mut v, s, ix, a.files[ix].band)
+                            made_with(mut v, s, ix, a.files[ix].fl)
+                            v.spacer("room", .Fill, .Hug)
+                            button(mut v, s, .LeaveOut { ix }, "leave", s.say(.LeaveOut), false)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    v.row("buttons", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        button(mut v, s, .Cancel, "cancel", s.say(.Cancel), false)
+        v.spacer("room", .Fill, .Hug)
+        if !a.files.is_empty() { button(mut v, s, .Done, "done", s.language.count(.AddOne, .AddMany, a.files.len()), true) }
+    }
+}
+
+priv fn made_with(mut v: ui.View<Msg>, s: App, ix: u64, fl: bool) {
+    chip(mut v, s, .SongOwn { ix }, "own", s.say(.SourceFile), !fl)
+    chip(mut v, s, .SongFl { ix }, "fl", s.say(.SourceFl), fl)
+}
+
+// The band of a file, on a button that opens the menu of bands.
+priv fn band_button(mut v: ui.View<Msg>, s: App, ix: u64, folder: str) {
+    let name = ""
+    for b in s.bands { if b.folder == folder { name = b.name.clone() } }
+    button(mut v, s, .SongBand { ix }, "band", "${s.say(.BandOf)}: $name", false)
+}
+
+priv fn title_field(mut v: ui.View<Msg>, s: App, ix: u64, field: ui.TextField, wide: f32, high: f32) {
+    let l = s.look
+    let spot = Spot.SongTitle { ix }
+    v.stack("field", ui.Box { h: .Fixed(high) }) { mut v =>
+        v.rect("back", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.panel)), border: .Some(ink(l.p.quiet)), border_w: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32() }) })
+        v.decorative()
+        focus_ring(mut v, s, spot, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
+        let text = v.style(ui.Style { font: l.font(.Text, field.value), color: .Some(ink(l.p.text)), caret_ink: .Some(ink(l.p.text)), pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+        v.text_field("input", s.say(.TitleName), field, ui.FieldSpec { w: .Fixed(wide), h: .Fixed(high), font: .Some(l.font(.Text, field.value)), style: text }, |move change| Msg.SongTitle { ix, change })
+        v.describe_label(s.say(.TitleName))
+        mark(mut v, v.last_id(), spot, "")
+    }
+}
+
+/// "FLAC · 3:09 · 33 MB" for a file.
+pub fn about_file(format: library.SoundFormat, seconds: u32, bytes: u64) -> str {
+    let rest = seconds % 60
+    let size = if bytes < 1_000_000 { "${(bytes + 999) / 1000} KB" } else { "${(bytes + 500_000) / 1_000_000} MB" }
+    "${format_name(format)} · ${seconds / 60}:${if rest < 10 { "0" } else { "" }}$rest · $size"
+}
+
+/// The dialog for the path of a sound file, where the system has no dialog for files.
+pub fn file_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let l = s.look
+    v.col("title", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        write(mut v, s, "title", s.say(.FilePathTitle), .Title, l.p.text)
+        v.describe_heading()
+        let line = s.say(.FilePathLine)
+        let _ = write_lines(mut v, "line", line, l.font(.Text, line), l.p.quiet, wide, 6)
+    }
+    v.col("path", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        write(mut v, s, "label", s.say(.FilePathName), .Label, l.p.text)
+        path_field(mut v, s, wide)
+        if s.path_wrong {
+            let line = s.say(.PathWrong)
+            let _ = write_lines(mut v, "wrong", line, l.font(.Small, line), l.p.bad, wide, 3)
+            v.describe_live_polite()
+        }
+    }
+    v.row("buttons", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        button(mut v, s, .Cancel, "cancel", s.say(.Cancel), false)
+        v.spacer("room", .Fill, .Hug)
+        button(mut v, s, .Done, "done", s.say(.FilePathUse), true)
+    }
+}
+
+/// The open menu of bands, over the dialog.
+pub fn band_layer(mut v: ui.View<Msg>, s: App) {
+    let .Some(a) = s.adding else { return }
+    let .Some(open) = a.band_menu else { return }
+    // Where its button is known only after a picture.
+    if a.band_at.w <= 0.0 { return }
+    let name = s.say(.BandOf)
+    let look = s.look.controls_for(name, s.less_motion)
+    controls.choice_menu(mut v, "band menu", name, s.band_choices(open), look, a.band_at, s.size) { move action => .BandMenu { action } }
+    let scope = v.scope_id()
+    for ix in 0..s.bands.len() { mark(mut v, controls.choice_item_id(scope, "band menu", ix), .BandItem { ix }, "") }
+}

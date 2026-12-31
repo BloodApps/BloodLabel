@@ -1,6 +1,6 @@
 Package {
     name: "drive_try"
-    // The tour uses `drive_fake`, the real test the user's own account. Only the tour writes a file: an invented client file.
+    // The tour uses `drive_fake`, the real test the user's own account. Both write only invented files into a temporary folder.
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "drive", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] },

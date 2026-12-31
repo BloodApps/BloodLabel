@@ -21,6 +21,7 @@ pub enum Spot {
     Back,
     CloseDialog,
     // Pages.
+    AddFiles,
     SignNew,
     OpenBand { ix: u64 },
     AddCard,
@@ -77,6 +78,14 @@ pub enum Spot {
     Mode { ix: u64 },
     Path,
     Done,
+    /// The dialog for adding files: per file the title, the band, what it was made with and the
+    /// button that leaves it out. `BandItem` is a line of the menu of bands.
+    SongTitle { ix: u64 },
+    SongBand { ix: u64 },
+    SongOwn { ix: u64 },
+    SongFl { ix: u64 },
+    LeaveOut { ix: u64 },
+    BandItem { ix: u64 },
     /// WAV or MP3 in the question about a download credit.
     Format { ix: u64 },
     // Parts that only move or scroll.
@@ -140,6 +149,7 @@ pub fn Spot.place(spot: Spot) -> Option<u64> {
         .FormatItem { ix } => .Some(ix),
         .Format { ix } => .Some(ix),
         .FilterItem { ix } => .Some(ix),
+        .BandItem { ix } => .Some(ix),
         _ => .None,
     }
 }
@@ -160,6 +170,7 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
         .FormatItem { ix: _ } => .FormatItem { ix },
         .Format { ix: _ } => .Format { ix },
         .FilterItem { ix: _ } => .FilterItem { ix },
+        .BandItem { ix: _ } => .BandItem { ix },
         other => other,
     }
 }
@@ -168,7 +179,7 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
 pub fn Spot.same_stop(a: Spot, b: Spot) -> bool { a.neighbour(0) == b.neighbour(0) }
 
 /// Whether the part is a field for typing, which always shows its focus.
-pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .About || spot is .Path || spot is .Search || spot is .Key || spot is .Address }
+pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .About || spot is .Path || spot is .Search || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } }
 
 /// The part that scrolls `spot`, if any.
 pub fn Spot.scroller(spot: Spot) -> Spot {
@@ -178,7 +189,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
         .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .ClearFiltersHere => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Key | .KeyButton | .Address => .PageScroll,
-        .Name | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } => .DialogScroll,
+        .Name | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } => .DialogScroll,
         _ => .Nothing,
     }
 }
@@ -226,6 +237,26 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         .Some(.Credit) => {
             if s.question is .Some(q) && s.asks_format(q.song) { out.push(Halt { zone: .Above, spot: .Format { ix: if q.mp3 { 1 } else { 0 } } }) }
             for spot in [Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
+            return out
+        }
+        .Some(.FilePath) => {
+            for spot in [Spot.Path, Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
+            return out
+        }
+        .Some(.AddSongs) => {
+            if s.adding is .Some(a) {
+                if a.band_menu is .Some(_) {
+                    let ix = if s.focus is .BandItem { ix } { ix } else { 0 }
+                    out.push(Halt { zone: .Above, spot: .BandItem { ix } })
+                    return out
+                }
+                for ix in 0..a.files.len() {
+                    let made: Spot = if a.files[ix].fl { .SongFl { ix } } else { .SongOwn { ix } }
+                    for spot in [Spot.SongTitle { ix }, Spot.SongBand { ix }, made, Spot.LeaveOut { ix }] { out.push(Halt { zone: .Above, spot }) }
+                }
+                out.push(Halt { zone: .Above, spot: .Cancel })
+                if !a.files.is_empty() { out.push(Halt { zone: .Above, spot: .Done }) }
+            }
             return out
         }
         .None => (),
@@ -281,8 +312,11 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             if s.label is .Ready && empty && !(s.suno is .SignedIn { kept: _ }) { out.push(Halt { zone: .Page, spot: .ConnectSuno }) }
             s.row_stop(mut out)
         }
-        .Songs => if s.label is .Ready && counted(s.bands).0 > 0 {
+        .Songs => if s.label is .Ready && counted(s.bands).0 == 0 {
+            if s.has(.AddFiles) { out.push(Halt { zone: .Page, spot: .AddFiles }) }
+        } else if s.label is .Ready {
             if s.filter.is_on() { out.push(Halt { zone: .Header, spot: .ClearFilters }) }
+            else if s.has(.AddFiles) { out.push(Halt { zone: .Header, spot: .AddFiles }) }
             out.push(Halt { zone: .Page, spot: .Search })
             for ix in 0..FILTER_MENUS { out.push(Halt { zone: .Page, spot: .FilterChip { ix } }) }
             out.push(Halt { zone: .Page, spot: .Missing })
@@ -396,6 +430,7 @@ pub fn App.roved(s: App, to: Rove) -> Spot {
         .FilterItem { ix: _ } => if s.open_filter is .Some(menu) { s.menu_lines(menu) } else { 0 },
         .Choice { ix: _ } => s.ways(),
         .Format { ix: _ } | .FormatItem { ix: _ } => 2,
+        .BandItem { ix: _ } => s.bands.len(),
         _ => s.bands.len(),
     }
     if n == 0 { return .Nothing }

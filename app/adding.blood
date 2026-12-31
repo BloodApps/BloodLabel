@@ -1,0 +1,330 @@
+/// Adding sound files of the user as songs: the dialog's state, and what is done on the disk.
+///
+/// The files come from the dialog of the system, or their path is typed where there is none. A task
+/// looks into them (`Job.LookInto`), the dialog shows what they are, and `Job.AddSongs` copies them
+/// into the label. The files of the user are never changed.
+namespace app
+
+/// How many files one go takes.
+priv const FILES_MOST: u64 = 100
+
+/// Why a file is not added.
+@derive(Eq, Show)
+pub enum Why {
+    /// Not a sound that the app plays.
+    Unknown,
+    Damaged,
+    TooLarge,
+    TooLong,
+    /// The system does not let the app read it.
+    Unreadable,
+    NotWritten,
+    /// The song `title` holds this sound.
+    Already { title: str },
+}
+
+/// What a task found out about a file.
+@derive(Eq, Show)
+pub enum Looked {
+    Good { path: str, title: str, artist: str, format: library.SoundFormat, bytes: u64, seconds: u32, cover: Option<Vec<u8>> },
+    /// `name` is the name of the file, without its folder.
+    Bad { name: str, why: Why },
+}
+
+/// A song to create.
+@derive(Eq, Show)
+pub struct NewSong {
+    pub path: str
+    pub title: str
+    /// The folder of the band.
+    pub band: str
+    /// Made with FL Studio, else simply a file of the user.
+    pub fl: bool
+    /// A PNG picture.
+    pub cover: Option<Vec<u8>>
+}
+
+/// A file in the dialog, as far as the user has said what it is.
+pub struct Addition {
+    pub path: str
+    pub title: ui.TextField
+    pub format: library.SoundFormat
+    pub bytes: u64
+    pub seconds: u32
+    pub cover: Option<Vec<u8>>
+    pub band: str
+    pub fl: bool = false
+}
+
+/// The state of the dialog.
+pub struct Adding {
+    pub files: Vec<Addition> = []
+    pub refused: Vec<(str, Why)> = []
+    /// The files are being looked into.
+    pub looking: bool = true
+    /// The songs are being written. The dialog stays until that is done.
+    pub writing: bool = false
+    /// The file whose menu of bands is open, and where its button is.
+    pub band_menu: Option<u64> = .None
+    pub band_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+}
+
+/// Whether a task works on the files of the dialog.
+pub fn App.adding_busy(s: App) -> bool {
+    if s.adding is .Some(a) { a.looking || a.writing } else { false }
+}
+
+/// The button "Add files".
+pub fn App.add_files(mut s: App) {
+    if !s.has(.AddFiles) || s.dialog is .Some(_) || s.picking || !s.can_sign() { return }
+    if s.bands.is_empty() {
+        let _ = s.notify(.Warn, s.say(.NoBandForSong))
+        return
+    }
+    s.picking = true
+    s.folder_jobs.push(.PickFiles { title: s.say(.AddFiles) })
+}
+
+/// Opens the dialog for the chosen files and has them looked into.
+pub fn App.take_files(mut s: App, move paths: Vec<str>) {
+    if paths.is_empty() || s.bands.is_empty() { return }
+    let kept: Vec<str> = []
+    for i in 0..std.num.min(paths.len(), FILES_MOST) { kept.push(paths[i].clone()) }
+    if paths.len() > FILES_MOST { let _ = s.notify(.Warn, s.language.fill(.TooManyFiles, "n", "$FILES_MOST")) }
+    s.adding = .Some(Adding {})
+    s.looks += 1
+    s.jobs.push(.LookInto { paths: move kept })
+    s.open_form(.AddSongs, .Cancel)
+}
+
+/// Takes what was found out about the files. A dialog that was closed wants none of it.
+pub fn App.take_looked(mut s: App, move files: Vec<Looked>) {
+    s.looks -= std.num.min(s.looks, 1)
+    // An answer for a dialog from before.
+    if s.looks > 0 { return }
+    let .Some(a) = std.mem.replace(mut s.adding, .None) else { return }
+    // The bands can be gone since the files were chosen.
+    if s.bands.is_empty() { s.close_dialog(); return }
+    let usual = s.bands[std.num.min(s.last_band, s.bands.len() - 1)].folder.clone()
+    for file in files {
+        match file.clone() {
+            .Good { path, title, artist, format, bytes, seconds, cover } => {
+                let band = usual.clone()
+                for b in s.bands { if std.text.lower(b.name) == std.text.lower(artist) { band = b.folder.clone() } }
+                let field = ui.TextField {}
+                field.set(title)
+                a.files.push(Addition { path, title: field, format, bytes, seconds, cover, band })
+            }
+            .Bad { name, why } => a.refused.push((name, why)),
+        }
+    }
+    a.looking = false
+    s.adding = .Some(move a)
+    s.go_to(if s.adding is .Some(found) && !found.files.is_empty() { .SongTitle { ix: 0 } } else { .Cancel })
+}
+
+/// The button that adds the songs.
+pub fn App.write_songs(mut s: App) {
+    if s.adding_busy() { return }
+    let .Some(a) = std.mem.replace(mut s.adding, .None) else { return }
+    if a.files.is_empty() { s.adding = .Some(move a); return }
+    let songs: Vec<NewSong> = []
+    for file in a.files {
+        let title = file.title.value.trim().clone()
+        if title.is_empty() { title = library.title_from(file.path) }
+        songs.push(NewSong { path: file.path.clone(), title, band: file.band.clone(), fl: file.fl, cover: file.cover.clone() })
+    }
+    a.writing = true
+    a.band_menu = .None
+    s.adding = .Some(move a)
+    s.jobs.push(.AddSongs { folder: s.folder.clone(), songs })
+}
+
+/// Takes what became of the songs. What was not written stays in the dialog, with the reason.
+pub fn App.songs_added(mut s: App, added: u64, move failed: Vec<Looked>) {
+    if added > 0 {
+        let _ = s.notify(.Ok, s.language.count(.SongAddedOne, .SongAddedMany, added))
+        s.read_again()
+    }
+    let .Some(a) = std.mem.replace(mut s.adding, .None) else { return }
+    if failed.is_empty() {
+        s.close_dialog()
+        return
+    }
+    a.writing = false
+    a.files = []
+    a.refused = []
+    for file in failed { if file.clone() is .Bad { name, why } { a.refused.push((name, why)) } }
+    s.adding = .Some(move a)
+    s.go_to(.Cancel)
+}
+
+/// Cancel and Escape. While songs are written it waits.
+pub fn App.stop_adding(mut s: App) {
+    if s.adding is .Some(a) && a.writing { return }
+    s.adding = .None
+    s.close_dialog()
+}
+
+/// Takes a file out of the dialog.
+pub fn App.leave_out(mut s: App, ix: u64) {
+    if s.adding_busy() { return }
+    let .Some(a) = std.mem.replace(mut s.adding, .None) else { return }
+    let kept: Vec<Addition> = []
+    let i: u64 = 0
+    for file in move std.mem.replace(mut a.files, []) {
+        if i != ix { kept.push(move file) }
+        i += 1
+    }
+    let left = kept.len()
+    a.files = move kept
+    s.adding = .Some(move a)
+    s.go_to(if left == 0 { .Cancel } else { .LeaveOut { ix: std.num.min(ix, left - 1) } })
+}
+
+/// The chips "Own file" and "FL Studio".
+pub fn App.set_made_with(mut s: App, ix: u64, fl: bool) {
+    if s.adding_busy() { return }
+    let .Some(a) = std.mem.replace(mut s.adding, .None) else { return }
+    if ix < a.files.len() { a.files[ix].fl = fl }
+    s.adding = .Some(move a)
+}
+
+/// Typing in the title of a file.
+pub fn App.type_title(mut s: App, ix: u64, move change: ui.FieldChange) {
+    if s.adding_busy() { return }
+    let .Some(a) = std.mem.replace(mut s.adding, .None) else { return }
+    if ix < a.files.len() { let _ = a.files[ix].title.apply_change(change) }
+    s.adding = .Some(move a)
+}
+
+/// Opens the menu of bands of a file.
+pub fn App.open_band_menu(mut s: App, ix: u64) {
+    if s.adding_busy() { return }
+    let .Some(a) = std.mem.replace(mut s.adding, .None) else { return }
+    let chosen: u64 = 0
+    let there = ix < a.files.len()
+    if there {
+        for i in 0..s.bands.len() { if s.bands[i].folder == a.files[ix].band { chosen = i } }
+        a.band_menu = .Some(ix)
+        a.band_at = ui.Rect.zero()
+    }
+    s.adding = .Some(move a)
+    if there { s.go_to(.BandItem { ix: chosen }) }
+}
+
+/// Takes where the button of the open menu of bands is.
+pub fn App.set_band_at(mut s: App, at: ui.Rect) -> bool {
+    let .Some(a) = std.mem.replace(mut s.adding, .None) else { return false }
+    a.band_at = at
+    s.adding = .Some(move a)
+    true
+}
+
+/// The names of the bands, with the one of the file marked.
+pub fn App.band_choices(s: App, ix: u64) -> Vec<controls.Choice> {
+    let .Some(a) = s.adding else { return [] }
+    if ix >= a.files.len() { return [] }
+    let out: Vec<controls.Choice> = []
+    for b in s.bands { out.push(controls.Choice { label: b.name.clone(), on: .Some(b.folder == a.files[ix].band) }) }
+    move out
+}
+
+/// What the user did in the menu of bands.
+pub fn App.take_band_menu(mut s: App, action: controls.ChoiceAction) {
+    let .Some(a) = std.mem.replace(mut s.adding, .None) else { return }
+    let .Some(open) = a.band_menu else { s.adding = .Some(move a); return }
+    match action {
+        .Pick { choice } => {
+            if choice < s.bands.len() && open < a.files.len() { a.files[open].band = s.bands[choice].folder.clone() }
+            a.band_menu = .None
+        }
+        .Close => a.band_menu = .None,
+        .Step { down: _ } => (),
+    }
+    let still = a.band_menu is .Some(_)
+    s.adding = .Some(move a)
+    if !still { s.go_to(.SongBand { ix: open }) }
+    else if action is .Step { down } && !s.bands.is_empty() {
+        s.by_key = true
+        let at = if s.focus is .BandItem { ix } { ix } else { 0 }
+        s.go_to(.BandItem { ix: if down { std.num.min(at + 1, s.bands.len() - 1) } else if at > 0 { at - 1 } else { 0 } })
+    }
+}
+
+/// The lines of the dialog for what is not added.
+pub fn App.refusals(s: App) -> Vec<str> {
+    let .Some(a) = s.adding else { return [] }
+    let out: Vec<str> = []
+    for (name, why) in a.refused {
+        let text: Text = match why {
+            .Unknown => .NotAddedUnknown,
+            .Damaged => .NotAddedDamaged,
+            .TooLarge => .NotAddedLarge,
+            .TooLong => .NotAddedLong,
+            .Unreadable => .NotAddedUnreadable,
+            .NotWritten => .NotAddedWrite,
+            .Already { title: _ } => .NotAddedAlready,
+        }
+        let line = s.language.fill(text, "file", name)
+        out.push(if why is .Already { title } { line.replace("{title}", title) } else { line })
+    }
+    move out
+}
+
+priv fn not_added(path: str, why: Why) -> Looked {
+    let name = path.clone()
+    let parts = path.split("/")
+    for part in parts { name = "$part" }
+    .Bad { name, why: why.clone() }
+}
+
+priv fn look_at_one(path: str) -> Looked needs { std.sys.Fs } {
+    try {
+        let found = library.look_into(path)?
+        Looked.Good { path: path.clone(), title: found.tags.title.clone(), artist: found.tags.artist.clone(), format: found.format, bytes: found.bytes, seconds: found.seconds, cover: found.tags.cover.clone() }
+    } catch {
+        library.Refusal.Unknown => not_added(path, .Unknown),
+        library.Refusal.Damaged => not_added(path, .Damaged),
+        library.Refusal.TooLarge => not_added(path, .TooLarge),
+        library.Refusal.TooLong => not_added(path, .TooLong),
+        std.sys.IoError { .. } => not_added(path, .Unreadable),
+    }
+}
+
+/// `Job.LookInto`: says what each of the files is.
+pub fn look_into_all(paths: Vec<str>) -> Answer needs { std.sys.Fs } {
+    let files: Vec<Looked> = []
+    for path in paths { files.push(look_at_one(path)) }
+    .LookedInto { files }
+}
+
+/// `Job.AddSongs`: creates the songs one by one. One that fails does not stop the others.
+pub fn add_all(folder: str, songs: Vec<NewSong>) -> Answer needs { std.sys.Fs } {
+    let added: u64 = 0
+    let failed: Vec<Looked> = []
+    let opened: Option<library.Library> = try library.Library.open(folder)
+    for song in songs {
+        let done: Option<Why> = if opened is .Some(lib) { add_one(lib, song) } else { .Some(.NotWritten) }
+        match done {
+            .Some(why) => failed.push(not_added(song.path, why)),
+            .None => added += 1,
+        }
+    }
+    .Added { added, failed }
+}
+
+// Why the song was not added, if it was not.
+priv fn add_one(lib: library.Library, song: NewSong) -> Option<Why> needs { std.sys.Fs } {
+    let held: Option<Option<str>> = try lib.holder_of(song.path)
+    let .Some(holder) = held else { return .Some(.Unreadable) }
+    if holder is .Some(title) { return .Some(.Already { title: title.clone() }) }
+    let listed: Option<library.Listing<library.Artist>> = try lib.artists()
+    let .Some(found) = listed else { return .Some(.NotWritten) }
+    for artist in found.entries {
+        if artist.folder() != song.band { continue }
+        let made: Option<library.Entry<library.Song>> = try lib.add_own_song(artist, song.title.clone(), if song.fl { .FlStudio } else { .File }, song.cover.clone(), song.path)
+        return if made is .Some(_) { .None } else { .Some(.NotWritten) }
+    }
+    .Some(.NotWritten)
+}
