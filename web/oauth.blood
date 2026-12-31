@@ -1,0 +1,27 @@
+namespace web
+
+// What every sign-in after OAuth 2.1 needs, whoever the server is.
+
+/// Encodes names and values for a form or a query. Empty values are left out, and names are not
+/// encoded.
+pub fn form(values: Vec<(str, str)>) -> str {
+    let text = ""
+    for v in values {
+        if v.1.is_empty() { continue }
+        if !text.is_empty() { text.push("&") }
+        text.push(v.0)
+        text.push("=")
+        std.enc.push_percent(mut text, v.1, .Component)
+    }
+    text
+}
+
+/// 32 random bytes as text, for a `state` or a verifier (PKCE). Fails when the system has none.
+pub fn random_text() -> str needs { std.sys.Random } fails { std.os.Errno } {
+    let bytes = std.sys.Random.bytes(32)?
+    std.enc.base64_str(bytes, .UrlNoPad)
+}
+
+/// The hash of a verifier (PKCE, method `S256`) that goes through the browser. Only the
+/// owner of the verifier can use the code.
+pub fn challenge(verifier: str) -> str { std.enc.base64_str(std.crypto.sha256(verifier), .UrlNoPad) }
