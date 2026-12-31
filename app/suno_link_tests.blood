@@ -57,12 +57,105 @@ test "a sign-in shows the address, and Cancel and closing the app end it" {
                         let .Suno { state } = first else { assert false; return }
                         let .SigningIn { url, opened } = state else { assert false; return }
                         assert !opened && url.starts_with("http://127.0.0.1:")
-                        let _ = jobs.try_send(last)
+                        let _ = jobs.try_send(last.clone())
                         assert outcome(answers) == .SignInEnded { state: .SignedOut { keyring: .None }, problem: .None }
                         let _ = jobs.try_send(.Quit)
                         std.tasks.Task.join_ok(move worker)
                     }
                 }
+            }
+        }
+    }
+}
+
+test "a page that no browser opens is said" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.NoBrowser) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                let jobs: std.sync.Channel<SunoJob> = std.sync.Channel.unbounded()
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                defer std.sync.Channel.release(move answers)
+                scope {
+                    let worker = fork { suno_work(jobs, answers) }
+                    let _ = jobs.try_send(.Open { url: "https://suno.com/song/song-1" })
+                    assert outcome(answers) == .NotOpened
+                    let _ = jobs.try_send(.Quit)
+                    std.tasks.Task.join_ok(move worker)
+                }
+            }
+        }
+    }
+}
+
+test "a download sent while a sign-in waits is not lost" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Never) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let label = dir.join("label")?
+            let lib = library.Library.create(label)?
+            let band = lib.create_artist(library.Artist { name: "Copper Lanterns", kind: .Band })?
+            let song = lib.create_song(band, library.Song { title: "Paper Boats" })?
+            let _ = lib.create_version(song, library.Version { suno_id: "song-1" })?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                let jobs: std.sync.Channel<SunoJob> = std.sync.Channel.unbounded()
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                defer std.sync.Channel.release(move answers)
+                scope {
+                    let worker = fork { suno_work(jobs, answers) }
+                    let _ = jobs.try_send(.SignIn)
+                    let .Ok(first) = try answers.recv() else { assert false; return }
+                    assert first is .Suno { state: _ }
+                    let _ = jobs.try_send(.Download { job: .Get { label: label.clone(), song: song.folder(), format: .Wav, yes: false } })
+                    assert outcome(answers) == .DownloadFailed { song: song.folder(), problem: .SignedOut }
+                    let _ = jobs.try_send(.Quit)
+                    std.tasks.Task.join_ok(move worker)
+                }
+            }
+        }
+    }
+}
+
+priv fn blink() needs { std.tasks.Tasks } { std.tasks.sleep(std.time.millis(10)) ?? () }
+
+test "closing the app ends a download that runs" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let order = suno.Order.new(suno.NewSong { style: "example pop", title: "Example" })?
+                let _ = suno.Suno.create(mut order)?
+                let lib = library.Library.create(label)?
+                let band = lib.create_artist(library.Artist { name: "Copper Lanterns", kind: .Band })?
+                let song = lib.create_song(band, library.Song { title: "Paper Boats" })?
+                let _ = lib.create_version(song, library.Version { suno_id: "song-1" })?
+                // For minutes the file is not ready.
+                suno_fake.Fake.set(.Preparing { calls: 100000 })
+                let jobs: std.sync.Channel<SunoJob> = std.sync.Channel.unbounded()
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                defer std.sync.Channel.release(move answers)
+                let began = std.sys.Clock.now()
+                scope {
+                    let worker = fork { suno_work(jobs, answers) }
+                    let _ = jobs.try_send(.Download { job: .Get { label: label.clone(), song: song.folder(), format: .Wav, yes: false } })
+                    while !suno_fake.Fake.seen().any({ s => s.tool == "audio-download" }) { blink() }
+                    let _ = jobs.try_send(.Quit)
+                    std.tasks.Task.join_ok(move worker)
+                }
+                assert std.sys.Clock.now() - began < 5_000_000_000
+                assert !std.sys.Fs.exists("${song.folder()}/song.wav")? && !std.sys.Fs.exists("${song.folder()}/.download")?
             }
         }
     }

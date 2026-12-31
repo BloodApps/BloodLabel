@@ -1,0 +1,191 @@
+/// Downloading the sound of songs from Suno, on a task of its own.
+///
+/// A download can take long, so it has its own queue: the window puts a `DownloadJob` into it,
+/// `download_work` does one after another, and `Answer`s come back.
+///
+/// A download credit is spent only for a job with `yes`, which the window sends after the user
+/// agreed in the dialog, and never twice for one job.
+namespace app
+
+/// What the task for downloads is to do.
+@derive(Eq, Show)
+pub enum DownloadJob {
+    /// Get the sound of the song in the folder `song` of the label in `label`, as `format`.
+    /// `yes`: the user agreed to spend one download credit on it.
+    Get { label: str, song: str, format: suno.AudioFormat, yes: bool },
+    Quit,
+}
+
+/// Why a download did not work, as far as the user can act on it.
+@derive(Copy, Eq, Show)
+pub enum DownloadProblem {
+    /// Nobody is signed in to Suno, or the sign-in does not allow it.
+    SignedOut,
+    Offline,
+    /// No download credit is left.
+    NoCredits,
+    /// The user's plan does not include it.
+    NeedsPlan,
+    /// Suno takes no more requests for now, or does not get the file ready.
+    Busy,
+    /// Suno does not have the song.
+    Gone,
+    /// The file cannot be written into the label.
+    Disk,
+    Other,
+}
+
+/// The problem to tell for an error of Suno.
+pub fn download_problem(e: suno.Error) -> DownloadProblem {
+    match e {
+        .SignedOut | .NotAllowed => .SignedOut,
+        .Offline | .Tls | .TimedOut | .Lost => .Offline,
+        .NoCredits => .NoCredits,
+        .NeedsPlan => .NeedsPlan,
+        .RateLimited { wait_s: _ } | .DailyLimit => .Busy,
+        .NotFound => .Gone,
+        .File => .Disk,
+        _ => .Other,
+    }
+}
+
+/// How often a file that is being prepared is asked for, one second apart.
+priv const PREPARING_TRIES: u64 = 300
+
+/// The file that a download is written to, in the folder of its song, until it is whole.
+priv const PART: str = ".download"
+
+/// Does jobs until `DownloadJob.Quit`, or until `closing` says that the app ends.
+pub fn download_work(jobs: std.sync.Channel<DownloadJob>, answers: std.sync.Channel<Answer>, closing: std.sync.Atomic<bool>) needs { suno.Suno, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    // Songs for which a yes may have cost a credit although no file came.
+    let doubted: Vec<str> = []
+    loop {
+        let .Ok(job) = try jobs.recv() else { return }
+        match move job {
+            .Quit => return,
+            .Get { label, song, format, yes } => {
+                if closing.load(.SeqCst) { return }
+                let answer = get_sound(label, song, format, yes, mut doubted, answers, closing)
+                let _ = answers.try_send(move answer)
+            }
+        }
+    }
+}
+
+// What Suno said when asked for the file.
+priv enum Got {
+    Address { link: suno.Link },
+    Ask { left: Option<u64>, again: bool },
+    Failed { problem: DownloadProblem },
+}
+
+priv fn get_sound(label: str, song: str, format: suno.AudioFormat, yes: bool, mut doubted: Vec<str>, answers: std.sync.Channel<Answer>, closing: std.sync.Atomic<bool>) -> Answer needs { suno.Suno, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let .Some((lib, entry)) = find_song(label, song) else { return .DownloadFailed { song: song.clone(), problem: .Disk } }
+    let about = lib.about(entry)
+    // The sound is here already: from an earlier job, or somebody put it there.
+    if about.sound is .Some(_) { return .Downloaded { song: song.clone(), about: move about } }
+    let version = lib.standing_version(entry)
+    if about.source != .Some(.Suno) { return .DownloadFailed { song: song.clone(), problem: .Other } }
+    let .Some(id) = version else { return .DownloadFailed { song: song.clone(), problem: .Gone } }
+    match move file_at(song, id, format, yes, mut doubted, closing) {
+        .Address { link } => keep_sound(label, song, id, link, answers),
+        .Ask { left, again } => .CreditNeeded { song: song.clone(), left, again },
+        .Failed { problem } => .DownloadFailed { song: song.clone(), problem },
+    }
+}
+
+// Asks Suno for the version `id` until there is an address for its file. A credit is spent only
+// with `yes`, and then only once.
+priv fn file_at(song: str, id: str, format: suno.AudioFormat, yes: bool, mut doubted: Vec<str>, closing: std.sync.Atomic<bool>) -> Got needs { suno.Suno, std.sys.Clock } {
+    let agreed = yes
+    for _ in 0..PREPARING_TRIES {
+        if closing.load(.SeqCst) { return .Failed { problem: .Other } }
+        let state = match move (try suno.Suno.download(id, format)) {
+            .Ok(found) => found,
+            .Err(e) => return .Failed { problem: download_problem(e) },
+        }
+        let next: Option<suno.Link> = match move state {
+            .Ready { link } => .Some(link),
+            .Processing => .None,
+            .NeedsCredit { offer } => {
+                let left = match move (try suno.Suno.account()) {
+                    .Ok(account) => account.downloads,
+                    .Err(e) => return .Failed { problem: download_problem(e) },
+                }
+                if left == .Some(0) { return .Failed { problem: .NoCredits } }
+                if !agreed { return .Ask { left, again: doubted.contains(song) } }
+                agreed = false
+                // Until the file is here, nobody knows for sure whether the yes cost a credit.
+                if !doubted.contains(song) { doubted.push(song.clone()) }
+                match move (try suno.Suno.accept(move offer)) {
+                    .Ok(.Ready { link }) => .Some(link),
+                    .Ok(.Processing) => .None,
+                    // Suno asks again: the answer to the yes got lost.
+                    .Ok(.NeedsCredit { offer: _ }) => return .Ask { left, again: true },
+                    .Err(e) => return .Failed { problem: download_problem(e) },
+                }
+            }
+        }
+        if next is .Some(link) {
+            doubted.retain(|other| other != song)
+            return .Address { link: link.clone() }
+        }
+        std.sys.Clock.sleep(std.time.millis(1000))
+    }
+    .Failed { problem: .Busy }
+}
+
+// Writes the file at `link` into the song as the sound of the version `id`, and says how far it is.
+priv fn keep_sound(label: str, song: str, id: str, link: suno.Link, answers: std.sync.Channel<Answer>) -> Answer needs { suno.Suno, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let part = "$song/$PART"
+    // What a download that was cut off left behind.
+    std.sys.Fs.remove(part) ?? ()
+    let told: std.sync.Channel<u32> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move told)
+    let done = std.sync.Atomic.new(false)
+    let problem: Option<DownloadProblem> = .None
+    scope {
+        let saving = fork {
+            let failed: Option<DownloadProblem> = .None
+            try { let _ = suno.Suno.save_telling(link, part, told)? } catch { e => failed = .Some(download_problem(e)) }
+            done.store(true, .SeqCst)
+            failed
+        }
+        loop {
+            // Read before the channel, so that nothing that was said is left in it.
+            let finished = done.load(.SeqCst)
+            while told.try_recv() is .Ok(percent) { let _ = answers.try_send(.Downloading { song: song.clone(), percent }) }
+            if finished { break }
+            std.sys.Clock.sleep(std.time.millis(50))
+        }
+        problem = std.tasks.Task.join_ok(move saving)
+    }
+    if problem is .Some(found) { return .DownloadFailed { song: song.clone(), problem: found } }
+    let answer = put_sound(label, song, id)
+    std.sys.Fs.remove(part) ?? ()
+    answer
+}
+
+// Makes the whole file that came the sound of the version `id`.
+priv fn put_sound(label: str, song: str, id: str) -> Answer needs { std.sys.Fs } {
+    let part = "$song/$PART"
+    let failed: Answer = .DownloadFailed { song: song.clone(), problem: .Disk }
+    let .Ok(sound) = try std.sys.Fs.read(part) else { return failed }
+    // Read again: the song can have changed while the file came.
+    let .Some((lib, entry)) = find_song(label, song) else { return failed }
+    let kept: Option<()> = try lib.choose(mut entry, id, sound.view_of())
+    if kept is .None { return failed }
+    .Downloaded { song: song.clone(), about: lib.about(entry) }
+}
+
+// The song in the folder `folder` of the label in `label`.
+priv fn find_song(label: str, folder: str) -> Option<(library.Library, library.Entry<library.Song>)> needs { std.sys.Fs } {
+    let .Ok(lib) = try library.Library.open(label) else { return .None }
+    let .Ok(bands) = try lib.artists() else { return .None }
+    for band in bands.entries {
+        if !folder.starts_with("${band.folder()}/") { continue }
+        let .Ok(songs) = try lib.songs(band) else { return .None }
+        for song in songs.entries { if song.folder() == folder { return .Some((lib, song.clone())) } }
+    }
+    .None
+}
