@@ -1,0 +1,297 @@
+/// Updating the app from inside it, see `docs/version.md`.
+///
+/// The app knows nothing about how it is installed. Whoever starts it names a program in the
+/// variable `BLOODLABEL_UPDATER`; the app runs that program, without a shell, and takes nothing
+/// from what it prints but a version. Restarting is the job of whoever started the app, too: the
+/// app only ends with `RESTART_CODE`.
+namespace app
+
+/// The exit code that asks whoever started the app to start it again.
+pub const RESTART_CODE: u8 = 75
+
+/// How often the updater is asked which version is installed.
+pub const ASK_EVERY_NS: u64 = 300_000_000_000
+
+/// How long the updater may take to say which version is installed.
+pub const INSTALLED_LIMIT_NS: u64 = 10_000_000_000
+
+/// How long an update may take before it counts as failed.
+pub const UPDATE_LIMIT_NS: u64 = 3_600_000_000_000
+
+/// How often a waiting task looks whether the app closes.
+priv const LOOK_MS: u64 = 50
+
+/// How much of the end of the output is kept.
+priv const OUTPUT_KEPT: u64 = 4096
+
+/// A longer last line is no version line.
+priv const LINE_MOST: u64 = 128
+
+/// Something to ask the updater.
+@derive(Copy, Eq, Show)
+pub enum UpdateJob {
+    /// Which version is installed now.
+    Installed,
+    /// Build the newest version.
+    Update,
+    Quit,
+}
+
+/// How the check that the user asked for stands.
+@derive(Eq, Show)
+pub enum CheckState {
+    /// Nobody checked since the app started.
+    Idle,
+    Checking,
+    /// `at` is the time of day as `HH:MM`, or "" where the system does not say it.
+    UpToDate { at: str },
+    Failed,
+}
+
+/// What the app knows about updates.
+pub struct Updates {
+    /// The updater as a whole path. "" when none is configured, and then nothing about updates is
+    /// shown.
+    pub program: str = ""
+    /// The version that the updater last said is installed.
+    pub installed: Option<AppVersion> = .None
+    /// How the last check by the user stands.
+    pub check: CheckState = .Idle
+    /// A `UpdateJob.Installed` has not been answered yet.
+    pub asking: bool = false
+    /// The time of `Movement.now_ns` from which the updater is asked again.
+    pub ask_at_ns: u64 = 0
+}
+
+/// The updater that the variable `BLOODLABEL_UPDATER` names: its whole path, else "".
+pub fn updater_from(value: str) -> str { if value.starts_with("/") { value.clone() } else { "" } }
+
+/// Whether an updater is configured.
+pub fn App.can_update(s: App) -> bool { !s.updates.program.is_empty() }
+
+/// Whether another version than the running one is installed, so that a restart brings it.
+///
+/// A development version has no commit to compare with, so for it this is never true.
+pub fn App.new_version(s: App) -> bool {
+    if !s.can_update() { return false }
+    let .Some(running) = s.version else { return false }
+    let .Some(installed) = s.updates.installed else { return false }
+    // Git gives more digits when the short ones are ambiguous.
+    !(installed.commit.starts_with(running.commit) || running.commit.starts_with(installed.commit))
+}
+
+/// The line of the row "Updates" in Settings.
+pub fn App.update_line(s: App) -> str {
+    if s.updates.check is .Checking { return s.say(.UpdateChecking).clone() }
+    if s.new_version() { return s.say(.UpdateReady).clone() }
+    match s.updates.check {
+        .UpToDate { at } => if at.is_empty() { s.say(.UpToDate).clone() } else { s.language.fill(.UpToDateAt, "time", at) },
+        .Failed => s.say(.UpdateFailed).clone(),
+        .Idle | .Checking => s.say(.UpdateIdle).clone(),
+    }
+}
+
+/// Puts the next question about the installed version into the queue when it is time.
+pub fn App.ask_updater(mut s: App, now_ns: u64) {
+    // A check answers the same, and the worker is busy with it.
+    if !s.can_update() || s.updates.asking || s.updates.check is .Checking || now_ns < s.updates.ask_at_ns { return }
+    s.updates.asking = true
+    s.updates.ask_at_ns = now_ns + ASK_EVERY_NS
+    s.update_jobs.push(.Installed)
+}
+
+/// "Check for updates", or "Restart" once another version is installed.
+pub fn App.press_update(mut s: App) {
+    if !s.can_update() || s.updates.check is .Checking { return }
+    if s.new_version() { s.restart(); return }
+    s.updates.check = .Checking
+    s.update_jobs.push(.Update)
+    s.tell(s.say(.UpdateChecking).clone())
+}
+
+/// "Restart": closes the window as the user would, with the same questions, and then ends with
+/// `RESTART_CODE`.
+pub fn App.restart(mut s: App) {
+    if !s.new_version() { return }
+    if s.may_close() { s.gone = true }
+    s.restarting = true
+}
+
+/// The exit code of the program, where the window would end it with `code`.
+pub fn App.exit_code(s: App, code: u8) -> u8 { if code == 0 && s.gone && s.restarting { RESTART_CODE } else { code } }
+
+/// Takes over which version is installed. `.None` when the updater did not say, which changes
+/// nothing.
+pub fn App.take_installed(mut s: App, move version: Option<AppVersion>) {
+    s.updates.asking = false
+    if version is .None { return }
+    let before = s.new_version()
+    s.updates.installed = move version
+    s.after_version(before)
+}
+
+/// Takes over the end of a check: the installed version, or `.None` when it failed.
+pub fn App.take_update(mut s: App, move version: Option<AppVersion>, move at: str) {
+    let before = s.new_version()
+    if version is .None { s.updates.check = .Failed }
+    else {
+        s.updates.installed = move version
+        s.updates.check = .UpToDate { at }
+    }
+    s.after_version(before)
+    // A new version that was just found has been told already.
+    if before || !s.new_version() { s.tell(s.update_line()) }
+}
+
+// Tells of a version that just arrived, and takes the keyboard along when the card goes.
+priv fn App.after_version(mut s: App, before: bool) {
+    let now = s.new_version()
+    if now && !before { s.tell("${s.say(.UpdateReadyTitle)}. ${s.say(.UpdateReadyLine)}") }
+    if !now && s.focus == .SideRestart { s.go_to(.Settings) }
+}
+
+/// Runs the updater until `UpdateJob.Quit`. Once `closing` is true, what runs is not waited for:
+/// a question is ended, and an update goes on by itself.
+pub fn update_work(program: str, jobs: std.sync.Channel<UpdateJob>, answers: std.sync.Channel<Answer>, closing: std.sync.Atomic<bool>) needs { std.sys.Clock, std.sys.Process } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { return }
+        if job is .Quit || closing.load(.SeqCst) { return }
+        if job is .Installed {
+            let version = run_updater(program, "installed", INSTALLED_LIMIT_NS, false, closing)
+            let _ = answers.try_send(.Installed { version })
+        } else {
+            let version = run_updater(program, "update", UPDATE_LIMIT_NS, true, closing)
+            let at = if version is .Some(_) { time_of_day() } else { "" }
+            let _ = answers.try_send(.Updated { version, at })
+        }
+    }
+}
+
+priv fn time_of_day() -> str needs { std.sys.Clock } {
+    let now: Option<std.time.DateTime> = try std.time.local(std.sys.Clock.wall())
+    if now is .Some(t) { std.time.format_civil(t, "%H:%M") } else { "" }
+}
+
+/// Runs `program` with the one argument `word`, without a shell, and reads the version from the
+/// last line it prints. `.None` when it does not start, ends with another code than 0, prints no
+/// version last, takes longer than `limit_ns`, or `closing` turns true.
+///
+/// With `keeps_running`, a program that still runs when `closing` turns true is left alone;
+/// otherwise it is ended. One that takes too long is always ended.
+pub fn run_updater(program: str, word: str, limit_ns: u64, keeps_running: bool, closing: std.sync.Atomic<bool>) -> Option<AppVersion> needs { std.sys.Clock, std.sys.Process } {
+    let cmd = std.sys.command(program)
+    std.sys.arg(mut cmd, word)
+    let options = std.sys.SpawnOptions { stdin: .Null, stdout: .Capture, stderr: .Null, own_group: true, reset_sigpipe: true, detached: keeps_running }
+    let started: Option<std.sys.IoChild> = try std.sys.spawn_io(cmd, options)
+    let .Some(child) = move started else { return .None }
+    let began = std.sys.Clock.now()
+    let output = std.bytes.Bytes.new()
+    let open = true
+    let ended: Option<std.sys.Exit> = .None
+    let left = false
+    while ended is .None {
+        if closing.load(.SeqCst) { left = keeps_running; break }
+        if std.sys.Clock.now() - began > limit_ns { break }
+        // A short wait, so that closing the app is never held up.
+        if open { open = read_some(mut child, mut output, LOOK_MS * 1_000_000) }
+        else { std.sys.Clock.sleep(std.time.millis(LOOK_MS.to_i64())) }
+        let state: Option<Option<std.sys.Exit>> = try child.try_wait()
+        let .Some(exit) = move state else { break }
+        ended = exit
+    }
+    if ended is .None {
+        if left { let_go(move child) } else { child.abort() }
+        return .None
+    }
+    // What is still in the pipe. A program that the updater left behind can hold it open, so this
+    // waits for nothing.
+    let more = 0u64
+    while open && more < 64 { open = read_some(mut child, mut output, 0); more += 1 }
+    let_go(move child)
+    if ended != .Some(.Code { code: 0 }) { return .None }
+    last_version(output.view_of())
+}
+
+// Closes the pipe and leaves the program alone.
+priv fn let_go(move child: std.sys.IoChild) needs { std.sys.Process } {
+    match child.detach() {
+        .Ok(_) => (),
+        // Only Windows can refuse, and then the program is ended.
+        .Err(failed) => {
+            let std.sys.IoDetachError { child: kept, error: _ } = move failed
+            kept.abort()
+        }
+    }
+}
+
+// Reads once, and keeps only the end. Says whether there can be more.
+priv fn read_some(mut child: std.sys.IoChild, mut output: std.bytes.Bytes, wait_ns: u64) -> bool {
+    let chunk = std.bytes.Bytes.new()
+    let read: Option<u64> = try child.read_stdout_within(mut chunk, wait_ns)
+    if read is .Some(n) {
+        if n == 0 { return false }
+        output.push_bytes(chunk.view_of())
+        if output.len() > OUTPUT_KEPT {
+            let kept = std.bytes.Bytes.new()
+            kept.push_bytes(output.view_of()[output.len() - OUTPUT_KEPT..output.len()])
+            output = move kept
+        }
+    }
+    true
+}
+
+// The version in the last line that is not empty.
+priv fn last_version(bytes: [u8]) -> Option<AppVersion> {
+    let end = bytes.len()
+    while end > 0 && (bytes[end - 1] == '\n' || bytes[end - 1] == '\r' || bytes[end - 1] == ' ' || bytes[end - 1] == '\t') { end -= 1 }
+    let from = end
+    while from > 0 && bytes[from - 1] != '\n' { from -= 1 }
+    if end == from || end - from > LINE_MOST { return .None }
+    let line: Option<str> = try std.text.from_utf8_slice(bytes[from..end])
+    parse_app_version(line ?? "")
+}
+
+/// The card in the side bar that offers the restart.
+pub fn update_card(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let m = l.d.space.m.to_f32()
+    let inner = wide - m * 2.0
+    let colours = l.bar_texts(l.p.raised)
+    let title = s.say(.UpdateReadyTitle)
+    let line = s.say(.UpdateReadyLine)
+    v.col("update", ui.Box { w: .Fixed(wide), pad: ui.Insets.all(m), gap: l.d.space.s.to_f32(), style: v.style(ui.Style { bg: .Some(ink(l.p.raised)), radius: l.d.corners.medium.to_f32() }) }) { mut v =>
+        v.col("words", ui.Box {}) { mut v =>
+            let _ = write_lines(mut v, "title", title, l.font(.Label, title), colours.0, inner, 2)
+            let _ = write_lines(mut v, "line", line, l.font(.Small, line), colours.1, inner, 2)
+        }
+        v.describe_live_polite()
+        let b = Shape { w: .Fixed(inner), h: l.d.control_height.to_f32(), fill: .Some(l.p.accent), hover: .Some(l.accent_moved(false)), press: .Some(l.accent_moved(true)), radius: l.d.corners.medium.to_f32(), ring: colours.0 }
+        press_box(mut v, s, .SideRestart, "restart", s.say(.Restart), "", b) { mut v => write(mut v, s, "text", s.say(.Restart), .Label, l.p.on_accent) }
+    }
+}
+
+/// The most room the card takes in the side bar.
+pub fn App.update_card_high(s: App) -> f32 {
+    if !s.new_version() || s.setup { return 0.0 }
+    let l = s.look
+    l.d.space.m.to_f32() * 2.0 + (l.font(.Label, "").line_height + l.font(.Small, "").line_height) * 2.0 + l.d.space.s.to_f32() * 2.0 + l.d.control_height.to_f32()
+}
+
+/// The button of the row "Updates", `wide` points wide: "Check for updates", greyed while the
+/// check runs, or the main button "Restart".
+pub fn update_button(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let ready = s.new_version() && !(s.updates.check is .Checking)
+    if ready { button_sized(mut v, s, .Update, "button", s.say(.Restart), true, wide); return }
+    let off = s.updates.check is .Checking
+    let text = s.say(.CheckUpdates)
+    // Only the look is off: `ui` takes the keyboard from a part that says it is disabled, and a
+    // press does nothing while the check runs.
+    let b = Shape { w: .Fixed(wide), h: l.d.control_height.to_f32(), fill: .Some(l.p.panel), hover: .Some(if off { l.p.panel } else { l.p.raised }), edge: .Some(if off { l.p.line } else { l.p.quiet }), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0) }
+    press_box(mut v, s, .Update, "button", text, "", b) { mut v => write(mut v, s, "text", text, .Label, if off { l.p.quiet } else { l.p.text }) }
+}
+
+/// The width of the button of the row "Updates", which holds both of its texts.
+pub fn update_button_wide(mut v: ui.View<Msg>, s: App) -> f32 {
+    std.f32.max(button_wide(mut v, s, s.say(.CheckUpdates)), button_wide(mut v, s, s.say(.Restart)))
+}

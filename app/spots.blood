@@ -17,6 +17,8 @@ pub enum Spot {
     Band { ix: u64 },
     AddBand,
     Settings,
+    /// "Restart" on the card about a new version in the side bar.
+    SideRestart,
     // On a phone: back from the page of a band, and the cross above a dialog that fills the window.
     Back,
     CloseDialog,
@@ -38,6 +40,8 @@ pub enum Spot {
     ThemeChange,
     LessMotion,
     LanguageMenu,
+    /// "Check for updates" or "Restart" in Settings.
+    Update,
     // The menu of the languages.
     LanguageItem { ix: u64 },
     // Lists of songs: the filter bar, its open menu and one row per song.
@@ -219,7 +223,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
         .MenuBand { ix: _ } => .MenuScroll,
         .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .ClearFiltersHere | .DropBand | .EditBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
-        .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Key | .KeyButton | .Address => .PageScroll,
+        .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Update | .Key | .KeyButton | .Address => .PageScroll,
         .Name | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story => .DialogScroll,
         _ => .Nothing,
     }
@@ -344,6 +348,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         out.push(Halt { zone: .Side, spot: if s.is_wide() { .Band { ix } } else { .BandsMenu } })
     }
     if s.can_sign() && !s.is_phone() { out.push(Halt { zone: .Side, spot: .AddBand }) }
+    if s.is_wide() && s.new_version() { out.push(Halt { zone: .Side, spot: .SideRestart }) }
     if !s.is_phone() { out.push(Halt { zone: .Side, spot: .Trash }) }
     out.push(Halt { zone: .Side, spot: .Settings })
     match s.page {
@@ -396,6 +401,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             for spot in [Spot.Writer, Spot.Landr, Spot.ThemeChange, Spot.LessMotion, Spot.LanguageMenu] { out.push(Halt { zone: .Page, spot }) }
             if s.has(.LabelFolder) { out.push(Halt { zone: .Page, spot: .ChangeFolder }) }
             if s.is_phone() { out.push(Halt { zone: .Page, spot: .Trash }) }
+            if s.can_update() { out.push(Halt { zone: .Page, spot: .Update }) }
         }
     }
     if s.has_lost_folder() {

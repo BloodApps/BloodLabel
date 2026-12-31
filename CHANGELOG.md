@@ -8,6 +8,7 @@
 
 ### Added
 
+- "Check for updates" in Settings and, when a new version is ready, "Restart" there and in the side bar. Both appear only when whoever starts the app names an updater.
 - The side bar and Settings show which version of the app is running: the commit it was built from and its date.
 - Songs can be deleted with the bin in their row and bands with "Drop band" on their page. Both go to the trash, with Undo right after. The page Trash restores them or deletes them for good, after a question. Nothing is deleted at Suno.
 - "Edit band" on the page of a band changes its name, its genre and the words about it.

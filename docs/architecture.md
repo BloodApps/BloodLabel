@@ -26,7 +26,7 @@ The caps of planned packages are a first proposal. The task that creates a packa
 | `flstudio_fake` | exists | #87 | A fake FL Studio and Wine for tests | `[.Clock, .Fs, .Process, .Random]`, `.Process` and `.Random` only because it depends on `flstudio` |
 | `flstudio_try` | exists | #87 | A command to try `flstudio`: a tour against the fake, or the real FL Studio | `[.Clock, .Env, .Fs, .Process, .Random, .Stdio]` |
 | `writer` | exists | #7 | Suggests artists, lyrics and style prompts, through Claude or a local model, see [writer.md](writer.md) | `[.Clock, .Net, .Process, .Random]`, only because it sends its requests through `web.Transport`; tests also `[.Scheduler]` |
-| `app` | exists | #8 | The app itself: frame, pages, texts, first start and settings, see [design.md](design.md). Connects the other packages | `[.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]`, `.Net`, `.Process` and `.Random` for Suno and the writer; reaches the desktop portal through C |
+| `app` | exists | #8 | The app itself: frame, pages, texts, first start and settings, see [design.md](design.md). Connects the other packages | `[.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]`, `.Net`, `.Process` and `.Random` for Suno and the writer, `.Process` also for the updater ([version.md](version.md)); reaches the desktop portal through C |
 | `landr` | only if built | #13 | Mastering through LANDR's API | `[.Net]` |
 
 The other tasks add no package:
