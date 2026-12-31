@@ -1,0 +1,157 @@
+namespace library
+
+priv const ORDER: str = "{\"v\":1,\"key\":\"bl-1\"}"
+
+priv fn state_after(change: fn(mut Song)) -> State needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let song = one_song()?
+    let lib = Library.open("/l")?
+    change(mut song.value)
+    lib.state_of(song)?
+}
+
+test "an order is kept beside the song until it is removed" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        assert lib.order(song)?.is_none()
+
+        lib.save_order(song, ORDER)?
+        assert lib.order(song)? == .Some(ORDER)
+        assert std.sys.Fs.read("/l/A/songs/S/suno-order.json")? == std.bytes.of_str(ORDER)
+
+        lib.remove_order(song, ORDER)?
+        assert lib.order(song)?.is_none()
+        assert !std.sys.Fs.exists("/l/A/songs/S/suno-order.json")?
+        // Removing what is gone already is fine.
+        lib.remove_order(song, ORDER)?
+        assert is_tidy()?
+    }
+}
+
+test "a second order does not replace the first" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        lib.save_order(song, ORDER)?
+        assert try {
+            lib.save_order(song, "another")?
+            false
+        } catch { Error.Exists { path } => path == "/l/A/songs/S/suno-order.json", _ => ? }
+        assert lib.order(song)? == .Some(ORDER)
+    }
+}
+
+test "removing an order leaves a newer one alone" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        lib.save_order(song, "newer")?
+        lib.remove_order(song, ORDER)?
+        assert lib.order(song)? == .Some("newer")
+    }
+}
+
+test "an order is not written into a song that is gone" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        let _ = lib.delete_song(song)?
+        assert try {
+            lib.save_order(song, ORDER)?
+            false
+        } catch { std.sys.IoError { kind, .. } => kind == std.sys.IoKind.NotFound, _ => ? }
+        assert !std.sys.Fs.exists("/l/A/songs/S")?
+    }
+}
+
+test "the ids that Suno is still making are kept in the settings" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        assert song.value.suno_waiting().is_empty()
+        song.value.set_suno_waiting(["a", "b"])
+        lib.save(mut song)?
+        let read = first_song()?
+        assert read.value.suno_waiting() == ["a", "b"]
+
+        read.value.set_suno_waiting([])
+        lib.save(mut read)?
+        assert first_song()?.value.suno_waiting().is_empty()
+        assert !std.text.from_utf8_slice(std.sys.Fs.read("/l/A/songs/S/song.json")?.view_of())?.contains("suno_waiting")
+    }
+}
+
+test "a failed version keeps Suno's words, and other settings stay" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        song.value.set_suno_waiting(["a"])
+        song.value.set_suno_failed("b", "Too close to a known song")
+        song.value.set_suno_failed("c", "")
+        lib.save(mut song)?
+        let read = first_song()?
+        assert read.value.suno_failed("b") == .Some("Too close to a known song")
+        assert read.value.suno_failed("c") == .Some("")
+        assert read.value.suno_failed("a").is_none()
+        assert read.value.suno_waiting() == ["a"]
+    }
+}
+
+test "settings of another shape count as nothing" {
+    let song = Song { title: "S" }
+    song.settings = std.json.Value.parse_bytes(std.bytes.of_str("{\"suno_waiting\":\"a\",\"suno_failed\":7}").view_of())?
+    assert song.suno_waiting().is_empty()
+    assert song.suno_failed("a").is_none()
+}
+
+test "the state of a song follows from its files" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        assert lib.state_of(song)? == .Draft
+
+        // Make was pressed.
+        lib.save_order(song, ORDER)?
+        assert lib.state_of(song)? == .InProgress
+
+        // The ids came.
+        let _ = lib.create_version(song, Version { suno_id: "a" })?
+        let _ = lib.create_version(song, Version { suno_id: "b" })?
+        song.value.set_suno_waiting(["a", "b"])
+        lib.remove_order(song, ORDER)?
+        assert lib.state_of(song)? == .InProgress
+
+        // Both are there.
+        song.value.set_suno_waiting([])
+        assert lib.state_of(song)? == .Ready
+
+        song.value.chosen_version = .Some("a")
+        assert lib.state_of(song)? == .Kept
+
+        // Make more.
+        lib.save_order(song, ORDER)?
+        assert lib.state_of(song)? == .InProgress
+    }
+}
+
+test "a song whose versions all failed is a draft again" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        let _ = lib.create_version(song, Version { suno_id: "a" })?
+        let _ = lib.create_version(song, Version { suno_id: "b" })?
+        song.value.set_suno_failed("a", "no")
+        assert lib.state_of(song)? == .Ready
+        song.value.set_suno_failed("b", "no")
+        assert lib.state_of(song)? == .Draft
+    }
+}
+
+test "a released song stays released" {
+    provide { std.sys.MemFs } {
+        assert state_after({ mut song =>
+            song.state = .Released
+            song.set_suno_waiting(["a"])
+        })? == .Released
+    }
+}

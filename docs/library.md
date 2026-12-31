@@ -26,6 +26,7 @@ The library folder is never inside the source code repository.
         song.json
         lyrics.txt                optional, no file means no lyrics
         cover.png                 optional
+        suno-order.json           only while it is open whether Suno made songs, see "Orders at Suno"
         song.wav or song.mp3      optional, the sound of the chosen version
         versions/
           <id>.json               one small file per version
@@ -199,6 +200,25 @@ Sound from FL Studio or from a file of the user belongs to the user. It is copie
 ### `lyrics.txt`
 
 Only the lyrics, exactly as written.
+
+### Orders at Suno
+
+Making songs at Suno costs credits, so the app writes down what was asked for before it sends it. `suno-order.json` in the song folder holds it, from the user's yes until Suno has named the new songs. The package `suno` makes and reads the text, the library only keeps it (`Library.save_order`, `order`, `remove_order`). A song has one order at most: a second one is refused, because the first may have cost credits.
+
+Two keys of `settings` belong to this:
+
+| Key in `settings` | Value |
+|---|---|
+| `suno_waiting` | list of the ids of the songs that Suno was asked for and is still making |
+| `suno_failed` | object that holds, for each version that Suno could not make, its id and Suno's words |
+
+`Library.state_of` works the state of a song that is made with Suno out from its files, so that it is the same after a restart. The first rule that fits wins:
+
+1. A released song stays `"released"`.
+2. With a `suno-order.json` or ids in `suno_waiting` it is `"in_progress"`.
+3. With a chosen version it is `"kept"`.
+4. With a version that did not fail it is `"ready"`.
+5. Else it is a `"draft"`.
 
 ## Pictures and sound
 

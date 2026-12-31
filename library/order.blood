@@ -1,0 +1,125 @@
+namespace library
+
+// Making a song at Suno costs credits, so what was asked for is written down beside the song
+// before it is sent. `suno-order.json` is there from the yes until Suno has named its songs. From
+// then on their ids are in `settings.suno_waiting` until each can be heard or has failed. The text
+// of an order is made and read by the package `suno`, this package only keeps it.
+
+priv const ORDER_FILE: str = "suno-order.json"
+
+/// Keeps `order` beside `song`. It is whole on the disk when this returns: send it only then.
+/// Fails with `Exists` if the song has an order already, which may have cost credits and must not
+/// be lost, and with `NotFound` if the folder of `song` is gone.
+pub fn Library.save_order(lib: Library, song: Entry<Song>, order: str) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    let file = order_file(song)
+    if std.sys.Fs.exists(file)? { fail .Exists { path: move file } }
+    // Nothing is expected there, so a file that appears right now is not replaced either.
+    replace(lib, file, .Some([]), std.bytes.of_str(order).view_of())?
+}
+
+/// The order of `song`, `.None` if it has none.
+pub fn Library.order(_lib: Library, song: Entry<Song>) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let file = order_file(song)
+    if !is_there(file)? { return .None }
+    let bytes = read_file(file)?
+    let text = std.text.from_utf8_slice(bytes.view_of()) catch {
+        std.Malformed { at } => fail Error.Damaged { path: file.clone(), detail: "not UTF-8 at byte $at" },
+    }
+    .Some(move text)
+}
+
+/// Removes the order of `song` if it still is `order`. A newer one stays, and none is fine.
+pub fn Library.remove_order(lib: Library, song: Entry<Song>, order: str) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    let file = order_file(song)
+    if !is_there(file)? || read_file(file)? != std.bytes.of_str(order) { return }
+    std.sys.Fs.remove(file)?
+    sync_dir(song.folder())?
+}
+
+/// How far a song that is made with Suno is, worked out from its files, so that it is the same
+/// after a restart. It changes nothing: store it in `Song.state` and save the song. The rules, the
+/// first that fits wins:
+///
+/// 1. A released song stays released.
+/// 2. With an order, or with ids that Suno is still making, it is in progress.
+/// 3. With a chosen version it is kept.
+/// 4. With a version that did not fail it is ready.
+/// 5. Else it is a draft.
+///
+/// Only for songs that are made with Suno: a song from the user's own files or from FL Studio has
+/// the state that the user gave it.
+pub fn Library.state_of(lib: Library, song: Entry<Song>) -> State needs { std.sys.Fs } fails { std.sys.IoError } {
+    if song.value.state == .Released { return .Released }
+    // Anything there counts, also what cannot be read: it may be an order that was paid.
+    if kind_of(order_file(song))?.is_some() || !song.value.suno_waiting().is_empty() { return .InProgress }
+    if song.value.chosen_version.is_some() { return .Kept }
+    for entry in lib.versions(song)?.entries {
+        if song.value.suno_failed(entry.value.key()).is_none() { return .Ready }
+    }
+    .Draft
+}
+
+/// The ids of the songs that Suno was asked for and is still making.
+pub fn Song.suno_waiting(song: Song) -> Vec<str> {
+    let ids: Vec<str> = []
+    if song.settings.get_view("suno_waiting") is .Some(list) {
+        for i in 0..list.len() {
+            if list.at_view(i) is .Some(item) && item.as_str() is .Some(id) { ids.push(id.clone()) }
+        }
+    }
+    ids
+}
+
+/// Sets the ids of `Song.suno_waiting`. Save the song afterwards.
+pub fn Song.set_suno_waiting(mut song: Song, ids: Vec<str>) {
+    let list: Option<str> = if ids.is_empty() {
+        .None
+    } else {
+        .Some("[${std.text.join([std.json.encode(id) for id in ids], ",")}]")
+    }
+    set_setting(mut song, "suno_waiting", list)
+}
+
+/// What Suno said when it could not make the version `id`, or `.None` if it did not fail.
+pub fn Song.suno_failed(song: Song, id: str) -> Option<str> {
+    let failed = song.settings.get_view("suno_failed")?
+    let words = failed.get_view(id)?
+    let text = words.as_str()?
+    .Some(text.clone())
+}
+
+/// Notes that Suno could not make the version `id`, with its words. Save the song afterwards.
+pub fn Song.set_suno_failed(mut song: Song, id: str, words: str) {
+    let members: Vec<str> = []
+    if song.settings.get_view("suno_failed") is .Some(old) { members = members_without(old, id) }
+    members.push("${std.json.encode(id)}:${std.json.encode(words)}")
+    set_setting(mut song, "suno_failed", .Some("{${std.text.join(members, ",")}}"))
+}
+
+priv fn order_file(song: Entry<Song>) -> str { "${song.folder()}/$ORDER_FILE" }
+
+/// The members of `object` as text, without the one at `key`. None if it is no object.
+priv fn members_without(object: std.json.Value, key: str) -> Vec<str> {
+    let members: Vec<str> = []
+    if object is .Object { keys, values } {
+        for i in 0..keys.len() {
+            if keys[i] != key { members.push("${std.json.encode(keys[i])}:${values[i].encode()}") }
+        }
+    }
+    members
+}
+
+/// Puts the JSON text `value` at `key` of the settings, or takes the key away. The other keys stay.
+priv fn set_setting(mut song: Song, key: str, value: Option<str>) {
+    let members = members_without(song.settings, key)
+    if value is .Some(new) { members.push("${std.json.encode(key)}:$new") }
+    let text = "{${std.text.join(members, ",")}}"
+    // It cannot fail: every part of the text was written by the JSON encoder.
+    if (try std.json.Value.parse_bytes(std.bytes.of_str(text).view_of())) is .Ok(settings) {
+        song.settings = settings.clone()
+    }
+}
