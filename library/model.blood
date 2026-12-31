@@ -38,7 +38,46 @@ pub enum Source {
     File,
 }
 
-/// A member of a band, or somebody in the credits of a song.
+/// How a member sings.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Vocals {
+    Female,
+    Male,
+}
+
+/// The sound of a voice, as a short word.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Tone {
+    Airy,
+    Deep,
+    Rough,
+    Bright,
+    Soft,
+}
+
+/// A member of a band. A key that says nothing is not written, so that a band without these
+/// details stays readable for older apps.
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Member {
+    pub name: str,
+    /// What the member does, any text, for example "Drums".
+    pub role: str = "",
+    /// Who this member is, a few sentences.
+    @std.Json(omit_empty)
+    pub story: str = "",
+    /// How the voice sounds, in the user's own words.
+    @std.Json(omit_empty)
+    pub voice: str = "",
+    @std.Json(omit_empty)
+    pub vocals: Option<Vocals> = .None,
+    @std.Json(omit_empty)
+    pub tone: Option<Tone> = .None,
+}
+
+/// Somebody in the credits of a song.
 @derive(Eq, Show, std.Json)
 @std.Json(deny_unknown_fields)
 pub struct Person {
@@ -63,7 +102,7 @@ pub struct Artist {
     pub name: str,
     pub kind: Kind = .Solo,
     pub bio: str = "",
-    pub members: Vec<Person> = [],
+    pub members: Vec<Member> = [],
     /// How the music sounds.
     pub style: str = "",
     /// How the voice sounds.

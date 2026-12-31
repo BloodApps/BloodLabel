@@ -1,12 +1,35 @@
 namespace library
 
 // The versions of the file format, see "Changing the format" in docs/library.md. A file has
-// format 2 only if it is the version file of a source that format 1 does not know.
+// format 2 only if it says something that format 1 does not know: the version file of another
+// source than Suno, or an artist with details about a member.
+
+/// Whether `path` is the file of a version, by its place and name.
+priv fn is_version_file(path: str) -> bool {
+    let name = leaf(path)
+    leaf(parent(path)) == "versions" && name != "artist.json" && name != "song.json"
+}
 
 /// The highest format that the file `path` may have.
 priv fn highest_format(path: str) -> u64 {
-    let name = leaf(path)
-    if leaf(parent(path)) == "versions" && name != "artist.json" && name != "song.json" { 2 } else { 1 }
+    if is_version_file(path) || leaf(path) == "artist.json" { 2 } else { 1 }
+}
+
+/// Whether what `value` holds needs format 2.
+priv fn needs_format_2(path: str, value: std.json.Value) -> bool {
+    if is_version_file(path) {
+        return value.get_view("source") is .Some(source) && !says_nothing("source", source.clone())
+    }
+    if leaf(path) != "artist.json" { return false }
+    if value.get_view("members") is .Some(members) && members is .List { items } {
+        for i in 0..items.len() {
+            let member = items[i]
+            if member is .Object { keys, .. } {
+                for k in 0..keys.len() { if keys[k] != "name" && keys[k] != "role" { return true } }
+            }
+        }
+    }
+    false
 }
 
 /// Keys that a file of format 1 does not have, while the value says nothing.
@@ -20,8 +43,7 @@ priv fn says_nothing(key: str, value: std.json.Value) -> bool {
 /// would refuse the text, so the package never writes a file that it cannot read.
 priv fn to_text<T: std.Json>(path: str, value: T, old: std.json.Value) -> str fails { Error } {
     let new = written(path, value)?
-    let other_source = new.get_view("source") is .Some(source) && !says_nothing("source", source.clone())
-    let format: u64 = if other_source { 2 } else { 1 }
+    let format: u64 = if needs_format_2(path, new) { 2 } else { 1 }
     let members: Vec<str> = ["\"format\":$format"]
     if old is .Object { keys, values } {
         for i in 0..keys.len() {
@@ -62,7 +84,7 @@ priv fn from_text<T: std.Json>(path: str, bytes: [u8]) -> T fails { Error } {
         }
     }
     // A version file of format 1 can hold anything under the keys that format 2 gave a meaning.
-    let read = if format == 1 && highest_format(path) == 2 { without_unknown(all, bytes) } else { copied(bytes) }
+    let read = if format == 1 && is_version_file(path) { without_unknown(all, bytes) } else { copied(bytes) }
     let value = std.json.decode_bytes<T>(read.view_of()) catch { bad => fail damaged(path, bad, read.view_of()) }
     // What the types alone do not say. Only keys that `T` has count, others can hold anything.
     let known = written(path, value)?

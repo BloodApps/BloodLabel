@@ -9,7 +9,7 @@ test "a label is created with its first band and read again" {
         defer close(move temp)
         assert perform(.Read { folder: folder.clone() }) == .Missing
         // Without `create` nothing appears in a place that is not there, such as a lost drive.
-        let artist = library.Artist { name: "Copper Lanterns", kind: .Band, style: "Folk", bio: "Two voices.", colours: ["#5fbf8a"], members: [library.Person { name: "Ada Example", role: "Fiddle" }, library.Person { name: "Theo Sample" }] }
+        let artist = library.Artist { name: "Copper Lanterns", kind: .Band, style: "Folk", bio: "Two voices.", colours: ["#5fbf8a"], members: [library.Member { name: "Ada Example", role: "Fiddle" }, library.Member { name: "Theo Sample" }] }
         assert perform(.Sign { folder: folder.clone(), create: false, artist: artist.clone() }) == .NotSigned
         assert !std.sys.Fs.exists(folder)?
         let .Signed { band } = perform(.Sign { folder: folder.clone(), create: true, artist: artist.clone() }) else { assert false; return }
