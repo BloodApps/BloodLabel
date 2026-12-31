@@ -65,8 +65,16 @@ pub enum LabelState {
     Broken,
 }
 
-/// The new band as far as it is written.
+/// A band as its form found it.
+pub struct EditedBand {
+    pub folder: str,
+    pub words: BandWords,
+}
+
+/// A new band as far as it is written, or one that is changed.
 pub struct Draft {
+    /// The band that the form changes. `None` signs a new one.
+    pub editing: Option<EditedBand> = .None
     pub name: ui.TextField = ui.TextField {}
     /// The place in `GENRES`.
     pub genre: Option<u64> = .None
@@ -597,6 +605,37 @@ priv fn App.open_new_band(mut s: App) {
     s.go_to(.Name)
 }
 
+// Opens the form of the band on screen, filled in.
+priv fn App.open_edit_band(mut s: App) {
+    if !s.can_sign() || s.dialog is .Some(_) || s.switching > 0 { return }
+    let .Some(ix) = s.open_band() else { return }
+    let b = s.bands[ix]
+    if b.solo { return }
+    let words = BandWords { name: b.name.clone(), genre: b.genre.clone(), about: b.about.clone() }
+    s.back = .EditBand
+    let draft = Draft { about: Area.new() }
+    draft.name.set(words.name.clone())
+    draft.genre = genre_of(words.genre)
+    let _ = draft.about.edit(.Put { text: words.about.clone() })
+    draft.editing = .Some(EditedBand { folder: b.folder.clone(), words })
+    s.draft = move draft
+    s.open_dialog(.NewBand)
+    s.go_to(.Name)
+}
+
+// The place of `genre` in `GENRES`.
+priv fn genre_of(genre: str) -> Option<u64> {
+    for i in 0..GENRES.len() { if GENRES[i] == genre { return .Some(i) } }
+    .None
+}
+
+// The words about a band as the form has them. A genre from the file that the form does not offer
+// stays as long as none of the chips is chosen.
+priv fn Draft.words(d: Draft) -> BandWords {
+    let genre = if d.genre is .Some(ix) { GENRES[ix].clone() } else if d.editing is .Some(e) && genre_of(e.words.genre) is .None { e.words.genre.clone() } else { "" }
+    BandWords { name: d.name.value.trim().clone(), genre, about: d.about.text().trim().clone() }
+}
+
 pub fn App.open_dialog(mut s: App, dialog: Dialog) {
     s.dialog = .Some(dialog)
     s.movement.go(.Dialog, .Open, 0.0, 0.0, 0)
@@ -615,7 +654,7 @@ pub fn App.may_close(mut s: App) -> bool {
     let .Some(dialog) = s.dialog else { return true }
     let form: Dialog = if dialog == .Discard { s.discarding } else { dialog }
     let (saving, untouched) = match form {
-        .NewBand => (s.draft.saving, s.draft.is_empty()),
+        .NewBand => (s.draft.saving, s.draft.is_untouched()),
         .Member => (s.member.saving, s.member.is_untouched()),
         _ => return true,
     }
@@ -626,12 +665,15 @@ pub fn App.may_close(mut s: App) -> bool {
 }
 
 /// Whether nothing is written that could be lost.
-pub fn Draft.is_empty(d: Draft) -> bool { d.name.value.trim().is_empty() && d.about.text().trim().is_empty() }
+pub fn Draft.is_untouched(d: Draft) -> bool {
+    let .Some(e) = d.editing else { return d.name.value.trim().is_empty() && d.about.text().trim().is_empty() }
+    d.name.value.trim() == e.words.name.trim() && d.about.text().trim() == e.words.about.trim() && d.genre == genre_of(e.words.genre)
+}
 
 /// Cancel and Escape in the form for a new band or a member: asks first if text would be lost.
 priv fn App.leave_form(mut s: App) {
     let .Some(form) = s.dialog else { return }
-    let (saving, untouched) = if form == .Member { (s.member.saving, s.member.is_untouched()) } else { (s.draft.saving, s.draft.is_empty()) }
+    let (saving, untouched) = if form == .Member { (s.member.saving, s.member.is_untouched()) } else { (s.draft.saving, s.draft.is_untouched()) }
     if saving { return }
     if untouched { s.close_dialog(); return }
     s.discarding = form
@@ -659,12 +701,68 @@ priv fn App.sign(mut s: App) {
     }
     s.draft.saving = true
     s.draft.failed = false
+    let words = s.draft.words()
+    if s.draft.editing is .Some(e) {
+        let (band, before) = (e.folder.clone(), e.words.clone())
+        // The folder follows the name. A change of the other words leaves it as it is.
+        let rename = words.name != before.name && !s.in_use(band)
+        s.jobs.push(.EditBand { folder: s.folder.clone(), band, before, after: move words, rename })
+        return
+    }
     s.jobs.push(.Sign { folder: s.folder.clone(), create: !s.known, artist: library.Artist {
         name
         kind: .Band
-        style: if s.draft.genre is .Some(ix) { GENRES[ix].clone() } else { "" }
-        bio: s.draft.about.text().trim().clone()
+        style: words.genre.clone()
+        bio: words.about.clone()
     } })
+}
+
+// Whether a song of the band in the folder `band` is in the player, on its way from Suno or waiting
+// for an "Undo". All of them know the song by its folder, so the folder of the band keeps its name
+// then.
+fn App.in_use(s: App, band: str) -> bool {
+    for b in s.bands {
+        if b.folder != band { continue }
+        for t in b.songs { if s.on_deck(t.folder) || s.load_of(t.folder) is .Some(_) { return true } }
+    }
+    // So does "Undo" of a deleted song, which looks for it in the trash of the band's folder.
+    for n in s.notes { if n.undo is .Some(undo) && undo.folder.starts_with("$band/") { return true } }
+    false
+}
+
+// The changed band takes the place of the one before. Its folder may have a new name.
+fn App.band_saved(mut s: App, was: str, move band: Band) {
+    let folder = band.folder.clone()
+    s.draft.saving = false
+    for i in 0..s.bands.len() {
+        if s.bands[i].folder == was {
+            s.bands[i] = move band
+            break
+        }
+    }
+    s.bands.sort_by_key(|b| std.text.lower(b.name))
+    if s.page is .Band { folder: shown } && shown == was {
+        s.page = .Band { folder: folder.clone() }
+        if s.open_band() is .Some(ix) { s.last_band = ix }
+    }
+    // The player bar names the band of its song.
+    for b in s.bands {
+        if b.folder == folder && b.songs.any(|t| s.on_deck(t.folder)) { s.deck.band = b.name.clone() }
+    }
+    if s.filter.band is .Some(filtered) && filtered == was { s.filter.band = .Some(folder.clone()) }
+    if s.dialog is .Some(.NewBand) || s.dialog is .Some(.Discard) { s.close_dialog() }
+    if s.closing { s.gone = true }
+}
+
+// The words did not get to the disk. The form stays and says so.
+priv fn App.band_not_saved(mut s: App) {
+    s.draft.saving = false
+    s.draft.failed = true
+    s.closing = false
+    // The question may have come up meanwhile. The form has the reason.
+    if s.dialog is .Some(.Discard) && s.discarding == .NewBand { s.dialog = .Some(.NewBand); s.go_to(.Sign) }
+    // What is on the disk now shows behind the form.
+    s.read_again()
 }
 
 /// Reads the label again.
@@ -822,6 +920,8 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .SaveFailed => { let _ = s.notify(.Warn, s.say(.SettingsNotSaved)) }
         .MemberSaved { band } => s.member_saved(move band),
         .MemberNotSaved => { s.member_not_saved(); s.read_again() }
+        .BandSaved { was, band } => s.band_saved(was, move band),
+        .BandNotSaved => s.band_not_saved(),
         .NotSigned => {
             s.draft.saving = false
             s.draft.failed = true
@@ -1141,6 +1241,7 @@ priv fn App.act(mut s: App, spot: Spot) {
             s.question = .Some(next)
         },
         .Sign => if s.dialog is .Some(.NewBand) { s.sign() },
+        .EditBand => s.open_edit_band(),
         .AddMember => s.open_member(.None, spot),
         .EditMember { ix } => if s.open_band() is .Some(b) && ix < s.bands[b].members.len() { s.open_member(.Some(s.bands[b].members[ix].clone()), spot) },
         .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } => if s.dialog is .Some(.Member) { s.choose_voice(spot) },

@@ -8,7 +8,7 @@ priv fn is_labelled(spot: Spot) -> bool {
         .Roster | .BandsMenu | .AddBand | .Settings | .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain => true,
         .ChangeFolder | .Suno | .CopyAddress | .SkipSetup | .Finish | .Writer | .KeyButton | .ThemeChange | .LanguageMenu | .LanguageItem { ix: _ } => true,
         .Genre { ix: _ } | .Cancel | .Sign | .KeepWriting | .Discard | .ThemeCard { ix: _ } | .Mode { ix: _ } | .Done => true,
-        .AddMember | .EditMember { ix: _ } | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .SaveMember => true,
+        .AddMember | .EditMember { ix: _ } | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .SaveMember | .EditBand => true,
         _ => false,
     }
 }

@@ -56,6 +56,9 @@ pub enum Text {
     Cancel,
     SignBand,
     NotSigned,
+    EditBandLabel,
+    EditBandLine,
+    BandNotSaved,
     // The question before text is lost.
     DiscardTitle,
     KeepWriting,
@@ -443,6 +446,9 @@ pub fn Text.both(t: Text) -> (str, str) {
         .AboutHint => ("Sound, story, what makes them different", "Sound, Geschichte, was sie besonders macht"),
         .Cancel => ("Cancel", "Abbrechen"),
         .SignBand => ("Sign band", "Unter Vertrag nehmen"),
+        .EditBandLabel => ("Edit band", "Band bearbeiten"),
+        .EditBandLine => ("Name, genre and a few words about the band.", "Name, Genre und ein paar Worte über die Band."),
+        .BandNotSaved => ("This did not get to the disk. The band may have changed there.", "Das kam nicht auf die Platte. Vielleicht wurde die Band dort geändert."),
         .NotSigned => (
             "The band was not saved. Check that the label folder is there and has room, then try again.",
             "Die Band wurde nicht gespeichert. Prüf, ob der Label-Ordner da ist und Platz hat, und versuch es nochmal.",
