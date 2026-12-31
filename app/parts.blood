@@ -156,8 +156,14 @@ pub fn button_wide(mut v: ui.View<Msg>, s: App, text: str) -> f32 {
 /// A button as wide as its text needs. The text never wraps and is never cut: the width is fixed, so
 /// that nothing beside the button can make it narrower.
 pub fn button(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, text: str, main: bool) {
+    let wide = button_wide(mut v, s, text)
+    button_sized(mut v, s, spot, key, text, main, wide)
+}
+
+/// A button `wide` points wide, for the places where a phone lets a button fill the line.
+pub fn button_sized(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, text: str, main: bool, wide: f32) {
     let l = s.look
-    let w: ui.Sizing = .Fixed(button_wide(mut v, s, text))
+    let w: ui.Sizing = .Fixed(wide)
     let b = if main {
         Shape { w, h: l.d.control_height.to_f32(), fill: .Some(l.p.accent), hover: .Some(l.accent_moved(false)), press: .Some(l.accent_moved(true)), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0) }
     } else {
@@ -214,6 +220,10 @@ pub enum Icon {
     Check,
     Info,
     Close,
+    Back,
+    Home,
+    Notes,
+    Gear,
 }
 
 /// Draws `icon` into a square of `size`.
@@ -247,6 +257,33 @@ pub fn icon(mut v: ui.View<Msg>, key: str, which: Icon, size: f32, colour: ui.Co
             .Close => {
                 c.line(scaled(z, 4.0, 4.0), scaled(z, 12.0, 12.0), pen)
                 c.line(scaled(z, 12.0, 4.0), scaled(z, 4.0, 12.0), pen)
+            }
+            .Back => {
+                c.line(scaled(z, 10.0, 3.0), scaled(z, 5.0, 8.0), pen)
+                c.line(scaled(z, 5.0, 8.0), scaled(z, 10.0, 13.0), pen)
+            }
+            .Home => {
+                let thin = ui.canvas.StrokeStyle { width: 1.5 * z, ink: colour }
+                for (a, b) in [((2.0f32, 8.0f32), (8.0f32, 2.5f32)), ((8.0, 2.5), (14.0, 8.0)), ((4.0, 7.0), (4.0, 13.5)), ((4.0, 13.5), (12.0, 13.5)), ((12.0, 13.5), (12.0, 7.0))] {
+                    c.line(scaled(z, a.0, a.1), scaled(z, b.0, b.1), thin)
+                }
+            }
+            .Notes => {
+                let thin = ui.canvas.StrokeStyle { width: 1.5 * z, ink: colour }
+                c.line(scaled(z, 6.0, 11.5), scaled(z, 6.0, 3.5), thin)
+                c.line(scaled(z, 6.0, 3.5), scaled(z, 13.0, 2.0), thin)
+                c.line(scaled(z, 13.0, 2.0), scaled(z, 13.0, 10.0), thin)
+                c.arc(scaled(z, 4.0, 11.5), 2.0 * z, 0.0, std.f32.PI * 2.0, thin)
+                c.arc(scaled(z, 11.0, 10.0), 2.0 * z, 0.0, std.f32.PI * 2.0, thin)
+            }
+            .Gear => {
+                let thin = ui.canvas.StrokeStyle { width: 1.5 * z, ink: colour }
+                c.arc(scaled(z, 8.0, 8.0), 3.0 * z, 0.0, std.f32.PI * 2.0, thin)
+                for i in 0..8u64 {
+                    let turn = std.f32.PI / 4.0 * i.to_f32()
+                    let (x, y) = (std.f32.cos(turn), std.f32.sin(turn))
+                    c.line(scaled(z, 8.0 + x * 5.0, 8.0 + y * 5.0), scaled(z, 8.0 + x * 7.0, 8.0 + y * 7.0), thin)
+                }
             }
         }
     }

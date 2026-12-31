@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A build for trying BloodLabel on a phone. It asks for no permission, so it cannot reach the
+     network, the microphone or other files. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.bloodapps.bloodlabel.test"
+    android:versionCode="1"
+    android:versionName="0.1-test">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34" />
+    <application
+        android:label="BloodLabel Test"
+        android:icon="@mipmap/ic_launcher"
+        android:roundIcon="@mipmap/ic_launcher"
+        android:hasCode="false"
+        android:allowBackup="false"
+        android:extractNativeLibs="true">
+        <activity
+            android:name="android.app.NativeActivity"
+            android:exported="true"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboard|keyboardHidden|uiMode|density|locale|layoutDirection|fontScale"
+            android:windowSoftInputMode="adjustResize"
+            android:enableOnBackInvokedCallback="false"
+            android:theme="@style/Screen">
+            <meta-data android:name="android.app.lib_name" android:value="app" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

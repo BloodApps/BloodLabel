@@ -261,7 +261,27 @@ pub enum Text {
     ChooseFormat,
     FormatOf,
     FormatNotChanged,
+    // On a phone, in place of the texts that speak of a computer.
+    SettingsLinePhone,
+    SongsLineOnePhone,
+    SongsLinePhone,
+    SetupLinePhone,
+    WriterRowLinePhone,
+    KeyNotePhone,
     BrowserNotOpened,
+}
+
+/// The text as it reads on a phone, where the usual one speaks of a computer. Else `t` itself.
+pub fn Text.on_phone(t: Text) -> Text {
+    match t {
+        .SettingsLine => .SettingsLinePhone,
+        .SongsLineOne => .SongsLineOnePhone,
+        .SongsLine => .SongsLinePhone,
+        .SetupLine => .SetupLinePhone,
+        .WriterRowLine => .WriterRowLinePhone,
+        .KeyNote => .KeyNotePhone,
+        _ => t,
+    }
 }
 
 /// How many names `Text` has.
@@ -605,6 +625,15 @@ pub fn Text.both(t: Text) -> (str, str) {
         .ChooseFormat => ("Choose the format", "Format wählen"),
         .FormatOf => ("Format of “{title}”", "Format von «{title}»"),
         .FormatNotChanged => ("The format could not be changed.", "Das Format liess sich nicht wechseln."),
+        .SettingsLinePhone => ("Everything here stays on this phone.", "Alles hier bleibt auf diesem Handy."),
+        .SongsLineOnePhone => ("1 song, {m} with sound on this phone.", "1 Song, {m} davon mit Ton auf diesem Handy."),
+        .SongsLinePhone => ("{n} songs, {m} with sound on this phone.", "{n} Songs, {m} davon mit Ton auf diesem Handy."),
+        .SetupLinePhone => ("Two steps. You can change all of it later in Settings.", "Zwei Schritte. Du kannst alles später in den Einstellungen ändern."),
+        .WriterRowLinePhone => ("You, or Claude with your own key.", "Du oder Claude mit deinem eigenen Schlüssel."),
+        .KeyNotePhone => (
+            "Kept in the keyring of this phone. Your request goes to Anthropic, which bills it.",
+            "Liegt im Schlüsselbund dieses Handys. Deine Anfrage geht an Anthropic und wird dort verrechnet.",
+        ),
         .BrowserNotOpened => ("No browser opened.", "Kein Browser hat sich geöffnet."),
     }
 }

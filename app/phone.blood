@@ -1,0 +1,68 @@
+/// The frame of the window on a phone held upright: a bar at the top, and tabs at the bottom in
+/// place of the side bar.
+namespace app
+
+/// The bar at the top: the name of the app, or on the page of a band the way back to the roster.
+pub fn phone_top(mut v: ui.View<Msg>, s: App) {
+    let l = s.look
+    let line = l.d.line_width.to_f32()
+    let pad = l.d.space.m.to_f32()
+    v.col("top", ui.Box { h: .Fixed(PHONE_TOP_HIGH), style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
+        v.row("items", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+            if s.page is .Band { folder: _ } && !s.setup { back(mut v, s) } else { brand(mut v, s, l.font(.Title, title())) }
+        }
+        divider(mut v, "line", line, l.p.line)
+    }
+}
+
+priv fn back(mut v: ui.View<Msg>, s: App) {
+    let l = s.look
+    let text = s.say(.LabelRoster)
+    let high = l.d.control_height.to_f32()
+    // The arrow stands where the name of the app does, and the whole row can be pressed.
+    let wide = std.f32.ceil(v.measure_text(text, l.font(.Label, text))) + 20.0 + 12.0 + 8.0
+    let b = Shape { w: .Fixed(wide), h: high, hover: .Some(l.p.raised), radius: l.d.corners.medium.to_f32(), ring: l.p.side_text, justify: .Start, gap: 12.0 }
+    press_box(mut v, s, .Back, "back", text, "", b) { mut v =>
+        icon(mut v, "arrow", .Back, 20.0, ink(l.p.side_text))
+        write(mut v, s, "text", text, .Label, l.p.side_text)
+    }
+}
+
+/// The three tabs: the roster, all songs and the settings.
+pub fn tabs(mut v: ui.View<Msg>, s: App) {
+    let l = s.look
+    let u = l.d.space.s.to_f32()
+    let line = l.d.line_width.to_f32()
+    let wide = std.f32.floor((s.size.w - u * 4.0) / 3.0)
+    v.col("tabs", ui.Box { h: .Fixed(TABS_HIGH), style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
+        divider(mut v, "line", line, l.p.line)
+        v.row("items", ui.Box { h: .Fill, gap: u, align: .Center, pad: ui.Insets.xy(u, 0.0) }) { mut v =>
+            tab(mut v, s, .Roster, "roster", .Home, s.say(.LabelRoster), s.page is .Roster || s.page is .Band { folder: _ }, wide)
+            tab(mut v, s, .AllSongs, "all songs", .Notes, s.say(.AllSongs), s.page is .Songs, wide)
+            tab(mut v, s, .Settings, "settings", .Gear, s.say(.Settings), s.page is .Settings, wide)
+        }
+    }
+}
+
+priv fn tab(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, sign: Icon, text: str, on: bool, wide: f32) {
+    let l = s.look
+    let (colour, quiet) = l.bar_texts(if on { l.p.raised } else { l.p.side })
+    let ink_of = if on { colour } else { quiet }
+    let b = Shape {
+        w: .Fixed(wide), h: TABS_HIGH - l.d.space.s.to_f32() * 2.0
+        fill: if on { .Some(l.p.raised) } else { .None }
+        hover: .Some(l.p.raised)
+        edge: if on { .Some(l.p.side_text) } else { .None }
+        edge_wide: l.d.line_width.to_f32()
+        radius: l.d.corners.medium.to_f32()
+        ring: l.p.side_text
+    }
+    press_box(mut v, s, spot, key, text, "", b) { mut v =>
+        v.col("in", ui.Box { w: .Fixed(wide - 8.0), align: .Center, gap: 4.0 }) { mut v =>
+            icon(mut v, "sign", sign, 20.0, ink(ink_of))
+            let font = l.tight(.SmallLabel, text)
+            let _ = write_cut(mut v, "text", text, font, ink_of, wide - 8.0)
+        }
+    }
+    if on { v.describe(ui.SELECTED, "") }
+}

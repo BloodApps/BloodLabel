@@ -1,0 +1,172 @@
+/// The phone layout as it is drawn and used, without a window. The harness is that of
+/// keys_tests.blood.
+namespace app
+
+/// A phone held upright.
+priv const PHONE: ui.Size = ui.Size { w: 390.0, h: 844.0 }
+/// A small one.
+priv const SMALL: ui.Size = ui.Size { w: 320.0, h: 640.0 }
+
+priv fn small_label(language: Language) -> App {
+    let s = App.new(language, "/l", "/users/x", false, 0)
+    s.jobs = []
+    let sound: library.Sound = library.Sound { path: "/l/a/songs/Paper Boats/song.wav", format: .Some(.Wav), bytes: 33_000_000, seconds: .Some(189) }
+    s.answer(.Bands { bands: [
+        Band { folder: "/l/a", name: "Copper Lanterns", genre: "Folk", about: "Invented acoustic stories: two voices, one fire and no hurry at all.", members: [library.Person { name: "Ada Example", role: "Vocals and guitar" }, library.Person { name: "Theo Sample", role: "Fiddle" }], songs: [
+            ListedSong { folder: "/l/a/songs/Paper Boats", title: "Paper Boats", about: library.About { source: .Some(.Suno), page: .Some("https://suno.com/song/song-1"), sound: .Some(sound), formats: [.Wav], seconds: .Some(189) } },
+        ] },
+        Band { folder: "/l/b", name: "A band with a name that does not fit on one line of a phone", solo: true },
+    ], unreadable: 0, songs: 0 })
+    s
+}
+
+// The page as it is drawn at `size`.
+priv fn phone_shown(mut s: App, size: ui.Size) -> Desk {
+    let d = desk(size)
+    d.turn(mut s)
+    d
+}
+
+// What the layout check of `ui` finds, "" for nothing.
+priv fn phone_faults(d: Desk, where: str) -> str {
+    let report = ""
+    for f in ui.lint_layout(d.w, ui.LayoutLintConfig {}) { report.push("$where: ${f.rule.slug()}: ${f.detail} ${f.rect.x} ${f.rect.y} ${f.rect.w}x${f.rect.h} by ${f.measured}; ") }
+    report
+}
+
+priv fn phone_reads(d: Desk, wanted: str) -> bool {
+    for (text, _) in texts_of(d.w) { if text.replace("\n", " ") == wanted { return true } }
+    false
+}
+
+// The part is drawn and lies inside the window.
+priv fn on_phone_screen(d: Desk, s: App, spot: Spot) -> bool {
+    let .Some(id) = s.id_of(spot) else { return false }
+    let .Some(r) = d.w.rect_of(id) else { return false }
+    r.w > 0.0 && r.x >= 0.0 && r.y >= 0.0 && r.x + r.w <= s.size.w + 0.5 && r.y + r.h <= s.size.h + 0.5
+}
+
+test "every page fits a phone in every theme and language" {
+    for t in theme.all() {
+        for size in [PHONE, SMALL] {
+            for language in [Language.English, .German] {
+                let s = small_label(language)
+                s.look = Look.of(t.id, false)
+                s.deck = Deck { state: .Playing, title: "Paper Boats", band: "Copper Lanterns", loaded_ms: 189_000 }
+                let _ = s.notify(.Warn, "A message that is long enough to need a second line on a phone.")
+                let d = phone_shown(mut s, size)
+                let where = "${t.id} ${size.w} $language"
+                assert phone_faults(d, "$where roster") == ""
+                for spot in [Spot.Roster, .AllSongs, .Settings, .SignNew, .Play] { assert on_phone_screen(d, s, spot) }
+                for page in [Page.Band { folder: "/l/a" }, .Songs, .Settings] {
+                    s.page = page.clone()
+                    d.turn(mut s)
+                    assert phone_faults(d, "$where $page") == ""
+                }
+            }
+        }
+    }
+}
+
+test "the tabs and the cards lead to the pages, and the arrow and the back key to the roster" {
+    let s = small_label(.English)
+    let d = phone_shown(mut s, PHONE)
+    assert !s.can_go_back()
+    // There is no side bar, no menu with the bands and no card that adds one.
+    for spot in [Spot.BandsMenu, .Band { ix: 0 }, .AddBand, .AddCard] { assert s.id_of(spot) is .None }
+    d.click(mut s, .OpenBand { ix: 0 })
+    assert s.page == .Band { folder: "/l/a" } && s.focus == .Back && s.can_go_back()
+    d.click(mut s, .Back)
+    assert s.page == .Roster && s.focus == .OpenBand { ix: 0 }
+    d.click(mut s, .AllSongs)
+    assert s.page == .Songs && phone_reads(d, "1 song, 1 with sound on this phone.")
+    d.key(mut s, .Escape)
+    assert s.page == .Roster
+    d.click(mut s, .Settings)
+    assert s.page == .Settings && phone_reads(d, "Everything here stays on this phone.")
+    // A phone keeps the label in the folder of the app.
+    assert s.id_of(.ChangeFolder) is .None
+    d.key(mut s, .Escape)
+    assert s.page == .Roster && !s.can_go_back()
+}
+
+test "Tab goes through the phone window in its order" {
+    let s = small_label(.English)
+    let d = phone_shown(mut s, PHONE)
+    assert round(mut d, mut s, false) == [Spot.Roster, .AllSongs, .Settings, .SignNew, .OpenBand { ix: 0 }, .OpenBand { ix: 1 }]
+}
+
+test "the form for a new band fills the phone, and the cross closes it" {
+    let s = small_label(.German)
+    let d = phone_shown(mut s, PHONE)
+    d.click(mut s, .SignNew)
+    assert s.dialog == .Some(.NewBand)
+    assert phone_faults(d, "new band") == ""
+    for spot in [Spot.CloseDialog, .Name, .Cancel, .Sign] { assert on_phone_screen(d, s, spot) }
+    d.click(mut s, .CloseDialog)
+    assert s.dialog is .None && s.page == .Roster
+}
+
+test "the first start on a phone has two steps and two writers" {
+    let s = App.new(.German, "/l", "/users/x", false, 0)
+    s.start_setup()
+    let d = phone_shown(mut s, PHONE)
+    assert phone_faults(d, "first start") == ""
+    assert phone_reads(d, "Zwei Schritte. Du kannst alles später in den Einstellungen ändern.")
+    assert s.id_of(.ChangeFolder) is .None && s.id_of(.Roster) is .None
+    assert s.id_of(.Choice { ix: 1 }) is .Some(_) && s.id_of(.Choice { ix: 2 }) is .None
+    for spot in [Spot.SkipSetup, .Finish] { assert on_phone_screen(d, s, spot) }
+    assert !s.can_go_back()
+}
+
+test "the themes stand in one column on a phone" {
+    let s = small_label(.English)
+    s.page = .Settings
+    let d = phone_shown(mut s, PHONE)
+    d.click(mut s, .ThemeChange)
+    assert s.dialog == .Some(.Theme)
+    assert phone_faults(d, "themes") == ""
+    let .Some(first) = s.id_of(.ThemeCard { ix: 0 }) else { assert false; return }
+    let .Some(second) = s.id_of(.ThemeCard { ix: 1 }) else { assert false; return }
+    let .Some(a) = d.w.rect_of(first) else { assert false; return }
+    let .Some(b) = d.w.rect_of(second) else { assert false; return }
+    assert b.y >= a.y + a.h && a.x == b.x
+}
+
+// The window of a phone with a camera in its top edge: higher than the app by what the camera covers.
+priv const CAMERA_HIGH: f32 = 40.0
+
+priv fn under_camera(mut s: App) -> Desk {
+    s.top_inset = CAMERA_HIGH
+    let d = desk(ui.Size { w: PHONE.w, h: PHONE.h + CAMERA_HIGH })
+    d.turn(mut s)
+    d
+}
+
+priv fn rect_at(d: Desk, s: App, spot: Spot) -> ui.Rect {
+    let .Some(id) = s.id_of(spot) else { assert false; return ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    let .Some(r) = d.w.rect_of(id) else { assert false; return ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    r
+}
+
+test "nothing lies under a camera in the top edge of a phone" {
+    let s = small_label(.English)
+    let d = under_camera(mut s)
+    assert s.size == PHONE
+    for (_, r) in texts_of(d.w) { assert r.y >= CAMERA_HIGH }
+    let tab = rect_at(d, s, .Settings)
+    assert tab.y + tab.h <= PHONE.h + CAMERA_HIGH && tab.y + tab.h > PHONE.h + CAMERA_HIGH - TABS_HIGH
+    assert phone_faults(d, "under the camera") == ""
+    d.click(mut s, .SignNew)
+    assert rect_at(d, s, .CloseDialog).y >= CAMERA_HIGH
+}
+
+test "a menu opens at its button below the camera" {
+    let s = small_label(.English)
+    let d = under_camera(mut s)
+    d.click(mut s, .AllSongs)
+    d.click(mut s, .FilterChip { ix: 0 })
+    let chip = rect_at(d, s, .FilterChip { ix: 0 })
+    let line = rect_at(d, s, .FilterItem { ix: 0 })
+    assert line.y > chip.y + chip.h && line.y < chip.y + chip.h + 20.0
+}
