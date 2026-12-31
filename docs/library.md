@@ -260,6 +260,8 @@ The name of an artist or the title of a song is in the `.json` file. The folder 
 
 So `AC/DC?` becomes `AC_DC_`, and `..` becomes `Unnamed`. Renaming in the app changes the `.json` file first and the folder second. Renaming a folder by hand is allowed and does not change the name in the app.
 
+`Library.copy_artist` copies an artist under a new name. The copy has the same `artist.json` except the name, the picture and other files in the artist folder. Songs stay with the original, so the copy starts with an empty `songs` folder. Names that start with a dot and links are left out. The original is not changed. If the folder name is taken, the copy gets ` (2)` and so on, like a new artist.
+
 ## Editing by hand
 
 - The package keeps no copy in memory: each time the app opens a list or a page, it reads the files again.
