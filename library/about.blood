@@ -288,7 +288,9 @@ priv fn little_number(bytes: [u8]) -> u64 {
 priv fn rounded(amount: u64, per_second: u64) -> Option<u32> {
     if per_second == 0 { return .None }
     // A broken file must not stop the app with a number that does not fit.
-    .Some(std.num.min((amount + per_second / 2) / per_second, 0xffff_ffffu64).to_u32())
+    // Halves go up. Adding half before the division could leave the range of the type.
+    let whole = amount / per_second + if amount % per_second >= per_second - per_second / 2 { 1 } else { 0 }
+    .Some(std.num.min(whole, 0xffff_ffffu64).to_u32())
 }
 
 /// A WAV file is a row of chunks: the `fmt ` chunk says how many bytes are a second, and the
