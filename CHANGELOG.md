@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- After pause or the end of a song, going on no longer leaves a short gap in the sound.
+
 ### Changed
 
 - The calmer look of the new BloodTheme: nearly neutral surfaces, smaller text, buttons and corners, and the font Inter in all themes but X-ray.
