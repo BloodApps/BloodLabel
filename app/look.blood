@@ -4,7 +4,7 @@
 /// constants in this file and nowhere else.
 namespace app
 
-/// Height of a player bar.
+/// Height of a player bar. BloodTheme's `controls.music_player` is this high.
 pub const PLAYER_HIGH: f32 = 72.0
 /// Width of the side bar.
 pub const SIDE_WIDE: f32 = 280.0
@@ -20,10 +20,6 @@ pub const WINDOW_MIN: ui.Size = ui.Size { w: 1000.0, h: 700.0 }
 pub const PHONE_BELOW: f32 = 600.0
 /// Height of the top bar on a phone.
 pub const PHONE_TOP_HIGH: f32 = 56.0
-/// Height of the player on a phone: the song, and below it its progress.
-pub const PHONE_PLAYER_HIGH: f32 = 96.0
-/// Height of the player on a phone while it has no song: one line.
-pub const PHONE_IDLE_HIGH: f32 = 44.0
 /// Height of the tabs at the bottom of a phone.
 pub const TABS_HIGH: f32 = 72.0
 /// Size of the title of a page on a phone.
@@ -52,14 +48,6 @@ pub const NOTE_ROOM: f32 = 16.0
 pub const MENU_WIDE: f32 = 320.0
 /// Height of a navigation item with two lines.
 pub const TWO_LINES: f32 = 56.0
-/// Width of the title in the player bar.
-pub const TITLE_WIDE: f32 = 220.0
-/// Height of a progress bar.
-pub const TRACK_HIGH: f32 = 16.0
-/// Height of the waves at the front of the progress, and how fast they move in radians a second.
-pub const WAVE_HIGH: f32 = 5.0
-/// How fast the wave turns, in radians for each second of the song.
-pub const WAVE_SPEED: f32 = 1.6
 /// Size of the glass that shows waiting, and how long nothing is shown before it.
 pub const GLASS: f32 = 72.0
 /// How long reading takes before the glass shows.
@@ -212,9 +200,6 @@ pub fn Look.accent_moved(l: Look, pressed: bool) -> u32 {
 pub fn Look.bar_texts(l: Look, ground: u32) -> (u32, u32) {
     if contrast(l.p.side_quiet, ground) >= contrast(l.p.quiet, ground) { (l.p.side_text, l.p.side_quiet) } else { (l.p.text, l.p.quiet) }
 }
-
-/// `colour` on a bar, or the text of the bar where `colour` cannot be read.
-pub fn Look.on_bar(l: Look, colour: u32) -> u32 { if contrast(colour, l.p.side) >= 4.5 { colour } else { l.p.side_text } }
 
 /// The fill and the text of a badge. `colour` is the first colour of a band.
 pub fn Look.badge(l: Look, colour: Option<u32>) -> (u32, u32) {

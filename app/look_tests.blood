@@ -41,7 +41,7 @@ test "texts can be read in every theme and both modes" {
             for ground in [l.p.accent, l.accent_moved(false), l.accent_moved(true)] { assert contrast(l.p.on_accent, ground) >= 4.5 }
             // The bars, and an item in them that is chosen or under the mouse.
             assert contrast(l.p.side_text, l.p.side) >= 4.5 && contrast(l.p.side_quiet, l.p.side) >= 4.5
-            assert contrast(l.on_bar(l.p.bad), l.p.side) >= 4.5
+            assert contrast(l.p.bad, l.p.side) >= 4.5 || contrast(l.p.side_text, l.p.side) >= 4.5
             for ground in [l.p.side, l.p.raised] {
                 let (text, quiet) = l.bar_texts(ground)
                 assert contrast(text, ground) >= 4.5 && contrast(quiet, ground) >= 4.5
