@@ -1,6 +1,9 @@
 Package {
     name: "flstudio_try"
-    // All but `.Env` and `.Stdio` is only for what `flstudio` does.
+    // All but `.Env` and `.Stdio` is only for what `flstudio` does. Without `real` nothing of the user is touched.
     caps: [.Clock, .Env, .Fs, .Process, .Random, .Stdio]
-    deps: [Dep { name: "flstudio", allow_ffi: true, caps: [.Clock, .Fs, .Process, .Random] }]
+    deps: [
+        Dep { name: "flstudio", allow_ffi: true, caps: [.Clock, .Fs, .Process, .Random] },
+        Dep { name: "flstudio_fake", allow_ffi: true, caps: [.Clock, .Fs, .Process, .Random] },
+    ]
 }

@@ -1,15 +1,28 @@
 namespace flstudio_try
 
-// Tries the parts of `flstudio` on this computer. `midi` needs no FL Studio: two clients of this
-// program send each other messages through the ALSA sequencer. `script` prints the script that runs
-// inside FL Studio, so that `check.sh` can compile it. `real` works with the FL Studio of the user:
-// `find` and `plan` only look, `install` and `remove` change its settings, see docs/flstudio.md.
+// Tries `flstudio` on this computer. Without arguments: a tour through everything it can do, against
+// the fake FL Studio, so check.sh runs it. `midi` lets two clients of this program send each other
+// messages through the ALSA sequencer. `script` prints the script that runs inside FL Studio, so that
+// check.sh can compile it. `real` works with the FL Studio of the user, see docs/flstudio.md.
+
+priv const USAGE: str = "Usage: flstudio_try           a tour against a fake FL Studio, touches nothing\n       flstudio_try midi      sends messages there and back through the ALSA sequencer\n       flstudio_try script    prints the script for FL Studio\n       flstudio_try real find|plan|install|remove [PLACE]\n           works with your FL Studio. PLACE is a Wine prefix or an FL64.exe, needed if there are several\n       flstudio_try real tour TEMPLATE [PLACE]\n           the tour with your FL Studio and a copy of TEMPLATE, a project file. Asks before each big step"
 
 /// Returns 0 when all went well or was skipped, 1 when something was wrong and 2 for wrong arguments.
 pub fn main() -> u8 {
     provide { std.sys.Host, flstudio.Alsa } {
         let words = std.os.args()
-        if words.is_empty() || (words.len() == 1 && words[0] == "midi") {
+        if words.is_empty() {
+            let plan = Plan {}
+            provide { std.sys.MemFs, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen, Guide.Puppet(plan) } {
+                let made = furnish(plan.bare) ?? return 1
+                provide { flstudio.Studio.Live(made.0, FOLDER, flstudio.Limits.short()) } {
+                    let tally = tour_with_fake(plan, made.0, made.1)
+                    for what in tally.wrong { std.sys.Stdio.eprintln("flstudio_try: wrong: $what") }
+                    return if tally.wrong.is_empty() && tally.skipped.is_empty() { 0 } else { 1 }
+                }
+            }
+        }
+        if words.len() == 1 && words[0] == "midi" {
             return try { midi()?; 0 } catch {
                 flstudio.MidiError.NoLibrary | flstudio.MidiError.NoSequencer => { say("Skipped: there is no ALSA sequencer here"); 0 }
                 Wrong { what } => { std.sys.Stdio.eprintln("flstudio_try: wrong: $what"); 1 }
@@ -22,7 +35,15 @@ pub fn main() -> u8 {
         if (words.len() == 2 || words.len() == 3) && words[0] == "real" && STEPS.contains(words[1]) {
             provide { flstudio.Machine.System } { return real(words[1], if words.len() == 3 { words[2].clone() } else { "" }) }
         }
-        std.sys.Stdio.eprintln("Usage: flstudio_try [midi]    sends messages there and back through the ALSA sequencer\n       flstudio_try script    prints the script for FL Studio\n       flstudio_try real find|plan|install|remove [PLACE]\n           works with your FL Studio. PLACE is a Wine prefix or an FL64.exe, needed if there are several")
+        if (words.len() == 3 || words.len() == 4) && words[0] == "real" && words[1] == "tour" {
+            provide { flstudio.Machine.System } {
+                let .Some(at) = tour_place(if words.len() == 4 { words[3].clone() } else { "" }) else { return 1 }
+                provide { flstudio.X11, flstudio.Studio.Live(at.0, at.1, flstudio.Limits {}), Guide.Terminal } {
+                    return if tour(at.0, at.1, words[2], ROUNDS).wrong.is_empty() { 0 } else { 1 }
+                }
+            }
+        }
+        std.sys.Stdio.eprintln(USAGE)
         2
     }
 }
@@ -75,8 +96,7 @@ priv fn real(what: str, chosen: str) -> u8 needs { flstudio.Machine, std.sys.Fs,
         return 1
     }
     if home.is_empty() { say("HOME is not set"); return 1 }
-    // Not the folder of the app, so that trying things out cannot confuse it.
-    let folder = "$home/.local/share/bloodlabel-try/flstudio"
+    let folder = folder_in(home)
     try {
         for place in places {
             if what == "find" {
@@ -100,4 +120,20 @@ priv fn real(what: str, chosen: str) -> u8 needs { flstudio.Machine, std.sys.Fs,
         std.sys.IoError { .. } => { std.sys.Stdio.eprintln("flstudio_try: this computer refused something"); 1 }
         e => { std.sys.Stdio.eprintln("flstudio_try: $e"); 1 }
     }
+}
+
+/// Not the folder of the app, so that trying things out cannot confuse it.
+priv fn folder_in(home: str) -> str { "$home/.local/share/bloodlabel-try/flstudio" }
+
+/// Which FL Studio the tour is for, and the folder of the package. `None` after saying why not. The
+/// output of the tour may be passed on, so it does not have the paths.
+priv fn tour_place(chosen: str) -> Option<(flstudio.Place, str)> needs { std.sys.Fs, std.sys.Env, std.sys.Stdio } {
+    let home = std.sys.Env.var("HOME") ?? ""
+    let places = flstudio.find(home, std.sys.Env.var("WINEPREFIX") ?? "", chosen)
+    if home.is_empty() { say("HOME is not set"); return .None }
+    if places.len() != 1 {
+        say("${places.len()} FL Studios found. Add the Wine prefix or the FL64.exe of the one you mean. `flstudio_try real find` lists them")
+        return .None
+    }
+    .Some((places[0].clone(), folder_in(home)))
 }

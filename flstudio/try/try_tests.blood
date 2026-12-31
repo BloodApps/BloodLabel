@@ -1,0 +1,229 @@
+namespace flstudio_try
+
+// The whole tour against the fake. Time comes from a clock for tests, so nobody waits.
+
+/// Random bytes that are never the same, as two sessions need them.
+priv layer Dice: std.sys.Random {
+    let thrown: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } {
+        let bytes: Vec<u8> = []
+        for _ in 0..n { bytes.push((thrown.fetch_add(1, .SeqCst) + 1).to_u8()) }
+        bytes
+    }
+}
+
+priv struct Outcome { tally: Tally, text: str, ms: u64 }
+
+/// All that a tour with the fake needs, except who answers its questions.
+priv bundle Stage = { std.sys.MemFs, std.sys.Clock.Test, Dice, std.sys.Stdio.Capture, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen }
+
+/// Plays one tour with everything new. The `Stage` of the test is only there because Blood lets a
+/// function replace nothing that it does not have.
+priv fn play(plan: Plan) -> Outcome needs { Stage } fails { std.sys.IoError } {
+    provide { Stage, Guide.Puppet(plan) } {
+        let start = now_ms()
+        let (place, template) = furnish(plan.bare)?
+        provide { flstudio.Studio.Live(place, FOLDER, flstudio.Limits.short()) } {
+            let tally = tour_with_fake(plan, place, template)
+            Outcome { tally, text: std.sys.Stdio.Capture.stdout_text() ?? "", ms: now_ms() - start }
+        }
+    }
+}
+
+/// What the fake calls its things that nobody may see: a plugin, a device, a window, a project, a
+/// folder and some more. All of them are invented.
+priv const PRIVATE: Vec<str> = ["Example private", "Übungs-Klavier", "Example Pads", "Example song", "Example window", "Example unsaved", "/home", "Mein Präfix", "FL64", "drive_c", ".flp"]
+
+priv fn tells_nothing(text: str) -> bool { PRIVATE.all { word => !text.contains(word) } }
+
+test "the tour runs through" {
+    provide { Stage } {
+        let o = play(Plan {})?
+        assert o.tally.wrong == [] && o.tally.skipped == []
+        assert o.tally.right.contains("a heavy load") && o.tally.right.contains("small changes") && o.tally.right.contains("a save as another file")
+        assert o.tally.right.contains("the plugins") && o.tally.right.contains("what was saved") && o.tally.right.contains("another project") && o.tally.right.contains("removing")
+        assert o.ms <= 20_000
+        assert o.text.contains("120.5 came back as 120.5") && o.text.contains("8 beats are 8 beats")
+    }
+}
+
+/// Each fault makes the tour report its step, and tells no name.
+priv fn spoils_its_step(faults: Vec<(str, Ask, flstudio_fake.Fault)>) needs { Stage, std.test.Asserts } fails { std.sys.IoError } {
+    for f in faults {
+        let o = play(Plan { spoil: [(f.1, f.2.clone())] })?
+        std.test.assert_eq(f.0, o.tally.wrong.contains(f.0), true)
+        // The same goes for errors, which could have a name in them.
+        std.test.assert_eq("${f.0} tells nothing", tells_nothing(o.text), true)
+        // One that did not start is not started again.
+        if f.0 == "the start" { assert !o.text.contains("the second start") }
+    }
+}
+
+test "the tour fails when one step is wrong" {
+    provide { Stage } {
+        spoils_its_step([
+            ("the setup", .Install, .WineFails { word: "import" }),
+            ("the setup", .Install, .WineLies),
+            ("the start", .Start, .EndsAtOnce),
+            ("the tempo", .Start, .Ignores { call: "mixer.setCurrentTempo" }),
+            ("the patterns", .Start, .Ignores { call: "patterns.setPatternLength" }),
+            ("the patterns", .Start, .Raises { call: "patterns.getPatternName" }),
+            ("the transport", .Start, .Ignores { call: "transport.setLoopMode" }),
+            ("the transport", .Start, .Ignores { call: "transport.start" }),
+            ("the channels", .Start, .Ignores { call: "channels.setChannelVolume" }),
+            ("the channels", .Start, .Raises { call: "channels.getTargetFxTrack" }),
+            ("the mixer", .Start, .Ignores { call: "mixer.setTrackPan" }),
+        ])?
+    }
+}
+
+// Two tests, so that each one stays below the time limit on a busy computer.
+test "the tour fails when the names, saving or the end go wrong" {
+    provide { Stage } {
+        spoils_its_step([
+            // Then the old name is in the error, and it is private.
+            ("the channels", .Start, .Ignores { call: "channels.setChannelName" }),
+            ("the mixer", .Start, .Ignores { call: "mixer.setTrackName" }),
+            ("the plugins", .Start, .Raises { call: "plugins.getParamName" }),
+            ("saving", .Start, .SavesNothing),
+            ("saving", .Start, .Ignores { call: "save" }),
+            ("closing", .Start, .DialogAtClose { title: "Example private question" }),
+            ("closing", .Start, .StaysOpen),
+            ("the second start", .StartAgain, .EndsAtOnce),
+            ("removing", .Remove, .WineFails { word: "import" }),
+        ])?
+    }
+}
+
+test "the tour fails when one of the later steps is wrong" {
+    provide { Stage } {
+        let faults: Vec<(str, str, flstudio_fake.Fault)> = [
+            ("the plugins", "a heavy load", .Hang { ms: 100_000_000 }),
+            ("the plugins", "a heavy load", .Raises { call: "mixer.getTrackPan" }),
+            ("saving", "small changes", .Ignores { call: "save" }),
+            ("saving", "small changes", .SavesNothing),
+            ("saving", "what was saved", .SavesHalf),
+            ("another project", "the third start", .HandOverLost),
+        ]
+        for f in faults {
+            let o = play(Plan { after: [(f.0.clone(), f.2.clone()) for _ in 0..3] })?
+            std.test.assert_eq(f.1, o.tally.wrong.contains(f.1), true)
+            // It goes on to the end, and the person has closed what hung.
+            assert o.tally.right.contains("removing") && tells_nothing(o.text)
+        }
+    }
+}
+
+test "a plugin that ignores every change is wrong" {
+    provide { Stage } {
+        // Each parameter goes there and back, five of the instrument and the one of the effect.
+        let ignored: flstudio_fake.Fault = .Ignores { call: "plugins.setParamValue" }
+        let o = play(Plan { spoil: [(.Start, ignored.clone()) for _ in 0..2 * TRIED + 2] })?
+        assert o.tally.wrong == ["the plugins"]
+    }
+}
+
+test "lengths that FL Studio counts in beats are noticed" {
+    provide { Stage } {
+        let o = play(Plan { sets: [(.Start, .CountsBeats)] })?
+        assert o.tally.wrong == ["the length of a beat"]
+        assert o.text.contains("8 beats became about 32")
+    }
+}
+
+test "a person who did not do what was asked is noticed" {
+    provide { Stage } {
+        let hands: Vec<(Hand, str)> = [(.OpensDialog, "a dialog"), (.ClosesDialog, "a dialog"), (.SwitchesOutputOn, "the MIDI output"), (.OpensProject, "another project"), (.SavesAs, "a save as another file"), (.StartsOwn, "your own FL Studio")]
+        for h in hands {
+            let o = play(Plan { lazy: [h.0] })?
+            std.test.assert_eq(h.1, o.tally.wrong.contains(h.1), true)
+            std.test.assert_eq("${h.1} tells nothing", tells_nothing(o.text), true)
+        }
+    }
+}
+
+test "the tour says how long it took to notice a dialog" {
+    provide { Stage } {
+        for talks in [true, false] {
+            let o = play(Plan { sets: if talks { [(.StartAgain, .IdlesInDialogs)] } else { [] } })?
+            assert o.tally.wrong == [] && o.text.contains("It took ") && o.text.contains("the script is silent while a window is open")
+        }
+    }
+}
+
+test "no private name is printed" {
+    provide { Stage } {
+        let o = play(Plan {})?
+        // They are there, but the tour gives only numbers.
+        assert o.text.contains("300 parameters")
+        assert tells_nothing(o.text)
+    }
+}
+
+test "without a yes nothing happens" {
+    provide { Stage } {
+        let install = play(Plan { no: [.Install] })?
+        assert install.tally.right == [] && install.tally.wrong == [] && install.text.contains("Nothing was changed")
+        let start = play(Plan { no: [.Start, .StartAgain, .SaveAs] })?
+        assert start.tally.wrong == [] && start.tally.right.contains("removing") && !start.tally.right.contains("the start")
+        let remove = play(Plan { no: [.Remove] })?
+        assert !remove.tally.right.contains("removing") && remove.text.contains("real remove")
+        let save_as = play(Plan { no: [.SaveAs] })?
+        assert save_as.tally.wrong == [] && save_as.tally.right.contains("your own FL Studio") && !save_as.text.contains("the third start")
+    }
+}
+
+test "parts that need a person can be left out" {
+    provide { Stage } {
+        let o = play(Plan { unwilling: true })?
+        assert o.tally.wrong == [] && o.tally.right.contains("removing")
+        assert o.tally.skipped == ["a dialog", "the MIDI output", "another project", "a save as another file", "your own FL Studio"]
+    }
+}
+
+test "a template without channels and plugins is no error" {
+    provide { Stage } {
+        let o = play(Plan { bare: true })?
+        assert o.tally.wrong == [] && o.tally.skipped == ["the channels", "the plugins"]
+    }
+}
+
+test "settings that FL Studio changes itself are counted and no error" {
+    provide { Stage } {
+        let own: flstudio_fake.Setting = .Registry { key: "Software\\Image-Line\\FL Studio 26\\General", name: "Example private value", data: .Some("\"1\"") }
+        let o = play(Plan { sets: [(.StartAgain, own)] })?
+        assert o.tally.wrong == [] && o.text.contains("FL Studio itself has changed 1 line")
+        assert tells_nothing(o.text)
+    }
+}
+
+test "a computer that is not ready is left alone" {
+    provide { Stage, Guide.Puppet(Plan {}) } {
+        let (place, template) = furnish(false)?
+        provide { flstudio.Studio.Live(place, FOLDER, flstudio.Limits.short()) } {
+            // An FL Studio of the user runs.
+            flstudio_fake.Fake.user(.StartsOwn { unsaved: true })
+            assert tour(place, FOLDER, template, 3).wrong == ["the preparations"]
+            flstudio_fake.Fake.user(.ClosesFl)
+            assert tour(place, FOLDER, "/home/a/none.flp", 3).wrong == ["the preparations"]
+            // The setup of somebody else has to stay.
+            let _ = flstudio.install(place, FOLDER)?
+            assert tour(place, FOLDER, template, 3).wrong == ["the preparations"]
+            assert flstudio.setup_state(place, FOLDER)? == .Ready
+        }
+        assert flstudio_fake.Fake.world().starts == 0
+        assert tells_nothing(std.sys.Stdio.Capture.stdout_text()?)
+    }
+}
+
+test "only a typed yes agrees, and only skip leaves a part out" {
+    provide { std.sys.Stdio.Capture, Guide.Terminal } {
+        std.sys.Stdio.Capture.feed_text("yes\ny\n\ndone\nskip\n")
+        assert Guide.agree(.Install, "Example?") && !Guide.agree(.Install, "Example?") && !Guide.agree(.Remove, "Example?")
+        // Nobody can lose an answer, so nobody is asked for it.
+        assert !Guide.please(.LosesAnswer, "Example")
+        assert Guide.please(.OpensDialog, "Example") && !Guide.please(.OpensDialog, "Example")
+        // At the end of the input nobody agrees to anything.
+        assert !Guide.please(.OpensDialog, "Example") && !Guide.agree(.Remove, "Example?")
+    }
+}

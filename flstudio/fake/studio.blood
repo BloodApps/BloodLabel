@@ -18,9 +18,12 @@ priv struct Studio {
     tempo: f64 = 130.0
     playing: bool = false
     song_mode: bool = false
-    // From 0 to 1.
+    // From 0 to 1. While it plays, `position_at` is the time of the clock that it belongs to.
     position: f64 = 0.0
+    position_at: u64 = 0
     patterns: Vec<Pattern>
+    // As the manual says, and not in steps.
+    counts_beats: bool = false
     // From 1, as FL Studio counts.
     selected: u64 = 1
     title: str
@@ -187,8 +190,8 @@ priv fn transport(mut fl: Studio, name: str, c: std.json.Value) -> std.json.Valu
         "transport.isPlaying" => return int(fl.playing),
         "transport.getLoopMode" => return int(fl.song_mode),
         "transport.getSongPos" => {
-            if fl.playing { fl.position = if fl.position < 0.98 { fl.position + 0.01 } else { 0.0 } }
-            return float(fl.position)
+            // By the time somebody reads it, it has moved on.
+            return float(if fl.playing { std.f64.rem_euclid(fl.position + 0.004, 1.0) } else { fl.position })
         }
         // "Play or pause".
         "transport.start" => fl.playing = !fl.playing,
@@ -227,6 +230,17 @@ priv fn patterns(mut fl: Studio, name: str, c: std.json.Value) -> std.json.Value
         _ => fail unknown(name),
     }
     .Null
+}
+
+/// Moves the position on if it plays.
+priv fn play_until(mut fl: Studio, now: u64) {
+    let seconds = (now - fl.position_at).to_f64() / 1_000_000_000.0
+    fl.position_at = now
+    if !fl.playing { return () }
+    // The song of the fake has four bars.
+    let length = fl.patterns[fl.selected - 1].steps.to_f64()
+    let beats = if fl.song_mode { 16.0 } else if fl.counts_beats { length } else { length / 4.0 }
+    fl.position = std.f64.rem_euclid(fl.position + seconds * fl.tempo / 60.0 / beats, 1.0)
 }
 
 /// Whether the value at `at`, if there is one, says that channels are counted over all groups.

@@ -61,6 +61,8 @@ pub enum Fault {
     NoSequencer,
     /// The next save clears the mark for changes and writes nothing.
     SavesNothing,
+    /// The next save writes a file, but not what was changed.
+    SavesHalf,
     /// The next save shows a dialog with this title and does nothing more.
     DialogAtSave { title: str },
     /// FL Studio ends in the middle of the next save.
@@ -92,6 +94,8 @@ pub enum Setting {
     Echo,
     /// A pattern that is in use, from 1 to 999. A beat has four steps.
     Pattern { number: u64, name: str, steps: u64 },
+    /// From now on FL Studio counts the length of a pattern in beats, as its manual says.
+    CountsBeats,
     /// Adds a channel after the others.
     Channel { channel: Channel },
     /// Loads a plugin into a channel or a slot of a mixer track. `texts`: whether it can say its
@@ -237,8 +241,9 @@ pub shareable service Fake {
     fn set_keys(keys: Vec<Key>)
     /// For `Fake.Computer`: every FL Studio that runs.
     fn running() -> Vec<flstudio.Running>
-    /// For `Fake.Computer`: BloodLabel starts one, with a file or without.
-    fn start(token: Option<str>, file: Option<str>)
+    /// For `Fake.Computer`: BloodLabel starts one, with a file or without. `saved`: the file is what a
+    /// fake FL Studio has saved last, or a copy of it.
+    fn start(token: Option<str>, file: Option<str>, saved: bool)
     /// For `Fake.Computer`: ends the one that runs from the start.
     fn turn_off()
     /// For `Fake.Computer`: the files that FL Studio has saved since the last time, as in Windows.
@@ -274,7 +279,7 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
     fn set(what: Setting) {
         let now = std.sys.Clock.now()
         state.with { mut s => match what {
-            .Waits { .. } | .Api { .. } | .Track { .. } | .Pattern { .. } | .Channel { .. } | .Plugin { .. } | .Title { .. } | .Loading { .. } | .Slow { .. } | .Window { .. } | .NoWindows => {
+            .Waits { .. } | .Api { .. } | .Track { .. } | .Pattern { .. } | .Channel { .. } | .Plugin { .. } | .Title { .. } | .Loading { .. } | .Slow { .. } | .Window { .. } | .NoWindows | .CountsBeats => {
                 adjust(mut s.fresh, what, now)
                 for i in 0..s.programs.len() { adjust(mut s.programs[i].fl, what, now) }
             }
@@ -359,9 +364,9 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
             [flstudio.Running { pid: p.pid, token: p.token.clone() } for p in s.programs.filter { p => p.on }]
         }
     }
-    fn start(token: Option<str>, file: Option<str>) {
+    fn start(token: Option<str>, file: Option<str>, saved: bool) {
         let now = std.sys.Clock.now()
-        state.with { mut s => start_ours(mut s, token, file, now) }
+        state.with { mut s => start_ours(mut s, token, file, saved, now) }
     }
     fn turn_off() { state.with { mut s => s.programs = [] } }
     fn written() -> Vec<str> { state.with { mut s => std.mem.take(mut s.written) } }
@@ -496,6 +501,8 @@ priv struct State {
     asked_to_close: Vec<str> = []
     // Saved files that `Fake.Computer` has not written yet.
     written: Vec<str> = []
+    // The FL Studio that has saved last, as it was then.
+    saved: Option<Studio> = .None
 }
 
 priv fn new_state() -> State {
@@ -531,6 +538,7 @@ priv fn adjust(mut fl: Studio, what: Setting, now: u64) {
         }
         .Window { title } => fl.windows.push(title.clone()),
         .NoWindows => fl.hidden = true,
+        .CountsBeats => fl.counts_beats = true,
         _ => {}
     }
 }
@@ -554,7 +562,7 @@ priv fn user_starts(mut s: State, unsaved: bool, now: u64) {
 }
 
 /// The first FL Studio stays. A later one hands its file over and ends.
-priv fn start_ours(mut s: State, token: Option<str>, file: Option<str>, now: u64) {
+priv fn start_ours(mut s: State, token: Option<str>, file: Option<str>, saved: bool, now: u64) {
     s.starts += 1
     let first = s.programs.find_index { p => p.on }
     if first.is_none() {
@@ -572,6 +580,7 @@ priv fn start_ours(mut s: State, token: Option<str>, file: Option<str>, now: u64
         for i in 0..s.faults.len() { if s.faults[i] is .Dialog { title } { dialog = .Some(title.clone()) } }
         if dialog.is_some() { let _ = meets(mut s, { f => f is .Dialog { .. } }) }
         s.programs[at].file = .Some(path.clone())
+        if saved && s.saved is .Some(project) { take_project(mut s.programs[at].fl, project) }
         open_project(mut s.programs[at].fl, parts[parts.len() - 1], dialog, now)
     }
 }
@@ -596,8 +605,20 @@ priv fn user_saves_as(mut s: State, file: str) {
 
 /// The user saves, and nothing goes wrong.
 priv fn write_project(mut s: State, i: u64) {
-    if s.programs[i].file is .Some(file) { s.written.push(file.clone()) }
+    if s.programs[i].file is .Some(file) {
+        s.written.push(file.clone())
+        s.saved = .Some(s.programs[i].fl.clone())
+    }
     s.programs[i].fl.changed = false
+}
+
+/// Takes over what belongs to a project.
+priv fn take_project(mut fl: Studio, from: Studio) {
+    fl.tracks = from.tracks.clone()
+    fl.channels = from.channels.clone()
+    fl.plugins = from.plugins.clone()
+    fl.patterns = from.patterns.clone()
+    fl.tempo = from.tempo
 }
 
 priv fn open_project(mut fl: Studio, name: str, dialog: Option<str>, now: u64) {
@@ -817,6 +838,7 @@ priv fn time_at(s: State, i: u64) -> u64 {
 priv fn idle(mut s: State, i: u64, now: u64) -> Option<Vec<u8>> {
     s.programs[i].idle_at = now + s.idle_ms * 1_000_000
     finish_save(mut s, i, now)
+    play_until(mut s.programs[i].fl, now)
     s.programs[i].fl.loading = now < s.programs[i].fl.loads_until
     s.programs[i].fl.safe = now >= s.programs[i].fl.waits_until && !s.programs[i].fl.loading
     for k in 0..s.faults.len() {
@@ -850,7 +872,10 @@ priv fn begins_save(mut s: State, i: u64, now: u64) {
         }
     }
     // The file changes first, and the mark for changes goes when all of it is written.
-    if !meets(mut s, { f => f is .SavesNothing }) && s.programs[i].file is .Some(file) { s.written.push(file.clone()) }
+    if !meets(mut s, { f => f is .SavesNothing }) && s.programs[i].file is .Some(file) {
+        s.written.push(file.clone())
+        s.saved = if meets(mut s, { f => f is .SavesHalf }) { .None } else { .Some(s.programs[i].fl.clone()) }
+    }
     s.programs[i].saved_at = .Some(now + s.programs[i].fl.save_ms * 1_000_000)
     finish_save(mut s, i, now)
 }
