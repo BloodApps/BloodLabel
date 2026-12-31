@@ -354,3 +354,49 @@ test "a full disk adds nothing" {
         assert added > 0 && refused > 0
     }
 }
+
+test "own FLAC and AIFF files keep their format" {
+    provide { std.sys.MemFs } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        let tag: str = "ID3\u{4}\0\0\0\0\0\u{1}x"
+        let cases: [(str, str); 4] = [("fLaC rest", ".flac"), ("${tag}fLaC rest", ".flac"), ("FORM1234AIFFrest", ".aiff"), ("FORM1234AIFCrest", ".aiff")]
+        for n in 0..cases.len() {
+            let (text, ending) = cases[n]
+            let from = original("/in/$n", text)?
+            let version = lib.add_version(song, own(), from)?
+            let path = lib.version_sound(song, version.value.id)? ?? ""
+            assert path.ends_with("${version.value.id}$ending")
+        }
+        // The ids go on, whatever the endings are.
+        assert keys(lib, song)? == ["file-1", "file-2", "file-3", "file-4"]
+    }
+}
+
+test "Suno's download is WAV or MP3" {
+    provide { std.sys.MemFs } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        for text in ["fLaC rest", "FORM1234AIFFrest", "OggS"] {
+            assert try { lib.choose(mut song, "one", std.bytes.of_str(text).view_of())?; false } catch { Error.UnknownSound => true, _ => ? }
+        }
+    }
+}
+
+test "own OGG Vorbis and Opus files are told apart" {
+    provide { std.sys.MemFs } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        // A page header without segments, then the name of the codec.
+        let page: str = "OggS\0\u{2}\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
+        let cases: [(str, str); 2] = [("${page}\u{1}vorbis", ".ogg"), ("${page}OpusHead", ".opus")]
+        for n in 0..cases.len() {
+            let (text, ending) = cases[n]
+            let version = lib.add_version(song, own(), original("/in/$n", text)?)?
+            let path = lib.version_sound(song, version.value.id)? ?? ""
+            assert path.ends_with("${version.value.id}$ending")
+        }
+        let video = original("/in/video", "${page}theora")?
+        assert try { let _ = lib.add_version(song, own(), video)?; false } catch { Error.UnknownSound => true, _ => ? }
+    }
+}

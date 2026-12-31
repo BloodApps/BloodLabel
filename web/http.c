@@ -20,6 +20,7 @@
 // The same numbers as `open` in transport.blood.
 #define FLAG_POST 1
 #define FLAG_PLAIN 2
+#define FLAG_OWN_STOP 16
 
 #ifndef __linux__
 
@@ -184,6 +185,7 @@ typedef struct {
     uint64_t stops_at_start;
     int busy;    // a call works on it, without holding `mutex`
     int closing;
+    int own_stop; // `bl_http_stop_all` leaves it alone
     CURL *easy;
     CURLM *multi;
     struct curl_slist *headers;
@@ -272,7 +274,7 @@ static void give_back(Request *r) {
 
 static int is_stopped(Request *r) {
     pthread_mutex_lock(&mutex);
-    int stopped = r->closing || stops != r->stops_at_start;
+    int stopped = r->closing || (!r->own_stop && stops != r->stops_at_start);
     pthread_mutex_unlock(&mutex);
     return stopped;
 }
@@ -388,6 +390,7 @@ int64_t bl_http_open(uint32_t flags, const uint8_t *url, size_t url_len, const u
     }
     r->id = ++last_id;
     r->stops_at_start = stops;
+    r->own_stop = (flags & FLAG_OWN_STOP) != 0;
     r->busy = 1;
     uint64_t id = r->id;
     pthread_mutex_unlock(&mutex);
@@ -475,7 +478,7 @@ void bl_http_close(uint64_t id) {
     pthread_mutex_unlock(&mutex);
 }
 
-// Every request that is open now ends with STOPPED within about 100 ms. Later ones are not affected.
+// Every request that is open now ends with STOPPED within about 100 ms, but not with FLAG_OWN_STOP. Later ones are not affected.
 void bl_http_stop_all(void) {
     pthread_mutex_lock(&mutex);
     stops++;

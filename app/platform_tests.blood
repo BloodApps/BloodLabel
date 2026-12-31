@@ -1,0 +1,62 @@
+/// Which parts each system has. The harness is that of keys_tests.blood.
+namespace app
+
+priv const PARTS: [Part; 3] = [.LabelFolder, .LocalModel, .FlStudio]
+
+/// An Android tablet: wide enough for the pages of a computer.
+priv const TABLET: ui.Size = ui.Size { w: 1100.0, h: 700.0 }
+
+priv fn tablet(mut s: App) -> Desk {
+    s.system = .Android
+    let d = desk(TABLET)
+    d.turn(mut s)
+    d
+}
+
+test "a computer has every part, a phone or a tablet none of those that need a computer" {
+    for part in PARTS {
+        assert System.Desktop.has(part)
+        assert !System.Android.has(part)
+        assert !System.Ios.has(part)
+    }
+}
+
+test "a tablet offers no folder to choose and no model of its own at the first start" {
+    let s = App.new(.English, "/l", "/users/x", false, 0)
+    s.start_setup()
+    let d = tablet(mut s)
+    assert s.id_of(.ChangeFolder) is .None
+    assert s.id_of(.Choice { ix: 1 }) is .Some(_) && s.id_of(.Choice { ix: 2 }) is .None
+    let reads = false
+    for (text, _) in texts_of(d.w) { if text.replace("\n", " ").starts_with("Two steps.") { reads = true } }
+    assert reads
+}
+
+test "a tablet offers no folder to choose in the settings or when the label is gone" {
+    let s = App.new(.English, "/l", "/users/x", true, 0)
+    s.jobs = []
+    s.answer(.Bands { bands: [], unreadable: 0, songs: 0 })
+    s.page = .Settings
+    let d = tablet(mut s)
+    assert s.id_of(.Writer) is .Some(_) && s.id_of(.ChangeFolder) is .None
+    for stop in s.stops() { assert !(stop.spot is .ChangeFolder) }
+    s.answer(.Missing)
+    s.page = .Roster
+    d.turn(mut s)
+    assert s.has_lost_folder()
+    assert s.id_of(.TryAgain) is .Some(_) && s.id_of(.ChangeFolder) is .None
+}
+
+test "songs made with FL Studio show on a phone like any other" {
+    let s = App.new(.English, "/l", "/users/x", false, 0)
+    s.jobs = []
+    s.system = .Android
+    let about = library.About { source: .Some(.FlStudio), page: .None, sound: .None, formats: [], seconds: .Some(189) }
+    s.answer(.Bands { bands: [Band { folder: "/l/b", name: "Second Tide", songs: [ListedSong { folder: "/l/b/songs/Harbour Lights", title: "Harbour Lights", about }] }], unreadable: 0, songs: 0 })
+    s.page = .Songs
+    let d = desk(ui.Size { w: 390.0, h: 844.0 })
+    d.turn(mut s)
+    let reads = false
+    for (text, _) in texts_of(d.w) { if text == "Harbour Lights" { reads = true } }
+    assert reads
+}

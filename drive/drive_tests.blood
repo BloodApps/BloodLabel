@@ -1,0 +1,902 @@
+namespace drive
+
+// Sign-in, renewal and sign-out against `drive_fake`, which answers on 127.0.0.1. Files are only in memory.
+
+/// Everything but the keyring, the browser and `Drive` itself.
+priv bundle Desk = { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.MemFs, std.tasks.PoolTasks, web.Curl, drive_fake.Fake.Live }
+
+priv const CLIENT: str = "/google-client.json"
+
+/// Writes a good client file and returns the fake Google.
+priv fn ready() -> Site needs { drive_fake.Fake, std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text(CLIENT, drive_fake.client_file())?
+    Site.local(drive_fake.Fake.port(), [CLIENT.clone()])
+}
+
+priv fn sign_in_error() -> Option<Error> needs { Drive } { (try Drive.sign_in()).err() }
+priv fn connect_error() -> Option<Error> needs { Drive } { (try Drive.connect()).err() }
+priv fn check_error() -> Option<Error> needs { Drive } { (try Drive.check()).err() }
+priv fn access() -> Access needs { Drive } { Drive.state().access }
+
+/// How the connection to Drive is. `None` when nobody is signed in.
+priv fn connection() -> Option<Connection> needs { Drive } {
+    if access() is .SignedIn { drive, .. } { .Some(drive) } else { .None }
+}
+
+/// The name of the account, or nothing.
+priv fn who() -> str needs { Drive } {
+    if access() is .SignedIn { account, .. } { account.name.clone() } else { "" }
+}
+
+/// How often something was asked for.
+priv fn asked(path: str) -> u64 needs { drive_fake.Fake } { drive_fake.Fake.seen().filter({ s => s.path == path }).len() }
+
+/// What the keyring has, as text.
+priv fn saved() -> str needs { secrets.Secrets } {
+    let .Some(secret) = secrets.Secrets.find("https://accounts.google.com") ?? .None else { return "" }
+    secret.expose().to_owned()
+}
+
+// Lets time pass that no event marks.
+priv fn pause(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+
+/// The address while a sign-in waits for the user, otherwise nothing.
+priv fn page_url() -> str needs { Drive } {
+    if Drive.state().attempt is .Some(a) && a.step is .InBrowser { url, .. } { url.clone() } else { "" }
+}
+
+/// Signs in like a user who opens the address by hand.
+priv fn click_error() -> Option<Error> needs { Drive, drive_fake.Fake, std.sys.Clock, std.tasks.Tasks } {
+    let (error, _) = all {
+        sign_in_error(),
+        {
+            while page_url().is_empty() { pause(5) }
+            drive_fake.Fake.visit(page_url(), .Agree)
+        }
+    }
+    error
+}
+
+test "signs in without Drive, and a new start is still signed in" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                assert Drive.state() == State { access: .Unread, attempt: .None }
+                Drive.load()
+                assert access() == .SignedOut { keyring: .None }
+                Drive.sign_in()?
+                assert who() == "Example Person"
+                assert connection() == .Some(.Off)
+                assert Drive.state().attempt == .Some(Attempt { number: 1, goal: .SignIn, step: .Worked })
+                assert drive_fake.Fake.asked() == [drive_fake.Asked { scope: "openid email profile", prompt: "select_account", login_hint: "" }]
+                assert check_error() == .Some(.NotConnected)
+                provide { Drive.Live(site) } {
+                    Drive.load()
+                    let .SignedIn { account, drive, kept } = access() else { fail Wrong {} }
+                    assert account.name == "Example Person" && account.email == "person@example.com"
+                    assert drive == .Off && kept == .Keyring
+                }
+            }
+        }
+    }
+}
+
+test "connecting asks again for everything, and Drive answers" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.sign_in()?
+                Drive.connect()?
+                assert connection() == .Some(.On)
+                Drive.check()?
+                assert Drive.state().attempt == .Some(Attempt { number: 2, goal: .ConnectDrive, step: .Worked })
+                let page = drive_fake.Fake.asked()[1]
+                assert page.scope == "openid email profile https://www.googleapis.com/auth/drive.file"
+                assert page.prompt == "consent"
+                // Not the e-mail address: the address of the page is visible to other programs.
+                assert page.login_hint == "fake-account-1"
+                provide { Drive.Live(site) } { Drive.check()? }
+            }
+        }
+    }
+}
+
+test "connecting also works when nobody is signed in" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                assert connection() == .Some(.On)
+                Drive.check()?
+            }
+        }
+    }
+}
+
+test "signing in again keeps the connection to Drive" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                drive_fake.Fake.set(.Person { name: "New Name", email: "new@example.com" })
+                Drive.sign_in()?
+                assert who() == "New Name"
+                assert connection() == .Some(.On)
+                Drive.check()?
+                drive_fake.Fake.expire_tokens()
+                Drive.check()?
+            }
+        }
+    }
+}
+
+test "an unticked box for Drive signs in and says so" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.UntickDrive) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                assert connect_error() == .Some(.DriveRefused)
+                assert who() == "Example Person"
+                assert connection() == .Some(.Off)
+                assert Drive.state().attempt == .Some(Attempt { number: 1, goal: .ConnectDrive, step: .Failed { why: .DriveRefused } })
+            }
+        }
+    }
+}
+
+test "connecting with another account changes nothing" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.sign_in()?
+                let before = saved()
+                provide { drive_fake.Visitor(.OtherAccount) } {
+                    provide { Drive.Live(site) } {
+                        assert connect_error() == .Some(.OtherAccount)
+                        assert who() == "Example Person"
+                        assert connection() == .Some(.Off)
+                    }
+                }
+                assert saved() == before
+                // The other account's tokens are not given back at Google, because that would end more than this.
+                assert asked("/revoke") == 0
+            }
+        }
+    }
+}
+
+test "signing in with another account replaces the first" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                provide { drive_fake.Visitor(.OtherAccount) } {
+                    provide { Drive.Live(site) } {
+                        Drive.sign_in()?
+                        assert who() == "Other Example"
+                        assert connection() == .Some(.Off)
+                        assert !saved().contains("Example Person")
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "saying no ends the sign-in and leaves the old one" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                provide { drive_fake.Visitor(.Deny) } {
+                    provide { Drive.Live(site) } {
+                        assert sign_in_error() == .Some(.SignInRefused)
+                        assert connect_error() == .Some(.SignInRefused)
+                        Drive.check()?
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "a callback of another server ends the sign-in" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.WrongIss) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                assert sign_in_error() == .Some(.SignInRefused)
+                assert asked("/token") == 0
+                assert access() == .SignedOut { keyring: .None }
+            }
+        }
+    }
+}
+
+test "a callback without the name of the server ends the sign-in" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.NoIss) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                assert sign_in_error() == .Some(.SignInRefused)
+                assert asked("/token") == 0
+                assert access() == .SignedOut { keyring: .None }
+            }
+        }
+    }
+}
+
+test "a callback with a wrong state first does not matter" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.WrongStateFirst) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.sign_in()?
+            }
+        }
+    }
+}
+
+test "no browser leaves the address to click" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.NoBrowser) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                let _ = all {
+                    Drive.sign_in()?,
+                    {
+                        while page_url().is_empty() { pause(5) }
+                        assert Drive.state().attempt is .Some(a) && a.step is .InBrowser { opened: false, .. }
+                        assert access() == .SignedOut { keyring: .None }
+                        drive_fake.Fake.visit(page_url(), .Agree)
+                    }
+                }
+                assert who() == "Example Person"
+            }
+        }
+    }
+}
+
+test "a second attempt at once is refused, and stopping ends the first" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Never) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                let start = std.sys.Clock.now()
+                let (first, _) = all {
+                    sign_in_error(),
+                    {
+                        while page_url().is_empty() { pause(5) }
+                        assert connect_error() == .Some(.AlreadySigningIn)
+                        assert Drive.state().attempt is .Some(a) && a.number == 1
+                        Drive.stop_sign_in()
+                    }
+                }
+                assert first == .Some(.Stopped)
+                assert std.sys.Clock.now() - start < 2000000000
+                assert access() == .SignedOut { keyring: .None }
+                assert Drive.state().attempt == .Some(Attempt { number: 1, goal: .SignIn, step: .Failed { why: .Stopped } })
+                // The next one works.
+                assert click_error() == .None
+            }
+        }
+    }
+}
+
+test "a user who never comes back ends the wait" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Never) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = Site { callback_ms: 200, ..ready()? }
+            provide { Drive.Live(site) } {
+                assert sign_in_error() == .Some(.SignInTimedOut)
+            }
+        }
+    }
+}
+
+test "a sign-in that is cancelled while its tokens come does not sign in" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                drive_fake.Fake.fault("token", .Slow { ms: 600 })
+                let (first, _) = all {
+                    sign_in_error(),
+                    {
+                        while asked("/token") == 0 { pause(5) }
+                        assert Drive.state().attempt is .Some(a) && a.step == .Finishing
+                        Drive.stop_sign_in()
+                    }
+                }
+                assert first == .Some(.Stopped)
+                assert access() == .SignedOut { keyring: .None }
+                assert saved() == ""
+            }
+        }
+    }
+}
+
+test "signing out ends a sign-in that waits" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Never) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.load()
+                let (first, _) = all {
+                    sign_in_error(),
+                    {
+                        while page_url().is_empty() { pause(5) }
+                        let _ = Drive.sign_out(.ThisDevice)
+                    }
+                }
+                assert first == .Some(.Stopped)
+                assert access() == .SignedOut { keyring: .None }
+            }
+        }
+    }
+}
+
+test "stop ends a waiting request of this package and no other" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                drive_fake.Fake.fault("about", .Slow { ms: 3000 })
+                let foreign = web.Request { url: "http://127.0.0.1:${drive_fake.Fake.port()}/v1/userinfo", plain: true, total_ms: 3000 }
+                let start = std.sys.Clock.now()
+                let (mine, other, _) = all {
+                    check_error(),
+                    {
+                        let id = web.Transport.open(foreign)?
+                        defer web.Transport.close(id)
+                        while asked("/drive/v3/about") == 0 { pause(5) }
+                        pause(200)
+                        web.Transport.head(id)?.status
+                    },
+                    {
+                        while asked("/drive/v3/about") == 0 { pause(5) }
+                        Drive.stop()
+                    }
+                }
+                assert mine == .Some(.Stopped)
+                assert other == 401
+                assert std.sys.Clock.now() - start < 2000000000
+                // Later calls are not affected.
+                Drive.check()?
+            }
+        }
+    }
+}
+
+test "state answers at once while a renewal is slow" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                drive_fake.Fake.expire_tokens()
+                drive_fake.Fake.fault("token", .Slow { ms: 600 })
+                let (_, longest) = all {
+                    Drive.check()?,
+                    {
+                        let longest: u64 = 0
+                        for _ in 0..20 {
+                            let start = std.sys.Clock.now()
+                            assert connection() == .Some(.On)
+                            longest = std.num.max(longest, std.sys.Clock.now() - start)
+                            pause(20)
+                        }
+                        longest
+                    }
+                }
+                assert longest < 200000000
+            }
+        }
+    }
+}
+
+test "two calls with an expired token renew it once" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                drive_fake.Fake.expire_tokens()
+                let _ = all { Drive.check()?, Drive.check()? }
+                assert drive_fake.Fake.counts().renewals == 1
+                // The answer brought no new refresh token, and the old one still works.
+                drive_fake.Fake.expire_tokens()
+                Drive.check()?
+                assert drive_fake.Fake.counts().renewals == 2
+            }
+        }
+    }
+}
+
+test "a token is renewed before it ends" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                drive_fake.Fake.set(.TokenLife { seconds: 30 })
+                Drive.connect()?
+                drive_fake.Fake.set(.TokenLife { seconds: 3600 })
+                for _ in 0..2 { Drive.check()? }
+                assert drive_fake.Fake.counts().renewals == 1
+                // No answer said 401.
+                assert asked("/drive/v3/about") == 2
+            }
+        }
+    }
+}
+
+test "access that the user took back ends the connection and keeps the account" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                drive_fake.Fake.take_back()
+                assert check_error() == .Some(.NotConnected)
+                assert who() == "Example Person"
+                assert connection() == .Some(.Ended)
+                assert !drive_fake.shows_secret(saved())
+                provide { Drive.Live(site) } {
+                    Drive.load()
+                    assert connection() == .Some(.Ended)
+                    // Signing in does not connect.
+                    Drive.sign_in()?
+                    assert connection() == .Some(.Ended)
+                    Drive.connect()?
+                    assert connection() == .Some(.On)
+                    Drive.check()?
+                }
+            }
+        }
+    }
+}
+
+test "without a refresh token the connection ends with the token" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                drive_fake.Fake.set(.NoRefresh { on: true })
+                Drive.connect()?
+                Drive.check()?
+                drive_fake.Fake.expire_tokens()
+                assert check_error() == .Some(.NotConnected)
+                assert connection() == .Some(.Ended)
+            }
+        }
+    }
+}
+
+test "a lost renewal is repeated once, and trouble at Google keeps the tokens" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                drive_fake.Fake.expire_tokens()
+                drive_fake.Fake.fault("token", .DropAfter)
+                Drive.check()?
+                drive_fake.Fake.expire_tokens()
+                drive_fake.Fake.fault("token", .DropBefore)
+                drive_fake.Fake.fault("token", .DropBefore)
+                assert check_error() == .Some(.Lost)
+                drive_fake.Fake.fault("token", .Status { code: 503, reason: "backendError", retry_after_s: .None })
+                assert check_error() == .Some(.Server { status: 503 })
+                drive_fake.Fake.fault("token", .NotJson)
+                assert check_error() == .Some(.BadAnswer)
+                assert connection() == .Some(.On)
+                Drive.check()?
+            }
+        }
+    }
+}
+
+test "Drive's refusals are told apart" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                for (code, reason, error) in [(403u16, "rateLimitExceeded", Error.RateLimited { wait_s: 60 }), (403, "userRateLimitExceeded", .RateLimited { wait_s: 60 }),
+                    (403, "accessNotConfigured", .NotAllowed), (429, "x", .RateLimited { wait_s: 60 }), (500, "x", .Server { status: 500 }), (404, "x", .BadAnswer)] {
+                    drive_fake.Fake.fault("about", .Status { code, reason: reason.clone(), retry_after_s: .None })
+                    assert check_error() == .Some(error)
+                }
+                drive_fake.Fake.fault("about", .Status { code: 429, reason: "x", retry_after_s: .Some(7) })
+                assert check_error() == .Some(.RateLimited { wait_s: 7 })
+                drive_fake.Fake.fault("about", .Redirect { to: "https://evil.invalid/" })
+                assert check_error() == .Some(.BadAnswer)
+                drive_fake.Fake.fault("about", .TooLarge)
+                assert check_error() == .Some(.BadAnswer)
+                drive_fake.Fake.fault("about", .Cut)
+                assert check_error() == .Some(.Lost)
+                // A new token does not help either.
+                for _ in 0..2 { drive_fake.Fake.fault("about", .Status { code: 401, reason: "authError", retry_after_s: .None }) }
+                assert check_error() == .Some(.NotAllowed)
+                assert connection() == .Some(.On)
+                Drive.check()?
+            }
+        }
+    }
+}
+
+test "a code is sent only once, and odd answers do not sign in" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                drive_fake.Fake.fault("token", .DropAfter)
+                assert sign_in_error() == .Some(.Lost)
+                assert asked("/token") == 1
+                drive_fake.Fake.fault("token", .NotJson)
+                assert sign_in_error() == .Some(.BadAnswer)
+                drive_fake.Fake.fault("token", .TooLarge)
+                assert sign_in_error() == .Some(.BadAnswer)
+                drive_fake.Fake.fault("token", .Redirect { to: "https://evil.invalid/" })
+                assert sign_in_error() == .Some(.SignInRefused)
+                drive_fake.Fake.fault("userinfo", .Status { code: 500, reason: "x", retry_after_s: .None })
+                assert sign_in_error() == .Some(.Server { status: 500 })
+                drive_fake.Fake.fault("userinfo", .NotJson)
+                assert sign_in_error() == .Some(.BadAnswer)
+                assert access() == .SignedOut { keyring: .None }
+                assert saved() == ""
+            }
+        }
+    }
+}
+
+test "a client that Google does not know any more is told" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                drive_fake.Fake.set(.ClientGone { on: true })
+                drive_fake.Fake.expire_tokens()
+                assert check_error() == .Some(.NotSetUp)
+                assert access() == .NotSetUp { why: .Refused }
+                Drive.load()
+                assert access() == .NotSetUp { why: .Refused }
+                // It is back, and nobody has to sign in again.
+                drive_fake.Fake.set(.ClientGone { on: false })
+                Drive.connect()?
+                assert connection() == .Some(.On)
+            }
+        }
+    }
+}
+
+test "without a client file nothing is sent, and it is found later without a new start" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = Site.local(drive_fake.Fake.port(), ["/nothing", CLIENT.clone()])
+            provide { Drive.Live(site) } {
+                Drive.load()
+                assert access() == .NotSetUp { why: .Missing }
+                assert sign_in_error() == .Some(.NotSetUp)
+                assert connect_error() == .Some(.NotSetUp)
+                assert check_error() == .Some(.NotSetUp)
+                assert drive_fake.Fake.seen().is_empty() && drive_fake.Fake.asked().is_empty()
+                let _ = ready()?
+                Drive.sign_in()?
+                assert who() == "Example Person"
+                // Signing out works without it, too.
+                std.sys.Fs.remove(CLIENT)?
+                let out = Drive.sign_out(.ThisDevice)
+                assert out == Parted { revoked: false, keyring: .None }
+                assert access() == .NotSetUp { why: .Missing }
+                assert saved() == ""
+            }
+        }
+    }
+}
+
+test "a client file without a secret sends none" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                std.sys.write_text(CLIENT, "{\"installed\":{\"client_id\":\"${drive_fake.CLIENT_ID}\"}}")?
+                assert sign_in_error() == .Some(.SignInRefused)
+                assert drive_fake.Fake.seen().all { s => !s.has_secret }
+            }
+        }
+    }
+}
+
+test "tokens of another client do not work with this one" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                std.sys.write_text(CLIENT, drive_fake.client_file().replace(drive_fake.CLIENT_ID, "other.example"))?
+                provide { Drive.Live(site) } {
+                    Drive.load()
+                    assert who() == "Example Person"
+                    assert connection() == .Some(.Ended)
+                    assert check_error() == .Some(.NotConnected)
+                }
+            }
+        }
+    }
+}
+
+test "disconnecting this device forgets the tokens and asks nobody" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let before = drive_fake.Fake.seen().len()
+                assert Drive.disconnect(.ThisDevice) == Parted { revoked: false, keyring: .None }
+                assert drive_fake.Fake.seen().len() == before
+                assert who() == "Example Person"
+                assert connection() == .Some(.Off)
+                assert !drive_fake.shows_secret(saved())
+                assert check_error() == .Some(.NotConnected)
+                provide { Drive.Live(site) } {
+                    Drive.load()
+                    assert who() == "Example Person" && connection() == .Some(.Off)
+                    Drive.connect()?
+                    Drive.check()?
+                }
+            }
+        }
+    }
+}
+
+test "disconnecting everywhere ends the tokens at Google" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                assert Drive.disconnect(.Everywhere) == Parted { revoked: true, keyring: .None }
+                assert drive_fake.Fake.counts().revoked == 1
+                assert who() == "Example Person" && connection() == .Some(.Off)
+                assert !drive_fake.shows_secret(saved())
+                // There is nothing left to end.
+                assert !Drive.disconnect(.Everywhere).revoked
+            }
+        }
+    }
+}
+
+test "signing out forgets the account, here or everywhere" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                assert Drive.sign_out(.ThisDevice) == Parted { revoked: false, keyring: .None }
+                assert asked("/revoke") == 0
+                assert access() == .SignedOut { keyring: .None } && saved() == ""
+                assert check_error() == .Some(.SignedOut)
+                Drive.connect()?
+                assert Drive.sign_out(.Everywhere) == Parted { revoked: true, keyring: .None }
+                assert access() == .SignedOut { keyring: .None } && saved() == ""
+            }
+        }
+    }
+}
+
+test "without Google the tokens are still forgotten here" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                drive_fake.Fake.fault("revoke", .DropBefore)
+                assert Drive.disconnect(.Everywhere) == Parted { revoked: false, keyring: .None }
+                assert connection() == .Some(.Off) && !drive_fake.shows_secret(saved())
+                Drive.connect()?
+                drive_fake.Fake.fault("revoke", .Status { code: 503, reason: "x", retry_after_s: .None })
+                assert !Drive.sign_out(.Everywhere).revoked
+                assert saved() == ""
+            }
+        }
+    }
+}
+
+test "a second copy of the app is noticed" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                provide { Drive.Live(site) } { let _ = Drive.disconnect(.ThisDevice) }
+                // This copy would otherwise bring the connection back with its next renewal.
+                drive_fake.Fake.expire_tokens()
+                assert check_error() == .Some(.NotConnected)
+                assert connection() == .Some(.Off)
+                assert !drive_fake.shows_secret(saved())
+                provide { Drive.Live(site) } { Drive.connect()? }
+                Drive.load()
+                Drive.check()?
+                provide { Drive.Live(site) } { let _ = Drive.sign_out(.ThisDevice) }
+                drive_fake.Fake.expire_tokens()
+                assert check_error() == .Some(.SignedOut)
+                assert saved() == ""
+            }
+        }
+    }
+}
+
+test "a locked keyring is told, and the sign-in then lies in memory" {
+    provide { Desk, secrets.Secrets.Test(.Some(.Locked)), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.load()
+                assert access() == .SignedOut { keyring: .Some(.Locked) }
+                Drive.connect()?
+                let .SignedIn { kept, .. } = access() else { fail Wrong {} }
+                assert kept == .Memory { why: .Locked }
+                Drive.check()?
+                assert Drive.disconnect(.ThisDevice).keyring == .Some(.Locked)
+                assert Drive.sign_out(.ThisDevice).keyring == .Some(.Locked)
+            }
+        }
+    }
+}
+
+test "no state, error or file shows a token, the secret or the user" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                let texts: Vec<str> = []
+                assert connect_error() == .None
+                texts.push(std.text.show(Drive.state()))
+                Drive.check()?
+                for on in ["token", "userinfo"] {
+                    for fault in [drive_fake.Fault.NotJson, .DropAfter, .Cut, .Status { code: 400, reason: "fake-refresh-1", retry_after_s: .None }, .Status { code: 500, reason: "fake-secret", retry_after_s: .None }] {
+                        drive_fake.Fake.fault(on, fault)
+                        texts.push(std.text.show(connect_error()))
+                        texts.push(std.text.show(Drive.state()))
+                    }
+                }
+                for fault in [drive_fake.Fault.NotJson, .Status { code: 403, reason: "fake-access-1", retry_after_s: .None }] {
+                    drive_fake.Fake.fault("about", fault)
+                    texts.push(std.text.show(check_error()))
+                }
+                texts.push(std.text.show(Drive.disconnect(.Everywhere)))
+                texts.push(std.text.show(Drive.sign_out(.Everywhere)))
+                texts.push(std.text.show(Drive.state()))
+                for text in texts {
+                    assert !drive_fake.shows_secret(text)
+                    assert !text.contains("Example Person") && !text.contains("example.com") && !text.contains("fake-account")
+                }
+                // The client file is the only file, and it is as it was.
+                assert std.sys.Fs.list("/")?.len() == 1
+                assert std.sys.Fs.read_text(CLIENT)? == drive_fake.client_file()
+            }
+        }
+    }
+}
+
+test "the address of the page is not shown in a log" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Never) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                let _ = all {
+                    sign_in_error(),
+                    {
+                        while page_url().is_empty() { pause(5) }
+                        assert !std.text.show(Drive.state()).contains("127.0.0.1")
+                        Drive.stop_sign_in()
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "no keyring entry has the client secret, the code or the verifier" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let entry = saved()
+                assert entry.contains("fake-access") && entry.contains("fake-refresh")
+                assert !entry.contains("fake-secret") && !entry.contains("fake-code") && !entry.contains("verifier")
+            }
+        }
+    }
+}
+
+/// For tests that find something else than they need.
+@derive(Copy)
+priv struct Wrong {}
