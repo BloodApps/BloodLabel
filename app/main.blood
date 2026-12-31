@@ -82,6 +82,7 @@ pub fn start(o: Options) -> App needs { std.sys.Env, std.sys.Fs } {
     let folder = if o.folder.is_empty() { settings.folder.clone() } else { o.folder.clone() }
     let known = read.is_some() || !o.folder.is_empty()
     let app = App.new(language, move folder, home, known, std.perf.now_ns())
+    app.version = read_app_version()
     app.config = move path
     app.system = o.system
     let first = read.is_none() && o.frames == 0

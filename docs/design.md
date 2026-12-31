@@ -101,7 +101,7 @@ Sizes are in points. **[app]** applies to all of them, unless a field is named.
 
 - **Window:** starts at 1280 × 800, smallest 1000 × 700 (`Window.set_min_size`). A desktop may ignore that, so nothing may break below it; the page scrolls.
 - **Frame:** the player bar (72 high) spans the bottom. Above it, from a window width of 1100, the side bar (280 wide) and the page; below 1100 the top bar (64 high) and the page under it.
-- **Side bar:** padding `m`, gaps `s`, `line` on its right. From the top: "BloodLabel." (`h2`, the dot in `accent`; smaller in a theme whose heading is too wide for the place), Label roster with the number of bands, the small heading "Bands", the bands, "+ Sign a new band" ("+ New band" where the long text does not fit, on the last card of the roster too), and at the bottom Settings. Only the list of bands scrolls (`v.list`, works with 200). A band shows badge, name, and "genre · 3 members" or "genre · Solo". Two-line items are 56 high, padding `s`, corners `medium`. Hovered: `raised`. Selected: `raised` with an edge in `side_text`.
+- **Side bar:** padding `m`, gaps `s`, `line` on its right. From the top: "BloodLabel." (`h2`, the dot in `accent`; smaller in a theme whose heading is too wide for the place), Label roster with the number of bands, the small heading "Bands", the bands, "+ Sign a new band" ("+ New band" where the long text does not fit, on the last card of the roster too), at the bottom Settings, and below it the version in small text ([version](version.md)). Only the list of bands scrolls (`v.list`, works with 200). A band shows badge, name, and "genre · 3 members" or "genre · Solo". Two-line items are 56 high, padding `s`, corners `medium`. Hovered: `raised`. Selected: `raised` with an edge in `side_text`.
 - **Top bar:** the same parts in one row, padding `l`, `line` below: name, Label roster, "Bands ▾" (a menu, 320 wide, up to 60% of the window high, only when there are bands), "+ Sign a new band", and Settings at the right.
 - **Page:** padding `xl`, gaps `l`, left-aligned. Forms, Settings and first start are at most 936 wide, pages with cards 1568. Card columns: (width + 16) / 316, rounded down, 1 to 5. That is 2 at a window of 1100, 3 at 1280.
 - **Page header:** tag (if any), title, one line in `quiet`, gaps `s`; buttons on the right at the bottom, wrapping below the text if there is no room. Then `m` and a line in `text`.
@@ -197,7 +197,7 @@ Shown until the user presses Finish or Skip. No tag. The side bar has only its n
 
 ## Settings
 
-Changes apply at once, there is no Save button. The groups "Connections" / "Verbindungen" (Suno, writer, LANDR) and "Look and language" / "Aussehen und Sprache" (theme, less motion, language), each with an `h3` title and one card, then a card for the folder. A row is at least 66 high, padding 8 × 16, `line` between rows: name and small line on the left, one control on the right. For a switch, the whole row can be clicked.
+Changes apply at once, there is no Save button. The groups "Connections" / "Verbindungen" (Suno, writer, LANDR) and "Look and language" / "Aussehen und Sprache" (theme, less motion, language), each with an `h3` title and one card, then a card for the folder, and the group "App" with the version. A row is at least 66 high, padding 8 × 16, `line` between rows: name and small line on the left, one control on the right. For a switch, the whole row can be clicked.
 
 | Place | English | German |
 |---|---|---|
@@ -210,6 +210,8 @@ Changes apply at once, there is no Save button. The groups "Connections" / "Verb
 | Less motion | Keeps the 3D scenes still. (switch) | Weniger Bewegung: Die 3D-Szenen stehen still. |
 | Language | English or German [English ▾] | Sprache: Englisch oder Deutsch [Deutsch ▾] |
 | Label folder | {folder} [Change folder] | Label-Ordner: {folder} [Ordner ändern] |
+| Version | {commit} · {day}, {time}, or Development version | {commit} · {day}, {time}, oder Entwicklungsversion |
+| Side bar, below Settings | Version {commit} · {day}, or Development version | Version {commit} · {day}, oder Entwicklungsversion |
 
 - **Writer:** the button names the current choice and opens a dialog with the three cards of the first start. The arrow keys choose, and the chosen card has its fields below it. **Done** takes over the choice, **Cancel** and Escape keep the old one.
   - Claude: a hidden field "Your Claude key" * / "Dein Claude-Schlüssel" (dots only; paste works, copy and cut do not), with "Kept in the keyring of this computer. Your request goes to Anthropic, which bills it." * / "Liegt im Schlüsselbund dieses Computers. Deine Anfrage geht an Anthropic und wird dort verrechnet." A typed key is stored on Done. Below the field: whether a key is stored, with "Remove key" / "Schlüssel entfernen", which acts at once and asks no question. A locked or silent keyring is named there, with "Try again". A key that the keyring did not take (locked, silent or none) is shown as "kept in memory only", with a sign and not a check mark, also after opening the dialog again, and it lasts until the app closes. Without a keyring the text says so from the start. While the keyring is asked, Done and Finish mark the field and stay. A first start stores a typed key only once it is finished. The key is never in the settings file, a message or a log.

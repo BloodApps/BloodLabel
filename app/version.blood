@@ -1,0 +1,68 @@
+/// Which version of the app is running.
+///
+/// The build writes it into the file `version` next to the program, see `docs/version.md`.
+/// A program without that file is a development version.
+namespace app
+
+/// The commit a program was built from. There are no version numbers yet.
+@derive(Eq, Show)
+pub struct AppVersion {
+    /// The short id of the commit, 7 to 40 hexadecimal digits.
+    commit: str,
+    /// When the commit was made, as `YYYY-MM-DD`.
+    day: str,
+    /// The time of day of the commit, as `HH:MM`.
+    time: str,
+}
+
+/// The commit and the day, such as `0a1b2c3 · 02.01.2026`.
+pub fn AppVersion.short(v: AppVersion) -> str { "${v.commit} · ${v.day[8..10]}.${v.day[5..7]}.${v.day[0..4]}" }
+
+/// The commit, the day and the time, such as `0a1b2c3 · 02.01.2026, 03:04`.
+pub fn AppVersion.full(v: AppVersion) -> str { "${v.short()}, ${v.time}" }
+
+/// Reads the text of a `version` file: one line `<commit> <YYYY-MM-DD>T<HH:MM>`.
+///
+/// Answers `.None` for anything else, so that a broken file is shown as a development version
+/// and never as made-up text.
+pub fn parse_app_version(text: str) -> Option<AppVersion> {
+    let parts = text.trim().split(" ")
+    if parts.len() != 2 { return .None }
+    let commit = parts[0]
+    let when = parts[1]
+    if commit.len() < 7 || commit.len() > 40 || !shaped(commit, "") { return .None }
+    if !shaped(when, "0000-00-00T00:00") { return .None }
+    .Some(AppVersion { commit: commit.clone(), day: when[0..10].clone(), time: when[11..16].clone() })
+}
+
+/// The version of the running program, from the file beside it. `.None` for a development
+/// version, and on systems that do not say where the program is.
+pub fn read_app_version() -> Option<AppVersion> needs { std.sys.Fs } {
+    let program: Option<str> = try std.path.resolve("/proc/self/exe")
+    let dir: Option<str> = try std.path.parent(program ?? "")
+    version_in(dir ?? "")
+}
+
+/// The version that the `version` file in the folder `dir` names.
+pub fn version_in(dir: str) -> Option<AppVersion> needs { std.sys.Fs } {
+    if dir.is_empty() { return .None }
+    let text: Option<str> = try std.sys.Fs.read_text("${dir}/version")
+    parse_app_version(text ?? "")
+}
+
+// Whether `text` has a digit where `shape` has a `0` and otherwise the same byte as `shape`.
+// An empty `shape` asks for hexadecimal digits only.
+priv fn shaped(text: str, shape: str) -> bool {
+    if !shape.is_empty() && text.len() != shape.len() { return false }
+    let i: u64 = 0
+    while i < text.len() {
+        let c = text.byte(i)
+        let digit = c >= '0' && c <= '9'
+        let fits = if shape.is_empty() { digit || (c >= 'a' && c <= 'f') }
+            else if shape.byte(i) == '0' { digit }
+            else { c == shape.byte(i) }
+        if !fits { return false }
+        i += 1
+    }
+    true
+}
