@@ -36,7 +36,7 @@ app ──> drive ──> web ──> libcurl          drive_fake   a fake Googl
 | `parse_address` | Checks an address and takes it apart | `TransportError.BadAddress` |
 | `wait_for_code` | Waits for the callback | `CallbackError`: `NoListener`, `Refused`, `TimedOut`, `Stopped` |
 
-`suno` and `drive` translate these errors into their own. `whole_answer` is the second half of `exchange`: `drive` uses it because it needs the number of its request, to end only its own. The caller of `wait_for_code` opens the listener. Reading events, sessions and Suno's metadata stayed in `suno`. `Request.post` became `Request.method`, with `.Get` and `.Post`.
+`stop_all` ends the requests of every package, for example when `suno.Suno.stop` calls it. Requests with `own_stop` are left alone. `drive` sets it for all of its requests and ends them itself, so that `suno` cannot make it lose a code or a renewal. An app that closes must therefore call `drive.Drive.stop`, too (#142). `suno` and `drive` translate these errors into their own. `whole_answer` is the second half of `exchange`: `drive` uses it because it needs the number of its request, to end only its own. The caller of `wait_for_code` opens the listener. Reading events, sessions and Suno's metadata stayed in `suno`. `Request.post` became `Request.method`, with `.Get` and `.Post`.
 
 **`app/` did not change.** Blood has no alias for a service, but a `bundle` may contain a service or a bundle of another package. These lines in `suno/requests.blood` keep the names that `app/` uses:
 
@@ -65,10 +65,10 @@ A program provides `{ web.Curl, web.Browser.System, secrets.Host, drive.Drive.Li
 | `load()` | Reads the client file and the keyring. The others do it, too |
 | `sign_in()` | Up to 5 minutes in the browser |
 | `connect()` | The same with Drive; also works when signed out |
-| `check()` | Asks Drive whether the connection still works, and renews the token if needed |
+| `check()` | Reads the keyring again, asks Drive whether the connection still works, and renews the token if needed |
 | `disconnect(reach)` | Ends the connection to Drive and stays signed in |
 | `sign_out(reach)` | Forgets the account, too |
-| `stop_sign_in()` | Ends a waiting sign-in |
+| `stop_sign_in()` | Ends a sign-in, whether it waits for the user or for Google |
 | `stop()` | Ends every waiting call of this package, for closing the app |
 
 Everything but `state` and the two `stop` functions waits, so call it in a background task. Several calls may run at once. The modal of #142 can poll `state()`: `attempt.number` rises with each attempt, and `attempt.step` ends as `Worked` or `Failed { why }`. The texts for the errors are the app's, in English and German, as for `suno.Error`.
@@ -141,14 +141,14 @@ Once, by whoever runs the app or passes it on (#134). Google's pages were read, 
 
 **Renewal** happens 60 seconds before the end, one at a time, and once after a 401. `invalid_grant` makes `drive` `Ended` and keeps the account, so that the app can say who has to connect again. A sign-in without Drive does not change `Ended`. If Google sent no refresh token, the connection ends with the access token. `invalid_grant` comes when the user takes the access back at Google, after six months without use, or after 100 newer sign-ins ([reasons](https://developers.google.com/identity/protocols/oauth2)).
 
-**Disconnecting:** Google's revoke address ends [all scopes and all tokens of the user for the whole project](https://developers.google.com/identity/protocols/oauth2/native-app), so also the sync on the user's other devices. That is why it is a choice:
+**Disconnecting:** Google's revoke address ends a token and, if it is an access token, [the refresh token that belongs to it](https://developers.google.com/identity/protocols/oauth2/native-app). This package expects that it ends all access of the user for the whole project, so also the sync on the other devices. Google's page does not say so clearly, and only a real account shows it. That is why it is a choice:
 
 | | `ThisDevice` | `Everywhere` |
 |---|---|---|
-| `disconnect` | Forgets the tokens here and keeps the account. Google is not asked | Revokes, then the same |
-| `sign_out` | Forgets tokens and account here | Revokes, then the same |
+| `disconnect` | Forgets the tokens here and keeps the account. Google is not asked | The same, then revokes |
+| `sign_out` | Forgets tokens and account here | The same, then revokes |
 
-Staying signed in needs no token: only Drive uses one, and `Everywhere` needs one to revoke. If `Everywhere` cannot reach Google, the tokens are gone here and `revoked` is false: the app then points to the user's Google account. Any answer to the revocation other than 200 also gives `revoked: false`, even "already invalid". Both functions end a waiting sign-in, too, so that it cannot sign in again afterwards. Files in Drive stay in all cases. A cancelled sign-in and `OtherAccount` do not revoke either, for the same reason.
+Staying signed in needs no token: only Drive uses one, and `Everywhere` needs one to revoke. The tokens are gone here before Google is asked, so an app that closes during a slow answer is still signed out at its next start. If `Everywhere` cannot reach Google, `revoked` is false: the app then points to the user's Google account. Any answer to the revocation other than 200 also gives `revoked: false`, even "already invalid". Both functions end a waiting sign-in, too, so that it cannot sign in again afterwards, and every other call of this package except another revocation: those fail with `Stopped`, and nobody has to wait for a slow renewal. Files in Drive stay in all cases. A cancelled sign-in and `OtherAccount` do not revoke either, for the same reason.
 
 ## Token storage
 
@@ -158,7 +158,9 @@ One entry through `secrets`, under the account `https://accounts.google.com`:
 {"v":1,"sub":"…","name":"…","email":"…","client":"<client id>","drive":"off|on|ended","access":"…","refresh":"…","expires_s":0}
 ```
 
-`access` and `refresh` are empty after `disconnect`. An entry of another version, or a damaged one, counts as signed out. Tokens of another `client` do not work with this one: `drive` becomes `ended`. Without a keyring the entry lies in memory and `kept` says so. The client secret, the code and the verifier are never stored. If a second copy of the app has written newer tokens into the keyring, `load` and the next call take them over.
+`access` and `refresh` are empty after `disconnect`. An entry of another version, or a damaged one, counts as signed out. Tokens of another `client` do not work with this one: `drive` becomes `ended`. Without a keyring the entry lies in memory and `kept` says so. The client secret, the code and the verifier are never stored. `load`, `check`, both kinds of sign-in, `disconnect` and `sign_out` read the entry again and take over what a second copy of the app has changed. Other calls do that when their token has to be renewed.
+
+If the keyring is locked during `sign_out`, the entry stays there and `Parted.keyring` and `Access.SignedOut` say why. The app remembers that it is unwanted and removes it as soon as the keyring can be read again, unless a newer sign-in is there. If the app ends before that, the next start finds the old entry. After `disconnect` with a locked keyring, the entry without tokens lies in memory only, and the next start finds the old one, too.
 
 ## Files in Drive (planned)
 
@@ -208,11 +210,11 @@ Also a break in the middle of a sent piece, less kept than was sent (a smaller `
 | The wrong account is connected and mixes two libraries | `login_hint`, comparison of `sub`, `OtherAccount` |
 | A bug deletes the user's files | No DELETE in `http.c`. Planned: bin only; `was`; whole lists only; `made` |
 
-**Not protected:** a program of the same user can read an open keyring, the app's memory and the client file. Blood's SHA-256 is not audited: here it is used for PKCE and against damage, not against an attacker. Files in Drive are readable by Google. Someone with the client file can make an app that calls itself BloodLabel, but gets no access without the user's consent.
+**Not protected:** the address that opens the browser, with `state`, the client id and `login_hint`, is in the list of processes, which other users of the computer can read. Whoever reads it during a sign-in can end it, or make it finish with another account, but gets no tokens of the user. `connect` refuses another account when somebody is signed in; otherwise the app must show which account it is. A program of the same user can read an open keyring, the app's memory and the client file. Blood's SHA-256 is not audited: here it is used for PKCE and against damage, not against an attacker. Files in Drive are readable by Google. Someone with the client file can make an app that calls itself BloodLabel, but gets no access without the user's consent.
 
 ## Only a real account shows
 
-Whether Google accepts the path `/callback`, sends `iss` and really needs the secret; what the consent screen with an unticked box sends back; whether `prompt=consent` shows the boxes again; whether new files have `sha256Checksum` at once; whether a list shows a new folder at once; how fast revoking works; real rate limits and a full Drive. `drive_try real` shows the ones about signing in; a tour with files follows with step 4 and puts its test files into the bin.
+Whether Google accepts the path `/callback`, sends `iss` and really needs the secret; what the consent screen with an unticked box sends back; whether `prompt=consent` shows the boxes again; whether new files have `sha256Checksum` at once; whether a list shows a new folder at once; whether revoking ends all access of the user for the whole project, also on other devices, and how fast; real rate limits and a full Drive. `drive_try real` shows the ones about signing in; a tour with files follows with step 4 and puts its test files into the bin.
 
 ## Pull requests
 

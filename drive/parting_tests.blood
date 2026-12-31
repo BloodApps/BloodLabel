@@ -1,0 +1,426 @@
+namespace drive
+
+// What ends calls, tokens and sign-ins, and a keyring that is locked in between. `Desk` and the
+// helpers are in drive_tests.blood.
+
+/// A keyring that a test can lock and unlock. Like the real one it keeps in memory what it cannot store.
+priv shareable service Ring {
+    fn lock(on: bool)
+    /// What lies in the keyring itself, or nothing.
+    fn text() -> str
+}
+
+priv layer Lockable: secrets.Secrets, Ring {
+    let ring: std.sync.Mutex<Option<str>> = std.sync.Mutex.new(Option<str>.None)
+    let memory: std.sync.Mutex<Option<str>> = std.sync.Mutex.new(Option<str>.None)
+    let locked: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+
+    fn lock(on: bool) { locked.store(on, .SeqCst) }
+    fn text() -> str { ring.with { mut r => r.clone() ?? "" } }
+
+    fn keep(_account: str, secret: std.Redacted<str>) -> secrets.Kept {
+        if locked.load(.SeqCst) {
+            memory.with { mut m => m = .Some(secret.expose().to_owned()) }
+            return .Memory { why: .Locked }
+        }
+        memory.with { mut m => m = .None }
+        ring.with { mut r => r = .Some(secret.expose().to_owned()) }
+        .Keyring
+    }
+
+    fn find(_account: str) -> Option<std.Redacted<str>> fails { secrets.Error } {
+        if memory.with({ mut m => m.clone() }) is .Some(s) { return .Some(std.Redacted.new(s.clone())) }
+        if locked.load(.SeqCst) { fail .Locked }
+        if ring.with({ mut r => r.clone() }) is .Some(s) { .Some(std.Redacted.new(s.clone())) } else { .None }
+    }
+
+    fn forget(_account: str) fails { secrets.Error } {
+        memory.with { mut m => m = .None }
+        if locked.load(.SeqCst) { fail .Locked }
+        ring.with { mut r => r = .None }
+    }
+}
+
+test "a sign-out while the keyring is locked holds after it is unlocked" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                Ring.lock(true)
+                assert Drive.sign_out(.ThisDevice).keyring == .Some(.Locked)
+                assert access() == .SignedOut { keyring: .Some(.Locked) }
+                Drive.load()
+                assert access() == .SignedOut { keyring: .Some(.Locked) }
+                assert Ring.text().contains("fake-refresh")
+                Ring.lock(false)
+                assert check_error() == .Some(.SignedOut)
+                assert access() == .SignedOut { keyring: .None }
+                assert Ring.text() == ""
+            }
+        }
+    }
+}
+
+test "a sign-out before the keyring was ever read holds, too" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                Ring.lock(true)
+                provide { Drive.Live(site) } {
+                    assert Drive.sign_out(.ThisDevice).keyring == .Some(.Locked)
+                    Ring.lock(false)
+                    Drive.load()
+                    assert access() == .SignedOut { keyring: .None } && Ring.text() == ""
+                }
+            }
+        }
+    }
+}
+
+test "a sign-out of an account that only lay in memory also ends the older one in the keyring" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                Ring.lock(true)
+                provide { drive_fake.Visitor(.OtherAccount) } {
+                    provide { Drive.Live(site) } {
+                        Drive.sign_in()?
+                        assert who() == "Other Example"
+                        let _ = Drive.sign_out(.ThisDevice)
+                        Ring.lock(false)
+                        Drive.load()
+                        assert access() == .SignedOut { keyring: .None } && Ring.text() == ""
+                    }
+                }
+            }
+        }
+    }
+}
+
+test "a newer sign-in of another copy survives a late sign-out" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                Ring.lock(true)
+                let _ = Drive.sign_out(.ThisDevice)
+                Ring.lock(false)
+                provide { Drive.Live(site) } { Drive.connect()? }
+                Drive.load()
+                assert connection() == .Some(.On)
+                Drive.check()?
+            }
+        }
+    }
+}
+
+test "a keyring that was locked at the start is read again" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                Ring.lock(true)
+                provide { Drive.Live(site) } {
+                    Drive.load()
+                    assert access() == .SignedOut { keyring: .Some(.Locked) }
+                    Ring.lock(false)
+                    Drive.check()?
+                    assert connection() == .Some(.On)
+                }
+            }
+        }
+    }
+}
+
+test "the tokens are gone here before Google is asked" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                for sign_out in [true, false] {
+                    Drive.connect()?
+                    let before = asked("/revoke")
+                    drive_fake.Fake.fault("revoke", .Slow { ms: 600 })
+                    let (parted, left, shown) = all {
+                        if sign_out { Drive.sign_out(.Everywhere) } else { Drive.disconnect(.Everywhere) },
+                        {
+                            while asked("/revoke") == before { pause(5) }
+                            Ring.text()
+                        },
+                        {
+                            while asked("/revoke") == before { pause(5) }
+                            connection()
+                        }
+                    }
+                    assert parted == Parted { revoked: true, keyring: .None }
+                    assert !drive_fake.shows_secret(left) && left.is_empty() == sign_out
+                    assert shown != .Some(.On)
+                }
+            }
+        }
+    }
+}
+
+test "signing out does not wait for a slow renewal" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                drive_fake.Fake.expire_tokens()
+                let before = asked("/token")
+                drive_fake.Fake.fault("token", .Slow { ms: 2000 })
+                let (error, took) = all {
+                    check_error(),
+                    {
+                        while asked("/token") == before { pause(5) }
+                        let start = std.sys.Clock.now()
+                        assert Drive.sign_out(.Everywhere).revoked
+                        std.sys.Clock.now() - start
+                    }
+                }
+                assert error == .Some(.Stopped)
+                assert took < 1000000000
+                assert Ring.text() == ""
+            }
+        }
+    }
+}
+
+test "a cancelled sign-in makes room for the next at once" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                for on in ["token", "userinfo"] {
+                    let path = if on == "token" { "/token" } else { "/v1/userinfo" }
+                    let before = asked(path)
+                    drive_fake.Fake.fault(on, .Slow { ms: 3000 })
+                    let start = std.sys.Clock.now()
+                    let (first, _) = all {
+                        sign_in_error(),
+                        {
+                            while asked(path) == before { pause(5) }
+                            Drive.stop_sign_in()
+                        }
+                    }
+                    assert first == .Some(.Stopped)
+                    assert std.sys.Clock.now() - start < 1500000000
+                    Drive.sign_in()?
+                }
+            }
+        }
+    }
+}
+
+test "cancelling a sign-in does not end other work" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                drive_fake.Fake.fault("about", .Slow { ms: 400 })
+                let (error, _) = all {
+                    check_error(),
+                    {
+                        while asked("/drive/v3/about") == 0 { pause(5) }
+                        Drive.stop_sign_in()
+                    }
+                }
+                assert error == .None
+            }
+        }
+    }
+}
+
+test "disconnecting ends a sign-in that waits" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Never) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                let (first, _) = all {
+                    connect_error(),
+                    {
+                        while page_url().is_empty() { pause(5) }
+                        let _ = Drive.disconnect(.ThisDevice)
+                    }
+                }
+                assert first == .Some(.Stopped)
+            }
+        }
+    }
+}
+
+test "stop ends the wait for the browser" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Never) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                let start = std.sys.Clock.now()
+                let (first, _) = all {
+                    sign_in_error(),
+                    {
+                        while page_url().is_empty() { pause(5) }
+                        Drive.stop()
+                    }
+                }
+                assert first == .Some(.Stopped)
+                assert std.sys.Clock.now() - start < 2000000000
+            }
+        }
+    }
+}
+
+test "another package that stops everything does not end a sign-in" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                drive_fake.Fake.fault("token", .Slow { ms: 600 })
+                let (error, _) = all {
+                    sign_in_error(),
+                    {
+                        while asked("/token") == 0 { pause(5) }
+                        web.Transport.stop_all()
+                    }
+                }
+                assert error == .None
+            }
+        }
+    }
+}
+
+test "a call that was ended before sends nothing and opens no browser" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.load()
+                let calls = new_calls()
+                defer { let _ = std.sync.Mutex.into_inner(move calls) }
+                let view = new_view()
+                defer { let _ = std.sync.Mutex.into_inner(move view) }
+                view.with { mut v => v.attempt = .Some(Attempt { number: 1, goal: .SignIn, step: .Starting }) }
+                let .Ok(client) = read_client([CLIENT.clone()]) else { fail Wrong {} }
+                let work = begin(calls, .Work)
+                let signing = begin(calls, .SignIn)
+                end_for_parting(calls)
+                assert (try send(calls, work, get(site, "${site.issuer}/v1/userinfo", "x"))).err() == .Some(.Stopped)
+                assert (try fetch_account(site, view, calls, signing, client, .SignIn, "")).err() == .Some(.Stopped)
+                assert view.with({ mut v => v.attempt.clone() }) == .Some(Attempt { number: 1, goal: .SignIn, step: .Starting })
+                assert drive_fake.Fake.seen().is_empty()
+            }
+        }
+    }
+}
+
+test "what a second copy has done is noticed by the next call" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                // The token here would still work.
+                provide { Drive.Live(site) } { let _ = Drive.disconnect(.ThisDevice) }
+                assert check_error() == .Some(.NotConnected)
+                assert connection() == .Some(.Off)
+                // Signing in does not bring back what the other copy has ended.
+                Drive.connect()?
+                provide { Drive.Live(site) } { let _ = Drive.disconnect(.ThisDevice) }
+                Drive.sign_in()?
+                assert connection() == .Some(.Off) && !Ring.text().contains("drive.file")
+                // Disconnecting does not bring back the account of before.
+                Drive.connect()?
+                provide { drive_fake.Visitor(.OtherAccount) } { provide { Drive.Live(site) } { Drive.sign_in()? } }
+                let _ = Drive.disconnect(.ThisDevice)
+                assert who() == "Other Example" && Ring.text().contains("Other Example")
+            }
+        }
+    }
+}
+
+test "a renewed token without Drive ends the connection" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                drive_fake.Fake.set(.LoseDrive { on: true })
+                drive_fake.Fake.expire_tokens()
+                assert check_error() == .Some(.NotConnected)
+                assert connection() == .Some(.Ended) && !drive_fake.shows_secret(Ring.text())
+            }
+        }
+    }
+}
+
+test "only a bearer token is taken" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                drive_fake.Fake.set(.TokenType { name: "mac" })
+                assert sign_in_error() == .Some(.BadAnswer)
+                assert Ring.text() == ""
+                drive_fake.Fake.set(.TokenType { name: "bearer" })
+                Drive.sign_in()?
+            }
+        }
+    }
+}
+
+test "the keyring entry has exactly these fields" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let v = std.json.Value.parse(Ring.text())?
+                for name in ["v", "sub", "name", "email", "client", "drive", "access", "refresh", "expires_s"] { assert v.get_view(name).is_some() }
+                // So nothing else, such as the verifier, can be in it.
+                assert v.len() == 9
+            }
+        }
+    }
+}

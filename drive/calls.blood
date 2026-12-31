@@ -1,55 +1,89 @@
 namespace drive
 
-// Every request of this package goes through `send`, so that `stop` can end them, and no others.
+// Every request of this package goes through `send`, so that this package can end them, and no others.
 
 /// What `stop` has to know.
 priv struct Calls {
-    // Counted up by `stop`. A call that began under another number gives up.
+    // Counted up by everything that ends calls. A call that began under another number gives up.
     stops: u64
-    // Counted up by everything that ends a waiting sign-in.
     sign_in_stops: u64
-    // Requests that are open now.
-    open: Vec<u64>
+    work_stops: u64
+    // Requests that are open now, with the kind of their call.
+    open: Vec<(u64, Kind)>
+}
+
+/// What a call does, because not every stop ends everything.
+@derive(Copy, Eq)
+priv enum Kind {
+    /// A `sign_in` or `connect`.
+    SignIn,
+    /// Something with the connection to Drive, also a renewal.
+    Work,
+    /// Tells Google that the access ends. Only `stop` ends it.
+    Revocation,
 }
 
 /// One call of a function of `Drive`.
 @derive(Copy)
-priv struct Call { stops: u64, sign_in_stops: u64 }
+priv struct Call { kind: Kind, stops: u64, sign_in_stops: u64, work_stops: u64 }
 
 priv const MAX_ANSWER: u64 = 1048576
 
-priv fn new_calls() -> std.sync.Mutex<Calls> { std.sync.Mutex.new(Calls { stops: 0, sign_in_stops: 0, open: [] }) }
+priv fn new_calls() -> std.sync.Mutex<Calls> { std.sync.Mutex.new(Calls { stops: 0, sign_in_stops: 0, work_stops: 0, open: [] }) }
 
-priv fn begin(calls: std.sync.Mutex<Calls>) -> Call { calls.with { mut c => Call { stops: c.stops, sign_in_stops: c.sign_in_stops } } }
-
-/// Whether somebody has ended the sign-in that is `call`.
-priv fn is_ended(calls: std.sync.Mutex<Calls>, call: Call) -> bool {
-    calls.with { mut c => c.stops != call.stops || c.sign_in_stops != call.sign_in_stops }
+priv fn begin(calls: std.sync.Mutex<Calls>, kind: Kind) -> Call {
+    calls.with { mut c => Call { kind, stops: c.stops, sign_in_stops: c.sign_in_stops, work_stops: c.work_stops } }
 }
 
+/// Whether somebody has ended `call`.
+priv fn is_ended(calls: std.sync.Mutex<Calls>, call: Call) -> bool { calls.with { mut c => ended_in(c, call) } }
+
+priv fn ended_in(c: Calls, call: Call) -> bool {
+    c.stops != call.stops || (call.kind == .SignIn && c.sign_in_stops != call.sign_in_stops) || (call.kind == .Work && c.work_stops != call.work_stops)
+}
+
+/// Ends every call.
 priv fn end_all(calls: std.sync.Mutex<Calls>) needs { web.Transport } {
-    let open = calls.with { mut c =>
+    close_requests(calls.with { mut c =>
         c.stops += 1
         std.mem.take(mut c.open)
-    }
-    for id in open { web.Transport.close(id) }
+    })
 }
 
-priv fn end_sign_in(calls: std.sync.Mutex<Calls>) { calls.with { mut c => c.sign_in_stops += 1 } }
+/// Ends a sign-in, whether it waits for the user or for Google.
+priv fn end_sign_in(calls: std.sync.Mutex<Calls>) needs { web.Transport } {
+    close_requests(calls.with { mut c =>
+        c.sign_in_stops += 1
+        c.open.filter { o => o.1 == .SignIn }
+    })
+}
+
+/// Ends everything that uses the account. Otherwise signing out would have to wait for a slow renewal.
+priv fn end_for_parting(calls: std.sync.Mutex<Calls>) needs { web.Transport } {
+    close_requests(calls.with { mut c =>
+        c.sign_in_stops += 1
+        c.work_stops += 1
+        c.open.filter { o => o.1 != .Revocation }
+    })
+}
+
+priv fn close_requests(open: Vec<(u64, Kind)>) needs { web.Transport } { for o in open { web.Transport.close(o.0) } }
 
 /// Sends `request` once and waits for the whole answer.
 priv fn send(calls: std.sync.Mutex<Calls>, call: Call, request: web.Request) -> web.Answer needs { web.Transport } fails { Error } {
-    let id = web.Transport.open(request) catch { e => fail transport_failed(e) }
+    // This package ends its requests itself, and `stop` of another package must not lose a renewal.
+    let id = web.Transport.open(web.Request { own_stop: true, ..request.clone() }) catch { e => fail transport_failed(e) }
     defer web.Transport.close(id)
     let begun = calls.with { mut c =>
-        if c.stops == call.stops { c.open.push(id) }
-        c.stops == call.stops
+        let goes_on = !ended_in(c, call)
+        if goes_on { c.open.push((id, call.kind)) }
+        goes_on
     }
     if !begun { fail .Stopped }
-    defer calls.with { mut c => c.open = c.open.filter { other => other != id } }
+    defer calls.with { mut c => c.open = c.open.filter { other => other.0 != id } }
     web.whole_answer(id, MAX_ANSWER) catch {
         web.TooLarge { .. } => fail .BadAnswer,
-        // `stop` has closed it.
+        // Somebody has ended this call.
         web.TransportError.Closed => fail .Stopped,
         e => fail transport_failed(e),
     }

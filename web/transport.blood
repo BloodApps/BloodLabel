@@ -2,7 +2,7 @@ namespace web
 
 /// The C side. A negative result is an error, see `check_http`.
 priv shareable extern service Native {
-    // `flags`: 1 POST, 2 plain HTTP to 127.0.0.1. `headers`: one in each line.
+    // `flags`: 1 POST, 2 plain HTTP to 127.0.0.1, 16 `own_stop`. `headers`: one in each line.
     fn open(flags: u32, url: [u8], headers: [u8], header_count: u32, body: [u8], connect_ms: u32, total_ms: u32, idle_s: u32) -> i64 = "bl_http_open"
     fn head(id: u64, mut out: [u8]) -> i64 = "bl_http_head"
     fn read(id: u64, mut out: [u8]) -> i64 = "bl_http_read"
@@ -30,6 +30,9 @@ pub struct Request {
     pub total_ms: u32 = 60000
     /// Counts only when `total_ms` is 0.
     pub idle_s: u32 = 30
+    /// `stop_all` leaves this request alone, because its owner knows when to `close` it. Otherwise one
+    /// package that stops would end the work of the others, too.
+    pub own_stop: bool = false
 }
 
 /// The start of an answer. The names of the headers are in lower case.
@@ -66,7 +69,7 @@ pub shareable service Transport {
     fn read(id: u64, mut out: [u8]) -> u64 fails { TransportError }
     /// Ends and forgets the request. Unknown numbers do nothing.
     fn close(id: u64)
-    /// Ends every request that is open now.
+    /// Ends every request that is open now, except those with `own_stop`.
     fn stop_all()
 }
 
@@ -82,7 +85,7 @@ pub layer Transport.Curl: Transport needs { Native } {
             lines.push(line)
             lines.push("\n")
         }
-        let flags: u32 = (if request.method == .Post { 1 } else { 0 }) + (if request.plain { 2 } else { 0 })
+        let flags: u32 = (if request.method == .Post { 1 } else { 0 }) + (if request.plain { 2 } else { 0 }) + (if request.own_stop { 16 } else { 0 })
         check_http(Native.open(flags, request.url, lines, request.headers.len().to_u32(), request.body, request.connect_ms, request.total_ms, request.idle_s))?
     }
 

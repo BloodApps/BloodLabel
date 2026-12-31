@@ -23,9 +23,10 @@ priv fn show_step(view: std.sync.Mutex<State>, step: Step) {
 }
 
 priv fn run_attempt(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, goal: Goal) needs { web.Transport, web.Browser, secrets.Secrets, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
-    let call = begin(calls)
+    let call = begin(calls, .SignIn)
     let (client, hint) = held.with { mut h =>
         look(site, mut h)
+        catch_up(mut h)
         show(view, h)
         // A client that Google refused before is tried again: it may be back.
         let .Ok(c) = h.client.clone() else { fail .NotSetUp }
@@ -128,9 +129,9 @@ priv fn shown(text: str) -> str {
     let count: u64 = 0
     for c in text.chars() {
         if count == 200 { break }
-        if (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) { continue }
+        if c == 0x061c || c == 0x200e || c == 0x200f || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) { continue }
         count += 1
-        if c < 32 || (c >= 127 && c < 160) { line.push(" ") } else { std.text.push_char(mut line, c) }
+        if c < 32 || (c >= 127 && c < 160) || c == 0x2028 || c == 0x2029 { line.push(" ") } else { std.text.push_char(mut line, c) }
     }
     line
 }

@@ -17,5 +17,6 @@ test "a damaged entry or one of another version counts as none" {
 
 test "a name from Google is made safe to show" {
     assert shown("A\nB\u{1b}[1m\u{202e}C") == "A B [1mC"
+    assert shown("A\u{2028}B\u{2029}C\u{200e}D\u{200f}E\u{061c}F") == "A B CDEF"
     assert shown(std.text.repeat("ä", 300)) == std.text.repeat("ä", 200)
 }

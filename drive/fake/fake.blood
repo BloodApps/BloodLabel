@@ -39,6 +39,10 @@ pub enum Setting {
     ClientGone { on: bool },
     /// The user gave the app this name and address in the account.
     Person { name: str, email: str },
+    /// Renewed tokens do not include Drive any more.
+    LoseDrive { on: bool },
+    /// What answers call the type of a token, instead of `Bearer`.
+    TokenType { name: str },
 }
 
 /// One request that arrived. Tokens and the client secret show up only as `has_token` and `has_secret`.
@@ -199,6 +203,8 @@ priv struct World {
     token_life: u64 = 3600
     no_refresh: bool = false
     client_gone: bool = false
+    lose_drive: bool = false
+    token_type: str = "Bearer"
     name: str = "Example Person"
     email: str = "person@example.com"
 }
@@ -212,6 +218,8 @@ priv fn change(mut w: World, what: Setting) {
         .TokenLife { seconds } => w.token_life = seconds,
         .NoRefresh { on } => w.no_refresh = on,
         .ClientGone { on } => w.client_gone = on,
+        .LoseDrive { on } => w.lose_drive = on,
+        .TokenType { name } => w.token_type = name.clone(),
         .Person { name, email } => {
             w.name = name.clone()
             w.email = email.clone()
@@ -377,7 +385,7 @@ priv fn token(mut w: World, v: Map<str, str>) -> Reply {
     let old = value_of(v, "refresh_token")
     let .Some(t) = w.tokens.find({ t => t.refresh && t.text == old }) else { return refused(400, "invalid_grant") }
     w.counts.renewals += 1
-    new_tokens(mut w, t.account, t.scope, false)
+    new_tokens(mut w, t.account, if w.lose_drive { PLAIN_SCOPE } else { t.scope }, false)
 }
 
 priv fn new_tokens(mut w: World, account: str, scope: str, with_refresh: bool) -> Reply {
@@ -390,7 +398,7 @@ priv fn new_tokens(mut w: World, account: str, scope: str, with_refresh: bool) -
         refresh = ",\"refresh_token\":${quoted(text)}"
         w.tokens.push(Token { text, refresh: true, account: account.clone(), scope: scope.clone() })
     }
-    json_reply(200, "{\"access_token\":${quoted(access)},\"expires_in\":${w.token_life}$refresh,\"scope\":${quoted(scope)},\"token_type\":\"Bearer\",\"id_token\":\"example\"}")
+    json_reply(200, "{\"access_token\":${quoted(access)},\"expires_in\":${w.token_life}$refresh,\"scope\":${quoted(scope)},\"token_type\":${quoted(w.token_type)},\"id_token\":\"example\"}")
 }
 
 priv fn revoke(mut w: World, v: Map<str, str>) -> Reply {

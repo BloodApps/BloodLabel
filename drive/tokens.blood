@@ -24,9 +24,19 @@ priv struct Held {
     // Google refused this client. It counts as refused until the file has another one.
     refused: Option<Client>
     entry: Option<Entry>
-    // Why the keyring could not be read.
+    // Why the keyring could not be read, or did not remove an entry.
     broken: Option<secrets.Error>
+    unwanted: Unwanted
     kept: secrets.Kept
+}
+
+/// What the user has signed out of although the keyring did not remove it. It is removed as soon as
+/// the keyring can be read again.
+priv enum Unwanted {
+    Nothing,
+    This { entry: Entry },
+    /// The keyring has never told what it has.
+    Everything,
 }
 
 priv struct Tokens { access: str, refresh: str, expires_s: u64, scope: str }
@@ -38,7 +48,7 @@ priv const DRIVE_SCOPE: str = "https://www.googleapis.com/auth/drive.file"
 priv const EARLY_S: u64 = 60
 
 priv fn new_held() -> std.sync.Mutex<Held> {
-    std.sync.Mutex.new(Held { loaded: false, client: .Err(.Missing), refused: .None, entry: .None, broken: .None, kept: .Keyring })
+    std.sync.Mutex.new(Held { loaded: false, client: .Err(.Missing), refused: .None, entry: .None, broken: .None, unwanted: .Nothing, kept: .Keyring })
 }
 
 priv fn new_view() -> std.sync.Mutex<State> { std.sync.Mutex.new(State { access: .Unread, attempt: .None }) }
@@ -76,24 +86,42 @@ priv fn read_keyring() -> Option<Entry> needs { secrets.Secrets } fails { secret
     entry_from_json(text)
 }
 
-/// Reads the client file, and the keyring the first time or after a failure: the user may have
-/// unlocked it.
+/// Reads the client file, and the keyring the first time. `catch_up` reads it again.
 priv fn look(site: Site, mut h: Held) needs { secrets.Secrets, std.sys.Fs } {
     h.client = read_client(site.client_files)
-    if h.entry.is_some() || (h.loaded && h.broken.is_none()) { return () }
+    if h.loaded { return () }
     h.loaded = true
-    try {
-        h.entry = read_keyring()?
-        h.broken = .None
-        h.kept = .Keyring
-    } catch { e => h.broken = .Some(e) }
+    match move (try read_keyring()) {
+        .Ok(found) => settle(mut h, found),
+        .Err(why) => h.broken = .Some(why),
+    }
 }
 
-/// Takes what a second copy of the app has left in the keyring. Otherwise a renewal here could
+/// Takes over what the keyring has, but not what the user has signed out of.
+priv fn settle(mut h: Held, found: Option<Entry>) needs { secrets.Secrets } {
+    let gone = match h.unwanted {
+        .Nothing => false,
+        .This { entry } => found is .Some(e) && is_same_sign_in(e, entry),
+        .Everything => found.is_some(),
+    }
+    if gone && (try secrets.Secrets.forget(ACCOUNT_NAME)) is .Err(why) {
+        h.broken = .Some(why)
+        return ()
+    }
+    h.entry = if gone { .None } else { found.clone() }
+    h.unwanted = .Nothing
+    h.broken = .None
+}
+
+/// A renewal changes only the access token.
+priv fn is_same_sign_in(a: Entry, b: Entry) -> bool { a.sub == b.sub && a.refresh == b.refresh && (!a.refresh.is_empty() || a.access == b.access) }
+
+/// Takes what the keyring has now: the user may have unlocked it, or a second copy of the app has
+/// changed it. Otherwise a renewal here could
 /// bring back what the user has disconnected there.
 priv fn catch_up(mut h: Held) needs { secrets.Secrets } {
-    if h.kept is .Memory { .. } { return () }
-    if (try read_keyring()) is .Ok(now) { h.entry = now.clone() }
+    // `find` looks in memory first, so an entry that the keyring refused is not lost here.
+    if (try read_keyring()) is .Ok(now) { settle(mut h, now) }
 }
 
 /// Keeps `e` and returns why the keyring refused.
@@ -102,15 +130,29 @@ priv fn keep(mut h: Held, e: Entry) -> Option<secrets.Error> needs { secrets.Sec
     h.entry = .Some(e.clone())
     h.loaded = true
     h.broken = .None
+    h.unwanted = .Nothing
     if h.kept is .Memory { why } { .Some(why) } else { .None }
 }
 
 /// Forgets the account here and in the keyring. Returns why the keyring refused.
 priv fn forget(mut h: Held) -> Option<secrets.Error> needs { secrets.Secrets } {
+    // An entry that never reached the keyring says nothing about what lies there.
+    let known = if h.kept == .Keyring { h.entry.clone() } else { Option<Entry>.None }
     h.entry = .None
     h.loaded = true
-    h.broken = .None
-    (try secrets.Secrets.forget(ACCOUNT_NAME)).err()
+    h.kept = .Keyring
+    h.broken = (try secrets.Secrets.forget(ACCOUNT_NAME)).err()
+    h.unwanted = if h.broken.is_none() { Unwanted.Nothing } else if known is .Some(e) { .This { entry: e.clone() } } else { .Everything }
+    h.broken
+}
+
+/// Reads the client file and the keyring as they are now.
+priv fn read_again(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>) needs { secrets.Secrets, std.sys.Fs } {
+    held.with { mut h =>
+        look(site, mut h)
+        catch_up(mut h)
+        show(view, h)
+    }
 }
 
 // --- What the app sees ---
@@ -229,10 +271,10 @@ priv fn without_tokens(e: Entry, drive: Connection) -> Entry { Entry { drive, ac
 priv fn has_drive(scope: str) -> bool { scope.split(" ").contains(DRIVE_SCOPE) }
 
 /// Ends all tokens of the user for this app at Google. True when Google has confirmed it.
-priv fn revoke(site: Site, calls: std.sync.Mutex<Calls>, call: Call, e: Entry) -> bool needs { web.Transport } {
+priv fn revoke(site: Site, calls: std.sync.Mutex<Calls>, e: Entry) -> bool needs { web.Transport } {
     let token = if e.refresh.is_empty() { e.access.clone() } else { e.refresh.clone() }
     if token.is_empty() { return false }
-    let answer = try send(calls, call, post_form(site, site.revoke_url, [("token", token)]))
+    let answer = try send(calls, begin(calls, .Revocation), post_form(site, site.revoke_url, [("token", token)]))
     answer.ok() is .Some(a) && a.status == 200
 }
 

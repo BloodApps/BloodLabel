@@ -29,7 +29,7 @@ pub enum Error {
     TimedOut,
     /// The connection broke. Google may have seen the request.
     Lost,
-    /// `stop`, `stop_sign_in`, `disconnect` or `sign_out` ended it.
+    /// `stop`, `stop_sign_in`, `disconnect` or `sign_out` ended it. Google may have seen the request.
     Stopped,
     /// Google answered with something this package does not understand.
     BadAnswer,
@@ -111,17 +111,19 @@ pub struct State { pub access: Access, pub attempt: Option<Attempt> }
 pub enum Reach {
     /// Only forgets the tokens here. Google is not asked. The safe choice.
     ThisDevice,
-    /// Also ends all access of BloodLabel to the account at Google, so also on the user's other devices.
+    /// Also ends the access at Google. As far as known, that is all access of BloodLabel to the
+    /// account, so also on the user's other devices.
     Everywhere,
 }
 
 /// How a disconnection went. The tokens are gone from this app in any case.
 @derive(Copy, Eq, Show)
 pub struct Parted {
-    /// Google confirmed that no token works any more. False with `ThisDevice`, and when there was
+    /// Google confirmed that the access has ended. False with `ThisDevice`, and when there was
     /// no token or Google could not be reached: then point the user to the Google account.
     pub revoked: bool
-    /// Why the keyring did not remove them. Then the next start may still find them.
+    /// Why the keyring did not remove them. After `sign_out` this app removes them as soon as the
+    /// keyring can be used again. If the app ends before, the next start may still find them.
     pub keyring: Option<secrets.Error>
 }
 
@@ -146,7 +148,7 @@ pub shareable service Drive {
     fn disconnect(reach: Reach) -> Parted
     /// Forgets the account, its tokens and a waiting `sign_in`. The files stay in Drive.
     fn sign_out(reach: Reach) -> Parted
-    /// Ends a `sign_in` or `connect` that waits, and nothing else.
+    /// Ends a `sign_in` or `connect`, whether it waits for the user or for Google, and nothing else.
     fn stop_sign_in()
     /// Ends every waiting call of this package. For closing the app.
     fn stop()
@@ -161,45 +163,40 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
 
     fn state() -> State { view.with { mut v => v.clone() } }
 
-    fn load() {
-        held.with { mut h =>
-            look(site, mut h)
-            catch_up(mut h)
-            show(view, h)
-        }
-    }
+    fn load() { read_again(site, held, view) }
 
     fn sign_in() fails { Error } { attempt(site, held, view, calls, busy, .SignIn)? }
     fn connect() fails { Error } { attempt(site, held, view, calls, busy, .ConnectDrive)? }
-    fn check() fails { Error } { ask_drive(site, held, view, calls, begin(calls))? }
-
-    fn disconnect(reach: Reach) -> Parted {
-        end_sign_in(calls)
-        let call = begin(calls)
-        held.with { mut h =>
-            look(site, mut h)
-            catch_up(mut h)
-            let parted = Parted { revoked: false, keyring: .None }
-            if h.entry.clone() is .Some(e) {
-                if reach == .Everywhere { parted.revoked = revoke(site, calls, call, e) }
-                parted.keyring = keep(mut h, without_tokens(e, .Off))
-            }
-            show(view, h)
-            parted
-        }
+    fn check() fails { Error } {
+        read_again(site, held, view)
+        ask_drive(site, held, view, calls, begin(calls, .Work))?
     }
 
-    fn sign_out(reach: Reach) -> Parted {
-        end_sign_in(calls)
-        let call = begin(calls)
-        held.with { mut h =>
+    fn disconnect(reach: Reach) -> Parted {
+        end_for_parting(calls)
+        let (old, keyring) = held.with { mut h =>
             look(site, mut h)
             catch_up(mut h)
-            let revoked = reach == .Everywhere && h.entry is .Some(e) && revoke(site, calls, call, e)
+            let old = h.entry.clone()
+            let keyring = if old is .Some(e) { keep(mut h, without_tokens(e, .Off)) } else { Option<secrets.Error>.None }
+            show(view, h)
+            (old, keyring)
+        }
+        Parted { revoked: reach == .Everywhere && old is .Some(e) && revoke(site, calls, e), keyring }
+    }
+
+    // The tokens are gone here before Google is asked: the app may end during a slow answer.
+    fn sign_out(reach: Reach) -> Parted {
+        end_for_parting(calls)
+        let (old, keyring) = held.with { mut h =>
+            look(site, mut h)
+            catch_up(mut h)
+            let old = h.entry.clone()
             let keyring = forget(mut h)
             show(view, h)
-            Parted { revoked, keyring }
+            (old, keyring)
         }
+        Parted { revoked: reach == .Everywhere && old is .Some(e) && revoke(site, calls, e), keyring }
     }
 
     fn stop_sign_in() { end_sign_in(calls) }
