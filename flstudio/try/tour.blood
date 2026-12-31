@@ -218,7 +218,8 @@ priv fn start(template: str, mut copies: Vec<str>) -> Went needs { flstudio.Stud
     expect(mark(template) == before, "the template has changed")?
     let list = running()?
     expect(list.all({ r => r.token.is_some() }), "a process of FL Studio does not show that it is ours")?
-    .Right { what: "FL Studio has the copy open. It has ${list.len()} process${if list.len() == 1 { "" } else { "es" }}, and all show that they are ours" }
+    let report = if flstudio.Studio.missing_plugin() { ". LOOK: FL Studio could not open a plugin of the template, and BloodLabel closed its report" } else { "" }
+    .Right { what: "FL Studio has the copy open. It has ${list.len()} process${if list.len() == 1 { "" } else { "es" }}, and all show that they are ours$report" }
 }
 
 /// The size of a file and when it was written.
