@@ -54,32 +54,20 @@ priv fn status_failed(status: u16) -> Error {
     if status >= 500 { .Server { status } } else { .SignInRefused }
 }
 
-priv fn auth_request(site: Site, url: str) -> Request {
-    Request { url: url.clone(), plain: site.local, connect_ms: site.connect_ms, total_ms: site.auth_ms, headers: [("Accept", "application/json")] }
+priv fn auth_request(site: Site, url: str) -> web.Request {
+    web.Request { url: url.clone(), plain: site.local, connect_ms: site.connect_ms, total_ms: site.auth_ms, headers: [("Accept", "application/json")] }
 }
 
-priv fn form_request(site: Site, url: str, values: Vec<(str, str)>) -> Request {
+priv fn form_request(site: Site, url: str, values: Vec<(str, str)>) -> web.Request {
     let request = auth_request(site, url)
-    request.post = true
+    request.method = .Post
     request.headers.push(("Content-Type", "application/x-www-form-urlencoded"))
-    request.body = std.bytes.of_str(encode_values(values))
+    request.body = std.bytes.of_str(web.form(values))
     request
 }
 
-priv fn encode_values(values: Vec<(str, str)>) -> str {
-    let text = ""
-    for v in values {
-        if v.1.is_empty() { continue }
-        if !text.is_empty() { text.push("&") }
-        text.push(v.0)
-        text.push("=")
-        std.enc.push_percent(mut text, v.1, .Component)
-    }
-    text
-}
-
 /// The first of `urls` that answers with JSON.
-priv fn first_json(site: Site, urls: Vec<str>) -> std.json.Value needs { Transport } fails { Error } {
+priv fn first_json(site: Site, urls: Vec<str>) -> std.json.Value needs { web.Transport } fails { Error } {
     let last = Error.BadAnswer
     for url in urls {
         let _ = check_address(site, url)?
@@ -122,15 +110,15 @@ priv fn auth_value(header: str, name: str) -> Option<str> {
 }
 
 /// Asks the server where to sign in.
-priv fn discover(site: Site) -> Service needs { Transport } fails { Error } {
+priv fn discover(site: Site) -> Service needs { web.Transport } fails { Error } {
     let origin = check_address(site, site.server)?.origin
     let probe = auth_request(site, site.server)
-    probe.post = true
+    probe.method = .Post
     probe.headers = [("Content-Type", "application/json"), ("Accept", "application/json, text/event-stream")]
     probe.body = std.bytes.of_str("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/list\"}")
     let refusal = exchange(probe, MAX_METADATA)?
     if refusal.status >= 500 || refusal.status == 429 { fail status_failed(refusal.status) }
-    let challenge_text = header(refusal.headers, "www-authenticate") ?? ""
+    let challenge_text = web.header(refusal.headers, "www-authenticate") ?? ""
     let places: Vec<str> = ["$origin/.well-known/oauth-protected-resource/mcp", "$origin/.well-known/oauth-protected-resource"]
     if auth_value(challenge_text, "resource_metadata") is .Some(url) { places = [url.clone()] }
     let resource = first_json(site, places)?
@@ -176,9 +164,9 @@ priv fn joined(v: std.json.Value, name: str) -> str {
 }
 
 /// Registers the app for this one callback address, and returns its number there.
-priv fn register(site: Site, service: Service, callback: str) -> str needs { Transport } fails { Error } {
+priv fn register(site: Site, service: Service, callback: str) -> str needs { web.Transport } fails { Error } {
     let request = auth_request(site, service.register_url)
-    request.post = true
+    request.method = .Post
     request.headers.push(("Content-Type", "application/json"))
     request.body = std.bytes.of_str("{\"client_name\":\"BloodLabel\",\"application_type\":\"native\",\"token_endpoint_auth_method\":\"none\",\"grant_types\":[\"authorization_code\",\"refresh_token\"],\"response_types\":[\"code\"],\"redirect_uris\":[${std.json.encode(callback)}]}")
     let answer = exchange(request, MAX_METADATA)?
@@ -188,17 +176,17 @@ priv fn register(site: Site, service: Service, callback: str) -> str needs { Tra
     id
 }
 
-/// 32 random bytes as text.
-priv fn random_text() -> str needs { std.sys.Random } fails { Error } {
-    let bytes = std.sys.Random.bytes(32) catch { _ => fail .Offline }
-    std.enc.base64_str(bytes, .UrlNoPad)
+priv fn callback_failed(e: web.CallbackError) -> Error {
+    match e {
+        .NoListener => .Offline,
+        .Refused => .SignInRefused,
+        .TimedOut => .SignInTimedOut,
+        .Stopped => .Stopped,
+    }
 }
 
-/// The hash that goes through the browser. Only the owner of the verifier can use the code.
-priv fn challenge(verifier: str) -> str { std.enc.base64_str(std.crypto.sha256(verifier), .UrlNoPad) }
-
 /// The whole sign-in up to the tokens. `show` gets the address and whether a browser opened.
-priv fn run_sign_in(site: Site, show: (str, bool) -> (), stopped: () -> bool) -> Tokens needs { Transport, Browser, std.sys.Net, std.sys.Clock, std.sys.Random } fails { Error } {
+priv fn run_sign_in(site: Site, show: (str, bool) -> (), stopped: () -> bool) -> Tokens needs { web.Transport, web.Browser, std.sys.Net, std.sys.Clock, std.sys.Random } fails { Error } {
     let service = discover(site)?
     if stopped() { fail .Stopped }
     let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { reuse_addr: false }) catch { _ => fail .Offline }
@@ -208,16 +196,16 @@ priv fn run_sign_in(site: Site, show: (str, bool) -> (), stopped: () -> bool) ->
     let client_id = register(site, service, callback)?
     if stopped() { fail .Stopped }
 
-    let state = random_text()?
-    let verifier = random_text()?
-    let query = encode_values([
+    let state = web.random_text() catch { _ => fail .Offline }
+    let verifier = web.random_text() catch { _ => fail .Offline }
+    let query = web.form([
         ("response_type", "code"), ("client_id", client_id.clone()), ("redirect_uri", callback.clone()),
-        ("code_challenge", challenge(verifier)), ("code_challenge_method", "S256"), ("state", state.clone()),
+        ("code_challenge", web.challenge(verifier)), ("code_challenge_method", "S256"), ("state", state.clone()),
         ("resource", site.server.clone()), ("scope", service.scope.clone()),
     ])
     let url = "${service.authorize_url}${if service.authorize_url.contains("?") { "&" } else { "?" }}$query"
-    show(url, Browser.open(url))
-    let code = wait_for_code(listener, port, Expected { state, issuer: service.issuer.clone(), iss_promised: service.iss_promised }, site.callback_ms, stopped)?
+    show(url, web.Browser.open(url))
+    let code = web.wait_for_code(listener, port, web.Expected { state, issuer: service.issuer.clone(), iss_promised: service.iss_promised }, site.callback_ms, stopped) catch { e => fail callback_failed(e) }
 
     // A code works once, so this is never repeated.
     let answer = exchange(form_request(site, service.token_url, [
@@ -261,7 +249,7 @@ priv fn read_tokens(body: str, before: Tokens, now: u64) -> Tokens fails { Error
 priv enum Renewal { Renewed { tokens: Tokens }, Ended }
 
 /// Asks once for new tokens. `Ended`: the server does not know the refresh token any more.
-priv fn renew_once(site: Site, t: Tokens) -> Renewal needs { Transport, std.sys.Clock } fails { Error } {
+priv fn renew_once(site: Site, t: Tokens) -> Renewal needs { web.Transport, std.sys.Clock } fails { Error } {
     let _ = check_address(site, t.token_url)?
     let answer = exchange(form_request(site, t.token_url, [
         ("grant_type", "refresh_token"), ("client_id", t.client_id.clone()), ("refresh_token", t.refresh.clone()),
@@ -280,7 +268,7 @@ priv fn renew_once(site: Site, t: Tokens) -> Renewal needs { Transport, std.sys.
 }
 
 /// True when the server has said that it ended the sign-in.
-priv fn revoke(site: Site, t: Tokens) -> bool needs { Transport } {
+priv fn revoke(site: Site, t: Tokens) -> bool needs { web.Transport } {
     if t.revoke_url.is_empty() || (try check_address(site, t.revoke_url)).is_err() { return false }
     let token = if t.refresh.is_empty() { t.access.clone() } else { t.refresh.clone() }
     let kind = if t.refresh.is_empty() { "access_token" } else { "refresh_token" }

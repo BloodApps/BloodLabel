@@ -69,7 +69,7 @@ priv fn new_dialect() -> std.sync.Mutex<Dialect> {
 }
 
 /// `params` are the fields of the object, without its braces. `id` 0 makes a notification.
-priv fn rpc_request(site: Site, d: Dialect, id: u64, method: str, name: str, params: str, total_ms: u32) -> Request {
+priv fn rpc_request(site: Site, d: Dialect, id: u64, method: str, name: str, params: str, total_ms: u32) -> web.Request {
     let headers = [("Content-Type", "application/json"), ("Accept", "application/json, text/event-stream")].to_vec()
     let fields = params.clone()
     if d.version == NEW_VERSION {
@@ -81,14 +81,14 @@ priv fn rpc_request(site: Site, d: Dialect, id: u64, method: str, name: str, par
     if !d.version.is_empty() { headers.push(("MCP-Protocol-Version", d.version.clone())) }
     if !d.session.is_empty() { headers.push(("MCP-Session-Id", d.session.clone())) }
     let number = if id == 0 { "" } else { "\"id\":$id," }
-    Request {
-        url: site.server.clone(), plain: site.local, post: true, headers, connect_ms: site.connect_ms, total_ms,
+    web.Request {
+        url: site.server.clone(), plain: site.local, method: .Post, headers, connect_ms: site.connect_ms, total_ms,
         body: std.bytes.of_str("{\"jsonrpc\":\"2.0\",$number\"method\":\"$method\",\"params\":{$fields}}"),
     }
 }
 
 /// The versions a refusing server offers instead.
-priv fn offered(answer: Answer) -> Vec<str> {
+priv fn offered(answer: web.Answer) -> Vec<str> {
     let found: Vec<str> = []
     let v = std.json.decode_value_bytes(answer.body, 32) ?? { return found }
     let .Some(error) = v.get_view("error") else { return found }
@@ -101,12 +101,12 @@ priv fn offered(answer: Answer) -> Vec<str> {
 
 /// Finds out once which protocol the server speaks. This never costs anything, so that nothing
 /// that costs something has to be sent twice for it.
-priv fn agree(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, dialect: std.sync.Mutex<Dialect>) needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+priv fn agree(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, dialect: std.sync.Mutex<Dialect>) needs { web.Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
     agree_unclean(site, tokens, view, dialect) catch { e => fail clean_error(tokens, e) }
 }
 
 /// Its errors have Suno's words as they came.
-priv fn agree_unclean(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, dialect: std.sync.Mutex<Dialect>) needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+priv fn agree_unclean(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, dialect: std.sync.Mutex<Dialect>) needs { web.Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
     dialect.with { mut d =>
         if !d.version.is_empty() { return () }
         let next = Dialect { version: NEW_VERSION, session: "", tools: [], last_id: d.last_id }
@@ -122,7 +122,7 @@ priv fn agree_unclean(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.M
     }
 }
 
-priv fn list_tools(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, mut d: Dialect) -> Answer needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+priv fn list_tools(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, mut d: Dialect) -> web.Answer needs { web.Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
     d.last_id += 1
     authorized(site, tokens, view, rpc_request(site, d, d.last_id, "tools/list", "", "", site.tool_ms), MAX_ANSWER, .Event { id: d.last_id })?
 }
@@ -140,7 +140,7 @@ priv fn tool_names(result: std.json.Value) -> Vec<str> {
 }
 
 /// `initialize` of the old protocol.
-priv fn start_session(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, mut d: Dialect) needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+priv fn start_session(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, mut d: Dialect) needs { web.Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
     d.version = ""
     d.last_id += 1
     let params = "\"protocolVersion\":\"$OLD_VERSION\",\"capabilities\":{},\"clientInfo\":{\"name\":\"BloodLabel\",\"version\":\"1\"}"
@@ -149,14 +149,14 @@ priv fn start_session(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.M
     let known: Vec<str> = [OLD_VERSION, "2025-06-18", "2025-03-26"]
     if !known.contains(version) { fail .BadAnswer }
     d.version = version
-    d.session = header(answer.headers, "mcp-session-id") ?? ""
+    d.session = web.header(answer.headers, "mcp-session-id") ?? ""
     let ready = authorized(site, tokens, view, rpc_request(site, d, 0, "notifications/initialized", "", "", site.tool_ms), MAX_ANSWER, .Start)?
     if ready.status != 200 && ready.status != 202 && ready.status != 204 { fail refusal(ready) }
 }
 
 /// Calls a tool with `arguments`, a JSON object, and returns its result, which is an object.
 /// `costs`: never sends it a second time by itself.
-priv fn call_tool(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, dialect: std.sync.Mutex<Dialect>, name: str, arguments: str, total_ms: u32, costs: bool) -> std.json.Value needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+priv fn call_tool(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, dialect: std.sync.Mutex<Dialect>, name: str, arguments: str, total_ms: u32, costs: bool) -> std.json.Value needs { web.Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
     let again = !costs
     loop {
         agree(site, tokens, view, dialect)?
@@ -184,7 +184,7 @@ priv fn call_tool(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex
 }
 
 /// The `result` of a JSON-RPC answer.
-priv fn rpc_result(answer: Answer) -> std.json.Value fails { Error } {
+priv fn rpc_result(answer: web.Answer) -> std.json.Value fails { Error } {
     if answer.status != 200 { fail refusal(answer) }
     let v = json_of(answer.body)?
     if v.get_view("error") is .Some(error) {
@@ -222,8 +222,8 @@ priv fn tool_value(result: std.json.Value) -> std.json.Value fails { Error } {
 }
 
 /// The error for an HTTP answer that is not a success.
-priv fn refusal(answer: Answer) -> Error {
-    let wait = if header(answer.headers, "retry-after") is .Some(w) { (try std.num.parse_u64(w)).ok() } else { Option<u64>.None }
+priv fn refusal(answer: web.Answer) -> Error {
+    let wait = if web.header(answer.headers, "retry-after") is .Some(w) { (try std.num.parse_u64(w)).ok() } else { Option<u64>.None }
     refused(answer.status, std.json.decode_value_bytes(answer.body, 32) ?? std.json.Value.Null, wait)
 }
 
