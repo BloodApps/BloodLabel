@@ -249,3 +249,27 @@ priv fn chunk_start(name: str) -> Vec<u8> {
     out.push_str(name)
     out
 }
+
+/// One page of an OGG file without segments, with `samples` ending on it.
+priv fn page(samples: u64) -> Vec<u8> {
+    let out = chunk_start("OggS")
+    out.push(0)
+    out.push(0)
+    for k in 0..8 { out.push((samples >> (8 * k).to_u32() & 0xff).to_u8()) }
+    for _ in 0..13 { out.push(0) }
+    out
+}
+
+test "the length of OGG Vorbis and Opus" {
+    provide { std.sys.MemFs } {
+        // Vorbis at 44100 Hz: rate at byte 12 of the first packet.
+        let vorbis = joined(page(0), joined([1u8, 'v', 'o', 'r', 'b', 'i', 's', 0, 0, 0, 0, 2], little(44100)))
+        assert says(joined(vorbis, joined(zeros(100), page(441000))), .Ogg, .Some(10))
+        // Opus leaves out the samples it names at byte 10, here 312.
+        let head = joined(chunk_start("OpusHead"), [1u8, 2, 0x38, 0x01, 0, 0, 0, 0])
+        let opus = joined(page(0), head)
+        assert says(joined(opus.clone(), page(96312)), .Opus, .Some(2))
+        // A last page on which nothing ends is passed over.
+        assert says(joined(opus, joined(page(96312), page(std.u64.MAX))), .Opus, .Some(2))
+    }
+}

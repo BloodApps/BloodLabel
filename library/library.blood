@@ -235,7 +235,7 @@ pub fn Library.create_version(lib: Library, song: Entry<Song>, move version: Ver
 /// It chooses nothing and does not guess who made the song.
 ///
 /// Fails with `WrongSource` for Suno, with `UnknownSound` if `from` does not begin like a WAV,
-/// MP3, FLAC or AIFF file, with `NotFound` if `from` or the folder of `song` is gone, and like `create_version`
+/// MP3, FLAC, AIFF, OGG Vorbis or Opus file, with `NotFound` if `from` or the folder of `song` is gone, and like `create_version`
 /// for a wrong rating. After a failure nothing is added.
 pub fn Library.add_version(lib: Library, song: Entry<Song>, move version: Version, from: str) -> Entry<Version> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
     if version.source == .Suno || !version.suno_id.is_empty() { fail .WrongSource }
