@@ -72,6 +72,9 @@ pub enum Spot {
     // Parts that only move or scroll.
     /// The fields below the chosen writer, which scroll into view with it.
     WriterFields,
+    /// The rows of the list of songs, and the column of the page of a band around them.
+    SongRows,
+    PageColumn,
     Dialog,
     Menu,
     Note { id: u64 },
@@ -332,6 +335,7 @@ pub fn App.roved(s: App, to: Rove) -> Spot {
         .Genre { ix: _ } => GENRES.len(),
         .LanguageItem { ix: _ } | .Mode { ix: _ } => 2,
         .ThemeCard { ix: _ } => theme.all().len(),
+        .FilterItem { ix: _ } => if s.open_filter is .Some(menu) { s.menu_lines(menu) } else { 0 },
         .Choice { ix: _ } => 3,
         _ => s.bands.len(),
     }

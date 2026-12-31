@@ -13,6 +13,7 @@ pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
     v.scroll(key, ui.Box { h: .Fill }) { mut v =>
         mark(mut v, v.scope_id(), .PageScroll, "")
         v.col("page", ui.Box { pad: ui.Insets.all(pad), gap: l.d.space.l.to_f32() }) { mut v =>
+            mark(mut v, v.scope_id(), .PageColumn, "")
             match s.page {
                 .Settings => settings_page(mut v, s, std.f32.min(inner, FORM_WIDE)),
                 _ => match s.label {
@@ -241,7 +242,7 @@ priv fn band_page(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
             button(mut v, s, .ConnectSuno, "connect", s.say(.ConnectSuno), true)
         }
     } else {
-        song_rows(mut v, s, s.shown_songs(), wide, s.scrolls.page - BAND_ROWS_TOP)
+        song_rows(mut v, s, s.shown_songs(), wide, s.scrolls.page - s.rows_top, true)
     }
 }
 

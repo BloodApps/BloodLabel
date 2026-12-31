@@ -293,6 +293,8 @@ pub struct App {
     pub scrolls: Scrolls = Scrolls {}
     /// How high the part of the page that scrolls was in the last picture.
     pub page_high: f32 = 0.0
+    /// How far below the top of the column of a band page the list of its songs begins.
+    pub rows_top: f32 = 0.0
     /// How high the fields of the writer were in the last picture.
     pub fields_high: f32 = 0.0
 
@@ -528,16 +530,18 @@ pub fn App.answer(mut s: App, move a: Answer) {
     match move a {
         .Bands { bands, unreadable, songs } => {
             s.bands = move bands
+            s.forget_gone_band()
             s.label = .Ready
             s.known = true
             if unreadable > 0 { let _ = s.notify(.Warn, s.language.count(.UnreadableOne, .UnreadableMany, unreadable)) }
             if songs > 0 { let _ = s.notify(.Warn, s.language.count(.UnreadableSongOne, .UnreadableSongMany, songs)) }
         }
         .Missing => {
+            s.drop_menu()
             s.bands = []
             s.label = if s.known { .Missing } else { .Ready }
         }
-        .Broken => { s.bands = []; s.label = .Broken }
+        .Broken => { s.drop_menu(); s.bands = []; s.label = .Broken }
         .Signed { band } => {
             let text = s.language.fill(.Signed, "band", band.name)
             let folder = band.folder.clone()
@@ -603,6 +607,9 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.known = true
             s.bands = []
             s.last_band = 0
+            // What was searched for belongs to the other label.
+            s.drop_menu()
+            s.filter = Filter {}
             if s.page is .Band { folder: _ } { s.show(.Roster) }
             // The buttons of the page for a missing folder are gone with it.
             if s.has_lost_folder() { s.go_to(.Roster) }
@@ -807,6 +814,7 @@ priv fn App.act(mut s: App, spot: Spot) {
         .AllSongs => if !s.setup { s.show(.Songs) },
         .ClearFilters | .ClearFiltersHere => {
             s.filter = Filter {}
+            s.turn_to_top()
             s.go_to(.Search)
         }
         .Settings => if !s.setup { s.show(.Settings) },
@@ -912,7 +920,11 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .NewBand => { s.by_key = true; s.open_new_band() }
         .OpenSettings => if s.dialog is .None && !s.setup { s.by_key = true; s.show(.Settings); s.go_to(.Settings) },
-        .Turn { up } => s.turn_by += (s.size.h - PLAYER_HIGH) * 0.8 * (if up { -1.0 } else { 1.0 }),
+        .Turn { up } => if !s.turn_songs(up) {
+            // Less than what is in view, so that nothing is passed over.
+            let view = if s.page_high > 0.0 { s.page_high } else { s.size.h - PLAYER_HIGH }
+            s.turn_by += view * 0.8 * (if up { -1.0 } else { 1.0 })
+        },
         .PathTyped { change } => {
             let _ = s.path.apply_change(change)
             s.path_wrong = false
@@ -943,6 +955,39 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Here { part: _ } => (),
     }
     move cmds
+}
+
+// Closes an open menu whose filter bar is about to go.
+priv fn App.drop_menu(mut s: App) {
+    if s.open_filter is .None { return }
+    s.open_filter = .None
+    s.go_to(.AllSongs)
+}
+
+// A band that is filtered for and is not there any more would hide every song.
+priv fn App.forget_gone_band(mut s: App) {
+    let .Some(folder) = s.filter.band.clone() else { return }
+    for b in s.bands { if b.folder == folder { return } }
+    s.filter.band = .None
+}
+
+// With a song in focus, Page Up and Page Down move it by the rows in view. Says whether they did:
+// at an end of the list the page scrolls instead.
+priv fn App.turn_songs(mut s: App, up: bool) -> bool {
+    if s.dialog is .Some(_) { return false }
+    let at: u64 = if s.focus is .Song { ix } { ix } else { return false }
+    let places = s.shown_songs()
+    if at >= places.len() { return false }
+    let by = std.num.max((s.page_high / controls.MEDIA_ROW_HEIGHT).to_u64(), 2) - 1
+    let to = if up { at - std.num.min(by, at) } else { std.num.min(at + by, places.len() - 1) }
+    // The nearest row with a button, not past `to`, or else the first one after it.
+    let next = s.next_usable(places, to, !up)
+    let found: Option<u64> = if next is .Some(ix) && ix != at { next } else { s.next_usable(places, to, up) }
+    let .Some(ix) = found else { return false }
+    if (up && ix >= at) || (!up && ix <= at) { return false }
+    s.by_key = true
+    s.go_to(.Song { ix })
+    true
 }
 
 priv fn App.close_filter(mut s: App) {

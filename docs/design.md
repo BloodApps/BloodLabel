@@ -1,12 +1,12 @@
 # The design of the app
 
-How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Sign a new band", the first start and Settings, with the choice of who writes the lyrics. Nothing writes lyrics yet. Not built yet: the song page, "Create music", "Add a member", [All songs](#all-songs), adding files and the trash with Undo.
+How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Sign a new band", the first start and Settings, with the choice of who writes the lyrics, and [All songs](#all-songs) without the Suno link and the download. Nothing writes lyrics yet. Not built yet: the song page, "Create music", "Add a member", adding files and the trash with Undo.
 
 The owner approved the screens on 2026-12-30: roster, empty roster, new band, band page and song page in the [mockups](https://claude.ai/artifact/MMQU17NHLmFcXBWW6aHCzi), and "Create music", "Add a member", Settings and first start in [BloodLabel app screens](https://canva.link/zgy8wk7fzu3ikwv) (both private). The list of all songs and adding files were approved the same day in [the song list screens](https://claude.ai/artifact/NRKV5MuXrjgdRVncfMZLW3) (private), see [All songs](#all-songs). Where they and this page differ, this page wins, see [Differences](#differences-from-the-approved-pictures). Every band, person and song in the pictures is a placeholder: **the app never shows sample data**.
 
 ## Theme
 
-All looks come from BloodTheme's package `theme` (read at commit `9bdf56e`). The theme is **Vein, dark** until the user picks another one.
+All looks come from BloodTheme's package `theme`, at the commit that `ui.sh` names. The theme is **Vein, dark** until the user picks another one.
 
 - Save `id` and mode (`"dark"`, `"light"`) in the settings. `theme.find(id)` gives the theme, `theme.all()` the list to choose from.
 - Always read the field: `space.m`, not 16. The numbers on this page are Vein's, to check against. **[app]** marks a value that the package does not have: keep these together in one place of `app`.
@@ -184,7 +184,7 @@ One list of every song, reached from the side bar and the top bar: "All songs" /
 
 - **Header:** tag "Songs", title "All your songs." / "Alle deine Songs.", one line with the count, and the main button "Add files" / "Dateien hinzufügen". The line reads "{n} songs, {m} with sound on this computer." / "{n} Songs, {m} davon mit Ton auf diesem Computer.", with filters on "{n} of {m} songs" / "{n} von {m} Songs" and the button "Clear filters" / "Filter zurücksetzen".
 - **Filters:** a search field "Search title or band" / "Titel oder Band suchen" (230 wide), then menus "Source" / "Herkunft", "Format", "Band" and "Status", each with "All" / "Alle" first, and the chip "Sound missing" / "Ton fehlt". A menu that filters is drawn like a chip that is on and shows the chosen value. All of them work together with the search.
-- **Columns:** button 42, title and "{band} · {status}", source 112 (icon and name), format tag 52, length 44, size 60, link 42, gaps `m`. Length and size are in `code`, right-aligned. Rows are 56 high with `line` between them; the playing one is `raised`. Only the list scrolls.
+- **Columns:** button 42, title and "{band} · {status}", source 128 (icon and name), format tag 56, length 64, size 68, link 42, gaps `m`; a column is wider if its text needs it. Length and size are in `code`, right-aligned. Rows are 56 high with `line` between them; the playing one is `raised`. Only the list scrolls; the names of the columns stay above it. Page Up and Page Down move the keyboard by the rows in view.
 - **A row narrower than 860:** the source is its icon only (its name is still read out), and the size is left out.
 - **Source icons:** our own drawings, not logos: a four-point spark for Suno, a grid of steps for FL Studio, a sheet with a note for an own file. They differ by shape, never by colour alone, and each has an accessible name.
 

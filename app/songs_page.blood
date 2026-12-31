@@ -118,33 +118,55 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
     row
 }
 
-/// The names of the columns, then one row per song in `places`. Only the rows that can be seen are
-/// drawn. `scrolled` is how far the first row is above the top of the window, less than 0 while it is
-/// below.
-pub fn song_rows(mut v: ui.View<Msg>, s: App, places: Vec<Place>, wide: f32, scrolled: f32) {
+/// The names of the columns of the list, `wide` points wide.
+pub fn song_head(mut v: ui.View<Msg>, s: App, wide: f32) {
+    controls.media_head(mut v, "head", song_words(s), s.look.controls_for(s.say(.ColumnTitle), s.less_motion), wide)
+}
+
+// The row of the song at `ix` of `places`.
+priv fn song_line(mut v: ui.View<Msg>, s: App, places: Vec<Place>, ix: u64, words: controls.RowWords, wide: f32) {
+    let p = places[ix]
+    let song = s.bands[p.band].songs[p.song]
+    let key = row_key(song.folder)
+    let look = s.look.controls_for(song.title, s.less_motion)
+    let folder = song.folder.clone()
+    controls.media_row(mut v, key, s.song_row(p), words, look, wide) { action => .Row { folder: folder.clone(), action } }
+    if s.can_use(p) { mark(mut v, controls.media_sound_id(v.scope_id(), key), .Song { ix }, "") }
+}
+
+/// One row per song in `places`, below the names of the columns with `head`. Only the rows that can
+/// be seen are drawn, and the one that has the keyboard: `ui` would take the keyboard from a row
+/// that is not drawn. `scrolled` is how far the list is above the top of what scrolls it, less than
+/// 0 while it is below.
+pub fn song_rows(mut v: ui.View<Msg>, s: App, places: Vec<Place>, wide: f32, scrolled: f32, head: bool) {
     let words = song_words(s)
     let step = controls.MEDIA_ROW_HEIGHT
-    let (from, to) = seen_rows(places.len(), step, s.size.h, scrolled)
+    let count = places.len()
+    let (from, to) = seen_rows(count, step, s.size.h, scrolled)
+    let kept: Option<u64> = if s.focus is .Song { ix } && ix < count && (ix < from || ix >= to) { Option.Some(ix) } else { Option.None }
     v.col("song rows", ui.Box { w: .Fixed(wide) }) { mut v =>
-        controls.media_head(mut v, "head", words, s.look.controls_for(s.say(.ColumnTitle), s.less_motion), wide)
-        v.rect("above", ui.Box { h: .Fixed(step * from.to_f32()) })
-        for ix in from..to {
-            let p = places[ix]
-            let song = s.bands[p.band].songs[p.song]
-            let key = row_key(song.folder)
-            let look = s.look.controls_for(song.title, s.less_motion)
-            let folder = song.folder.clone()
-            controls.media_row(mut v, key, s.song_row(p), words, look, wide) { action => .Row { folder: folder.clone(), action } }
-            if s.can_use(p) { mark(mut v, controls.media_sound_id(v.scope_id(), key), .Song { ix }, "") }
+        mark(mut v, v.scope_id(), .SongRows, "")
+        if head { song_head(mut v, s, wide) }
+        // Room for the rows that are left out, with the row in focus where it belongs.
+        let above = from
+        if kept is .Some(k) && k < from {
+            v.rect("before kept", ui.Box { h: .Fixed(step * k.to_f32()) })
+            song_line(mut v, s, places, k, words, wide)
+            above = from - k - 1
         }
-        v.rect("below", ui.Box { h: .Fixed(step * (places.len() - to).to_f32()) })
+        v.rect("above", ui.Box { h: .Fixed(step * above.to_f32()) })
+        for ix in from..to { song_line(mut v, s, places, ix, words, wide) }
+        let below = count - to
+        if kept is .Some(k) && k >= to {
+            v.rect("until kept", ui.Box { h: .Fixed(step * (k - to).to_f32()) })
+            song_line(mut v, s, places, k, words, wide)
+            below = count - k - 1
+        }
+        v.rect("below", ui.Box { h: .Fixed(step * below.to_f32()) })
     }
 }
 
-/// About how far down the rows of the page of a band begin.
-pub const BAND_ROWS_TOP: f32 = 400.0
-
-/// How high the column names and rows before the row at `ix` are.
+/// How far below the first row the row at `ix` is.
 pub fn song_top(ix: u64) -> f32 { controls.MEDIA_ROW_HEIGHT * ix.to_f32() }
 
 /// What the filter bar shows.
@@ -237,14 +259,18 @@ pub fn songs_page(mut v: ui.View<Msg>, s: App, wide: f32) {
             mark(mut v, controls.filter_search_id(scope, "filters"), .Search, "")
             for ix in 0..FILTER_MENUS { mark(mut v, controls.filter_menu_id(scope, "filters", ix), .FilterChip { ix }, "") }
             mark(mut v, controls.filter_toggle_id(scope, "filters", 0), .Missing, "")
-            v.scroll("list", ui.Box { h: .Fill }) { mut v =>
-                mark(mut v, v.scope_id(), .PageScroll, "")
-                if places.is_empty() {
-                    nothing(mut v, s, inner, .NoMatchTitle, .NoMatchLine, true)
-                } else {
-                    song_rows(mut v, s, places, inner, s.scrolls.page)
+            // The names of the columns stay above the rows.
+            v.col("table", ui.Box { h: .Fill }) { mut v =>
+                if !places.is_empty() { song_head(mut v, s, inner) }
+                v.scroll("list", ui.Box { h: .Fill }) { mut v =>
+                    mark(mut v, v.scope_id(), .PageScroll, "")
+                    if places.is_empty() {
+                        nothing(mut v, s, inner, .NoMatchTitle, .NoMatchLine, true)
+                    } else {
+                        song_rows(mut v, s, places, inner, s.scrolls.page, false)
+                    }
+                    v.rect("foot", ui.Box { h: .Fixed(pad) })
                 }
-                v.rect("foot", ui.Box { h: .Fixed(pad) })
             }
         }
     }
@@ -277,4 +303,10 @@ pub fn filter_layer(mut v: ui.View<Msg>, s: App) {
     let scope = v.scope_id()
     for ix in 0..s.menu_lines(open) { mark(mut v, controls.filter_item_id(scope, "filter menu", ix), .FilterItem { ix }, "") }
     mark(mut v, controls.filter_list_id(scope, "filter menu"), .FilterScroll, "")
+    // The control binds Up, Down, Tab and Escape. Home and End cross a long menu at once. `ui` hears
+    // no key from behind the menu, so they are bound in an empty layer that comes after it.
+    v.stack("menu keys", ui.Box { w: .Fixed(0.0), h: .Fixed(0.0), style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        v.key(.Home, ui.Mods {}, .Rove { to: .First })
+        v.key(.End, ui.Mods {}, .Rove { to: .Last })
+    }
 }

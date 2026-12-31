@@ -88,7 +88,7 @@ priv fn App.uncover(mut s: App, mut w: ui.Scene<Msg>, spot: Spot) -> bool {
         .OpenBand { ix } => (s.card_top(ix), s.scrolls.page),
         .AddCard => (s.card_top(s.bands.len()), s.scrolls.page),
         // On the page of a band the rows begin further down, and `reveal` does the rest.
-        .Song { ix } => (song_top(ix) + (if s.page is .Songs { 0.0 } else { BAND_ROWS_TOP }), s.scrolls.page),
+        .Song { ix } => (song_top(ix) + (if s.page is .Songs { 0.0 } else { s.rows_top }), s.scrolls.page),
         _ => return false,
     }
     scroll(mut w, id, y - at)
@@ -119,6 +119,13 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
         s.fields_high = fields
         changed = true
     }
+    // The rows of a band begin below its line-up, however long that is. The list has to know where,
+    // to draw the rows that are in view.
+    if s.id_of(.SongRows) is .Some(rows) { if s.id_of(.PageColumn) is .Some(column) {
+        if w.rect_of(rows) is .Some(r) { if w.rect_of(column) is .Some(c) {
+            if r.y - c.y != s.rows_top { s.rows_top = r.y - c.y; changed = true }
+        } }
+    } }
     // A message makes the page lower. What had the keyboard and was in view stays there.
     if s.id_of(.PageScroll) is .Some(id) { if w.rect_of(id) is .Some(r) {
         let old = r.y + s.page_high
