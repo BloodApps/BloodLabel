@@ -27,7 +27,7 @@ priv fn browser_page(done: bool) -> str {
         ":root{color-scheme:dark light;${colours(t.dark)}}",
         "@media (prefers-color-scheme:light){:root{${colours(t.light)}}}",
         "body{margin:0;min-height:100vh;display:flex;flex-direction:column;background:var(--bg);color:var(--text);",
-        "font:17px/1.55 Archivo,system-ui,sans-serif}",
+        "font:17px/1.55 Inter,system-ui,sans-serif}",
         "header{padding:24px 32px;font-size:26px;font-weight:700}header b{color:var(--accent)}",
         "main{flex:1;display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:56px;padding:24px 32px 96px}",
         "svg{width:min(260px,70vw);height:auto}.disc{fill:#000;stroke:var(--line)}.groove{fill:none;stroke:#3b3a36}",
