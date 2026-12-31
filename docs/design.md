@@ -115,6 +115,8 @@ Sizes are in points. **[app]** applies to all of them, unless a field is named.
 A window narrower than 600 points has its own layout, approved by the owner on 2026-12-31 in [the phone screens](https://claude.ai/artifact/XeMyrKMFB6Xep49rKQZgKn) (private). Wider windows are as above. **[app]** applies to all sizes here.
 
 - **Frame:** a top bar (56 high, `side`), the page, the player and three tabs. The top bar holds "BloodLabel.", on the page of a band an arrow with "Label roster" / "Übersicht" instead. The tabs (72 high) are Label roster, All songs and Settings, each with an icon over its name; the selected one is `raised` with an edge in `side_text`. There is no side bar, no menu of bands and no second button for a new band.
+- **Whole screen:** the app has no bar of Android above or below it. The navigation bar comes with a swipe from the edge and goes again by itself. Beside a camera in the top edge is an empty strip in `side`, and everything else starts below it (`App.top_inset`).
+- **App icon:** a drop in the red of Vein with a record in it, on anthracite (`android/res`).
 - **Back key:** Android's back key closes the topmost menu or dialog, else leads to the roster. On the roster it leaves the app.
 - **Page:** padding `m`. The title is 28. The button of a header fills the line.
 - **Roster:** title, the three numbers in one line with their words beside them, "Sign a new band" over the whole width, "Roster", then one card per line. The whole card opens the band, so it has no button, and its text has two lines.
