@@ -59,9 +59,16 @@ mkdir -p "$out/apk/lib/arm64-v8a" "$out/apk/assets/fonts"
 so="$out/apk/lib/arm64-v8a/libapp.so"
 blood build phone.main --emit cdylib --target android-arm64 -o "$so"
 "$llvm/llvm-strip" --strip-unneeded "$so"
-# A symbol of ours that nothing defines would only show as a crash on the phone.
-if "$llvm/llvm-nm" -D --undefined-only "$so" | grep -E ' (blood_|bl_)'; then
-  echo "libapp.so misses these symbols" >&2
+# A symbol that no library of Android has would only show as a crash at the start on the phone. So
+# every symbol the file asks for must be in one of the libraries it names, as Android 9 has them.
+sysroot="$ndk/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/28"
+"$llvm/llvm-readelf" -d "$so" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | while read -r lib; do
+  "$llvm/llvm-nm" -D --defined-only "$sysroot/$lib"
+done | awk '{ sub(/@.*/, "", $NF); print $NF }' | sort -u > "$out/provided"
+"$llvm/llvm-nm" -D --undefined-only "$so" | awk '$(NF-1) == "U" { sub(/@.*/, "", $NF); print $NF }' | sort -u > "$out/wanted"
+if [ -n "$(comm -23 "$out/wanted" "$out/provided")" ]; then
+  echo "libapp.so asks for symbols that Android 9 does not have:" >&2
+  comm -23 "$out/wanted" "$out/provided" >&2
   exit 1
 fi
 "$llvm/llvm-nm" -D --defined-only "$so" | grep -q ' ANativeActivity_onCreate$' || { echo "libapp.so has no entry for Android" >&2; exit 1; }

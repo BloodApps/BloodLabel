@@ -19,6 +19,9 @@ const FACE_HEADING: u8 = 18
 const FACE_SMALL_HEADING: u8 = 19
 const FACE_SPARE: u8 = 20
 
+/// The longest text that the keyboard of Android may hold for a field, in bytes.
+const KEYBOARD_BYTES: u32 = 4096
+
 /// How many rounds of jobs and answers one event may take. An answer can ask for a new job.
 const ROUNDS: u64 = 8
 
@@ -59,14 +62,13 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
     provide { ui.WindowHost, std.sys.FsSys, std.sys.SystemFs } {
         if !phone.fonts { load_fonts(mut phone, handle) }
         if reduce_motion { phone.app.less_motion = true }
-        if kind == ui.engine.EV_TICK {
-            tick(mut phone, handle, now_ns)
-        } else {
-            let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
-            ui.android.route_with(mut phone.surface.inner.window, mut phone.app, ev, app.draw, app.on)
-            do_jobs(mut phone.app)
-        }
-        let flags = phone.surface.requests(0, false)
+        let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
+        // The window takes every event, also the one for the next picture, which moves its clock.
+        ui.android.route_with(mut phone.surface.inner.window, mut phone.app, ev, app.draw, app.on)
+        if do_jobs(mut phone.app) { phone.surface.inner.window.invalidate() }
+        if kind == ui.engine.EV_TICK { tick(mut phone, handle, now_ns) }
+        let keyboard: u32 = if is_field(phone.app.focus) { KEYBOARD_BYTES } else { 0u32 }
+        let flags = phone.surface.requests(keyboard, false)
         // Messages go away by themselves and tooltips come by themselves, so go on drawing then.
         if phone.app.movement.is_moving() || phone.app.is_flowing() || !phone.app.notes.is_empty() {
             flags = flags | ui.android.REQ_WANTS_FRAME
@@ -79,7 +81,6 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
 /// Moves on in time and draws the picture.
 priv fn tick(mut p: Phone, handle: u64, now_ns: u64) needs { ui.WindowHost, std.sys.Fs } {
     let moving = p.app.tick(now_ns)
-    do_jobs(mut p.app)
     if p.app.restyle {
         p.app.restyle = false
         load_fonts(mut p, handle)
@@ -89,11 +90,16 @@ priv fn tick(mut p: Phone, handle: u64, now_ns: u64) needs { ui.WindowHost, std.
     app.fit(mut p.app, mut p.surface.inner.window) { text =>
         ui.WindowHost.measure_text(handle, std.bytes.of_str(text).view_of(), font.size_pt, font.face.to_u64(), [])
     }
-    if moving { p.surface.inner.window.invalidate() }
+    if do_jobs(mut p.app) || moving { p.surface.inner.window.invalidate() }
     p.surface.frame_with(p.app, handle, app.draw)
     if app.settle(mut p.app, mut p.surface.inner.window) {
         p.surface.inner.window.invalidate()
     }
+}
+
+/// Whether the part with the keyboard is a field to type into, so that Android shows its keyboard.
+priv fn is_field(spot: app.Spot) -> bool {
+    spot is .Name || spot is .About || spot is .Path || spot is .Key || spot is .Address || spot is .Search
 }
 
 priv fn load_fonts(mut p: Phone, handle: u64) needs { ui.WindowHost } {
@@ -117,8 +123,9 @@ priv fn missing(mut s: app.App, english: str, german: str) {
     let _ = s.notify(.Warn, move text)
 }
 
-/// Does what the app wrote down. On the desktop, tasks of their own do this.
-priv fn do_jobs(mut s: app.App) needs { std.sys.Fs } {
+/// Does what the app wrote down. On the desktop, tasks of their own do this. Says whether there was
+/// anything, so that the picture has to be drawn again.
+priv fn do_jobs(mut s: app.App) -> bool needs { std.sys.Fs } {
     let rounds: u64 = 0
     while rounds < ROUNDS && !(s.jobs.is_empty() && s.suno_jobs.is_empty() && s.writer_jobs.is_empty() && s.folder_jobs.is_empty() && s.orders.is_empty()) {
         rounds += 1
@@ -159,4 +166,5 @@ priv fn do_jobs(mut s: app.App) needs { std.sys.Fs } {
         }
     }
     s.clip = .None
+    rounds > 0
 }
