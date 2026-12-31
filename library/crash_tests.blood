@@ -157,6 +157,24 @@ test "create_artist survives a power cut" {
     provide { std.sim.SimDisk, std.sys.SimFs, CreateArtistCut } { assert survives()? }
 }
 
+layer CopyArtistCut: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } { try { let _ = one_artist()? } catch { _ => fail cut() } }
+    fn run() fails { std.sys.IoError } {
+        try {
+            let artist = first_artist()?
+            let _ = Library.open("/l")?.copy_artist(artist, "B")?
+        } catch { _ => fail cut() }
+    }
+    fn verify() -> bool fails { std.sys.IoError } {
+        let kept = has_artists([["A"], ["A", "B"]])?
+        kept && std.sys.Fs.exists("/l/A/artist.json")? && std.sys.Fs.exists("/l/B")? == std.sys.Fs.exists("/l/B/songs")?
+    }
+}
+
+test "copy_artist survives a power cut" {
+    provide { std.sim.SimDisk, std.sys.SimFs, CopyArtistCut } { assert survives()? }
+}
+
 layer SaveCut: std.sim.CutSweepTarget needs { std.sys.Fs } {
     fn setup() fails { std.sys.IoError } { try { let _ = one_artist()? } catch { _ => fail cut() } }
     fn run() fails { std.sys.IoError } {

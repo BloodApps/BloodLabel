@@ -4,6 +4,7 @@
 
 ### Changed
 
+- The player bar is BloodTheme's music player. Play, pause, seeking, the states and the languages work as before.
 - The calmer look of the new BloodTheme: nearly neutral surfaces, smaller text, buttons and corners, and the font Inter in all themes but X-ray.
 
 ### Added

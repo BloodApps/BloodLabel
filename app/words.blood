@@ -256,6 +256,8 @@ pub enum Text {
     Pause,
     PlayAgain,
     Position,
+    /// Between the two times of the player, for a screen reader.
+    PlayerOf,
     // Messages.
     Signed,
     NoSpeaker,
@@ -753,6 +755,7 @@ pub fn Text.both(t: Text) -> (str, str) {
         .Pause => ("Pause", "Pause"),
         .PlayAgain => ("Play again", "Nochmal abspielen"),
         .Position => ("Position in the song", "Stelle im Song"),
+        .PlayerOf => ("of", "von"),
 
         .Signed => ("{band} is signed.", "{band} ist unter Vertrag."),
         .NoSpeaker => ("No speaker found. The song goes on when one is back.", "Kein Lautsprecher gefunden. Der Song läuft weiter, sobald einer da ist."),

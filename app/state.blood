@@ -459,7 +459,7 @@ pub fn App.is_phone(s: App) -> bool { s.size.w < PHONE_BELOW }
 
 /// How high the player is. The first start on a phone has none.
 pub fn App.player_high(s: App) -> f32 {
-    if !s.is_phone() { PLAYER_HIGH } else if s.setup { 0.0 } else if s.deck.state is .Idle { PHONE_IDLE_HIGH } else { PHONE_PLAYER_HIGH }
+    if s.is_phone() && s.setup { 0.0 } else { PLAYER_HIGH }
 }
 
 /// The room around the content of a page.

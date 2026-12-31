@@ -259,6 +259,71 @@ test "other things in the folder" {
     }
 }
 
+test "copy an artist without its songs" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let band = Artist { name: "The Paper Boats", kind: .Band, bio: "Two voices.", style: "Folk", members: [Member { name: "Mira Muster", role: "drums" }], colours: ["#5fbf8a"] }
+        let artist = lib.create_artist(band.clone())?
+        let picture: Vec<u8> = [0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n', 'o', 'n', 'e']
+        lib.set_picture(artist, picture.view_of())?
+        by_hand("${artist.folder()}/notes.txt", "mine")?
+        let song = lib.create_song(artist, Song { title: "Paper Boats" })?
+        let copy = lib.copy_artist(artist, "The Paper Boats again")?
+        assert copy.value.name == "The Paper Boats again"
+        assert copy.value.kind == .Band && copy.value.bio == "Two voices." && copy.value.style == "Folk"
+        assert copy.value.members.len() == 1 && copy.value.members[0].name == "Mira Muster"
+        assert copy.value.colours == ["#5fbf8a"]
+        assert copy.folder() == "/l/The Paper Boats again"
+        assert std.sys.Fs.read("/l/The Paper Boats again/picture.png")? == picture
+        assert std.sys.Fs.read_text("/l/The Paper Boats again/notes.txt")? == "mine"
+        assert std.sys.Fs.list("/l/The Paper Boats again/songs")?.is_empty()
+        assert std.sys.Fs.exists("${song.folder()}/song.json")?
+        assert artist_names(lib)? == ["The Paper Boats", "The Paper Boats again"]
+        assert lib.artists()?.entries[0].value == band
+        assert is_tidy()?
+    }
+}
+
+test "copy keeps keys that the app does not know" {
+    provide { std.sys.MemFs } {
+        by_hand("/l/Mira/artist.json", r#"{"format":1,"name":"Mira","note":[1.50]}"#)?
+        std.sys.Fs.make_dir_all("/l/Mira/songs")?
+        let artist = first_artist()?
+        let copy = Library.open("/l")?.copy_artist(artist, "Mia")?
+        assert copy.value.name == "Mia"
+        let text = std.sys.Fs.read_text("/l/Mia/artist.json")?
+        assert text.contains("\"note\": [\n    1.50\n  ]")
+        assert text.contains("\"name\": \"Mia\"")
+        assert std.sys.Fs.read_text("/l/Mira/artist.json")?.contains("Mira")
+        assert is_tidy()?
+    }
+}
+
+test "copy when the name is taken" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        let copy = lib.copy_artist(artist, "Mira Muster")?
+        assert copy.folder() == "/l/Mira Muster (2)"
+        assert copy.value.name == "Mira Muster"
+        assert artist_names(lib)? == ["Mira Muster", "Mira Muster"]
+    }
+}
+
+test "copy leaves a picture that is a link" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(mira())?
+        let picture: Vec<u8> = [0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n']
+        std.sys.Fs.write("/elsewhere.png", picture)?
+        std.sys.Fs.symlink("/elsewhere.png", "${artist.folder()}/picture.png")?
+        let copy = lib.copy_artist(artist, "Mia Muster")?
+        assert lib.picture(copy)?.is_none()
+        assert !std.sys.Fs.exists("/l/Mia Muster/picture.png")?
+        assert std.sys.Fs.read_link("${artist.folder()}/picture.png")? == "/elsewhere.png"
+    }
+}
+
 test "delete and undo an artist" {
     provide { std.sys.MemFs } {
         let lib = Library.create("/l")?
