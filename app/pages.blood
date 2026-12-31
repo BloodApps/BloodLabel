@@ -32,10 +32,21 @@ pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
 /// The header of a page: tag, title, one line, and a button on the right, or below if there is no
 /// room beside the text. Then a line. On a phone the title is smaller and the button fills the line.
 pub fn header(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str, line: str, action: Option<(Spot, Text)>) {
+    let actions: Vec<(Spot, Text)> = []
+    if action is .Some((spot, t)) { actions.push((spot, t)) }
+    header_with(mut v, s, wide, label, name, line, actions)
+}
+
+/// The header of a page with any number of buttons, from the left. Where they stand below the text,
+/// a phone gives each its own line.
+pub fn header_with(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str, line: str, actions: Vec<(Spot, Text)>) {
     let l = s.look
     let (u, m, gap) = (l.d.space.s.to_f32(), l.d.space.m.to_f32(), l.d.space.l.to_f32())
-    let reach = if action is .Some((_, t)) { button_wide(mut v, s, s.say(t)) } else { 0.0 }
-    // The gap comes twice: on both sides of the empty room between text and button.
+    let widths: Vec<f32> = []
+    for (_, t) in actions { widths.push(button_wide(mut v, s, s.say(t))) }
+    let reach: f32 = 0.0
+    for i in 0..widths.len() { reach += widths[i] + if i > 0 { u } else { 0.0 } }
+    // The gap comes twice: on both sides of the empty room between text and buttons.
     let room = wide - reach - gap * 2.0
     let beside = reach > 0.0 && room >= 480.0
     let text = std.f32.min(if beside { room } else { wide }, TEXT_WIDE)
@@ -48,17 +59,39 @@ pub fn header(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str, lin
                 if !line.is_empty() { write(mut v, s, "line", line, .Text, l.p.quiet) }
             }
             v.spacer("room", .Fill, .Hug)
-            if beside { if action is .Some((spot, t)) { button(mut v, s, spot, "action", s.say(t), leads(spot)) } }
+            if beside {
+                v.row("actions", ui.Box { w: .Fixed(reach), gap: u }) { mut v =>
+                    for i in 0..actions.len() {
+                        let (spot, t) = actions[i]
+                        button(mut v, s, spot, "action$i", s.say(t), leads(spot))
+                    }
+                }
+            }
         }
-        if !beside {
-            if action is .Some((spot, t)) { button_sized(mut v, s, spot, "action", s.say(t), leads(spot), if s.is_phone() { wide } else { reach }) }
+        if !beside && !actions.is_empty() {
+            let below = ui.Box { gap: u }
+            if s.is_phone() {
+                v.col("actions below", below) { mut v =>
+                    for i in 0..actions.len() {
+                        let (spot, t) = actions[i]
+                        button_sized(mut v, s, spot, "action$i", s.say(t), leads(spot), wide)
+                    }
+                }
+            } else {
+                v.row("actions below", below) { mut v =>
+                    for i in 0..actions.len() {
+                        let (spot, t) = actions[i]
+                        button(mut v, s, spot, "action$i", s.say(t), leads(spot))
+                    }
+                }
+            }
         }
         divider(mut v, "divider", l.d.line_width.to_f32(), l.p.text)
     }
 }
 
 // Whether the button of a header is what the page is for, and so has the accent.
-priv fn leads(spot: Spot) -> bool { !(spot is .ClearFilters || spot is .DropBand || spot is .EmptyTrash) }
+priv fn leads(spot: Spot) -> bool { !(spot is .ClearFilters || spot is .DropBand || spot is .EmptyTrash || spot is .EditBand) }
 
 /// The font of the title of a page.
 pub fn App.title_font(s: App, text: str) -> ui.Font {
@@ -268,7 +301,9 @@ priv fn empty_roster(mut v: ui.View<Msg>, s: App, wide: f32) {
 
 priv fn band_page(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
     let l = s.look
-    header(mut v, s, wide, b.genre, b.name, b.about, .Some((.DropBand, .DropBand)))
+    let actions: Vec<(Spot, Text)> = [(.DropBand, .DropBand)]
+    if !b.solo { actions = [(.EditBand, .EditBandLabel), (.DropBand, .DropBand)] }
+    header_with(mut v, s, wide, b.genre, b.name, b.about, actions)
     if !b.solo { lineup(mut v, s, b, wide) }
     write(mut v, s, "songs", s.say(.Songs), .Title, l.p.text)
     v.describe_heading()

@@ -18,6 +18,14 @@ pub struct Band {
     pub songs: Vec<ListedSong> = [],
 }
 
+/// The words about a band that its form changes.
+@derive(Eq, Show)
+pub struct BandWords {
+    pub name: str,
+    pub genre: str = "",
+    pub about: str = "",
+}
+
 /// Something to do on the disk.
 @derive(Eq, Show)
 pub enum Job {
@@ -28,6 +36,9 @@ pub enum Job {
     /// Change the member `before` of the band in the folder `band` of the label in `folder` to
     /// `member`, or add `member` if there is no `before`. `place` is where `before` stood.
     PutMember { folder: str, band: str, before: Option<library.Member>, place: u64, member: library.Member },
+    /// Change the words about the band in the folder `band` of the label in `folder` from `before`
+    /// to `after`. With `rename` the folder gets the new name too.
+    EditBand { folder: str, band: str, before: BandWords, after: BandWords, rename: bool },
     /// Write the settings file.
     Save { path: str, text: str },
     /// The end of the first start: create the label folder, then write the settings file.
@@ -67,6 +78,9 @@ pub enum Answer {
     /// The band with the new or changed member.
     MemberSaved { band: Band },
     MemberNotSaved,
+    /// The band that was in the folder `was`, with its new words.
+    BandSaved { was: str, band: Band },
+    BandNotSaved,
     /// The settings file was written.
     Saved,
     /// It could not be written.
@@ -139,6 +153,7 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Fs } {
             if made is .Some(entry) { .Signed { band: band_of(lib, entry).0 } } else { .NotSigned }
         }
         .PutMember { folder, band, before, place, member } => put_member(folder, band, before, place, move member),
+        .EditBand { folder, band, before, after, rename } => edit_band(folder, band, before, move after, rename),
         .Save { path, text } => if write_settings(path, text) { .Saved } else { .SaveFailed },
         .SetUp { folder, path, text } => {
             let (made, saved) = open_and_keep(folder, path, text)
@@ -267,6 +282,35 @@ priv fn band_of(lib: library.Library, entry: library.Entry<library.Artist>) -> (
         songs
     }
     (band, damaged)
+}
+
+// Saves the words about a band. Somebody else may have changed them on the disk since the form was
+// filled in: then nothing is written.
+fn edit_band(folder: str, band: str, before: BandWords, move after: BandWords, rename: bool) -> Answer needs { std.sys.Fs } {
+    let .Ok(lib) = try library.Library.open(folder) else { return .BandNotSaved }
+    let .Ok(found) = try lib.artists() else { return .BandNotSaved }
+    for entry in found.entries {
+        if entry.folder() != band { continue }
+        let a = entry.value
+        if a.name != before.name || a.style != before.genre || a.bio != before.about { return .BandNotSaved }
+        let changed = entry.clone()
+        changed.value.name = after.name.clone()
+        changed.value.style = after.genre.clone()
+        changed.value.bio = after.about.clone()
+        let done: Option<()> = if rename { try lib.rename_artist(mut changed) } else { try lib.save(mut changed) }
+        if done is .Some(_) { return .BandSaved { was: band.clone(), band: band_of(lib, changed).0 } }
+        // Naming the folder comes second and can fail alone, or only its last step. Then the words
+        // are on the disk, in the old folder or in the new one.
+        let moved = changed.folder()
+        let .Ok(again) = try lib.artists() else { return .BandNotSaved }
+        for other in again.entries {
+            if (other.folder() == band || other.folder() == moved) && other.value.name == after.name && other.value.style == after.genre && other.value.bio == after.about {
+                return .BandSaved { was: band.clone(), band: band_of(lib, other.clone()).0 }
+            }
+        }
+        return .BandNotSaved
+    }
+    .BandNotSaved
 }
 
 /// Up to two letters for a badge: the first ones of the first and the last word.

@@ -1422,3 +1422,69 @@ test "a role from the file that the form does not offer stays a choice" {
     let d = MemberDraft.of("/l/0", library.Member { name: "Ada Example", role: "Fiddle" })
     assert d.roles() == ["Vocals", "Guitar", "Bass", "Drums", "Keys", "Fiddle"] && !d.has_voice() && d.is_untouched()
 }
+
+// The words about a band.
+
+test "a band is edited with the keyboard, and its page follows the new folder" {
+    let s = label(2)
+    let d = desk(WINDOW)
+    s.page = .Band { folder: "/l/0" }
+    d.turn(mut s)
+    s.go_to(.EditBand)
+    d.run(mut s)
+    d.key(mut s, .Enter)
+    assert s.dialog == .Some(.NewBand) && s.focus == .Name && s.draft.name.value == "Band 100"
+    assert shows(d, s, .EditBandLabel) && !shows(d, s, .NewTitle) && s.draft.is_untouched()
+    // Nothing changed, so it just closes.
+    d.key(mut s, .Escape)
+    assert s.dialog is .None && s.focus == .EditBand
+    d.key(mut s, .Enter)
+    d.send(mut s, .Commit { text: " again" })
+    d.key(mut s, .Escape)
+    assert s.dialog == .Some(.Discard)
+    d.click(mut s, .KeepWriting)
+    d.click(mut s, .Sign)
+    let .EditBand { folder, band, before, after, rename } = s.jobs.pop()? else { assert false; return }
+    assert folder == "/l" && band == "/l/0" && before.name == "Band 100" && after.name == "Band 100 again" && rename
+    assert after.genre == before.genre && after.about == before.about
+    let saved = Band { folder: "/l/Band 100 again", name: "Band 100 again" }
+    s.answer(.BandSaved { was: "/l/0", band: saved })
+    d.turn(mut s)
+    assert s.dialog is .None && !s.draft.saving && s.open_band() is .Some(ix) && s.bands[ix].name == "Band 100 again" && s.bands.len() == 2
+    assert s.focus == .EditBand
+}
+
+test "a band that was not saved stays in the form, and a new band starts empty after it" {
+    let s = label(1)
+    let d = desk(WINDOW_MIN)
+    s.page = .Band { folder: "/l/0" }
+    d.turn(mut s)
+    d.click(mut s, .EditBand)
+    d.send(mut s, .Commit { text: "s" })
+    d.click(mut s, .Sign)
+    s.jobs.clear()
+    s.answer(.BandNotSaved)
+    d.turn(mut s)
+    assert s.dialog == .Some(.NewBand) && s.draft.failed && !s.draft.saving && s.draft.name.value == "Band 100s"
+    assert shows(d, s, .BandNotSaved)
+    d.click(mut s, .Cancel)
+    d.click(mut s, .Discard)
+    s.page = .Roster
+    d.turn(mut s)
+    d.click(mut s, .SignNew)
+    assert s.draft.editing is .None && s.draft.name.value.is_empty()
+}
+
+test "the folder of a band keeps its name while one of its songs is in the player" {
+    let s = label(1)
+    s.page = .Band { folder: "/l/0" }
+    s.bands[0].songs = [ListedSong { folder: "/l/0/songs/One", title: "One" }]
+    assert !s.in_use("/l/0")
+    s.deck.path = "/l/0/songs/One/song.mp3"
+    assert s.in_use("/l/0")
+    // The player bar still gets the new name.
+    s.deck.band = "Band 100"
+    let songs = s.bands[0].songs.clone()
+    s.band_saved("/l/0", Band { folder: "/l/0", name: "New", songs })
+    assert s.deck.band == "New"
+}

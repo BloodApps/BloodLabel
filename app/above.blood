@@ -23,7 +23,7 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
             }) }) { mut v =>
                 v.describe_dialog()
                 match which {
-                    .NewBand => { v.describe_label(s.say(.NewTitle)); new_band(mut v, s, wide - pad * 2.0, pad) }
+                    .NewBand => { v.describe_label(s.band_title()); new_band(mut v, s, wide - pad * 2.0, pad) }
                     .Member => { v.describe_label(s.member_title()); member_form(mut v, s, wide - pad * 2.0, pad) }
                     .Discard => { v.describe_label(s.say(.DiscardTitle)); discard(mut v, s, pad) }
                     .Theme => { v.describe_label(s.say(.ThemeTitle)); theme_dialog(mut v, s, wide - pad * 2.0, pad) }
@@ -54,7 +54,7 @@ priv fn full_dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
         shortcuts(mut v, s)
         v.col("panel", ui.Box { h: .Fill }) { mut v =>
             v.describe_dialog()
-            v.describe_label(if which == .Member { s.member_title() } else { s.say(.NewTitle) })
+            v.describe_label(if which == .Member { s.member_title() } else { s.band_title() })
             v.col("top", ui.Box { h: .Fixed(PHONE_TOP_HIGH), style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
                 v.row("items", ui.Box { h: .Fill, align: .Center, gap: 12.0, pad: ui.Insets.xy(m, 0.0) }) { mut v =>
                     let b = Shape { w: .Fixed(high), h: high, hover: .Some(l.p.raised), radius: l.d.corners.medium.to_f32(), ring: l.p.side_text }
@@ -98,6 +98,9 @@ pub fn rows_of(widths: Vec<f32>, wide: f32, gap: f32) -> Vec<u64> {
     out
 }
 
+// The heading of the form of a band.
+priv fn App.band_title(s: App) -> str { s.say(if s.draft.editing is .Some(_) { .EditBandLabel } else { .NewTitle }) }
+
 priv fn new_band(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     let l = s.look
     let d = s.draft
@@ -116,10 +119,13 @@ priv fn new_band(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     // The ring of the first and last field needs room inside the part that scrolls.
     let room: f32 = 5.0
     let list = std.f32.max(std.f32.min(fields + room * 2.0, s.size.h - DIALOG_ROOM * 2.0 - around), 80.0)
+    let editing = d.editing is .Some(_)
+    let title = s.band_title()
+    let done = s.say(if editing { .Save } else { .SignBand })
     v.col("title", ui.Box { pad: side }) { mut v =>
-        let _ = write_lines(mut v, "title", s.say(.NewTitle), l.font(.Title, s.say(.NewTitle)), l.p.text, wide, 3)
+        let _ = write_lines(mut v, "title", title, l.font(.Title, title), l.p.text, wide, 3)
         v.describe_heading()
-        write(mut v, s, "line", s.say(.NewLine), .Text, l.p.quiet)
+        write(mut v, s, "line", s.say(if editing { .EditBandLine } else { .NewLine }), .Text, l.p.quiet)
     }
     v.scroll("fields", ui.Box { h: if s.is_phone() { .Fill } else { .Fixed(list) } }) { mut v =>
         mark(mut v, v.scope_id(), .DialogScroll, "")
@@ -144,18 +150,18 @@ priv fn new_band(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
             }
         }
     }
-    if d.failed { v.col("failed", ui.Box { pad: side }) { mut v => write(mut v, s, "text", s.say(.NotSigned), .Small, l.p.bad); v.describe_live_polite() } }
+    if d.failed { v.col("failed", ui.Box { pad: side }) { mut v => write(mut v, s, "text", s.say(if editing { .BandNotSaved } else { .NotSigned }), .Small, l.p.bad); v.describe_live_polite() } }
     v.row("buttons", ui.Box { pad: side }) { mut v =>
         if s.is_phone() {
             let cancel = button_wide(mut v, s, s.say(.Cancel))
             let gap = l.d.space.s.to_f32()
             button_sized(mut v, s, .Cancel, "cancel", s.say(.Cancel), false, cancel)
             v.spacer("room", .Fixed(gap), .Hug)
-            button_sized(mut v, s, .Sign, "sign", s.say(.SignBand), true, std.f32.max(wide - cancel - gap, 1.0))
+            button_sized(mut v, s, .Sign, "sign", done, true, std.f32.max(wide - cancel - gap, 1.0))
         } else {
             button(mut v, s, .Cancel, "cancel", s.say(.Cancel), false)
             v.spacer("room", .Fill, .Hug)
-            button(mut v, s, .Sign, "sign", s.say(.SignBand), true)
+            button(mut v, s, .Sign, "sign", done, true)
         }
     }
 }
