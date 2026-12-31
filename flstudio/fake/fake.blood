@@ -50,6 +50,11 @@ pub enum Fault {
     /// A dialog with this title opens right after the next hello was answered, until `Setting.Waits`
     /// ends it.
     DialogAfterHello { title: str },
+    /// The same, but only after the hello after the next one.
+    DialogAfterNextHello { title: str },
+    /// A dialog with this title opens right after the script has run the next change, until
+    /// `Setting.Waits` ends it.
+    DialogAfterChange { title: str },
     /// The next FL Studio that starts ends at once.
     EndsAtOnce,
     /// The next file that is handed to a running FL Studio gets lost.
@@ -90,6 +95,11 @@ pub enum Setting {
     Idle { ms: u64 },
     /// FL Studio gives the script time also while a dialog is open. At first it does not.
     IdlesInDialogs,
+    /// FL Studio calls it safe to change something also while a dialog is open, as it does with
+    /// File > Open.
+    SafeInDialogs,
+    /// Dialogs leave the main window switched on, as a window of FL Studio's own may.
+    DialogsLeaveMain,
     /// Every message to FL Studio comes back to us, too, as if somebody had connected our two ports.
     Echo,
     /// A pattern that is in use, from 1 to 999. A beat has four steps.
@@ -112,6 +122,8 @@ pub enum Setting {
     NeverStarted,
     /// Whether opened projects have a song title, which the window then shows instead of the file.
     Title { hides_name: bool },
+    /// FL Studio does not tell the script when it loads a project.
+    NoLoadEvents,
     /// How long FL Studio needs from now on until it answers after a start, and to open a project.
     Loading { ms: u64 },
     /// How long it takes to save a project, and to end after the window was asked to close.
@@ -279,13 +291,15 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
     fn set(what: Setting) {
         let now = std.sys.Clock.now()
         state.with { mut s => match what {
-            .Waits { .. } | .Api { .. } | .Track { .. } | .Pattern { .. } | .Channel { .. } | .Plugin { .. } | .Title { .. } | .Loading { .. } | .Slow { .. } | .Window { .. } | .NoWindows | .CountsBeats => {
+            .Waits { .. } | .Api { .. } | .Track { .. } | .Pattern { .. } | .Channel { .. } | .Plugin { .. } | .Title { .. } | .Loading { .. } | .Slow { .. } | .Window { .. } | .NoWindows | .CountsBeats | .NoLoadEvents => {
                 adjust(mut s.fresh, what, now)
                 for i in 0..s.programs.len() { adjust(mut s.programs[i].fl, what, now) }
             }
             .Idle { ms } => s.idle_ms = ms,
             .Echo => s.echoes = true,
             .IdlesInDialogs => s.idles_in_dialogs = true,
+            .SafeInDialogs => s.safe_in_dialogs = true,
+            .DialogsLeaveMain => s.dialogs_leave_main = true,
             .Registry { key, name, data } => match data {
                 .Some(d) => set_value(mut s.keys, key, name, d),
                 .None => drop_value(mut s.keys, key, name),
@@ -487,6 +501,8 @@ priv struct State {
     idle_ms: u64 = 0
     echoes: bool = false
     idles_in_dialogs: bool = false
+    safe_in_dialogs: bool = false
+    dialogs_leave_main: bool = false
     orders: u64 = 0
     longest: u64 = 0
     highest_byte: u8 = 0
@@ -538,6 +554,7 @@ priv fn adjust(mut fl: Studio, what: Setting, now: u64) {
         }
         .Window { title } => fl.windows.push(title.clone()),
         .NoWindows => fl.hidden = true,
+        .NoLoadEvents => fl.silent_loads = true,
         .CountsBeats => fl.counts_beats = true,
         _ => {}
     }
@@ -588,6 +605,7 @@ priv fn start_ours(mut s: State, token: Option<str>, file: Option<str>, saved: b
 priv fn user_opens(mut s: State, title: str) {
     for i in 0..s.programs.len() {
         s.programs[i].fl.title = "$title - FL Studio"
+        count_load(mut s.programs[i].fl)
         s.programs[i].fl.changed = false
         s.programs[i].file = .None
         s.programs[i].saved_at = .None
@@ -621,8 +639,11 @@ priv fn take_project(mut fl: Studio, from: Studio) {
     fl.tempo = from.tempo
 }
 
+priv fn count_load(mut fl: Studio) { if !fl.silent_loads { fl.loads += 1 } }
+
 priv fn open_project(mut fl: Studio, name: str, dialog: Option<str>, now: u64) {
     fl.title = if fl.hides_name { "Example title - FL Studio" } else { "$name - FL Studio" }
+    count_load(mut fl)
     fl.changed = false
     fl.loads_until = now + fl.loading_ms * 1_000_000
     if dialog is .Some(title) { shows_dialog(mut fl, title) }
@@ -642,9 +663,9 @@ priv fn windows_of(s: State, pid: u64, now: u64) -> Vec<flstudio.Window> {
         if s.programs[i].pid != pid || !s.programs[i].on || s.programs[i].fl.hidden { continue }
         let waits = now < s.programs[i].fl.waits_until
         // The other ones come first, so that nobody just takes the first one.
-        for k in 0..s.programs[i].fl.windows.len() { list.push(flstudio.Window { id: 1000 * (i + 1) + k + 1, title: s.programs[i].fl.windows[k].clone(), focused: false }) }
-        if waits { list.push(flstudio.Window { id: 1000 * (i + 1) + 999, title: s.programs[i].fl.form.clone(), focused: true }) }
-        list.push(flstudio.Window { id: 1000 * (i + 1), title: s.programs[i].fl.title.clone(), focused: !waits })
+        for k in 0..s.programs[i].fl.windows.len() { list.push(flstudio.Window { id: 1000 * (i + 1) + k + 1, title: s.programs[i].fl.windows[k].clone(), focused: false, disabled: false }) }
+        if waits { list.push(flstudio.Window { id: 1000 * (i + 1) + 999, title: s.programs[i].fl.form.clone(), focused: true, disabled: false }) }
+        list.push(flstudio.Window { id: 1000 * (i + 1), title: s.programs[i].fl.title.clone(), focused: !waits, disabled: waits && !s.dialogs_leave_main })
     }
     list
 }
@@ -723,6 +744,14 @@ priv fn next(mut s: State, now: u64) -> Next {
 
 /// What a fault has in store for the moment after a hello.
 priv fn after_hello(mut s: State) {
+    for k in 0..s.faults.len() {
+        if s.faults[k] is .DialogAfterNextHello { title } {
+            let kept = title.clone()
+            s.faults = without(s.faults, k)
+            s.faults.push(.DialogAfterHello { title: kept })
+            return ()
+        }
+    }
     for k in 0..s.faults.len() {
         let taken = true
         match s.faults[k] {
@@ -848,7 +877,7 @@ priv fn idle(mut s: State, i: u64, now: u64) -> Option<Vec<u8>> {
     finish_save(mut s, i, now)
     play_until(mut s.programs[i].fl, now)
     s.programs[i].fl.loading = now < s.programs[i].fl.loads_until
-    s.programs[i].fl.safe = now >= s.programs[i].fl.waits_until && !s.programs[i].fl.loading
+    s.programs[i].fl.safe = (now >= s.programs[i].fl.waits_until || s.safe_in_dialogs) && !s.programs[i].fl.loading
     for k in 0..s.faults.len() {
         let taken = true
         match s.faults[k] {
@@ -914,6 +943,13 @@ priv fn work_in(mut s: State, i: u64, now_ms: u64) -> Option<Vec<u8>> {
         s.programs[i].fl.calls = calls
     }
     if changed {
+        for k in 0..s.faults.len() {
+            if s.faults[k] is .DialogAfterChange { title } {
+                shows_dialog(mut s.programs[i].fl, title)
+                s.faults = without(s.faults, k)
+                break
+            }
+        }
         let reads: Option<u32> = .None
         for k in 0..s.faults.len() { if s.faults[k] is .Lags { reads: n } { reads = .Some(n) } }
         if reads is .Some(n) {
@@ -937,8 +973,8 @@ priv fn numbers_in(json: str) -> (u64, u64) {
     (i, hi)
 }
 
-/// Only a change names its project.
+/// Only a change names the load of its project.
 priv fn is_change(json: str) -> bool {
     let v = std.json.Value.parse(json) ?? std.json.Value.Null
-    v.get_view("p").is_some()
+    v.get_view("l").is_some()
 }

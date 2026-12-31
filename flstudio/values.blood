@@ -101,8 +101,8 @@ priv fn asked_text(wanted: Wanted) -> str {
 
 /// Runs one change and waits until `reading` returns the wanted value. FL Studio may take a moment for
 /// that. After `settle_ms` it is `NotDone`, with `field` as the name.
-priv fn settle(mut s: Session, w: Watch, field: str, what: Call, reading: Call, wanted: Wanted) needs { Midi, std.sys.Clock } fails { Error } {
-    change(mut s.link, w, what, s.project)?
+priv fn settle(mut s: Session, w: Watch, field: str, what: Call, reading: Call, wanted: Wanted) needs { Midi, Machine, Desk, std.sys.Clock } fails { Error } {
+    send_change(mut s, w, what)?
     let start = now_ms()
     loop {
         let a = ask_one(mut s, w, reading)?

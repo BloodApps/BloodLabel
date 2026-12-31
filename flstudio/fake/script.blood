@@ -77,10 +77,8 @@ priv fn hello(mut s: Script, fl: Studio, number: u64) -> str {
     }
     let safe: u64 = if fl.safe { 1 } else { 0 }
     let changed: u64 = if fl.changed { 1 } else { 0 }
-    "{\"i\":0,\"hi\":$number,\"last\":$before,\"api\":${fl.api},\"fl\":${cut("Example Edition v26", 100)},\"safe\":$safe,\"changed\":$changed,\"title\":${cut(fl.title, 900)},\"form\":${cut(if fl.loading { "" } else { fl.form }, 700)}}"
+    "{\"i\":0,\"hi\":$number,\"last\":$before,\"api\":${fl.api},\"fl\":${cut("Example Edition v26", 100)},\"safe\":$safe,\"changed\":$changed,\"loads\":${fl.loads},\"form\":${cut(if fl.loading { "" } else { fl.form }, 700)}}"
 }
-
-priv fn shows(fl: Studio, project: str) -> bool { fl.title == project || fl.title.starts_with("$project - FL Studio") }
 
 priv fn run(mut fl: Studio, number: u64, order: std.json.Value) -> str {
     let .Some(calls) = order.get_view("do") else { return failed(number, "KeyError", 0) }
@@ -93,8 +91,8 @@ priv fn run(mut fl: Studio, number: u64, order: std.json.Value) -> str {
     let change = names.len() == 1 && is_in(CHANGES, names[0])
     if !change && !names.all({ n => is_in(READS, n) }) { return no(number, "call") }
     if !fl.safe { return no(number, "wait") }
-    let project = if order.get_view("p") is .Some(p) { p.as_str() ?? "" } else { "" }
-    if change && (project.is_empty() || !shows(fl, project)) { return no(number, "project") }
+    let after: Option<u64> = if order.get_view("l") is .Some(l) { l.as_u64() } else { .None }
+    if change && after != .Some(fl.loads) { return no(number, "project") }
     let results = ""
     for at in 0..calls.len() {
         let .Some(c) = calls.at_view(at) else { break }

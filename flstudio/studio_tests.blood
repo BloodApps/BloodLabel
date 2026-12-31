@@ -285,6 +285,49 @@ test "a dialog right after the start holds the file back" {
     }
 }
 
+test "a dialog that the script does not know about is noticed in the windows" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        flstudio_fake.Fake.set(.IdlesInDialogs)
+        flstudio_fake.Fake.set(.SafeInDialogs)
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.set(.Waits { ms: 1_000_000, window: "Example file window" })
+            assert Studio.check() == .Blocked { window: "Example file window" }
+            assert (try Studio.set_tempo(99.0)).err() == .Some(.Blocked { window: "Example file window" })
+            assert (try Studio.tempo()).err() == .Some(.Blocked { window: "Example file window" })
+            assert changes_made().is_empty()
+            flstudio_fake.Fake.set(.Waits { ms: 0, window: "Example file window" })
+            assert Studio.check() is .Ready { .. }
+            let _ = Studio.set_tempo(99.0)?
+        }
+    }
+}
+
+test "a dialog with the name of the program is no main window" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        flstudio_fake.Fake.set(.IdlesInDialogs)
+        flstudio_fake.Fake.set(.SafeInDialogs)
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.set(.Waits { ms: 1_000_000, window: "FL Studio" })
+            assert Studio.check() == .Blocked { window: "FL Studio" }
+        }
+    }
+}
+
+test "a second window of FL Studio is no dialog" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.set(.Window { title: "Example mixer" })
+            assert Studio.check() is .Ready { .. }
+        }
+    }
+}
+
 test "an FL Studio of the user in another prefix ends the start, too" {
     provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
@@ -455,6 +498,17 @@ test "a report of missing plugins that stays is named" {
     }
 }
 
+test "an FL Studio that does not tell the script about loads gets no project" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        flstudio_fake.Fake.set(.NoLoadEvents)
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            assert (try Studio.start(TEMPLATE)).err() == .Some(.NotOpened)
+            assert flstudio_fake.Fake.calls().is_empty()
+        }
+    }
+}
+
 test "an FL Studio that ends at once is an error" {
     provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
@@ -597,11 +651,15 @@ test "a window behind counts as a dialog only once FL Studio is silent" {
             provide { Studio.Live(place, FOLDER, limits) } {
                 let _ = Studio.start(TEMPLATE)?
                 flstudio_fake.Fake.set(.Window { title: "Example question" })
-                if hidden { flstudio_fake.Fake.set(.NoWindows) }
                 // While it answers, it is just a window.
                 assert Studio.check() == .Ready { changed: false }
+                // Without any window nobody can see which project is open, even while it answers.
+                if hidden {
+                    flstudio_fake.Fake.set(.NoWindows)
+                    assert Studio.check() == .NotAnswering
+                }
                 flstudio_fake.Fake.fault(.Hang { ms: 10 * limits.silent_ms })
-                assert Studio.check() == .Ready { changed: false }
+                let _ = Studio.check()
                 pass_time(limits.silent_ms)
                 assert Studio.check() == if hidden { State.NotAnswering } else { State.Blocked { window: "Example question" } }
             }

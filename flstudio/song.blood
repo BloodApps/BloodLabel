@@ -61,7 +61,7 @@ priv fn read_tempo(mut s: Session, w: Watch) -> f64 needs { Midi, std.sys.Clock 
     next_number(mut a)? / 1000.0
 }
 
-priv fn write_tempo(mut s: Session, w: Watch, bpm: f64) -> f64 needs { Midi, std.sys.Clock } fails { Error } {
+priv fn write_tempo(mut s: Session, w: Watch, bpm: f64) -> f64 needs { Midi, Machine, Desk, std.sys.Clock } fails { Error } {
     settle(mut s, w, "tempo", fl_call("mixer.setCurrentTempo", [.Num(bpm), .Int(1)]), fl_call("mixer.getCurrentTempo", []), .Near { value: bpm, within: 0.01, scale: 1000.0 })?
     read_tempo(mut s, w)?
 }
@@ -81,7 +81,7 @@ priv fn is_playing(mut s: Session, w: Watch) -> bool needs { Midi, std.sys.Clock
 /// The mode comes first, because a position belongs to it. Stopping goes to the start, so the position
 /// comes after that, and playing starts from there. Mode and start are toggles in FL Studio, so each is
 /// sent only if the value just read is the other one.
-priv fn write_transport(mut s: Session, w: Watch, wish: TransportChange) -> Transport needs { Midi, std.sys.Clock } fails { Error } {
+priv fn write_transport(mut s: Session, w: Watch, wish: TransportChange) -> Transport needs { Midi, Machine, Desk, std.sys.Clock } fails { Error } {
     if wish.mode is .Some(mode) && read_transport(mut s, w)?.mode != mode {
         settle(mut s, w, "mode", fl_call("transport.setLoopMode", []), fl_call("transport.getLoopMode", []), .Flag { on: mode == .Song, yes: "Song", no: "Pattern" })?
     }
@@ -91,7 +91,7 @@ priv fn write_transport(mut s: Session, w: Watch, wish: TransportChange) -> Tran
         let go = fl_call("transport.setSongPos", [.Num(position)])
         if is_playing(mut s, w)? {
             // It moves on at once, so there is nothing to compare.
-            change(mut s.link, w, go, s.project)?
+            send_change(mut s, w, go)?
         } else {
             // FL Studio takes the tick before it. The shortest pattern of one bar has 384.
             settle(mut s, w, "position", go, fl_call("transport.getSongPos", []), near(position, 0.003))?
@@ -159,17 +159,17 @@ priv fn check_number(mut s: Session, w: Watch, number: u32) needs { Midi, std.sy
     if number == 0 || number > pattern_max(mut s, w)? { fail .BadValue { field: "number" } }
 }
 
-priv fn jump_to(mut s: Session, w: Watch, number: u32) needs { Midi, std.sys.Clock } fails { Error } {
+priv fn jump_to(mut s: Session, w: Watch, number: u32) needs { Midi, Machine, Desk, std.sys.Clock } fails { Error } {
     settle(mut s, w, "number", call_at("patterns.jumpToPattern", number), fl_call("patterns.patternNumber", []), near(number.to_f64(), 0.0))?
 }
 
-priv fn write_selected(mut s: Session, w: Watch, number: u32) -> Pattern needs { Midi, std.sys.Clock } fails { Error } {
+priv fn write_selected(mut s: Session, w: Watch, number: u32) -> Pattern needs { Midi, Machine, Desk, std.sys.Clock } fails { Error } {
     check_number(mut s, w, number)?
     jump_to(mut s, w, number)?
     read_pattern(mut s, w, number)?
 }
 
-priv fn add_pattern(mut s: Session, w: Watch, change: PatternChange) -> Pattern needs { Midi, std.sys.Clock } fails { Error } {
+priv fn add_pattern(mut s: Session, w: Watch, change: PatternChange) -> Pattern needs { Midi, Machine, Desk, std.sys.Clock } fails { Error } {
     let empty = empty_patterns(mut s, w)?
     // Every number has a pattern already.
     let .Some(at) = empty.find_index({ e => e }) else { fail .Refused { what: "patterns.jumpToPattern" } }
@@ -178,7 +178,7 @@ priv fn add_pattern(mut s: Session, w: Watch, change: PatternChange) -> Pattern 
     write_pattern(mut s, w, number, change)?
 }
 
-priv fn write_pattern(mut s: Session, w: Watch, number: u32, change: PatternChange) -> Pattern needs { Midi, std.sys.Clock } fails { Error } {
+priv fn write_pattern(mut s: Session, w: Watch, number: u32, change: PatternChange) -> Pattern needs { Midi, Machine, Desk, std.sys.Clock } fails { Error } {
     check_number(mut s, w, number)?
     let at: Arg = .Int(number.to_i64())
     if change.name is .Some(name) {

@@ -85,7 +85,7 @@ pub struct Limits {
     /// From the start of FL Studio until its script answers.
     pub ready_ms: u64 = 60000
     /// Until a project is open.
-    pub open_ms: u64 = 30000
+    pub open_ms: u64 = 60000
     /// Without an answer for this long, FL Studio counts as not answering.
     pub silent_ms: u64 = 5000
     /// How long `Studio.check` waits for an answer.
@@ -122,8 +122,14 @@ priv struct Hello {
     safe: bool
     /// The project has changes that are not saved.
     changed: bool
-    /// The title of the main window, which has the name of the project.
-    title: str
+    /// How often FL Studio has begun to load a project since the script started.
+    loads: u64
+    /// The title of the main window, which has the name of the project. The script cannot say it,
+    /// so the session fills it in from the windows.
+    title: str = ""
+    /// Whether the windows say that a dialog is open although the script does not. The session fills it
+    /// in, too.
+    modal: bool = false
     /// The title of the window in front.
     form: str
 }
@@ -179,12 +185,11 @@ priv fn read(mut l: Link, w: Watch, calls: Vec<Call>) -> Vec<std.json.Value> nee
     results
 }
 
-/// Runs one function that changes something, if the title of FL Studio's window at that moment begins
-/// with `project`, the whole name of the file. It runs once or not at all. `Unknown` is the only error
+/// Runs one function that changes something, if FL Studio has not begun to load another project since
+/// `Hello.loads` was `loads`. It runs once or not at all. `Unknown` is the only error
 /// that leaves open which. After `Refused` with the kind of a failure the function has run and failed.
-priv fn change(mut l: Link, w: Watch, call: Call, project: str) needs { Midi, std.sys.Clock } fails { Error } {
-    if project.is_empty() { fail .BadValue { field: "project" } }
-    let body = "\"p\":${ascii_json(std.json.encode(project))},\"do\":[${call_json(call)?}]"
+priv fn change(mut l: Link, w: Watch, call: Call, loads: u64) needs { Midi, std.sys.Clock } fails { Error } {
+    let body = "\"l\":$loads,\"do\":[${call_json(call)?}]"
     let result = try order(mut l, w, body, [call.clone()], true)
     let ran = match result {
         // A function that failed can have done a part.
@@ -199,7 +204,7 @@ priv fn change(mut l: Link, w: Watch, call: Call, project: str) needs { Midi, st
     let _ = move result?
 }
 
-/// Bytes for the calls of one order. The number, the project and the brackets need the rest.
+/// Bytes for the calls of one order. The number, the count of loads and the brackets need the rest.
 priv const ROOM: u64 = 1950
 
 priv fn call_json(call: Call) -> str fails { Error } {
@@ -286,7 +291,7 @@ priv fn say_hello(mut l: Link, w: Watch) -> Hello needs { Midi, std.sys.Clock } 
     Hello {
         api: std.num.min(number_field(v, "api"), 1_000_000).to_u32(), fl: text_field(v, "fl"),
         safe: number_field(v, "safe") != 0, changed: number_field(v, "changed") != 0,
-        title: text_field(v, "title"), form: text_field(v, "form"),
+        loads: number_field(v, "loads"), form: text_field(v, "form"),
     }
 }
 

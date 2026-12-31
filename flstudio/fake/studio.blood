@@ -27,6 +27,9 @@ priv struct Studio {
     // From 1, as FL Studio counts.
     selected: u64 = 1
     title: str
+    /// What `OnProjectLoad` has counted, and whether FL Studio does not call it at all.
+    loads: u64 = 0
+    silent_loads: bool = false
     form: str = "Example window"
     api: u32 = 46
     safe: bool = true
