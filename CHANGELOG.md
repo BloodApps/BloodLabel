@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- The calmer look of the new BloodTheme: nearly neutral surfaces, smaller text, buttons and corners, and the font Inter in all themes but X-ray.
+
 ### Added
 
 - Songs can be deleted with the bin in their row and bands with "Drop band" on their page. Both go to the trash, with Undo right after. The page Trash restores them or deletes them for good, after a question. Nothing is deleted at Suno.

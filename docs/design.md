@@ -14,45 +14,45 @@ All looks come from BloodTheme's package `theme`, at the commit that `ui.sh` nam
 
 | Palette field | Dark | Light | Used for |
 |---|---|---|---|
-| `bg` | `#141413` | `#ffffff` | the page |
-| `side`, `side_text`, `side_quiet` | `#181817` `#ecebe8` `#a3a19a` | `#ffffff` `#0f0f0f` `#636363` | side bar, top bar, player bar and their texts |
-| `panel` | `#1e1d1c` | `#ffffff` | cards, dialogs, messages, fields, buttons, empty tracks |
-| `raised` | `#2d2c29` | `#fbdfe2` | hovered or selected |
-| `line` | `#3b3a36` | `#d6d6d6` | dividers, card edges, edge of a disabled control |
-| `text`, `quiet` | `#ecebe8` `#a3a19a` | `#0f0f0f` `#636363` | text, less important text. `quiet` is also the edge of buttons and fields |
+| `bg` | `#161718` | `#f6f7f8` | the page |
+| `side`, `side_text`, `side_quiet` | `#1b1c1e` `#f2f3f4` `#a9adb3` | `#fcfcfc` `#202225` `#60646c` | side bar, top bar, player bar and their texts |
+| `panel` | `#202022` | `#ffffff` | cards, dialogs, messages, fields, buttons, empty tracks |
+| `raised` | `#27272a` | `#f2f3f6` | hovered or selected |
+| `line` | `#2a2b2f` | `#edeef1` | dividers, card edges, edge of a disabled control |
+| `text`, `quiet` | `#f2f3f4` `#a9adb3` | `#202225` `#60646c` | text, less important text. `quiet` is also the edge of buttons and fields |
 | `accent`, `on_accent` | `#e01e37` `#ffffff` | `#d81a33` `#ffffff` | the one main button, what is switched on, progress |
 | `accent_text` | `#ff6b78` | `#b3122a` | accent as text, and the edge of selected or switched-on parts and focus |
 | `ok`, `warn`, `bad` | `#5fbf8a` `#e3b05a` `#f0843c` | `#1a7044` `#855600` `#a8430c` | status only, never decoration |
 
-- On `side`, use `side_text` for every edge that is `accent_text` elsewhere, and `side_quiet` instead of `quiet`. In light mode `side`, `bg` and `panel` are all white, so bars and cards need their `line`.
+- On `side`, use `side_text` for every edge that is `accent_text` elsewhere, and `side_quiet` instead of `quiet`. In light mode `side`, `bg` and `panel` are nearly the same, so bars and cards need their `line`.
 - `side_text` and `side_quiet` are only for `side`. In Arterial and Rescue light the bars are dark and `raised` is light, so an item on `raised` (selected or hovered) takes `text` and `quiet` there. The rule for every theme: take the pair whose quiet colour contrasts more with the fill.
 - `bad` on `side`: where it has less than 4.5:1, use `side_text`. The icon beside it still says that something failed. The play button gets an edge in `side_text` where `accent` has less than 3:1 on `side`.
 - Main button **[app]**: hovered `accent` moved 12% towards black (`#c51a30`, light `#be172d`), pressed 24% (`#aa172a`, `#a41427`). In other themes: towards black or white, whichever contrasts more with `on_accent`; towards `on_accent` if `accent` is within 1.9:1 of that. Behind a dialog: black at 55% **[app]**.
 
 | `design` field | Vein | Used for |
 |---|---|---|
-| `space` | `xs` 4, `s` 8, `m` 16, `l` 24, `xl` 32 | below |
-| `corners` | `small` 6, `medium` 12, `large` 18 | tags; buttons, fields, chips, cards, messages; dialogs |
+| `space` | `xs` 4, `s` 8, `m` 12, `l` 16, `xl` 24 | below |
+| `corners` | `small` 6, `medium` 10, `large` 14 | tags; buttons, fields, chips, cards, messages; dialogs |
 | `line_width`, `card_line` | 1, `true` | all edges, unless said otherwise |
-| `control_height` | 42 | buttons, fields, chips, play button, one-line nav items |
-| (`dark_shadows`, `light_shadows`) | `card`: y 2, blur 8, 40% / 10%. `window`: y 16, blur 40, 60% / 20% | cards; dialogs, menus, messages |
+| `control_height` | 36 | buttons, fields, chips, play button, one-line nav items |
+| (`dark_shadows`, `light_shadows`) | `card`: y 1, blur 6, 30% / 8%. `window`: y 8, blur 28, 45% / 14% | cards; dialogs, menus, messages |
 
 ## Type
 
-`design.fonts`: Archivo 400 (`text`), Archivo 700 (`heading`, `small_heading`), JetBrains Mono 400 (`code`). The files come with the package in `fonts/`; ship them and their `-OFL.txt` files next to the program. If one cannot be loaded, use its `system` font. Choose heading fonts with `theme.heading_font` and `theme.small_heading_font`.
+`design.fonts`: Inter 400 (`text`), Inter 600 (`heading`, `small_heading`), JetBrains Mono 400 (`code`). X-ray uses Atkinson Hyperlegible instead of Inter. The files come with the package in `fonts/`; ship them and their `-OFL.txt` files next to the program. If one cannot be loaded, use its `system` font. Choose heading fonts with `theme.heading_font` and `theme.small_heading_font`.
 
 | Style | Size | Line | Font | Used for |
 |---|---|---|---|---|
-| Page title | `h1` 36 | 1.15 **[app]** | `heading` | one per page |
-| Title | `h2` 26 | 1.15 | `heading` | sections, dialogs, the name "BloodLabel." |
-| Small title | `h3` 20 | 1.15 | `small_heading` | cards, steps, settings groups |
-| Text | `body` 15 | `line_height` 1.55 | `text` | normal text, placeholders |
-| Label | `body` 15 | 1.55 | `small_heading` | buttons, field labels, names in lists |
-| Small | `small` 13 | 1.55 | `text` | second lines, hints, errors |
-| Tag | `small` 13 | 1.55 | `small_heading`, `std.text.upper` | genre and page tags |
-| Time | `small` 13 | 1.55 | `code` | times in the player bar, so digits do not jump |
+| Page title | `h1` 26 | 1.15 **[app]** | `heading` | one per page |
+| Title | `h2` 20 | 1.15 | `heading` | sections, dialogs, the name "BloodLabel." |
+| Small title | `h3` 17 | 1.15 | `small_heading` | cards, steps, settings groups |
+| Text | `body` 14 | `line_height` 1.5 | `text` | normal text, placeholders |
+| Label | `body` 14 | 1.5 | `small_heading` | buttons, field labels, names in lists |
+| Small | `small` 13 | 1.5 | `text` | second lines, hints, errors |
+| Tag | `small` 13 | 1.5 | `small_heading`, `std.text.upper` | genre and page tags |
+| Time | `small` 13 | 1.5 | `code` | times in the player bar, so digits do not jump |
 
-- Only weights 400 and 700 exist. Two-line items in the side bar and the player bar use line height 1.3 **[app]**. `large` (17) is not used yet.
+- Only weights 400 and 600 exist. Two-line items in the side bar and the player bar use line height 1.3 **[app]**. `large` (15) is not used yet.
 - Text blocks are at most 620 wide **[app]**. Text is left-aligned; only empty states are centred. Names that are too long end in "…", and a tooltip shows them in full.
 
 ## Controls
@@ -330,12 +330,12 @@ An empty state says what is missing and offers the one next step. The roster sho
 | Pictures | This page | Why |
 |---|---|---|
 | Corners: buttons and fields 6, chips 18 or fully round | 12 | `corners.medium` is for controls and cards |
-| Weight 600; in Canva also bold second lines | 700 and 400 | the package has no other weights |
+| Weight 600; in Canva also bold second lines | 600 and 400 | the package has no other weights |
 | Selected or hovered in the side bar: a mixed grey, no edge | `raised`, selected with an edge in `side_text` | BloodTheme's rule. In light mode the mix has only 4.42:1 |
 | Edge in `accent` or none on selected chips and cards, in `quiet` on the progress | `accent_text`, on the bars `side_text` | BloodTheme's rule |
 | Empty tracks and switches: a mixed grey | `panel` with an edge | the package has no such colour |
 | Badges in `accent`, `ok`, `warn` | the band's own colour | status colours are not decoration |
-| Times in Archivo, wide-spaced small headings | `code`; normal spacing | digits must line up; `ui` spaces letters only on Android |
+| Times in the text font, wide-spaced small headings | `code`; normal spacing | digits must line up; `ui` spaces letters only on Android |
 | No line beside the side bar; only 1280 wide | `line`; a narrow layout | both sides are white in light mode; the window works from 1000 × 700 |
 
 ## Not tried yet
