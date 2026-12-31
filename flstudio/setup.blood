@@ -1,0 +1,588 @@
+namespace flstudio
+
+// Puts the script and its MIDI assignment into FL Studio, and takes them out again. Rules that keep
+// the settings of the user safe:
+//
+// - Nothing changes while an FL Studio runs, because it writes its settings again when it ends.
+// - `setup.json` has the old values before anything changes, so `remove` can undo half an install.
+// - After each change all settings of this FL Studio are read again. Only ours may differ.
+// - Only our own files and empty folders and keys that we made are deleted. All else is reported.
+
+/// Whether FL Studio can listen to BloodLabel.
+@derive(Copy, Eq, Show)
+pub enum Setup {
+    Ready,
+    /// The script or a setting is missing: it was never installed, or FL Studio was reset or updated.
+    Missing,
+    /// The script is there, but not the one of this BloodLabel.
+    Outdated,
+    /// FL Studio has no settings yet. The user has to start and close it once.
+    NeverStarted,
+}
+
+/// Something that `install` or `remove` changes, or that `remove` could not undo.
+@derive(Eq, Show)
+pub struct Change {
+    pub kind: ChangeKind
+    /// The path of the file, or the key and name of the setting, to show it. It can have the name of
+    /// the user or of a file of theirs, so do not store it.
+    pub place: str
+    /// The old value of the setting, or the SHA-256 of the old file. `None`: it did not exist.
+    pub before: Option<str>
+    /// The same afterwards. `None`: it does not exist any more.
+    pub after: Option<str>
+}
+
+/// What a `Change` is about.
+@derive(Copy, Eq, Show)
+pub enum ChangeKind {
+    /// The script.
+    File,
+    /// A value in Wine's registry.
+    Setting,
+    /// `remove` leaves this as it is: a file of the user in our folder, the script that another
+    /// version of FL Studio still needs, or a setting whose old value nobody knows or that somebody
+    /// has changed. For a file of the user, `before` and `after` are `None`.
+    Left,
+}
+
+/// What `setup.json` knows about one FL Studio.
+@derive(std.Json)
+priv struct Entry {
+    prefix: str
+    version: u32
+    port: u32
+    // The SHA-256 of the script.
+    script: str
+    // Where the script was put. More than one, if the user has moved the user data since.
+    folders: Vec<str>
+    // Folders and keys that did not exist before. Keys are below the one of this FL Studio.
+    folders_made: Vec<str>
+    keys_made: Vec<str>
+    // As in a `.reg` file, so that the type comes back, too. `None`: there was no value.
+    midi_output_before: Option<str>
+    // False after `setup.json` got lost while the setup was there.
+    midi_output_known: bool
+}
+
+@derive(std.Json)
+priv struct Record { format: u32, entries: Vec<Entry> }
+
+priv const INPUT: str = "Devices\\MIDI input\\BloodLabel - to FL"
+priv const OUTPUT: str = "Devices\\MIDI output\\BloodLabel - from FL"
+/// The keys around our values, the outer ones first.
+priv const AROUND: Vec<str> = ["General", "Devices", "Devices\\MIDI input", "Devices\\MIDI output"]
+priv const MIDI_OUTPUT: str = "Enable MIDI output"
+priv const SCRIPT_FILE: str = "device_BloodLabel.py"
+
+/// Whether FL Studio is set up. `folder` is `flstudio` in BloodLabel's data folder. Changes nothing,
+/// and may be called while FL Studio runs. It starts Wine, which can take some seconds, and longer
+/// if Wine has to update the prefix first, as at any start of a program.
+pub fn setup_state(place: Place, folder: str) -> Setup needs { std.sys.Fs, Machine } fails { Error } {
+    try { do_setup_state(place, folder)? } catch {
+        std.sys.IoError { kind, .. } => fail trouble(kind)
+        e => fail e
+    }
+}
+
+priv fn do_setup_state(place: Place, folder: str) -> Setup needs { std.sys.Fs, Machine } fails { Error, std.sys.IoError } {
+    let now = look(place, folder)?
+    if now.keys.is_empty() || now.script.is_none() { return .NeverStarted }
+    let (_, edits) = wanted(now)?
+    let file = script_hash_at(now)
+    if !edits.is_empty() || file.is_none() { .Missing } else if file != .Some(script_hash()) { .Outdated } else { .Ready }
+}
+
+/// What `install` would change, in the same order. Changes nothing.
+pub fn plan_install(place: Place, folder: str) -> Vec<Change> needs { std.sys.Fs, Machine } fails { Error } {
+    try { do_plan_install(place, folder)? } catch {
+        std.sys.IoError { kind, .. } => fail trouble(kind)
+        e => fail e
+    }
+}
+
+priv fn do_plan_install(place: Place, folder: str) -> Vec<Change> needs { std.sys.Fs, Machine } fails { Error, std.sys.IoError } {
+    let now = look(place, folder)?
+    ready_for_setup(now)?
+    let (_, edits) = wanted(now)?
+    changes_to_install(now, edits)
+}
+
+/// Installs the script and its MIDI assignment, and returns what changed. FL Studio uses them from
+/// its next start on. Fails with `NotOurs` if any FL Studio runs, and with `NotSetUp` if this one
+/// never ran. After any other failure `remove` undoes what was done, or `install` can be repeated.
+/// Empty keys and folders around the changes are made as needed and not in the list.
+pub fn install(place: Place, folder: str) -> Vec<Change> needs { std.sys.Fs, Machine } fails { Error } {
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.with_lock("$folder/flstudio.lock", .ExclusiveNonBlocking) { sweep(folder); do_install(place, folder)? }?
+    } catch {
+        std.sys.IoError { kind, .. } => fail trouble(kind)
+        e => fail e
+    }
+}
+
+priv fn do_install(place: Place, folder: str) -> Vec<Change> needs { std.sys.Fs, Machine } fails { Error, std.sys.IoError } {
+    nothing_runs()?
+    let entries = read_record(folder)?
+    let now = look(place, folder)?
+    ready_for_setup(now)?
+    let (port, edits) = wanted(now)?
+    let changes = changes_to_install(now, edits)
+    let old = entries.find_index { e => is_entry(e, now) }
+    if changes.is_empty() && old.is_some() { return changes }
+    let target = now.script ?? ""
+    let entry = new_entry(now, if old is .Some(i) { .Some(entries[i].clone()) } else { .None }, port)
+    if old is .Some(i) { entries[i] = move entry } else { entries.push(move entry) }
+    write_record(folder, entries)?
+
+    if script_hash_at(now) != .Some(script_hash()) {
+        std.sys.Fs.make_dir_all(target)?
+        std.sys.write_text("$target/$SCRIPT_FILE", SCRIPT)?
+    }
+    edit_settings(now, edits)?
+    changes
+}
+
+/// Undoes `install`, and returns what changed and what had to stay. Works also after half an
+/// install, and without `setup.json`; then the old value of "Enable MIDI output" is unknown, and the
+/// value stays. Does nothing if nothing is installed. Fails with `NotOurs` if any FL Studio runs.
+/// After another failure it can be repeated.
+pub fn remove(place: Place, folder: str) -> Vec<Change> needs { std.sys.Fs, Machine } fails { Error } {
+    try {
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.Fs.with_lock("$folder/flstudio.lock", .ExclusiveNonBlocking) { sweep(folder); do_remove(place, folder)? }?
+    } catch {
+        std.sys.IoError { kind, .. } => fail trouble(kind)
+        e => fail e
+    }
+}
+
+priv fn do_remove(place: Place, folder: str) -> Vec<Change> needs { std.sys.Fs, Machine } fails { Error, std.sys.IoError } {
+    nothing_runs()?
+    let entries = read_record(folder)?
+    let now = look(place, folder)?
+    let at = entries.find_index { e => is_entry(e, now) }
+    let entry: Option<Entry> = if at is .Some(i) { .Some(entries[i].clone()) } else { .None }
+    if entry.is_none() && !has_key(now.keys, "${now.root}\\$INPUT") && !has_key(now.keys, "${now.root}\\$OUTPUT") {
+        // The script belongs to another version of FL Studio, so nothing here is of this one.
+        if now.script is .Some(f) && entries.find_index({ e => e.folders.contains(f) }).is_some() { return [] }
+    }
+    let changes: Vec<Change> = []
+    let edits = edits_to_remove(now, entry, mut changes)
+    edit_settings(now, edits)?
+
+    let folders: Vec<str> = []
+    let made: Vec<str> = []
+    if entry is .Some(e) {
+        // Somebody can have edited the file, so only places that `install` can have made count.
+        folders = e.folders.filter { f => is_script_folder(f) }
+        made = e.folders_made.filter { m => folders.find_index({ f => m == f || m == above(f, 1) || m == above(f, 2) }).is_some() }
+    } else if now.script is .Some(f) { made.push(f.clone()) }
+    if now.script is .Some(f) && !folders.contains(f) { folders.push(f.clone()) }
+    for f in folders {
+        // The folder for scripts belongs to all versions of FL Studio together.
+        let other = entries.find_index { e => !is_entry(e, now) && e.folders.contains(f) }
+        if other is .Some(i) {
+            for m in made { if (m == f || m == above(f, 1) || m == above(f, 2)) && !entries[i].folders_made.contains(m) { entries[i].folders_made.push(m.clone()) } }
+            made.retain { m => !(m == f || m == above(f, 1) || m == above(f, 2)) }
+            if hash_of("$f/$SCRIPT_FILE") is .Some(hash) { changes.push(Change { kind: .Left, place: "$f/$SCRIPT_FILE", before: .Some(hash.clone()), after: .Some(hash) }) }
+        } else { remove_script(f, made, mut changes)? }
+    }
+    // The inner ones first.
+    made.sort_by { a, b => b.len().cmp(a.len()) }
+    for m in made { if is_dir(m) && std.sys.Fs.list(m)?.is_empty() { std.sys.Fs.remove(m)? } }
+
+    if at.is_some() {
+        entries.retain { e => !is_entry(e, now) }
+        write_record(folder, entries)?
+    }
+    changes
+}
+
+// --- Looking ---
+
+/// How things are.
+priv struct Now {
+    place: Place
+    folder: str
+    // `folder` as Wine calls it.
+    windows_folder: str
+    version: u32
+    // The key of this FL Studio.
+    root: str
+    // It and all keys in it. Empty: FL Studio has no settings.
+    keys: Vec<RegKey>
+    // The folder of the script, which may not exist. `None`: FL Studio has no folder for user data.
+    script: Option<str>
+}
+
+priv fn look(place: Place, folder: str) -> Now needs { std.sys.Fs, Machine } fails { Error, std.sys.IoError } {
+    // Wine would make a prefix that is missing.
+    if !std.sys.Fs.exists("${place.prefix}/drive_c/.")? { fail .System { what: "the Wine prefix is not there" } }
+    let .Some(version) = version_of(place.exe) else { fail .System { what: "the folder of FL Studio has no version in its name" } }
+    std.sys.Fs.make_dir_all(folder)?
+    let windows_folder = winepath(place, "-w", folder)?
+    let now = Now { place: place.clone(), folder: folder.clone(), windows_folder, version, root: "Software\\Image-Line\\FL Studio $version", keys: [], script: .None }
+    now.keys = read_keys(now, now.root)?
+    now.script = script_folder(now)?
+    now
+}
+
+/// The number that FL Studio's settings have. The folder "FL Studio 2026" belongs to 26.
+priv fn version_of(exe: str) -> Option<u32> {
+    let folder = above(exe, 1)
+    let name = last_part(folder)
+    if !name.starts_with("FL Studio ") { return .None }
+    let digits = ""
+    for c in name[10..name.len()].chars() {
+        if c < 0x30 || c > 0x39 { break }
+        digits.push_scalar(c)
+    }
+    if digits.len() == 0 || digits.len() > 4 { return .None }
+    let number: u32 = (std.num.parse_u64(digits) ?? 0).to_u32()
+    .Some(if number >= 2000 { number - 2000 } else { number })
+}
+
+/// Where FL Studio looks for our script.
+priv fn script_folder(now: Now) -> Option<str> needs { std.sys.Fs, Machine } fails { Error, std.sys.IoError } {
+    let paths = "Software\\Image-Line\\Shared\\Paths"
+    let data = plain(value_of(read_keys(now, paths)?, paths, "Shared data") ?? "\"\"")
+    if data.trim().is_empty() {
+        // Not moved, so it is in the user's documents.
+        let folders = "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders"
+        let .Some(documents) = value_of(read_keys(now, folders)?, folders, "Personal") else { return .None }
+        data = "${plain(documents)}\\Image-Line"
+    }
+    while data.ends_with("\\") { data = data[0..data.len() - 1].clone() }
+    // Something like `C:\` or `\\server`. Wine would look for anything else in the current folder.
+    if !data.starts_with("\\\\") && !(data.len() > 2 && data.byte(1) == 0x3A) { fail .System { what: "the user data folder of FL Studio has a strange path" } }
+    let path = winepath(now.place, "-u", "$data\\FL Studio\\Settings\\Hardware\\BloodLabel")?
+    if !path.starts_with("/") { fail .System { what: "Wine does not know the user data folder of FL Studio" } }
+    let .Ok(base) = try std.sys.Fs.resolve(above(path, 3)) else { return .None }
+    if !is_dir(base) { return .None }
+    .Some("$base${path[above(path, 3).len()..path.len()]}")
+}
+
+priv fn ready_for_setup(now: Now) needs { std.sys.Fs } fails { Error } {
+    if now.keys.is_empty() { fail .NotSetUp { why: .NeverStarted } }
+    let .Some(folder) = now.script else { fail .NotSetUp { why: .NeverStarted } }
+    // A link leads somewhere else, and a file is in the way.
+    if (std.sys.Fs.exists(folder) ?? true) && !is_dir(folder) { fail .System { what: "something else has the name of the folder for the script" } }
+}
+
+priv fn nothing_runs() needs { Machine } fails { Error, std.sys.IoError } {
+    let running = Machine.running()?
+    if running.is_empty() { return () }
+    fail .NotOurs { whose: if running.find_index({ r => r.token.is_none() }).is_some() { .User } else { .EarlierRun } }
+}
+
+/// The path without its last `levels` parts.
+priv fn above(path: str, levels: u64) -> str {
+    let at = path.clone()
+    for _ in 0..levels { at = std.path.parent(at) ?? "" }
+    at
+}
+
+/// Whether it is a folder and no link to one.
+priv fn is_dir(path: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.lstat(path) {
+        .Ok(stat) => stat.kind == .Dir
+        .Err(_) => false
+    }
+}
+
+/// The SHA-256 of a file, or `None` if it cannot be read.
+priv fn hash_of(path: str) -> Option<str> needs { std.sys.Fs } {
+    match try std.sys.Fs.read(path) {
+        .Ok(bytes) => .Some(std.enc.hex_str(std.crypto.sha256(bytes)))
+        .Err(_) => .None
+    }
+}
+
+priv fn script_hash_at(now: Now) -> Option<str> needs { std.sys.Fs } {
+    if now.script is .Some(folder) { hash_of("$folder/$SCRIPT_FILE") } else { .None }
+}
+
+// --- Installing ---
+
+/// The number of our MIDI ports, and the edits that are still needed.
+priv fn wanted(now: Now) -> (u32, Vec<Edit>) fails { Error } {
+    let port = port_for(now)?
+    let edits: Vec<Edit> = []
+    // FL Studio keeps these settings as text. Without `Type` -3 and the folder it would not use the
+    // script, and with "Enable MIDI output" off it may send our answers nowhere.
+    let new_input = !has_key(now.keys, "${now.root}\\$INPUT")
+    need(now, mut edits, INPUT, "Enabled", "1")
+    need(now, mut edits, INPUT, "Port", "$port")
+    need(now, mut edits, INPUT, "ScriptFolder", "BloodLabel")
+    need(now, mut edits, INPUT, "Type", "-3")
+    // FL Studio can change these itself, so they matter only for a new key.
+    if new_input {
+        need(now, mut edits, INPUT, "IDString", "-")
+        need(now, mut edits, INPUT, "ConnectionCounter", "1")
+    }
+    let new_output = !has_key(now.keys, "${now.root}\\$OUTPUT")
+    need(now, mut edits, OUTPUT, "Port", "$port")
+    if new_output {
+        need(now, mut edits, OUTPUT, "IDString", "-")
+        need(now, mut edits, OUTPUT, "SendAllNotesOff", "1")
+        need(now, mut edits, OUTPUT, "Sync", "0")
+    }
+    need(now, mut edits, "General", MIDI_OUTPUT, "1")
+    (port, edits)
+}
+
+priv fn need(now: Now, mut edits: Vec<Edit>, key: str, name: str, value: str) {
+    let path = "${now.root}\\$key"
+    let old = value_of(now.keys, path, name)
+    if old is .Some(data) && plain(data) == value { return () }
+    edits.push(.Set { key: path, name: name.clone(), data: quoted(value) })
+}
+
+/// The number that our ports have already, or the first free one.
+priv fn port_for(now: Now) -> u32 fails { Error } {
+    let ours: Vec<str> = []
+    let taken: Vec<str> = []
+    for key in now.keys {
+        let is_ours = is(key.path, "${now.root}\\$INPUT") || is(key.path, "${now.root}\\$OUTPUT")
+        for value in key.values {
+            if !is(value.name, "Port") { continue }
+            if is_ours { ours.push(plain(value.data)) } else { taken.push(plain(value.data)) }
+        }
+    }
+    let free: Option<u32> = .None
+    for port in 200u32..256 {
+        if taken.contains("$port") { continue }
+        if ours.contains("$port") { return port }
+        if free.is_none() { free = .Some(port) }
+    }
+    let .Some(port) = free else { fail .System { what: "all MIDI port numbers from 200 to 255 are in use" } }
+    port
+}
+
+priv fn changes_to_install(now: Now, edits: Vec<Edit>) -> Vec<Change> needs { std.sys.Fs } {
+    let changes = [setting_change(now, edit) for edit in edits]
+    let before = script_hash_at(now)
+    if before != .Some(script_hash()) { changes.push(Change { kind: .File, place: "${now.script ?? ""}/$SCRIPT_FILE", before, after: .Some(script_hash()) }) }
+    changes
+}
+
+/// A change of one value, for people.
+priv fn setting_change(now: Now, edit: Edit) -> Change {
+    let (key, name, after): (str, str, Option<str>) = match edit {
+        .Set { key, name, data } => (key.clone(), name.clone(), .Some(plain(data))),
+        .Drop { key, name } => (key.clone(), name.clone(), .None),
+        .DropKey { key } => (key.clone(), "", .None),
+    }
+    let before: Option<str> = if value_of(now.keys, key, name) is .Some(d) { .Some(plain(d)) } else { .None }
+    Change { kind: .Setting, place: "$ROOT$key\\$name", before, after }
+}
+
+priv fn is_entry(e: Entry, now: Now) -> bool { e.prefix == now.place.prefix && e.version == now.version }
+
+/// What `setup.json` has to know after this install. The first old values count, but what somebody
+/// has changed since then is newer.
+priv fn new_entry(now: Now, old: Option<Entry>, port: u32) -> Entry needs { std.sys.Fs } {
+    let entry = Entry {
+        prefix: now.place.prefix.clone(), version: now.version, port, script: script_hash(),
+        folders: [], folders_made: [], keys_made: [],
+        midi_output_before: value_of(now.keys, "${now.root}\\General", MIDI_OUTPUT), midi_output_known: true,
+    }
+    let is_ours = entry.midi_output_before is .Some(d) && plain(d) == "1"
+    if old is .Some(o) {
+        entry.folders = o.folders.clone()
+        entry.folders_made = o.folders_made.clone()
+        entry.keys_made = o.keys_made.clone()
+        if is_ours {
+            entry.midi_output_before = o.midi_output_before.clone()
+            entry.midi_output_known = o.midi_output_known
+        }
+    } else if is_ours && has_key(now.keys, "${now.root}\\$INPUT") {
+        // An earlier install, whose `setup.json` is gone, may have set it.
+        entry.midi_output_known = false
+    }
+    let folder = now.script ?? ""
+    if !entry.folders.contains(folder) { entry.folders.push(folder.clone()) }
+    for path in [above(folder, 2), above(folder, 1), folder.clone()] {
+        if !is_dir(path) && !entry.folders_made.contains(path) { entry.folders_made.push(path.clone()) }
+    }
+    for key in AROUND {
+        if !has_key(now.keys, "${now.root}\\$key") && !entry.keys_made.contains(key) { entry.keys_made.push(key.clone()) }
+    }
+    entry
+}
+
+// --- Removing ---
+
+/// The edits that undo an install, and their changes.
+priv fn edits_to_remove(now: Now, entry: Option<Entry>, mut changes: Vec<Change>) -> Vec<Edit> needs { std.sys.Fs } {
+    let edits: Vec<Edit> = []
+    for key in [INPUT, OUTPUT] {
+        for k in now.keys {
+            if !is_in(k.path, "${now.root}\\$key") { continue }
+            for v in k.values { changes.push(Change { kind: .Setting, place: "$ROOT${k.path}\\${v.name}", before: .Some(plain(v.data)), after: .None }) }
+        }
+        if has_key(now.keys, "${now.root}\\$key") { edits.push(.DropKey { key: "${now.root}\\$key" }) }
+    }
+    let was_there = !edits.is_empty() || script_hash_at(now).is_some()
+
+    let general = "${now.root}\\General"
+    let current = value_of(now.keys, general, MIDI_OUTPUT)
+    if current is .Some(data) {
+        let known = entry is .Some(e) && e.midi_output_known
+        let before: Option<str> = if entry is .Some(e) { e.midi_output_before.clone() } else { .None }
+        if known && plain(data) == "1" {
+            if before != current {
+                let edit: Edit = if before is .Some(old) { .Set { key: general, name: MIDI_OUTPUT, data: old.clone() } } else { .Drop { key: general, name: MIDI_OUTPUT } }
+                changes.push(setting_change(now, edit))
+                edits.push(move edit)
+            }
+        } else if (known && before != current) || (!known && (was_there || entry.is_some())) {
+            changes.push(Change { kind: .Left, place: "$ROOT$general\\$MIDI_OUTPUT", before: .Some(plain(data)), after: .Some(plain(data)) })
+        }
+    }
+
+    // Keys that we made go if nothing else is in them now.
+    if entry is .Some(e) {
+        let rest = apply(now.keys, edits)
+        for i in 0..AROUND.len() {
+            let name = AROUND[AROUND.len() - 1 - i].clone()
+            let key = "${now.root}\\$name"
+            if !e.keys_made.contains(name) || !has_key(rest, key) { continue }
+            let inside = rest.filter { k => is_in(k.path, key) }
+            if inside.len() == 1 && inside[0].values.is_empty() {
+                rest.retain { k => !is(k.path, key) }
+                edits.push(.DropKey { key })
+            }
+        }
+    }
+    edits
+}
+
+/// Whether `install` can have put the script there.
+priv fn is_script_folder(path: str) -> bool {
+    path.starts_with("/") && !"$path/".contains("/../") && std.text.lower(path).ends_with("/fl studio/settings/hardware/bloodlabel")
+}
+
+/// Deletes the script and what Python made of it. `made` has the folder if it is ours; then other
+/// things in it are reported.
+priv fn remove_script(folder: str, made: Vec<str>, mut changes: Vec<Change>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !is_dir(folder) { return () }
+    let file = "$folder/$SCRIPT_FILE"
+    if std.sys.Fs.exists(file)? {
+        let before = hash_of(file)
+        std.sys.Fs.remove(file)?
+        changes.push(Change { kind: .File, place: file, before, after: .None })
+    }
+    let cache = "$folder/__pycache__"
+    if is_dir(cache) {
+        for entry in std.sys.Fs.list(cache)? {
+            if entry.name.starts_with("device_BloodLabel.") && entry.name.ends_with(".pyc") { std.sys.Fs.remove("$cache/${entry.name}")? }
+        }
+        if std.sys.Fs.list(cache)?.is_empty() { std.sys.Fs.remove(cache)? }
+    }
+    if made.contains(folder) {
+        for entry in std.sys.Fs.list(folder)? { changes.push(Change { kind: .Left, place: "$folder/${entry.name}", before: .None, after: .None }) }
+    }
+}
+
+// --- setup.json ---
+
+/// Fails if there is one that this version cannot read, because the old values in it would get lost.
+priv fn read_record(folder: str) -> Vec<Entry> needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    let path = "$folder/setup.json"
+    if !std.sys.Fs.exists(path)? { return [] }
+    let text = std.text.from_utf8_lossy(std.sys.Fs.read(path)?)
+    match try std.json.decode<Record>(text) {
+        .Ok(record) => if record.format == 1 { return record.entries.clone() },
+        .Err(_) => {}
+    }
+    fail .System { what: "setup.json is damaged or from a newer BloodLabel" }
+}
+
+priv fn write_record(folder: str, entries: Vec<Entry>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let path = "$folder/setup.json"
+    if entries.is_empty() { return std.sys.Fs.remove(path)? }
+    // Reaches the disk before this returns.
+    std.sys.Fs.write(path, std.bytes.of_str("${std.json.encode(Record { format: 1, entries: entries.clone() })}\n"))?
+}
+
+// --- Wine ---
+
+priv fn wine_words(place: Place, command: Vec<str>) -> Vec<str> {
+    // The language stays the one of the user: Wine writes another one into its settings.
+    let words: Vec<str> = ["env", "WINEPREFIX=${place.prefix}", "WINEDEBUG=-all", place.wine.clone()]
+    words.append_cloned(command)
+    words
+}
+
+/// Runs a Wine command. Two minutes are for a prefix that Wine has to update first.
+priv fn wine(place: Place, command: Vec<str>) -> Ran needs { Machine } fails { Error, std.sys.IoError } {
+    let ran = Machine.run(wine_words(place, command), 120_000)?
+    // 126 and 127 are from `env`.
+    if ran.code == 126 || ran.code == 127 { fail .System { what: "Wine could not be started" } }
+    ran
+}
+
+/// What `winepath` says. It has an answer for every path, also for one that is not there.
+priv fn winepath(place: Place, option: str, path: str) -> str needs { Machine } fails { Error, std.sys.IoError } {
+    let ran = wine(place, ["winepath", option.clone(), path.clone()])?
+    let answer = ran.out.trim()
+    if ran.code != 0 || answer.is_empty() { fail .System { what: "Wine could not translate a path" } }
+    answer
+}
+
+/// The path of a new file for settings, and the same for Wine.
+priv fn temporary(now: Now) -> (str, str) needs { std.sys.Fs } {
+    let (pid, nonce) = std.sys.Fs.temp_seed("settings.reg")
+    let name = "settings-$pid-$nonce.reg"
+    ("${now.folder}/$name", "${now.windows_folder}\\$name")
+}
+
+/// Deletes what a program has left that was killed in between. The files have names of devices.
+priv fn sweep(folder: str) needs { std.sys.Fs } {
+    for entry in std.sys.Fs.list(folder) ?? [] {
+        let parts = entry.name.split("-")
+        if parts.len() != 3 || parts[0] != "settings" || !parts[2].ends_with(".reg") { continue }
+        let number: Option<u64> = try std.num.parse_u64(parts[1])
+        // One that still runs may only be looking at the setup, which needs no lock.
+        if number is .Some(pid) && !(std.sys.Fs.exists("/proc/$pid") ?? true) { discard("$folder/${entry.name}") }
+    }
+}
+
+/// A key and everything in it. Empty: it does not exist.
+priv fn read_keys(now: Now, key: str) -> Vec<RegKey> needs { std.sys.Fs, Machine } fails { Error, std.sys.IoError } {
+    let (path, windows) = temporary(now)
+    // The settings have names of devices.
+    defer discard(path)
+    if wine(now.place, ["reg", "export", "HKCU\\$key", windows, "/y"])?.code == 0 {
+        let text = from_utf16(std.sys.Fs.read(path)?) ?? ""
+        let keys = parse_reg(text) ?? []
+        if keys.is_empty() || !is(keys[0].path, key) { fail .System { what: "the settings that Wine gave were not understood" } }
+        return keys
+    }
+    // A missing key and any trouble have the same exit code. Trouble must not look like "nothing".
+    if wine(now.place, ["reg", "query", "HKCU\\$key"])?.code != 0 && wine(now.place, ["reg", "query", "HKCU\\Software"])?.code == 0 { return [] }
+    fail .System { what: "Wine did not give its settings" }
+}
+
+priv fn discard(path: str) needs { std.sys.Fs } { std.sys.Fs.remove(path) ?? () }
+
+/// Does the edits in one step, and checks that everything else is as before.
+priv fn edit_settings(now: Now, edits: Vec<Edit>) needs { std.sys.Fs, Machine } fails { Error, std.sys.IoError } {
+    if edits.is_empty() { return () }
+    let (path, windows) = temporary(now)
+    defer discard(path)
+    std.sys.Fs.write(path, to_utf16(reg_file(edits)))?
+    nothing_runs()?
+    if wine(now.place, ["reg", "import", windows])?.code != 0 { fail .System { what: "Wine did not take the settings" } }
+    // `reg import` says nothing about lines that it skips.
+    if !same(read_keys(now, now.root)?, apply(now.keys, edits)) { fail .System { what: "the settings are not as they should be after the change" } }
+}
+
+/// A problem with a file or program. Its path is left out, because it can have the name of the user.
+priv fn trouble(kind: std.sys.IoKind) -> Error {
+    // Only the lock does not wait.
+    if kind == .WouldBlock { .InUse } else { .System { what: "a file or program: $kind" } }
+}

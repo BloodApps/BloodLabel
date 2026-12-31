@@ -1,6 +1,7 @@
 Package {
     name: "flstudio_fake"
-    // All but `.Clock` is only for `flstudio`, which this package depends on for the script and `Midi`.
+    // `.Fs` is for the files of a Wine prefix. `.Process` and `.Random` are only for `flstudio`, which
+    // this package depends on.
     caps: [.Clock, .Fs, .Process, .Random]
     deps: [Dep { name: "flstudio", allow_ffi: true, caps: [.Clock, .Fs, .Process, .Random] }]
 }

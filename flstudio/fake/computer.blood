@@ -1,0 +1,181 @@
+namespace flstudio_fake
+
+// Wine on the fake computer. It does what the real one did in tests with Wine 9.0, also where that
+// is surprising: `winepath` never fails, and `reg import` skips a line that it does not understand
+// without a word.
+
+/// A key of the fake registry, without `HKEY_CURRENT_USER\`. Data is as in a `.reg` file.
+pub struct Key { pub path: str, pub values: Vec<(str, str)> = [] }
+
+/// The computer: it knows the Wine commands that `flstudio` uses, and which FL Studio runs.
+/// Files are those of `std.sys.Fs`.
+pub layer Fake.Computer: flstudio.Machine needs { Fake, std.sys.Fs } {
+    fn running() -> Vec<flstudio.Running> fails { std.sys.IoError } { Fake.running() }
+    fn start(words: Vec<str>) fails { std.sys.IoError } {
+        let token: Option<str> = .None
+        for word in words { if word.starts_with("BLOODLABEL_FL=") { token = .Some(word[14..word.len()].clone()) } }
+        if words.find_index({ w => w.ends_with("/FL64.exe") }).is_some() { Fake.start(token) }
+    }
+    fn run(words: Vec<str>, limit_ms: u64) -> flstudio.Ran fails { std.sys.IoError } {
+        let .Some(at) = words.find_index({ w => w == "wine" }) else { return ended(127) }
+        let command = words.slice(at + 1, words.len())
+        if !Fake.wine(command) { return ended(1) }
+        let ran = run_wine(prefix_of(words), command)
+        Fake.after_wine(command)
+        move ran
+    }
+}
+
+/// Makes a Wine prefix in the folder `path`, with FL Studio 2026 in it that has run before.
+pub fn make_prefix(path: str) -> flstudio.Place needs { std.sys.Fs } fails { std.sys.IoError } {
+    let program = "$path/drive_c/Program Files/Image-Line/FL Studio 2026"
+    std.sys.Fs.make_dir_all(program)?
+    std.sys.write_text("$program/FL64.exe", "")?
+    std.sys.Fs.make_dir_all("$path/dosdevices")?
+    std.sys.Fs.symlink("../drive_c", "$path/dosdevices/c:")?
+    std.sys.Fs.symlink("/", "$path/dosdevices/z:")?
+    std.sys.Fs.make_dir_all("$path/drive_c/users/example/Documents/Image-Line/FL Studio/Settings/Hardware/Example Pads")?
+    std.sys.write_text("$path/drive_c/users/example/Documents/Image-Line/FL Studio/Settings/Hardware/Example Pads/device_Pads.py", "# name=Example Pads\n")?
+    flstudio.Place { exe: "$program/FL64.exe", prefix: path.clone(), wine: "wine" }
+}
+
+priv fn ended(code: i32) -> flstudio.Ran { flstudio.Ran { code, out: "" } }
+
+priv fn prefix_of(words: Vec<str>) -> str {
+    for word in words { if word.starts_with("WINEPREFIX=") { return word[11..word.len()].clone() } }
+    ""
+}
+
+priv fn run_wine(prefix: str, c: Vec<str>) -> flstudio.Ran needs { Fake, std.sys.Fs } {
+    if c.len() == 3 && c[0] == "winepath" && c[1] == "-w" { return flstudio.Ran { code: 0, out: "Z:${c[2].replace("/", "\\")}\n" } }
+    if c.len() == 3 && c[0] == "winepath" && c[1] == "-u" { return flstudio.Ran { code: 0, out: "${unix(prefix, c[2])}\n" } }
+    if c.len() == 3 && c[0] == "reg" && c[1] == "query" { return ended(if inside(short(c[2])).is_empty() { 1 } else { 0 }) }
+    if c.len() == 5 && c[0] == "reg" && c[1] == "export" && c[4] == "/y" {
+        let keys = inside(short(c[2]))
+        if keys.is_empty() { return ended(1) }
+        return ended(if (try std.sys.Fs.write(unix(prefix, c[3]), flstudio.to_utf16(export(keys)))).is_ok() { 0 } else { 1 })
+    }
+    if c.len() == 3 && c[0] == "reg" && c[1] == "import" {
+        let .Some(text) = flstudio.from_utf16(std.sys.Fs.read(unix(prefix, c[2])) ?? []) else { return ended(1) }
+        if !text.starts_with("Windows Registry Editor Version 5.00\r\n") { return ended(1) }
+        if Fake.lies() { return ended(0) }
+        let keys = Fake.keys()
+        import(mut keys, text)
+        Fake.set_keys(keys)
+        return ended(0)
+    }
+    ended(1)
+}
+
+/// The path without `HKCU\`.
+priv fn short(key: str) -> str { if key.starts_with("HKCU\\") { key[5..key.len()].clone() } else { "?" } }
+
+/// The place of a file with a path as in Windows. Folders that exist are found without regard to
+/// upper and lower case.
+priv fn unix(prefix: str, path: str) -> str needs { std.sys.Fs } {
+    let parts = path.replace("\\", "/").split("/")
+    let at = "$prefix/dosdevices/${std.text.lower(parts[0])}"
+    for part in parts.slice(1, parts.len()) {
+        let name = part.clone()
+        for entry in std.sys.Fs.list("$at/.") ?? [] { if std.text.lower(entry.name) == std.text.lower(part) { name = entry.name.clone() } }
+        at = "$at/$name"
+    }
+    at
+}
+
+// --- The registry ---
+
+/// The settings of an FL Studio that has run, with invented devices.
+priv fn new_keys() -> Vec<Key> {
+    let fl = "Software\\Image-Line\\FL Studio 26"
+    let keys: Vec<Key> = []
+    set_value(mut keys, "Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Shell Folders", "Personal", "\"C:\\\\users\\\\example\\\\Documents\"")
+    set_value(mut keys, "$fl\\General", "Example \"Farbe\"", "\"blau\\\\grün\"")
+    set_value(mut keys, "$fl\\General\\Example Form", "Place", "hex:00,01,02,03,04,05,06,07,08,09,0a,0b,0c,0d,0e,0f,10,11,12,13,14,15,16,17,18,19,1a,1b,1c,1d,1e,1f")
+    set_value(mut keys, "$fl\\Devices\\MIDI input\\Übungs-Klavier", "Port", "\"7\"")
+    keys
+}
+
+priv fn at_key(keys: Vec<Key>, path: str) -> Option<u64> { keys.find_index { k => std.text.lower(k.path) == std.text.lower(path) } }
+
+/// The place of the key, which is made if it is missing, with those around it.
+priv fn make_key(mut keys: Vec<Key>, path: str) -> u64 {
+    let parts = path.split("\\")
+    for n in 1..parts.len() + 1 {
+        let part = std.text.join(parts.slice(0, n), "\\")
+        if at_key(keys, part).is_none() { keys.push(Key { path: part }) }
+    }
+    keys.sort_by { a, b => std.text.lower(a.path).replace("\\", "\u{1}").cmp(std.text.lower(b.path).replace("\\", "\u{1}")) }
+    at_key(keys, path) ?? 0
+}
+
+priv fn set_value(mut keys: Vec<Key>, path: str, name: str, data: str) {
+    let _ = make_key(mut keys, path)
+    drop_value(mut keys, path, name)
+    let at = at_key(keys, path) ?? 0
+    keys[at].values.push((name.clone(), data.clone()))
+    keys[at].values.sort_by { a, b => std.text.lower(a.0).cmp(std.text.lower(b.0)) }
+}
+
+priv fn drop_value(mut keys: Vec<Key>, path: str, name: str) {
+    if at_key(keys, path) is .Some(at) { keys[at].values.retain { v => std.text.lower(v.0) != std.text.lower(name) } }
+}
+
+priv fn is_inside(key: Key, path: str) -> bool { "${std.text.lower(key.path)}\\".starts_with("${std.text.lower(path)}\\") }
+
+priv fn drop_key(mut keys: Vec<Key>, path: str) { keys.retain { k => !is_inside(k, path) } }
+
+/// The key and all in it.
+priv fn inside(path: str) -> Vec<Key> needs { Fake } { Fake.keys().filter { k => is_inside(k, path) } }
+
+priv fn lines_of(keys: Vec<Key>) -> Vec<str> {
+    let lines: Vec<str> = []
+    for key in keys {
+        lines.push(key.path.clone())
+        for value in key.values { lines.push("  ${value.0} = ${value.1}") }
+    }
+    lines
+}
+
+priv fn export(keys: Vec<Key>) -> str {
+    let out = "Windows Registry Editor Version 5.00\r\n\r\n"
+    for key in keys {
+        out.push("[HKEY_CURRENT_USER\\${key.path}]\r\n")
+        for value in key.values {
+            let line = "\"${value.0.replace("\\", "\\\\").replace("\"", "\\\"")}\"="
+            // Long binary data has a line break after a comma.
+            let parts: Vec<str> = if value.1.starts_with("hex") { value.1.split(",") } else { Vec.filled<str>(1, value.1.clone()) }
+            for i in 0..parts.len() {
+                line.push(if i + 1 < parts.len() { "${parts[i]}," } else { parts[i] })
+                if line.len() > 76 && i + 1 < parts.len() {
+                    out.push("$line\\\r\n")
+                    line = "  "
+                }
+            }
+            out.push("$line\r\n")
+        }
+        out.push("\r\n")
+    }
+    out
+}
+
+/// Does what the lines of a `.reg` file say. Knows only what `flstudio` writes: data in one line.
+priv fn import(mut keys: Vec<Key>, text: str) {
+    let path = ""
+    for whole in text.split("\r\n") {
+        let line = whole.clone()
+        if line.starts_with("[-HKEY_CURRENT_USER\\") && line.ends_with("]") {
+            drop_key(mut keys, line[20..line.len() - 1].clone())
+            path = ""
+        } else if line.starts_with("[HKEY_CURRENT_USER\\") && line.ends_with("]") {
+            path = line[19..line.len() - 1].clone()
+            let _ = make_key(mut keys, path)
+        } else if line.starts_with("\"") && !path.is_empty() {
+            let end = line.find("\"=") ?? continue
+            let name = line[1..end].clone().replace("\\\"", "\"").replace("\\\\", "\\")
+            let data = line[end + 2..line.len()].clone()
+            if data == "-" { drop_value(mut keys, path, name) }
+            if data.starts_with("\"") || data.starts_with("hex") || data.starts_with("dword:") { set_value(mut keys, path, name, data) }
+        }
+    }
+}

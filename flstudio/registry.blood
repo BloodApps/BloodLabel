@@ -1,0 +1,216 @@
+namespace flstudio
+
+// Wine's registry holds the settings of FL Studio. Everything goes through Wine's own `reg`, with
+// files in the format of Windows. `reg query` is not used for values: it prints only text, and
+// loses what the code page of the user cannot show.
+
+/// A value and its data as it stands in a `.reg` file, for example `"text"` or `dword:00000001`. So
+/// it can be put back without knowing its type.
+@derive(Eq)
+priv struct RegValue { name: str, data: str }
+
+/// A key below `HKEY_CURRENT_USER`, without the keys in it.
+@derive(Eq)
+priv struct RegKey { path: str, values: Vec<RegValue> }
+
+priv enum Edit {
+    /// Makes the key and those around it, if needed.
+    Set { key: str, name: str, data: str },
+    /// Removes a value.
+    Drop { key: str, name: str },
+    /// Removes a key and everything in it.
+    DropKey { key: str },
+}
+
+priv const ROOT: str = "HKEY_CURRENT_USER\\"
+priv const REG_HEAD: str = "Windows Registry Editor Version 5.00"
+
+/// UTF-16 with a byte order mark, as Windows writes text files.
+pub fn to_utf16(text: str) -> Vec<u8> {
+    let out: Vec<u8> = [0xFF, 0xFE]
+    for c in text.chars() {
+        if c < 0x10000 { out.push_u16_le(c.to_u16()) } else {
+            out.push_u16_le((0xD800 + ((c - 0x10000) >> 10)).to_u16())
+            out.push_u16_le((0xDC00 + ((c - 0x10000) & 0x3FF)).to_u16())
+        }
+    }
+    out
+}
+
+/// The text of a UTF-16 file. `None` if it does not start with the byte order mark of `to_utf16`, or
+/// ends in the middle of a character. Half of a surrogate pair becomes U+FFFD.
+pub fn from_utf16(bytes: Vec<u8>) -> Option<str> {
+    if bytes.len() < 2 || bytes.len() % 2 != 0 || bytes[0] != 0xFF || bytes[1] != 0xFE { return .None }
+    let out: Vec<u8> = []
+    // The first half of a pair, or 0.
+    let high: u32 = 0
+    for i in 1..bytes.len() / 2 {
+        let c = bytes[2 * i].to_u32() + bytes[2 * i + 1].to_u32() * 256
+        let is_low = c >= 0xDC00 && c < 0xE000
+        if high != 0 {
+            let _ = out.push_scalar(if is_low { 0x10000 + ((high - 0xD800) << 10) + (c - 0xDC00) } else { 0xFFFD })
+            high = 0
+            if is_low { continue }
+        }
+        if c >= 0xD800 && c < 0xDC00 { high = c } else { let _ = out.push_scalar(if is_low { 0xFFFD } else { c }) }
+    }
+    if high != 0 { let _ = out.push_scalar(0xFFFD) }
+    .Some(std.text.from_utf8_lossy(out))
+}
+
+/// The keys of a `.reg` file. `None` if any line is not understood, so that nothing gets lost
+/// without notice.
+priv fn parse_reg(text: str) -> Option<Vec<RegKey>> {
+    let lines = text.split("\n")
+    if lines[0].trim_end() != REG_HEAD { return .None }
+    let keys: Vec<RegKey> = []
+    let i: u64 = 1
+    while i < lines.len() {
+        let line = lines[i].trim_end()
+        i += 1
+        if line.is_empty() { continue }
+        if line.starts_with("[") {
+            if !line.starts_with("[$ROOT") || !line.ends_with("]") { return .None }
+            keys.push(RegKey { path: line[1 + ROOT.len()..line.len() - 1].clone(), values: [] })
+            continue
+        }
+        if keys.is_empty() { return .None }
+        // `@` is the value without a name.
+        let end: u64 = 0
+        if !line.starts_with("@") {
+            let .Some(quote) = end_of_quoted(line) else { return .None }
+            end = quote
+        }
+        if byte_at(line, end + 1) != .Some(0x3D) { return .None }
+        let name = if end == 0 { "" } else { unquoted(line[0..end + 1].clone()) }
+        let data = line[end + 2..line.len()].clone()
+        if data.starts_with("\"") {
+            if end_of_quoted(data) != .Some(data.len() - 1) { return .None }
+        } else {
+            // Long binary data goes on in the next line.
+            while data.ends_with("\\") {
+                if i >= lines.len() || lines[i].trim().is_empty() { return .None }
+                data = "${data[0..data.len() - 1]}${lines[i].trim()}"
+                i += 1
+            }
+            if !data.starts_with("hex") && !data.starts_with("dword:") { return .None }
+        }
+        let last = keys.len() - 1
+        keys[last].values.push(RegValue { name, data })
+    }
+    .Some(keys)
+}
+
+/// Where the quotes end that `text` starts with.
+priv fn end_of_quoted(text: str) -> Option<u64> {
+    if !text.starts_with("\"") { return .None }
+    let i: u64 = 1
+    while i < text.len() {
+        if text.byte(i) == 0x5C { i += 2 } else if text.byte(i) == 0x22 { return .Some(i) } else { i += 1 }
+    }
+    .None
+}
+
+/// The byte at `at`, if there is one.
+priv fn byte_at(text: str, at: u64) -> Option<u8> { if at < text.len() { .Some(text.byte(at)) } else { .None } }
+
+/// Text as it stands in a `.reg` file.
+priv fn quoted(text: str) -> str {
+    let inside = text.replace("\\", "\\\\").replace("\"", "\\\"").replace("\r", "\\r").replace("\n", "\\n")
+    "\"$inside\""
+}
+
+/// The text of `quoted`.
+priv fn unquoted(text: str) -> str {
+    let out = ""
+    let escaped = false
+    for c in text[1..text.len() - 1].chars() {
+        if escaped {
+            out.push(match c { 0x6E => "\n", 0x72 => "\r", _ => std.text.from_scalar(c) })
+            escaped = false
+        } else if c == 0x5C { escaped = true } else { out.push_scalar(c) }
+    }
+    out
+}
+
+/// The data of a value for people: a text without quotes, a number in decimal digits. Other data
+/// stays as it is.
+priv fn plain(data: str) -> str {
+    if data.starts_with("\"") { return unquoted(data) }
+    if data.starts_with("dword:") && data.len() == 14 {
+        let number: i64 = 0
+        for i in 6u64..14 {
+            let .Some(digit) = std.enc.hex_nibble(data.byte(i)) else { return data.clone() }
+            number = number * 16 + digit.to_i64()
+        }
+        // FL Studio has numbers such as -3.
+        return "${if number >= 0x8000_0000 { number - 0x1_0000_0000 } else { number }}"
+    }
+    data.clone()
+}
+
+/// Windows does not tell upper and lower case apart in names of keys and values.
+priv fn is(a: str, b: str) -> bool { std.text.lower(a) == std.text.lower(b) }
+
+/// Whether `path` is the key `key` or in it.
+priv fn is_in(path: str, key: str) -> bool { is(path, key) || std.text.lower(path).starts_with("${std.text.lower(key)}\\") }
+
+priv fn has_key(keys: Vec<RegKey>, path: str) -> bool { keys.find_index({ k => is(k.path, path) }).is_some() }
+
+/// The data of a value, as it stands in a `.reg` file.
+priv fn value_of(keys: Vec<RegKey>, path: str, name: str) -> Option<str> {
+    for key in keys {
+        if is(key.path, path) { for value in key.values { if is(value.name, name) { return .Some(value.data.clone()) } } }
+    }
+    .None
+}
+
+/// What `keys` are after these edits. `keys` holds everything in its first key.
+priv fn apply(keys: Vec<RegKey>, edits: Vec<Edit>) -> Vec<RegKey> {
+    let all = keys.clone()
+    for edit in edits {
+        match edit {
+            .Set { key, name, data } => {
+                // The keys around it that `keys` can know.
+                let parts = key.split("\\")
+                for n in 1..parts.len() + 1 {
+                    let path = std.text.join(parts.slice(0, n), "\\")
+                    if (all.is_empty() || is_in(path, all[0].path)) && !has_key(all, path) { all.push(RegKey { path, values: [] }) }
+                }
+                let .Some(k) = all.find_index({ k => is(k.path, key) }) else { continue }
+                let old = all[k].values.find_index({ v => is(v.name, name) })
+                if old is .Some(i) { all[k].values[i].data = data.clone() } else { all[k].values.push(RegValue { name: name.clone(), data: data.clone() }) }
+            }
+            .Drop { key, name } => for k in mut all { if is(k.path, key) { k.values.retain { v => !is(v.name, name) } } },
+            .DropKey { key } => all.retain { k => !is_in(k.path, key) },
+        }
+    }
+    all
+}
+
+/// Whether both hold the same keys and values, in any order.
+priv fn same(a: Vec<RegKey>, b: Vec<RegKey>) -> bool { sorted(a) == sorted(b) }
+
+priv fn sorted(keys: Vec<RegKey>) -> Vec<RegKey> {
+    let all: Vec<RegKey> = []
+    for key in keys {
+        let values = [RegValue { name: std.text.lower(v.name), data: v.data.clone() } for v in key.values]
+        values.sort_by { x, y => x.name.cmp(y.name) }
+        all.push(RegKey { path: std.text.lower(key.path), values })
+    }
+    all.sort_by { x, y => x.path.cmp(y.path) }
+    all
+}
+
+/// A `.reg` file that does these edits, one after the other.
+priv fn reg_file(edits: Vec<Edit>) -> str {
+    let out = "$REG_HEAD\r\n\r\n"
+    for edit in edits {
+        out.push(match edit {
+            .Set { key, name, data } => "[$ROOT$key]\r\n${quoted(name)}=$data\r\n\r\n",
+            .Drop { key, name } => "[$ROOT$key]\r\n${quoted(name)}=-\r\n\r\n",
+            .DropKey { key } => "[-$ROOT$key]\r\n\r\n",
+        })
+    }
+    out
+}

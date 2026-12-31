@@ -1,0 +1,81 @@
+namespace flstudio
+
+test "UTF-16 there and back" {
+    let text = "Bänd 🎸 \u{FFFF}\r\n"
+    let bytes = to_utf16(text)
+    assert bytes.slice(0, 6) == [0xFF, 0xFE, 0x42, 0, 0xE4, 0]
+    assert from_utf16(bytes) == .Some(text)
+    // Half of a pair, which Windows allows in names, becomes a replacement character.
+    assert from_utf16([0xFF, 0xFE, 0x3C, 0xD8, 0x41, 0]) == .Some("\u{FFFD}A")
+    assert from_utf16([0xFF, 0xFE, 0x41, 0, 0x3C, 0xD8]) == .Some("A\u{FFFD}")
+    assert from_utf16([0xFF, 0xFE, 0x3C, 0xDF, 0x41, 0]) == .Some("\u{FFFD}A")
+    assert from_utf16([0x41, 0]) is .None && from_utf16([]) is .None && from_utf16([0xFF, 0xFE, 0x41]) is .None
+}
+
+priv const HEAD: str = "Windows Registry Editor Version 5.00\r\n\r\n"
+
+// As `wine reg export` of Wine 9.0 writes it.
+priv const EXPORT: str = "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\Software\\Example]\r\n\r\n[HKEY_CURRENT_USER\\Software\\Example\\Übungs \"Gerät\" [1]]\r\n@=\"def\"\r\n\"bin\"=hex:01,02,\\\r\n  18,19,\\\r\n  20\r\n\"a=\\\"b\\\\\"=dword:ffffffff\r\n\"lines\"=\"one\\r\\ntwo \\\\ \\\"three\\\"\"\r\n\"none\"=hex(0):\r\n\r\n"
+
+test "an export of Wine is read" {
+    let keys = parse_reg(EXPORT) ?? []
+    assert keys.len() == 2 && keys[0].path == "Software\\Example" && keys[0].values.is_empty()
+    assert keys[1].path == "Software\\Example\\Übungs \"Gerät\" [1]"
+    let values = keys[1].values.clone()
+    assert [v.name.clone() for v in values] == ["", "bin", "a=\"b\\", "lines", "none"]
+    assert [v.data.clone() for v in values] == ["\"def\"", "hex:01,02,18,19,20", "dword:ffffffff", r#""one\r\ntwo \\ \"three\"""#, "hex(0):"]
+}
+
+test "an export that is not understood is refused as a whole" {
+    let section = "[HKEY_CURRENT_USER\\A]\r\n"
+    assert parse_reg(HEAD) == .Some([])
+    assert parse_reg("$HEAD$section\"a\"=\"1\"\r\n") is .Some(_)
+    for bad in ["", "REGEDIT4\r\n\r\n$section", "$HEAD\"a\"=\"1\"\r\n", "$HEAD${section}junk\r\n", "$HEAD$section\"a\r\n", "$HEAD$section\"a\"\"1\"\r\n", "$HEAD$section\"a\"=\"1\r\n", "$HEAD$section\"a\"=hex:01,\\\r\n", "$HEAD[HKEY_LOCAL_MACHINE\\A]\r\n", "$HEAD[HKEY_CURRENT_USER\\A\r\n"] {
+        assert parse_reg(bad) is .None
+    }
+}
+
+test "the data of a value as people read it" {
+    assert plain(r#""one\r\ntwo \\ \"three\"""#) == "one\r\ntwo \\ \"three\""
+    assert plain("dword:00000001") == "1" && plain("dword:fffffffd") == "-3"
+    assert plain("hex:01,02") == "hex:01,02" && plain("dword:what") == "dword:what"
+    assert plain(quoted("C:\\a \"b\"\n")) == "C:\\a \"b\"\n"
+}
+
+test "edits change only what they name" {
+    let keys = parse_reg(EXPORT) ?? []
+    let edits: Vec<Edit> = [
+        .Set { key: "Software\\Example\\New\\Deep", name: "Port", data: "\"200\"" },
+        .Set { key: "Software\\EXAMPLE\\Übungs \"Gerät\" [1]", name: "BIN", data: "hex:07" },
+        .Drop { key: "Software\\Example\\Übungs \"Gerät\" [1]", name: "none" },
+        .Drop { key: "Software\\Example\\Nowhere", name: "none" },
+    ]
+    let after = apply(keys, edits)
+    assert [k.path.clone() for k in after] == ["Software\\Example", "Software\\Example\\Übungs \"Gerät\" [1]", "Software\\Example\\New", "Software\\Example\\New\\Deep"]
+    assert value_of(after, "software\\example\\new\\deep", "port") == .Some("\"200\"")
+    assert value_of(after, "Software\\Example\\Übungs \"Gerät\" [1]", "bin") == .Some("hex:07")
+    assert value_of(after, "Software\\Example\\Übungs \"Gerät\" [1]", "none") is .None
+    assert value_of(after, "Software\\Example\\Übungs \"Gerät\" [1]", "lines") is .Some(_)
+    // A key goes with everything in it, but not one that only begins with the same name.
+    let more = apply(after, [.Set { key: "Software\\Example\\Newer", name: "a", data: "\"1\"" }, .DropKey { key: "Software\\Example\\New" }])
+    assert [k.path.clone() for k in more] == ["Software\\Example", "Software\\Example\\Übungs \"Gerät\" [1]", "Software\\Example\\Newer"]
+    // The order of keys and values does not count.
+    assert same(after, append_and(after.slice(1, after.len()), after.slice(0, 1)))
+    assert !same(after, more) && !same(after, keys) && !same(keys, after)
+}
+
+test "edits are written as Wine reads them" {
+    let edits: Vec<Edit> = [
+        .Set { key: "Software\\A", name: "a \"b\\", data: "dword:00000001" },
+        .Drop { key: "Software\\A", name: "old" },
+        .DropKey { key: "Software\\B" },
+    ]
+    assert reg_file(edits) == "$HEAD[HKEY_CURRENT_USER\\Software\\A]\r\n\"a \\\"b\\\\\"=dword:00000001\r\n\r\n[HKEY_CURRENT_USER\\Software\\A]\r\n\"old\"=-\r\n\r\n[-HKEY_CURRENT_USER\\Software\\B]\r\n\r\n"
+}
+
+/// `a` and then `b`.
+priv fn append_and(a: Vec<RegKey>, b: Vec<RegKey>) -> Vec<RegKey> {
+    let all = a.clone()
+    all.append_cloned(b)
+    all
+}

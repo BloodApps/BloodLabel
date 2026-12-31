@@ -1,6 +1,6 @@
 Package {
     name: "flstudio_try"
-    // All but `.Env` and `.Stdio` is only for `flstudio`.
+    // All but `.Env` and `.Stdio` is only for what `flstudio` does.
     caps: [.Clock, .Env, .Fs, .Process, .Random, .Stdio]
     deps: [Dep { name: "flstudio", allow_ffi: true, caps: [.Clock, .Fs, .Process, .Random] }]
 }

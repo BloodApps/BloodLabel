@@ -1,0 +1,560 @@
+namespace flstudio
+
+// All of them talk to the fake Wine. Its files are in memory.
+
+priv const FL: str = "Software\\Image-Line\\FL Studio 26"
+priv const HARDWARE: str = "/home/a/Mein Präfix/drive_c/users/example/Documents/Image-Line/FL Studio/Settings/Hardware"
+priv const FOLDER: str = "/home/a/data/flstudio"
+
+/// A prefix with an FL Studio that has run, in a folder with a space and an umlaut.
+priv fn prefix() -> Place needs { std.sys.Fs } fails { std.sys.IoError } { flstudio_fake.make_prefix("/home/a/Mein Präfix")? }
+
+priv fn setting(path: str, name: str, data: Option<str>) needs { flstudio_fake.Fake } {
+    flstudio_fake.Fake.set(.Registry { key: "$FL\\$path", name: name.clone(), data: data.clone() })
+}
+
+priv fn registry() -> Vec<str> needs { flstudio_fake.Fake } { flstudio_fake.Fake.world().registry }
+
+/// The lines of the registry about this key, without the keys in it.
+priv fn lines_in(path: str) -> Vec<str> needs { flstudio_fake.Fake } {
+    let lines: Vec<str> = []
+    let inside = false
+    for line in registry() {
+        if !line.starts_with("  ") { inside = line == "$FL\\$path" } else if inside { lines.push(line.trim()) }
+    }
+    lines
+}
+
+/// Everything below a folder, with the content of the files.
+priv fn files(folder: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let found: Vec<str> = []
+    for entry in std.sys.Fs.list(folder)? {
+        let path = "$folder/${entry.name}"
+        match entry.kind {
+            .Dir => {
+                found.push("$path/")
+                for deeper in files(path)? { found.push(deeper.clone()) }
+            }
+            .File => found.push("$path: ${std.sys.Fs.read_text(path)?}"),
+            _ => found.push(path),
+        }
+    }
+    found.sort()
+    found
+}
+
+/// A change in one line.
+priv fn told(change: Change) -> str {
+    let place = change.place.replace("HKEY_CURRENT_USER\\$FL\\", "").replace("$HARDWARE/", "")
+    let kind = match change.kind { .File => "File", .Setting => "Setting", .Left => "Left" }
+    "$kind $place: ${change.before ?? "-"} > ${change.after ?? "-"}".replace(script_hash(), "SCRIPT")
+}
+
+priv fn all_told(changes: Vec<Change>) -> Vec<str> { changes.map { c => told(c) } }
+
+priv fn left(changes: Vec<Change>) -> Vec<str> { all_told(changes.filter { c => c.kind == .Left }) }
+
+test "install and remove leave everything as before" {
+    // 0 and 1 as FL Studio writes them, missing, and as a number.
+    let befores: Vec<Option<str>> = [.Some("\"0\""), .Some("\"1\""), .None, .Some("dword:00000000")]
+    for before in befores {
+        for devices in [true, false] {
+            for hardware in [true, false] {
+                provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+                    let place = prefix()?
+                    setting("General", "Enable MIDI output", before)
+                    if !devices { flstudio_fake.Fake.set(.NoKey { key: "$FL\\Devices" }) }
+                    if !hardware { std.sys.Fs.remove_tree(HARDWARE)? }
+                    let old_registry = registry()
+                    let old_files = files(place.prefix)?
+                    assert setup_state(place, FOLDER)? == .Missing
+
+                    let _ = install(place, FOLDER)?
+                    assert setup_state(place, FOLDER)? == .Ready
+                    assert std.sys.Fs.read_text("$HARDWARE/BloodLabel/device_BloodLabel.py")? == SCRIPT
+                    assert registry() != old_registry
+                    assert plan_install(place, FOLDER)?.is_empty()
+
+                    let undone = remove(place, FOLDER)?
+                    assert left(undone).is_empty()
+                    assert registry() == old_registry
+                    assert files(place.prefix)? == old_files
+                    assert setup_state(place, FOLDER)? == .Missing
+                    // Only the lock stays, which is empty.
+                    assert files(FOLDER)? == ["$FOLDER/flstudio.lock: "]
+                    assert remove(place, FOLDER)?.is_empty()
+                }
+            }
+        }
+    }
+}
+
+test "the settings are those that FL Studio needs" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        let _ = install(place, FOLDER)?
+        assert lines_in("Devices\\MIDI input\\BloodLabel - to FL") == ["ConnectionCounter = \"1\"", "Enabled = \"1\"", "IDString = \"-\"", "Port = \"200\"", "ScriptFolder = \"BloodLabel\"", "Type = \"-3\""]
+        assert lines_in("Devices\\MIDI output\\BloodLabel - from FL") == ["IDString = \"-\"", "Port = \"200\"", "SendAllNotesOff = \"1\"", "Sync = \"0\""]
+        assert lines_in("General").contains("Enable MIDI output = \"1\"")
+    }
+}
+
+test "the plan names every change" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        setting("General", "Enable MIDI output", .Some("\"0\""))
+        let old_registry = registry()
+        let old_files = files(place.prefix)?
+        let plan = plan_install(place, FOLDER)?
+        assert registry() == old_registry && files(place.prefix)? == old_files
+        assert files(FOLDER)?.is_empty()
+        let input = "Setting Devices\\MIDI input\\BloodLabel - to FL"
+        let output = "Setting Devices\\MIDI output\\BloodLabel - from FL"
+        assert all_told(plan) == [
+            "$input\\Enabled: - > 1", "$input\\Port: - > 200", "$input\\ScriptFolder: - > BloodLabel", "$input\\Type: - > -3", "$input\\IDString: - > -", "$input\\ConnectionCounter: - > 1",
+            "$output\\Port: - > 200", "$output\\IDString: - > -", "$output\\SendAllNotesOff: - > 1", "$output\\Sync: - > 0",
+            "Setting General\\Enable MIDI output: 0 > 1",
+            "File BloodLabel/device_BloodLabel.py: - > SCRIPT",
+        ]
+        assert install(place, FOLDER)? == plan
+        let undone = all_told(remove(place, FOLDER)?)
+        assert undone.len() == plan.len()
+        assert undone.contains("$input\\Port: 200 > -") && undone.contains("Setting General\\Enable MIDI output: 1 > 0") && undone.contains("File BloodLabel/device_BloodLabel.py: SCRIPT > -")
+    }
+}
+
+test "other devices keep their settings and ports" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        setting("Devices\\MIDI input\\Example Pads", "Port", .Some("\"200\""))
+        setting("Devices\\MIDI input\\Example Pads", "ScriptFolder", .Some("\"Example Pads\""))
+        setting("Devices\\MIDI output\\Beispiel \"Gerät\" 🎸", "Port", .Some("dword:000000c9"))
+        setting("Devices\\MIDI output\\Example Wheel", "Port", .Some("\"-1\""))
+        let old = registry()
+        let _ = install(place, FOLDER)?
+        assert lines_in("Devices\\MIDI input\\BloodLabel - to FL").contains("Port = \"202\"")
+        for line in old { assert registry().contains(line) }
+        // A device that takes the number later: installing again moves ours, not theirs.
+        setting("Devices\\MIDI input\\Example Pads", "Port", .Some("\"202\""))
+        assert setup_state(place, FOLDER)? == .Missing
+        let _ = install(place, FOLDER)?
+        assert lines_in("Devices\\MIDI input\\BloodLabel - to FL").contains("Port = \"200\"")
+        assert lines_in("Devices\\MIDI output\\BloodLabel - from FL").contains("Port = \"200\"")
+        assert lines_in("Devices\\MIDI input\\Example Pads") == ["Port = \"202\"", "ScriptFolder = \"Example Pads\""]
+        // A number that becomes free does not move ours.
+        setting("Devices\\MIDI input\\Example Pads", "Port", .Some("\"200\""))
+        let _ = install(place, FOLDER)?
+        setting("Devices\\MIDI input\\Example Pads", "Port", .Some("\"5\""))
+        assert setup_state(place, FOLDER)? == .Ready
+        let _ = remove(place, FOLDER)?
+        setting("Devices\\MIDI input\\Example Pads", "Port", .Some("\"200\""))
+        assert registry() == old
+    }
+}
+
+test "without a free port number nothing is changed" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        for port in 200..256 { setting("Devices\\MIDI input\\Example $port", "Port", .Some("\"$port\"")) }
+        let old = registry()
+        assert try { let _ = install(place, FOLDER)?; false } catch { e => e is .System { .. } }
+        assert registry() == old && !std.sys.Fs.exists("$HARDWARE/BloodLabel")?
+    }
+}
+
+test "installing twice keeps the first old values" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        setting("General", "Enable MIDI output", .Some("\"0\""))
+        flstudio_fake.Fake.set(.NoKey { key: "$FL\\Devices" })
+        std.sys.Fs.remove_tree(HARDWARE)?
+        let old_registry = registry()
+        let old_files = files(place.prefix)?
+        let _ = install(place, FOLDER)?
+        // Something is missing, so this one really does something.
+        setting("Devices\\MIDI input\\BloodLabel - to FL", "Enabled", .Some("\"0\""))
+        assert all_told(install(place, FOLDER)?) == ["Setting Devices\\MIDI input\\BloodLabel - to FL\\Enabled: 0 > 1"]
+        assert install(place, FOLDER)?.is_empty()
+        let _ = remove(place, FOLDER)?
+        assert registry() == old_registry && files(place.prefix)? == old_files
+    }
+}
+
+test "what the user sets between two installs is the new old value" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        let _ = install(place, FOLDER)?
+        setting("General", "Enable MIDI output", .Some("\"0\""))
+        assert setup_state(place, FOLDER)? == .Missing
+        let _ = install(place, FOLDER)?
+        assert left(remove(place, FOLDER)?).is_empty()
+        assert lines_in("General").contains("Enable MIDI output = \"0\"")
+    }
+}
+
+test "a value that somebody changed since stays" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        let _ = install(place, FOLDER)?
+        setting("General", "Enable MIDI output", .Some("\"2\""))
+        assert left(remove(place, FOLDER)?) == ["Left General\\Enable MIDI output: 2 > 2"]
+        assert lines_in("General").contains("Enable MIDI output = \"2\"")
+        assert remove(place, FOLDER)?.is_empty()
+    }
+}
+
+test "devices that came later stay" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        flstudio_fake.Fake.set(.NoKey { key: "$FL\\Devices" })
+        let _ = install(place, FOLDER)?
+        setting("Devices\\MIDI input\\Example Pads", "Port", .Some("\"3\""))
+        let _ = remove(place, FOLDER)?
+        assert lines_in("Devices\\MIDI input\\Example Pads") == ["Port = \"3\""]
+        assert !registry().contains("$FL\\Devices\\MIDI output")
+    }
+}
+
+test "a file of the user in our folder stays" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        let _ = install(place, FOLDER)?
+        let ours = "$HARDWARE/BloodLabel"
+        // Python makes these.
+        std.sys.Fs.make_dir_all("$ours/__pycache__")?
+        std.sys.write_text("$ours/__pycache__/device_BloodLabel.cpython-312.pyc", "compiled")?
+        std.sys.write_text("$ours/Übung.txt", "mine")?
+        std.sys.Fs.make_dir_all("$ours/more")?
+        assert left(remove(place, FOLDER)?) == ["Left BloodLabel/more: - > -", "Left BloodLabel/Übung.txt: - > -"]
+        assert files(ours)? == ["$ours/more/", "$ours/Übung.txt: mine"]
+        // Without them nothing of ours is there.
+        std.sys.Fs.remove_tree(ours)?
+        let _ = install(place, FOLDER)?
+        std.sys.Fs.make_dir_all("$ours/__pycache__")?
+        std.sys.write_text("$ours/__pycache__/device_BloodLabel.cpython-312.pyc", "compiled")?
+        assert left(remove(place, FOLDER)?).is_empty() && !std.sys.Fs.exists(ours)?
+    }
+}
+
+test "a folder of the user with our name stays" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        std.sys.Fs.make_dir_all("$HARDWARE/BloodLabel")?
+        let old = files(place.prefix)?
+        let _ = install(place, FOLDER)?
+        assert left(remove(place, FOLDER)?).is_empty() && files(place.prefix)? == old
+        // What was in it before is no news.
+        std.sys.write_text("$HARDWARE/BloodLabel/notes.txt", "mine")?
+        old = files(place.prefix)?
+        let _ = install(place, FOLDER)?
+        assert left(remove(place, FOLDER)?).is_empty() && files(place.prefix)? == old
+        // A link leads to a place that we do not know.
+        std.sys.Fs.remove_tree("$HARDWARE/BloodLabel")?
+        std.sys.Fs.make_dir_all("/elsewhere")?
+        std.sys.Fs.symlink("/elsewhere", "$HARDWARE/BloodLabel")?
+        let before = registry()
+        assert try { let _ = install(place, FOLDER)?; false } catch { e => e is .System { .. } }
+        assert files("/elsewhere")?.is_empty() && registry() == before
+    }
+}
+
+test "an old script, a reset setting and a new version ask for a new setup" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        let old_registry = registry()
+        let old_files = files(place.prefix)?
+        let _ = install(place, FOLDER)?
+        std.sys.write_text("$HARDWARE/BloodLabel/device_BloodLabel.py", "# an older one\n")?
+        assert setup_state(place, FOLDER)? == .Outdated
+        assert install(place, FOLDER)?.len() == 1 && setup_state(place, FOLDER)? == .Ready
+
+        std.sys.Fs.remove("$HARDWARE/BloodLabel/device_BloodLabel.py")?
+        assert setup_state(place, FOLDER)? == .Missing
+        let _ = install(place, FOLDER)?
+
+        flstudio_fake.Fake.set(.NoKey { key: "$FL\\Devices\\MIDI output" })
+        assert setup_state(place, FOLDER)? == .Missing
+        assert install(place, FOLDER)?.len() == 4 && setup_state(place, FOLDER)? == .Ready
+
+        // FL Studio 2027 beside it has settings of its own, but the same folder for scripts.
+        let program = "${place.prefix}/drive_c/Program Files/Image-Line/FL Studio 2027"
+        std.sys.Fs.make_dir_all(program)?
+        std.sys.write_text("$program/FL64.exe", "")?
+        let next = Place { exe: "$program/FL64.exe", prefix: place.prefix.clone(), wine: "wine" }
+        assert setup_state(next, FOLDER)? == .NeverStarted
+        flstudio_fake.Fake.set(.Registry { key: "Software\\Image-Line\\FL Studio 27\\General", name: "Example", data: .Some("\"1\"") })
+        assert setup_state(next, FOLDER)? == .Missing
+        let _ = install(next, FOLDER)?
+        assert setup_state(next, FOLDER)? == .Ready && setup_state(place, FOLDER)? == .Ready
+
+        // There is nothing to remove for one that was never set up.
+        let last = Place { exe: next.exe.replace("2027", "2028"), ..place.clone() }
+        assert remove(last, FOLDER)?.is_empty() && setup_state(next, FOLDER)? == .Ready
+
+        // The first one goes, and the other still works.
+        assert left(remove(place, FOLDER)?) == ["Left BloodLabel/device_BloodLabel.py: SCRIPT > SCRIPT"]
+        assert setup_state(next, FOLDER)? == .Ready && setup_state(place, FOLDER)? == .Missing
+        assert left(remove(next, FOLDER)?).is_empty()
+        flstudio_fake.Fake.set(.NoKey { key: "Software\\Image-Line\\FL Studio 27" })
+        std.sys.Fs.remove_tree(program)?
+        assert files(place.prefix)? == old_files && registry() == old_registry
+    }
+}
+
+test "FL Studio that never ran asks to start it once" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        let settings = "${place.prefix}/drive_c/users/example/Documents/Image-Line"
+        // Settings, but no folder for them.
+        std.sys.Fs.rename(settings, "$settings.away")?
+        assert setup_state(place, FOLDER)? == .NeverStarted
+        std.sys.Fs.rename("$settings.away", settings)?
+        assert setup_state(place, FOLDER)? == .Missing
+
+        flstudio_fake.Fake.set(.NeverStarted)
+        let old = registry()
+        assert setup_state(place, FOLDER)? == .NeverStarted
+        let never = Error.NotSetUp { why: .NeverStarted }
+        assert try { let _ = install(place, FOLDER)?; false } catch { e => e == never }
+        assert try { let _ = plan_install(place, FOLDER)?; false } catch { e => e == never }
+        assert remove(place, FOLDER)?.is_empty()
+        assert registry() == old && !std.sys.Fs.exists("$HARDWARE/BloodLabel")?
+    }
+}
+
+test "the user data folder can be elsewhere" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        std.sys.Fs.make_dir_all("/music/Für FL/FL Studio/Settings")?
+        std.sys.Fs.symlink("/music", "${place.prefix}/dosdevices/m:")?
+        let old = files("/music")?
+        let _ = install(place, FOLDER)?
+        // The user moves it after the first install. Windows does not care about upper and lower case.
+        flstudio_fake.Fake.set(.UserData { path: "M:\\für fl\\" })
+        assert setup_state(place, FOLDER)? == .Missing
+        let _ = install(place, FOLDER)?
+        assert std.sys.Fs.read_text("/music/Für FL/FL Studio/Settings/Hardware/BloodLabel/device_BloodLabel.py")? == SCRIPT
+        assert setup_state(place, FOLDER)? == .Ready
+        // Both places are cleaned up.
+        assert left(remove(place, FOLDER)?).is_empty()
+        assert files("/music")? == old && !std.sys.Fs.exists("$HARDWARE/BloodLabel")?
+    }
+}
+
+test "the drive of the prefix can be on another disk" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        std.sys.Fs.rename("${place.prefix}/drive_c", "/big")?
+        std.sys.Fs.symlink("/big", "${place.prefix}/drive_c")?
+        let _ = install(place, FOLDER)?
+        assert setup_state(place, FOLDER)? == .Ready
+        assert left(remove(place, FOLDER)?).is_empty()
+    }
+}
+
+test "install refuses while FL Studio runs" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        let old_registry = registry()
+        let old_files = files(place.prefix)?
+        flstudio_fake.Fake.user(.StartsFl)
+        assert try { let _ = install(place, FOLDER)?; false } catch { e => e == Error.NotOurs { whose: .User } }
+        assert registry() == old_registry && files(place.prefix)? == old_files
+        // Looking is fine.
+        assert setup_state(place, FOLDER)? == .Missing && !plan_install(place, FOLDER)?.is_empty()
+
+        flstudio_fake.Fake.user(.ClosesFl)
+        let _ = install(place, FOLDER)?
+        let installed = registry()
+        Machine.start(["env", "BLOODLABEL_FL=1", "wine", place.exe.clone()])?
+        assert try { let _ = remove(place, FOLDER)?; false } catch { e => e == Error.NotOurs { whose: .EarlierRun } }
+        assert registry() == installed && setup_state(place, FOLDER)? == .Ready
+        flstudio_fake.Fake.user(.StartsFl)
+        assert try { let _ = remove(place, FOLDER)?; false } catch { e => e == Error.NotOurs { whose: .User } }
+
+        // FL Studio starts while we work: the settings stay untouched.
+        flstudio_fake.Fake.user(.ClosesFl)
+        let _ = remove(place, FOLDER)?
+        flstudio_fake.Fake.fault(.FlStarts { word: "winepath" })
+        assert try { let _ = install(place, FOLDER)?; false } catch { e => e == Error.NotOurs { whose: .User } }
+        assert registry() == old_registry
+        flstudio_fake.Fake.user(.ClosesFl)
+        let _ = remove(place, FOLDER)?
+        assert registry() == old_registry && files(place.prefix)? == old_files
+    }
+}
+
+test "remove after a broken install leaves nothing" {
+    for word in ["export", "import", "winepath"] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+            let place = prefix()?
+            setting("General", "Enable MIDI output", .Some("\"0\""))
+            let old_registry = registry()
+            let old_files = files(place.prefix)?
+            flstudio_fake.Fake.fault(.WineFails { word: word.clone() })
+            assert try { let _ = install(place, FOLDER)?; false } catch { e => e is .System { .. } }
+            assert registry() == old_registry
+            assert left(remove(place, FOLDER)?).is_empty()
+            assert registry() == old_registry && files(place.prefix)? == old_files
+            assert files(FOLDER)? == ["$FOLDER/flstudio.lock: "]
+        }
+    }
+}
+
+test "trouble with Wine does not look like missing settings" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        for _ in 0..3 { flstudio_fake.Fake.fault(.WineFails { word: "reg" }) }
+        assert try { let _ = setup_state(place, FOLDER)?; false } catch { e => e is .System { .. } }
+        assert setup_state(place, FOLDER)? == .Missing
+        // Wine would look for this in the folder where BloodLabel was started.
+        flstudio_fake.Fake.set(.UserData { path: "%USERPROFILE%\\Documents" })
+        assert try { let _ = setup_state(place, FOLDER)?; false } catch { e => e is .System { .. } }
+    }
+}
+
+test "a change that did not happen is noticed" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        let old_registry = registry()
+        let old_files = files(place.prefix)?
+        flstudio_fake.Fake.fault(.WineLies)
+        assert try { let _ = install(place, FOLDER)?; false } catch { e => e is .System { .. } }
+        let _ = install(place, FOLDER)?
+        flstudio_fake.Fake.fault(.WineLies)
+        assert try { let _ = remove(place, FOLDER)?; false } catch { e => e is .System { .. } }
+        assert left(remove(place, FOLDER)?).is_empty()
+        assert registry() == old_registry && files(place.prefix)? == old_files
+    }
+}
+
+test "a broken remove can be repeated" {
+    for word in ["export", "import", "winepath"] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+            let place = prefix()?
+            setting("General", "Enable MIDI output", .Some("\"0\""))
+            let old_registry = registry()
+            let old_files = files(place.prefix)?
+            let _ = install(place, FOLDER)?
+            flstudio_fake.Fake.fault(.WineFails { word: word.clone() })
+            assert try { let _ = remove(place, FOLDER)?; false } catch { e => e is .System { .. } }
+            assert left(remove(place, FOLDER)?).is_empty()
+            assert registry() == old_registry && files(place.prefix)? == old_files
+        }
+    }
+}
+
+test "remove without setup.json" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        setting("General", "Enable MIDI output", .Some("\"0\""))
+        let old_files = files(place.prefix)?
+        let _ = install(place, FOLDER)?
+        std.sys.Fs.remove("$FOLDER/setup.json")?
+        assert left(remove(place, FOLDER)?) == ["Left General\\Enable MIDI output: 1 > 1"]
+        assert files(place.prefix)? == old_files
+        assert !registry().contains("$FL\\Devices\\MIDI input\\BloodLabel - to FL") && lines_in("General").contains("Enable MIDI output = \"1\"")
+        assert remove(place, FOLDER)?.is_empty()
+
+        // Installing again does not take our own value for the user's.
+        setting("General", "Enable MIDI output", .Some("\"0\""))
+        let _ = install(place, FOLDER)?
+        std.sys.Fs.remove("$FOLDER/setup.json")?
+        let _ = install(place, FOLDER)?
+        assert left(remove(place, FOLDER)?) == ["Left General\\Enable MIDI output: 1 > 1"]
+    }
+}
+
+test "a setup.json that cannot be read is not replaced" {
+    for text in ["{", "{\"format\":2,\"entries\":[]}"] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+            let place = prefix()?
+            let old = registry()
+            std.sys.Fs.make_dir_all(FOLDER)?
+            std.sys.write_text("$FOLDER/setup.json", text)?
+            assert try { let _ = install(place, FOLDER)?; false } catch { e => e is .System { .. } }
+            assert try { let _ = remove(place, FOLDER)?; false } catch { e => e is .System { .. } }
+            assert registry() == old && std.sys.Fs.read_text("$FOLDER/setup.json")? == text
+        }
+    }
+}
+
+test "a setup.json with strange places cannot delete other things" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        let _ = install(place, FOLDER)?
+        std.sys.Fs.make_dir_all("/other/empty")?
+        std.sys.write_text("/other/device_BloodLabel.py", "mine")?
+        setting("Empty", "a", .Some("\"1\""))
+        setting("Empty", "a", .None)
+        let text = std.sys.Fs.read_text("$FOLDER/setup.json")?
+        std.sys.write_text("$FOLDER/setup.json", text.replace("\"folders\":[", "\"folders\":[\"/other\",").replace("\"folders_made\":[", "\"folders_made\":[\"/other/empty\",").replace("\"keys_made\":[", "\"keys_made\":[\"Empty\","))?
+        let _ = remove(place, FOLDER)?
+        assert std.sys.Fs.exists("/other/empty")? && std.sys.Fs.exists("/other/device_BloodLabel.py")?
+        assert registry().contains("$FL\\Empty")
+    }
+}
+
+test "two sessions do not change the setup at the same time" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        std.sys.Fs.make_dir_all(FOLDER)?
+        std.sys.Fs.with_lock("$FOLDER/flstudio.lock", .Exclusive) {
+            assert try { let _ = install(place, FOLDER)?; false } catch { e => e == Error.InUse }
+            assert try { let _ = remove(place, FOLDER)?; false } catch { e => e == Error.InUse }
+        }?
+        let _ = install(place, FOLDER)?
+    }
+}
+
+test "a place that is gone is not touched" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        // Wine would make a new prefix.
+        let gone = Place { exe: "/gone/drive_c/Program Files/Image-Line/FL Studio 2026/FL64.exe", prefix: "/gone", wine: "wine" }
+        assert try { let _ = setup_state(gone, FOLDER)?; false } catch { e => e is .System { .. } }
+        assert try { let _ = install(gone, FOLDER)?; false } catch { e => e is .System { .. } }
+        assert try { let _ = remove(gone, FOLDER)?; false } catch { e => e is .System { .. } }
+        // Without a number the settings cannot be found.
+        let place = prefix()?
+        let odd = "${place.prefix}/drive_c/Program Files/Image-Line/FL Studio"
+        std.sys.Fs.make_dir_all(odd)?
+        std.sys.write_text("$odd/FL64.exe", "")?
+        assert try { let _ = setup_state(Place { exe: "$odd/FL64.exe", ..place }, FOLDER)?; false } catch { e => e is .System { .. } }
+        assert flstudio_fake.Fake.world().wine.is_empty()
+    }
+}
+
+test "the version of FL Studio is in the name of its folder" {
+    assert version_of("/p/FL Studio 2026/FL64.exe") == .Some(26) && version_of("/p/FL Studio 21/FL64.exe") == .Some(21)
+    assert version_of("/p/FL Studio 2026 Beta/FL64.exe") == .Some(26)
+    assert version_of("/p/FL Studio/FL64.exe") is .None && version_of("/p/Studio 2026/FL64.exe") is .None
+}
+
+test "each command is for the right prefix and does not change the language" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        assert wine_words(place, ["reg"]) == ["env", "WINEPREFIX=/home/a/Mein Präfix", "WINEDEBUG=-all", "wine", "reg"]
+        // The files with the settings are gone afterwards, also when a command failed.
+        flstudio_fake.Fake.fault(.WineFails { word: "import" })
+        assert try { let _ = install(place, FOLDER)?; false } catch { e => e is .System { .. } }
+        for line in files(FOLDER)? { assert !line.contains(".reg") }
+    }
+}
+
+test "settings that a killed program has left are deleted" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, flstudio_fake.Fake.Live, flstudio_fake.Fake.Computer } {
+        let place = prefix()?
+        std.sys.Fs.make_dir_all(FOLDER)?
+        // Program 77 still runs and can need its file.
+        std.sys.Fs.make_dir_all("/proc/77")?
+        let mine = ["$FOLDER/settings.reg", "$FOLDER/settings-of-mine.reg", "$FOLDER/settings-77-1.reg"]
+        for path in mine { std.sys.write_text(path, "Example Pads")? }
+        std.sys.write_text("$FOLDER/settings-4000-12.reg", "Example Pads")?
+        let _ = install(place, FOLDER)?
+        assert !std.sys.Fs.exists("$FOLDER/settings-4000-12.reg")?
+        std.sys.write_text("$FOLDER/settings-4001-13.reg", "Example Pads")?
+        let _ = remove(place, FOLDER)?
+        assert !std.sys.Fs.exists("$FOLDER/settings-4001-13.reg")?
+        for path in mine { assert std.sys.Fs.exists(path)? }
+    }
+}

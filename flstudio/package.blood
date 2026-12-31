@@ -1,6 +1,6 @@
 Package {
     name: "flstudio"
-    // `.Fs` finds FL Studio, `.Process` starts it and looks which programs run. `.Random` gives the
+    // `.Fs` finds FL Studio and puts the script there, `.Process` runs it and Wine. `.Random` gives the
     // orders of a session a start that nobody can guess.
     caps: [.Clock, .Fs, .Process, .Random]
     // The round trip runs only where the environment says so, and needs two tasks.

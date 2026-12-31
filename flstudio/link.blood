@@ -24,7 +24,8 @@ pub enum Error {
     Blocked { window: str },
     /// The change was sent and no clear answer came. It may have run, so look before trying again.
     Unknown,
-    /// Another project is open than the one BloodLabel opened. Nothing was changed.
+    /// An FL Studio runs that must not be touched, or another project is open in it than the one
+    /// BloodLabel opened. Nothing was changed.
     NotOurs { whose: Whose },
     /// The script does not call this function, or the function failed inside FL Studio. `what` is the
     /// function, of several the first one, with the kind of the failure.
@@ -34,11 +35,21 @@ pub enum Error {
     BadValue { field: str },
     /// FL Studio is older than BloodLabel needs, see `MIN_API`.
     TooOld { api: u32 },
+    /// The script and the settings are not there as they have to be, see `install`.
+    NotSetUp { why: Setup },
+    /// Another BloodLabel program drives FL Studio or changes its setup right now.
+    InUse,
+    /// A file or Wine did not do what it should. `what` says it in English, without names of files.
+    System { what: str },
 }
 
 /// Whose FL Studio it is, if BloodLabel may not touch it.
 @derive(Copy, Eq, Show)
 pub enum Whose {
+    /// The user started it, or nobody knows who did.
+    User,
+    /// BloodLabel started it, and it still runs.
+    EarlierRun,
     /// BloodLabel started it, but the user opened another project in it.
     TakenOver,
 }
