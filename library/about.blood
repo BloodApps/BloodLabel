@@ -3,7 +3,8 @@ namespace library
 // What a list shows about a song, without reading whole sound files.
 
 /// The kind of a sound file.
-@derive(Copy, Eq, Show)
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
 pub enum SoundFormat {
     Wav,
     Mp3,
@@ -33,6 +34,9 @@ pub struct About {
     pub page: Option<str>,
     /// `.None` while the sound is not on the computer.
     pub sound: Option<Sound>,
+    /// The formats in which the sound is on the computer, by the names of the files, WAV first.
+    /// `sound` is the one that is used. Empty for a version from FL Studio or an own file.
+    pub formats: Vec<SoundFormat> = [],
     /// From the sound, or else from what the version noted. So a list can show it before the
     /// download.
     pub seconds: Option<u32>,
@@ -62,7 +66,8 @@ pub fn Library.about(lib: Library, song: Entry<Song>) -> About needs { std.sys.F
     let noted: Option<u32> = if version is .Some(found) { found.seconds } else { .None }
     let measured: Option<u32> = if sound is .Some(found) { found.seconds } else { .None }
     let seconds: Option<u32> = if measured.is_some() { measured } else { noted }
-    About { source, page, sound: move sound, seconds }
+    let formats: Vec<SoundFormat> = if is_own_id(id) { [] } else { suno_formats(song) }
+    About { source, page, sound: move sound, formats, seconds }
 }
 
 /// The id of the version that stands for the song: the chosen one, or the last one of
@@ -87,7 +92,18 @@ priv fn standing(lib: Library, song: Entry<Song>) -> Option<Version> needs { std
 /// stands for the song.
 priv fn sound_of(song: Entry<Song>, id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     if is_own_id(id) { return own_sound(song, id)? }
-    sound_at("${song.folder()}/song")?
+    used_sound(song)?
+}
+
+/// The formats of Suno's download that are there, WAV first. One that cannot be looked at counts
+/// as not there.
+priv fn suno_formats(song: Entry<Song>) -> Vec<SoundFormat> needs { std.sys.Fs } {
+    let here: Vec<SoundFormat> = []
+    for format in [SoundFormat.Wav, .Mp3] {
+        let path: Option<Option<str>> = try if_file("${song.folder()}/song${ending(format)}")
+        if path is .Some(found) && found.is_some() { here.push(format) }
+    }
+    here
 }
 
 /// The version `id` of the song, if its file can be used.

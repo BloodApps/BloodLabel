@@ -53,12 +53,28 @@ pub fn Library.set_cover(lib: Library, song: Entry<Song>, png: [u8]) needs { std
     set_png(lib, "${song.folder()}/cover.png", png)?
 }
 
-/// The path of the sound of the chosen version, if there is one. Links do not count. If a user
-/// put both kinds there, it is the WAV file.
+/// The path of the sound of the chosen version, if there is one. Links do not count. Where Suno's
+/// download is there as WAV and as MP3, `Song.sound_format` says which one, and else it is the WAV
+/// file.
 pub fn Library.sound(_lib: Library, song: Entry<Song>) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     let chosen = song.value.chosen_version.clone() ?? ""
     if is_own_id(chosen) { return own_sound(song, chosen)? }
-    sound_at("${song.folder()}/song")?
+    used_sound(song)?
+}
+
+/// The file of Suno's download that is used.
+priv fn used_sound(song: Entry<Song>) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let base = "${song.folder()}/song"
+    if song.value.sound_format is .Some(format) {
+        let wanted = if_file("$base${ending(format)}")?
+        if wanted.is_some() { return wanted }
+    }
+    sound_at(base)?
+}
+
+/// The ending of a sound file of this format.
+priv fn ending(format: SoundFormat) -> str {
+    match format { .Wav => ".wav", .Mp3 => ".mp3" }
 }
 
 /// The path of the sound of the version with the id `id`, if it is on the computer. A version
@@ -73,8 +89,10 @@ pub fn Library.version_sound(lib: Library, song: Entry<Song>, id: str) -> Option
 /// `sound` is Suno's download, a whole WAV or MP3 file, or empty if it was not downloaded. It must
 /// be empty for a version from another source, which keeps its own sound. The download of the old
 /// version moves into the `.trash` folder of the song, and `deleted_versions` does not list it.
-/// Choosing the version that the file already has, without a sound, keeps the sound. Whether there
-/// is a version with this id is not checked.
+///
+/// For the version that stands for the song already, the download in the other format stays, and
+/// `sound` is the one used from now on. Only a file of the same format moves into the trash. Without
+/// a sound nothing moves. Whether there is a version with this id is not checked.
 ///
 /// Fails like `Library.save`, with `UnknownSound`, with `WrongSource`, and with `Link` or
 /// `Damaged` if something else than a file is in the place of the sound; then nothing has changed. After an `IoError`,
@@ -89,11 +107,14 @@ pub fn Library.choose(lib: Library, mut song: Entry<Song>, id: str, sound: [u8])
     // the field in `song.value`.
     song.value.chosen_version = from_text<Song>(song.file, song.seen.view_of())?.chosen_version
     if sound.is_empty() && song.value.chosen_version == .Some(id.clone()) { return save_entry(lib, mut song)? }
+    // A download that is there while no version is chosen belongs to the one that stands for the song.
+    let same = !sound.is_empty() && lib.standing_version(song) == .Some(id.clone())
     let folder = song.folder()
     // `song.value` changes only once the file has: a save after a failure must not pair the new
     // id with the old sound.
     let chosen = song.value.clone()
     chosen.chosen_version = .Some(id.clone())
+    chosen.sound_format = if sound.is_empty() { .None } else if sound_file == "song.mp3" { .Some(.Mp3) } else { .Some(.Wav) }
     let text = to_text(song.file, chosen, parsed(song.file, song.seen.view_of())?)?
     let bytes = std.bytes.of_str(text)
 
@@ -104,6 +125,8 @@ pub fn Library.choose(lib: Library, mut song: Entry<Song>, id: str, sound: [u8])
     std.sys.Fs.write_durable("$slot/song.json", bytes.view_of(), std.os.SyncMode.Stable)?
     let old: Vec<str> = []
     for name in sound_names() {
+        // The other format of the same version stays where it is.
+        if same && name != sound_file { continue }
         if is_there("$folder/$name")? { old.push(name.clone()) }
     }
     if read_or_empty(song.file)? != song.seen { fail .ChangedOnDisk { path: song.file.clone() } }
