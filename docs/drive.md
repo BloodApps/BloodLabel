@@ -160,7 +160,7 @@ One entry through `secrets`, under the account `https://accounts.google.com`:
 
 `access` and `refresh` are empty after `disconnect`. An entry of another version, or a damaged one, counts as signed out. Tokens of another `client` do not work with this one: `drive` becomes `ended`. Without a keyring the entry lies in memory and `kept` says so. The client secret, the code and the verifier are never stored. `load`, `check`, both kinds of sign-in, `disconnect` and `sign_out` read the entry again and take over what a second copy of the app has changed. Other calls do that when their token has to be renewed.
 
-If the keyring is locked during `sign_out`, the entry stays there and `Parted.keyring` and `Access.SignedOut` say why. The app remembers that it is unwanted and removes it as soon as the keyring can be read again, unless a newer sign-in is there. If the app ends before that, the next start finds the old entry. After `disconnect` with a locked keyring, the entry without tokens lies in memory only, and the next start finds the old one, too.
+If the keyring is locked during `sign_out`, the entry stays there and `Parted.keyring` and `Access.SignedOut` say why. The app remembers that it is unwanted and removes it as soon as the keyring can be read again, unless a newer sign-in is there. Two gaps are open: if somebody signs in while the keyring is still locked, the old entry can stay; and if the keyring was never readable, or the account was only in memory, the app cannot tell a newer entry from the old one and removes it, too. If the app ends before that, the next start finds the old entry. After `disconnect` with a locked keyring, the entry without tokens lies in memory only, and the next start finds the old one, too.
 
 ## Files in Drive (planned)
 

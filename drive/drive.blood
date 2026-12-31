@@ -73,7 +73,8 @@ pub enum Access {
     /// Google cannot be asked without a client file. The rest of the app works.
     NotSetUp { why: ClientFault },
     /// `keyring` says why it could not be read, for example `Locked`. Then somebody may be signed
-    /// in, and the next call tries again. `None`: nobody is signed in.
+    /// in, and the next call tries again. It also says so when an entry could not be removed at a
+    /// sign-out, which the next call tries again, too. `None`: nobody is signed in.
     SignedOut { keyring: Option<secrets.Error> },
     /// With `kept: Memory` the sign-in is gone when the app ends. Tell the user.
     SignedIn { account: Account, drive: Connection, kept: secrets.Kept },
@@ -143,10 +144,11 @@ pub shareable service Drive {
     /// Asks Drive whether the connection still works. `NotConnected` and `Connection.Ended` say that
     /// Google has taken the access back.
     fn check() fails { Error }
-    /// Ends the connection to Drive and a waiting `connect`. The account stays signed in, and the
-    /// files stay in Drive.
+    /// Ends the connection to Drive. The account stays signed in, and the files stay in Drive. Every
+    /// other call that is waiting ends with `Stopped`, a `sign_in` too; only a revocation goes on.
     fn disconnect(reach: Reach) -> Parted
-    /// Forgets the account, its tokens and a waiting `sign_in`. The files stay in Drive.
+    /// Forgets the account and its tokens. The files stay in Drive. Every other call that is waiting
+    /// ends with `Stopped`; only a revocation goes on.
     fn sign_out(reach: Reach) -> Parted
     /// Ends a `sign_in` or `connect`, whether it waits for the user or for Google, and nothing else.
     fn stop_sign_in()
@@ -168,12 +170,15 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
     fn sign_in() fails { Error } { attempt(site, held, view, calls, busy, .SignIn)? }
     fn connect() fails { Error } { attempt(site, held, view, calls, busy, .ConnectDrive)? }
     fn check() fails { Error } {
+        // Before the keyring is read, so that a `stop` in that time still counts.
+        let call = begin(calls, .Work)
         read_again(site, held, view)
-        ask_drive(site, held, view, calls, begin(calls, .Work))?
+        ask_drive(site, held, view, calls, call)?
     }
 
     fn disconnect(reach: Reach) -> Parted {
         end_for_parting(calls)
+        let revocation = begin(calls, .Revocation)
         let (old, keyring) = held.with { mut h =>
             look(site, mut h)
             catch_up(mut h)
@@ -182,12 +187,13 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
             show(view, h)
             (old, keyring)
         }
-        Parted { revoked: reach == .Everywhere && old is .Some(e) && revoke(site, calls, e), keyring }
+        Parted { revoked: reach == .Everywhere && old is .Some(e) && revoke(site, calls, revocation, e), keyring }
     }
 
     // The tokens are gone here before Google is asked: the app may end during a slow answer.
     fn sign_out(reach: Reach) -> Parted {
         end_for_parting(calls)
+        let revocation = begin(calls, .Revocation)
         let (old, keyring) = held.with { mut h =>
             look(site, mut h)
             catch_up(mut h)
@@ -196,7 +202,7 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
             show(view, h)
             (old, keyring)
         }
-        Parted { revoked: reach == .Everywhere && old is .Some(e) && revoke(site, calls, e), keyring }
+        Parted { revoked: reach == .Everywhere && old is .Some(e) && revoke(site, calls, revocation, e), keyring }
     }
 
     fn stop_sign_in() { end_sign_in(calls) }

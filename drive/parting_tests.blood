@@ -8,13 +8,18 @@ priv shareable service Ring {
     fn lock(on: bool)
     /// What lies in the keyring itself, or nothing.
     fn text() -> str
+    /// From now on every read takes `ms`.
+    fn delay(ms: u32)
 }
 
-priv layer Lockable: secrets.Secrets, Ring {
+priv layer Lockable: secrets.Secrets, Ring needs { std.sys.Clock } {
     let ring: std.sync.Mutex<Option<str>> = std.sync.Mutex.new(Option<str>.None)
     let memory: std.sync.Mutex<Option<str>> = std.sync.Mutex.new(Option<str>.None)
     let locked: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
 
+    let slow: std.sync.Mutex<u32> = std.sync.Mutex.new(0)
+
+    fn delay(ms: u32) { slow.with { mut s => s = ms } }
     fn lock(on: bool) { locked.store(on, .SeqCst) }
     fn text() -> str { ring.with { mut r => r.clone() ?? "" } }
 
@@ -29,6 +34,7 @@ priv layer Lockable: secrets.Secrets, Ring {
     }
 
     fn find(_account: str) -> Option<std.Redacted<str>> fails { secrets.Error } {
+        pause(slow.with({ mut s => s }).to_i64())
         if memory.with({ mut m => m.clone() }) is .Some(s) { return .Some(std.Redacted.new(s.clone())) }
         if locked.load(.SeqCst) { fail .Locked }
         if ring.with({ mut r => r.clone() }) is .Some(s) { .Some(std.Redacted.new(s.clone())) } else { .None }
@@ -420,6 +426,54 @@ test "the keyring entry has exactly these fields" {
                 for name in ["v", "sub", "name", "email", "client", "drive", "access", "refresh", "expires_s"] { assert v.get_view(name).is_some() }
                 // So nothing else, such as the verifier, can be in it.
                 assert v.len() == 9
+            }
+        }
+    }
+}
+
+test "stop holds while a check still reads the keyring" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                Ring.delay(300)
+                let (error, stopped) = all {
+                    check_error(),
+                    {
+                        pause(100)
+                        Drive.stop()
+                        true
+                    }
+                }
+                assert stopped && error == .Some(.Stopped)
+                assert asked("/drive/v3/about") == 0
+            }
+        }
+    }
+}
+
+test "stop holds while a sign-out still reads the keyring" {
+    provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                Ring.delay(300)
+                let (parted, stopped) = all {
+                    Drive.sign_out(.Everywhere),
+                    {
+                        pause(100)
+                        Drive.stop()
+                        true
+                    }
+                }
+                assert stopped && !parted.revoked && asked("/revoke") == 0
+                assert Ring.text() == ""
             }
         }
     }

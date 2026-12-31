@@ -271,10 +271,10 @@ priv fn without_tokens(e: Entry, drive: Connection) -> Entry { Entry { drive, ac
 priv fn has_drive(scope: str) -> bool { scope.split(" ").contains(DRIVE_SCOPE) }
 
 /// Ends all tokens of the user for this app at Google. True when Google has confirmed it.
-priv fn revoke(site: Site, calls: std.sync.Mutex<Calls>, e: Entry) -> bool needs { web.Transport } {
+priv fn revoke(site: Site, calls: std.sync.Mutex<Calls>, call: Call, e: Entry) -> bool needs { web.Transport } {
     let token = if e.refresh.is_empty() { e.access.clone() } else { e.refresh.clone() }
     if token.is_empty() { return false }
-    let answer = try send(calls, begin(calls, .Revocation), post_form(site, site.revoke_url, [("token", token)]))
+    let answer = try send(calls, call, post_form(site, site.revoke_url, [("token", token)]))
     answer.ok() is .Some(a) && a.status == 200
 }
 
