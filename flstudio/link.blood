@@ -29,11 +29,15 @@ pub enum Error {
     /// An FL Studio runs that must not be touched, or another project is open in it than the one
     /// BloodLabel opened. Nothing was changed.
     NotOurs { whose: Whose },
+    /// The change ran once, and FL Studio has another value than asked for: it has limits of its own,
+    /// or the user changed the same thing. `what` is the field, as in the call or its `...Change`.
+    /// `asked` and `found` can be names from the project. The fields before it have changed.
+    NotDone { what: str, asked: str, found: str },
     /// The script does not call this function, or the function failed inside FL Studio. `what` is the
     /// function, of several the first one, with the kind of the failure.
     Refused { what: str },
-    /// A value that cannot be sent, such as "not a number" or a text that is too long. `field` is
-    /// the function it was for. Nothing was sent.
+    /// A value that cannot be right, such as "not a number", a text that is too long or a number that
+    /// does not exist. `field` is its name in the call. Nothing was changed.
     BadValue { field: str },
     /// FL Studio is older than BloodLabel needs, see `MIN_API`.
     TooOld { api: u32 },
@@ -128,6 +132,8 @@ priv struct Link {
     unsettled: bool
     // Who answered the first hello. Nobody else is listened to.
     peer: Option<u32>
+    // How many changes of the project may have run. Playing and moving are none.
+    changes: u64 = 0
 }
 
 /// A line over the open ports `id`. `greet` comes next.
@@ -168,11 +174,23 @@ priv fn read(mut l: Link, w: Watch, calls: Vec<Call>) -> Vec<std.json.Value> nee
 }
 
 /// Runs one function that changes something, if the title of FL Studio's window at that moment begins
-/// with `project`, the whole name of the file. It runs once or not at all. `Unknown` is the only error that leaves open
-/// which. After `Refused` with the kind of a failure the function has run and failed.
+/// with `project`, the whole name of the file. It runs once or not at all. `Unknown` is the only error
+/// that leaves open which. After `Refused` with the kind of a failure the function has run and failed.
 priv fn change(mut l: Link, w: Watch, call: Call, project: str) needs { Midi, std.sys.Clock } fails { Error } {
     if project.is_empty() { fail .BadValue { field: "project" } }
-    let _ = order(mut l, w, "\"p\":${ascii_json(std.json.encode(project))},\"do\":[${call_json(call)?}]", [call.clone()], true)?
+    let body = "\"p\":${ascii_json(std.json.encode(project))},\"do\":[${call_json(call)?}]"
+    let result = try order(mut l, w, body, [call.clone()], true)
+    let ran = match result {
+        // A function that failed can have done a part.
+        .Ok(_) | .Err(.Unknown) | .Err(.Refused { .. }) => true
+        // It can have been on its way.
+        .Err(.Stopped) => l.unsettled
+        .Err(_) => false
+    }
+    // Playing and moving leave nothing to save.
+    let edits = !call.name.starts_with("transport.") || call.name == "transport.setLoopMode"
+    if ran && edits { l.changes += 1 }
+    let _ = move result?
 }
 
 /// Bytes for the calls of one order. The number, the project and the brackets need the rest.

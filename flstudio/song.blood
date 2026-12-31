@@ -1,0 +1,197 @@
+namespace flstudio
+
+// Tempo, transport and patterns.
+
+/// What FL Studio plays.
+@derive(Copy, Eq, Show)
+pub enum Mode {
+    /// The selected pattern, over and over.
+    Pattern,
+    /// The playlist.
+    Song,
+}
+
+/// How the playback is.
+@derive(Copy, Eq, Show)
+pub struct Transport {
+    pub playing: bool
+    pub mode: Mode
+    /// From 0, the start, to 1, the end of the pattern or song.
+    pub position: f64
+}
+
+/// What to change in the playback. `None` leaves a value as it is.
+@derive(Copy, Eq, Show)
+pub struct TransportChange {
+    /// False goes back to the start, too, as the stop button does.
+    pub playing: Option<bool> = .None
+    pub mode: Option<Mode> = .None
+    /// From 0 to 1.
+    pub position: Option<f64> = .None
+}
+
+/// A pattern of the project.
+@derive(Eq, Show)
+pub struct Pattern {
+    /// From 1.
+    pub number: u32
+    pub name: str
+    /// The length, rounded up to whole beats. A 4/4 bar has four.
+    pub beats: u32
+    pub selected: bool
+}
+
+/// What to change in a pattern. `None` leaves a value as it is.
+@derive(Eq, Show)
+pub struct PatternChange {
+    /// From 1 to 128 characters.
+    pub name: Option<str> = .None
+    /// At least 1.
+    pub beats: Option<u32> = .None
+}
+
+/// FL Studio gives the length of a pattern in steps, although its manual says beats.
+priv const STEPS_PER_BEAT: u32 = 4
+
+// --- Tempo ---
+
+/// FL Studio returns thousandths.
+priv fn read_tempo(mut s: Session, w: Watch) -> f64 needs { Midi, std.sys.Clock } fails { Error } {
+    let a = ask_one(mut s, w, fl_call("mixer.getCurrentTempo", []))?
+    next_number(mut a)? / 1000.0
+}
+
+priv fn write_tempo(mut s: Session, w: Watch, bpm: f64) -> f64 needs { Midi, std.sys.Clock } fails { Error } {
+    settle(mut s, w, "tempo", fl_call("mixer.setCurrentTempo", [.Num(bpm), .Int(1)]), fl_call("mixer.getCurrentTempo", []), .Near { value: bpm, within: 0.01, scale: 1000.0 })?
+    read_tempo(mut s, w)?
+}
+
+// --- Transport ---
+
+priv fn read_transport(mut s: Session, w: Watch) -> Transport needs { Midi, std.sys.Clock } fails { Error } {
+    let a = ask_all(mut s, w, [fl_call("transport.isPlaying", []), fl_call("transport.getLoopMode", []), fl_call("transport.getSongPos", [])])?
+    Transport { playing: next_flag(mut a)?, mode: if next_flag(mut a)? { .Song } else { .Pattern }, position: next_number(mut a)? }
+}
+
+priv fn is_playing(mut s: Session, w: Watch) -> bool needs { Midi, std.sys.Clock } fails { Error } {
+    let a = ask_one(mut s, w, fl_call("transport.isPlaying", []))?
+    next_flag(mut a)?
+}
+
+/// The mode comes first, because a position belongs to it. Stopping goes to the start, so the position
+/// comes after that, and playing starts from there. Mode and start are toggles in FL Studio, so each is
+/// sent only if the value just read is the other one.
+priv fn write_transport(mut s: Session, w: Watch, wish: TransportChange) -> Transport needs { Midi, std.sys.Clock } fails { Error } {
+    if wish.mode is .Some(mode) && read_transport(mut s, w)?.mode != mode {
+        settle(mut s, w, "mode", fl_call("transport.setLoopMode", []), fl_call("transport.getLoopMode", []), .Flag { on: mode == .Song, yes: "Song", no: "Pattern" })?
+    }
+    let playing = fl_call("transport.isPlaying", [])
+    if wish.playing == .Some(false) && is_playing(mut s, w)? { settle(mut s, w, "playing", fl_call("transport.stop", []), playing, flag(false))? }
+    if wish.position is .Some(position) {
+        let go = fl_call("transport.setSongPos", [.Num(position)])
+        if is_playing(mut s, w)? {
+            // It moves on at once, so there is nothing to compare.
+            change(mut s.link, w, go, s.project)?
+        } else {
+            // FL Studio takes the tick before it. The shortest pattern of one bar has 384.
+            settle(mut s, w, "position", go, fl_call("transport.getSongPos", []), near(position, 0.003))?
+        }
+    }
+    if wish.playing == .Some(true) && !is_playing(mut s, w)? { settle(mut s, w, "playing", fl_call("transport.start", []), playing, flag(true))? }
+    read_transport(mut s, w)?
+}
+
+// --- Patterns ---
+
+priv fn pattern_max(mut s: Session, w: Watch) -> u32 needs { Midi, std.sys.Clock } fails { Error } {
+    let a = ask_one(mut s, w, fl_call("patterns.patternMax", []))?
+    next_whole(mut a)?
+}
+
+/// Whether each pattern is empty, from number 1 on.
+priv fn empty_patterns(mut s: Session, w: Watch) -> Vec<bool> needs { Midi, std.sys.Clock } fails { Error } {
+    let max = pattern_max(mut s, w)?
+    let a = ask_all(mut s, w, [call_at("patterns.isPatternDefault", number) for number in 1u32..max + 1])?
+    let empty: Vec<bool> = []
+    for _ in 0..max { empty.push(next_flag(mut a)?) }
+    empty
+}
+
+priv fn read_patterns_at(mut s: Session, w: Watch, numbers: Vec<u32>, selected: u32) -> Vec<Pattern> needs { Midi, std.sys.Clock } fails { Error } {
+    let calls: Vec<Call> = []
+    for number in numbers {
+        calls.push(call_at("patterns.getPatternName", number))
+        calls.push(call_at("patterns.getPatternLength", number))
+    }
+    let a = ask_all(mut s, w, calls)?
+    let list: Vec<Pattern> = []
+    for number in numbers {
+        let name = next_text(mut a)?
+        let steps = next_whole(mut a)?
+        list.push(Pattern { number, name, beats: steps / STEPS_PER_BEAT + if steps % STEPS_PER_BEAT > 0 { 1 } else { 0 }, selected: number == selected })
+    }
+    list
+}
+
+priv fn selected_pattern(mut s: Session, w: Watch) -> u32 needs { Midi, std.sys.Clock } fails { Error } {
+    let a = ask_one(mut s, w, fl_call("patterns.patternNumber", []))?
+    next_whole(mut a)?
+}
+
+/// Every pattern that is in use, and the selected one.
+priv fn read_patterns(mut s: Session, w: Watch) -> Vec<Pattern> needs { Midi, std.sys.Clock } fails { Error } {
+    let selected = selected_pattern(mut s, w)?
+    let empty = empty_patterns(mut s, w)?
+    let numbers: Vec<u32> = []
+    for i in 0..empty.len() {
+        let number = i.to_u32() + 1
+        if !empty[i] || number == selected { numbers.push(number) }
+    }
+    read_patterns_at(mut s, w, numbers, selected)?
+}
+
+priv fn read_pattern(mut s: Session, w: Watch, number: u32) -> Pattern needs { Midi, std.sys.Clock } fails { Error } {
+    let selected = selected_pattern(mut s, w)?
+    read_patterns_at(mut s, w, [number], selected)?[0].clone()
+}
+
+priv fn check_number(mut s: Session, w: Watch, number: u32) needs { Midi, std.sys.Clock } fails { Error } {
+    if number == 0 || number > pattern_max(mut s, w)? { fail .BadValue { field: "number" } }
+}
+
+priv fn jump_to(mut s: Session, w: Watch, number: u32) needs { Midi, std.sys.Clock } fails { Error } {
+    settle(mut s, w, "number", call_at("patterns.jumpToPattern", number), fl_call("patterns.patternNumber", []), near(number.to_f64(), 0.0))?
+}
+
+priv fn write_selected(mut s: Session, w: Watch, number: u32) -> Pattern needs { Midi, std.sys.Clock } fails { Error } {
+    check_number(mut s, w, number)?
+    jump_to(mut s, w, number)?
+    read_pattern(mut s, w, number)?
+}
+
+priv fn add_pattern(mut s: Session, w: Watch, change: PatternChange) -> Pattern needs { Midi, std.sys.Clock } fails { Error } {
+    let empty = empty_patterns(mut s, w)?
+    // Every number has a pattern already.
+    let .Some(at) = empty.find_index({ e => e }) else { fail .Refused { what: "patterns.jumpToPattern" } }
+    let number = at.to_u32() + 1
+    jump_to(mut s, w, number)?
+    write_pattern(mut s, w, number, change)?
+}
+
+priv fn write_pattern(mut s: Session, w: Watch, number: u32, change: PatternChange) -> Pattern needs { Midi, std.sys.Clock } fails { Error } {
+    check_number(mut s, w, number)?
+    let at: Arg = .Int(number.to_i64())
+    if change.name is .Some(name) {
+        settle(mut s, w, "name", fl_call("patterns.setPatternName", [at.clone(), .Text(name.clone())]), call_at("patterns.getPatternName", number), .Text { value: name.clone() })?
+    }
+    if change.beats is .Some(beats) {
+        let steps = beats.to_i64() * STEPS_PER_BEAT.to_i64()
+        settle(mut s, w, "beats", fl_call("patterns.setPatternLength", [at, .Int(steps)]), call_at("patterns.getPatternLength", number), .Near { value: beats.to_f64(), within: 0.0, scale: STEPS_PER_BEAT.to_f64() })?
+    }
+    read_pattern(mut s, w, number)?
+}
+
+priv fn check_pattern(change: PatternChange) fails { Error } {
+    if change.name is .Some(name) { check_name(name)? }
+    if change.beats == .Some(0) { fail .BadValue { field: "beats" } }
+}

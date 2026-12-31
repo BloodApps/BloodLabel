@@ -112,6 +112,14 @@ BloodLabel never ends FL Studio by force. If a start fails after step 3, or if B
 
 Tried with Wine 9.0 and another program in place of FL Studio: starting, the token, and the path of the copy. Not tried with the real FL Studio yet: the title of its window, and handing over the copy with this package.
 
+## How values are changed
+
+- Before each call BloodLabel looks again whether only its own FL Studio runs and has our copy open.
+- Each change is sent once and never again. Then BloodLabel reads the value until it fits, for at most a second. If it does not fit, the call fails with `NotDone` and says what FL Studio has instead.
+- After a change BloodLabel asks once more how things are. Only when it has seen that there is something to save, it can notice that somebody has saved the project as another file.
+- FL Studio only has toggles for "play" and for pattern or song mode. BloodLabel reads the value first and sends the toggle only if it is needed.
+- The length of a pattern goes to FL Studio in steps, four for a beat. Its manual says beats, but others measured steps with version 26.1.7. Not tried with the real FL Studio here yet.
+
 ## Undo it by hand
 
 1. Close FL Studio.

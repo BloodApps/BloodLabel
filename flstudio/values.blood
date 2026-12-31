@@ -1,0 +1,127 @@
+namespace flstudio
+
+// How values of FL Studio are read and changed. A change is sent once and never again, whatever is
+// read afterwards: some functions are toggles, and the user may be turning the same knob.
+
+/// The results of several functions, taken in the order of the calls.
+priv struct Answers {
+    calls: Vec<Call>
+    values: Vec<std.json.Value>
+    at: u64 = 0
+}
+
+priv fn fl_call(name: str, args: Vec<Arg>) -> Call { Call { name: name.clone(), args: args.clone() } }
+
+/// A function with one number, such as that of a track.
+priv fn call_at(name: str, index: u32) -> Call { fl_call(name, [.Int(index.to_i64())]) }
+
+priv fn ask_all(mut s: Session, w: Watch, calls: Vec<Call>) -> Answers needs { Midi, std.sys.Clock } fails { Error } {
+    let values = read(mut s.link, w, calls)?
+    Answers { calls: calls.clone(), values }
+}
+
+priv fn ask_one(mut s: Session, w: Watch, call: Call) -> Answers needs { Midi, std.sys.Clock } fails { Error } { ask_all(mut s, w, [call.clone()])? }
+
+priv fn next_value(mut a: Answers) -> std.json.Value {
+    a.at += 1
+    if a.at <= a.values.len() { a.values[a.at - 1].clone() } else { std.json.Value.Null }
+}
+
+/// FL Studio returned something that the manual does not name.
+priv fn wrong_type(a: Answers) -> Error { .Refused { what: "${a.calls[a.at - 1].name}: another type" } }
+
+priv fn next_number(mut a: Answers) -> f64 fails { Error } {
+    let v = next_value(mut a)
+    v.as_f64() ?? fail wrong_type(a)
+}
+
+priv fn next_whole(mut a: Answers) -> u32 fails { Error } {
+    let x = next_number(mut a)?
+    if x < 0.0 || x > 4_000_000_000.0 { fail wrong_type(a) }
+    std.f64.round(x).to_u32()
+}
+
+priv fn next_text(mut a: Answers) -> str fails { Error } {
+    let v = next_value(mut a)
+    v.as_str() ?? fail wrong_type(a)
+}
+
+/// Some functions return 1 and some `True`.
+priv fn next_flag(mut a: Answers) -> bool fails { Error } {
+    let v = next_value(mut a)
+    if v.as_bool() is .Some(on) { return on }
+    if v.as_f64() is .Some(x) { return x != 0.0 }
+    fail wrong_type(a)
+}
+
+/// The value that a change has to lead to.
+priv enum Wanted {
+    /// Not further away than `within`. FL Studio counts `scale` for each 1 of ours.
+    Near { value: f64, within: f64, scale: f64 },
+    Text { value: str },
+    /// `yes` and `no` are the words for an error.
+    Flag { on: bool, yes: str, no: str },
+}
+
+priv fn near(value: f64, within: f64) -> Wanted { .Near { value, within, scale: 1.0 } }
+
+priv fn flag(on: bool) -> Wanted { .Flag { on, yes: "true", no: "false" } }
+
+/// A whole number without a point.
+priv fn number_text(x: f64) -> str {
+    let text = "$x"
+    if text.ends_with(".0") { text[0..text.len() - 2].clone() } else { text }
+}
+
+/// Whether the next answer is as wanted, and the text of what it is.
+priv fn compare(mut a: Answers, wanted: Wanted) -> (bool, str) fails { Error } {
+    match wanted {
+        .Near { value, within, scale } => {
+            let found = next_number(mut a)? / scale
+            (std.f64.abs(found - value) <= within, number_text(found))
+        }
+        .Text { value } => {
+            let found = next_text(mut a)?
+            (found == value, found)
+        }
+        .Flag { on, yes, no } => {
+            let found = next_flag(mut a)?
+            (found == on, if found { yes.clone() } else { no.clone() })
+        }
+    }
+}
+
+priv fn asked_text(wanted: Wanted) -> str {
+    match wanted {
+        .Near { value, .. } => number_text(value)
+        .Text { value } => value.clone()
+        .Flag { on, yes, no } => if on { yes.clone() } else { no.clone() }
+    }
+}
+
+/// Runs one change and waits until `reading` returns the wanted value. FL Studio may take a moment for
+/// that. After `settle_ms` it is `NotDone`, with `field` as the name.
+priv fn settle(mut s: Session, w: Watch, field: str, what: Call, reading: Call, wanted: Wanted) needs { Midi, std.sys.Clock } fails { Error } {
+    change(mut s.link, w, what, s.project)?
+    let start = now_ms()
+    loop {
+        let a = ask_one(mut s, w, reading)?
+        let (fits, found) = compare(mut a, wanted)?
+        if fits { return () }
+        if now_ms() - start >= s.link.limits.settle_ms { fail .NotDone { what: field.clone(), asked: asked_text(wanted), found } }
+        std.sys.Clock.sleep(std.time.millis(std.num.min(30, s.link.limits.settle_ms / 8 + 1).to_i64()))
+    }
+}
+
+/// Fails unless `x` is a number from `low` to `high`.
+priv fn check_range(field: str, x: f64, low: f64, high: f64) fails { Error } {
+    // "Not a number" is neither.
+    if !(x >= low && x <= high) { fail .BadValue { field: field.clone() } }
+}
+
+/// An empty name would bring back the one FL Studio gives, and the script cuts longer ones.
+priv fn check_name(name: str) fails { Error } {
+    let count: u64 = 0
+    for _ in name.chars() { count += 1 }
+    if count == 0 || count > 128 { fail .BadValue { field: "name" } }
+}

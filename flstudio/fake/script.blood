@@ -133,16 +133,23 @@ priv fn on_sysex(mut s: Script, message: Vec<u8>, now_ms: u64) {
     s.waiting.push((now_ms, text))
 }
 
-/// `OnIdle`. `None`: it sends nothing.
-priv fn on_idle(mut s: Script, mut fl: Studio, now_ms: u64) -> Option<Vec<u8>> {
+/// The part of `OnIdle` that leaves out what the app has given up on.
+priv fn drop_old(mut s: Script, now_ms: u64) {
     while !s.waiting.is_empty() {
         let (since, text) = s.waiting[0].clone()
-        s.waiting = s.waiting.slice(1, s.waiting.len())
-        let order = std.json.Value.parse(text) ?? return .None
+        let order = std.json.Value.parse(text) ?? return ()
         let patience: u64 = if order.get_view("w") is .Some(w) { w.as_u64() ?? 5000 } else { 5000 }
-        if now_ms - since > patience { continue }
-        let .Some(reply) = answer(mut s, mut fl, order) else { return .None }
-        return (try flstudio.frame(reply)).ok()
+        if now_ms - since <= patience { return () }
+        s.waiting = s.waiting.slice(1, s.waiting.len())
     }
-    .None
+}
+
+/// `OnIdle`. `None`: it sends nothing.
+priv fn on_idle(mut s: Script, mut fl: Studio, now_ms: u64) -> Option<Vec<u8>> {
+    drop_old(mut s, now_ms)
+    if s.waiting.is_empty() { return .None }
+    let order = std.json.Value.parse(s.waiting[0].1) ?? std.json.Value.Null
+    s.waiting = s.waiting.slice(1, s.waiting.len())
+    let .Some(reply) = answer(mut s, mut fl, order) else { return .None }
+    (try flstudio.frame(reply)).ok()
 }
