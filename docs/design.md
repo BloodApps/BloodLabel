@@ -110,6 +110,30 @@ Sizes are in points. **[app]** applies to all of them, unless a field is named.
 - **Dialog:** centred, 700 wide for forms, 440 for questions, at least 24 to every window edge, corners `large`, edge `line`, window shadow, padding `l`, gaps `m`. Title `h2` and one line, content, then Cancel on the left and the action on the right. If it is too high, the content scrolls and the buttons stay. Never two dialogs on top of each other.
 - **Message:** has its own place between the page and the player bar, so it never covers a control: the page gets lower, with a `line` where it ends. In the first start this place is above Skip and Finish, which do not move. At most 3 messages stand side by side, on the right with the newest last, each up to 340 wide, 16 from the edges and `s` apart. Padding 12 × 16, edge and icon in `ok`, `warn` or `bad`, text in `text`. `ok` leaves after 4 s, with "Undo" after 10 s, not while hovered. `warn` and `bad` stay until closed. A message that is still there is not shown twice, it fades in again. What belongs to one field or row is written there, not in a message.
 
+## On a phone
+
+A window narrower than 600 points has its own layout, approved by the owner on 2026-12-31 in [the phone screens](https://claude.ai/artifact/XeMyrKMFB6Xep49rKQZgKn) (private). Wider windows are as above. **[app]** applies to all sizes here.
+
+- **Frame:** a top bar (56 high, `side`), the page, the player and three tabs. The top bar holds "BloodLabel.", on the page of a band an arrow with "Label roster" / "Übersicht" instead. The tabs (72 high) are Label roster, All songs and Settings, each with an icon over its name; the selected one is `raised` with an edge in `side_text`. There is no side bar, no menu of bands and no second button for a new band.
+- **Back key:** Android's back key closes the topmost menu or dialog, else leads to the roster. On the roster it leaves the app.
+- **Page:** padding `m`. The title is 28. The button of a header fills the line.
+- **Roster:** title, the three numbers in one line with their words beside them, "Sign a new band" over the whole width, "Roster", then one card per line. The whole card opens the band, so it has no button, and its text has two lines.
+- **All songs:** the header and the filters scroll away with the list, because the list would have no room below them. Rows and filter bar are BloodTheme's narrow ones: a row has no column names, its source and second line stand under the title, then the length or the format, and the link. The chips of the filters stand in two or three columns.
+- **Player:** button, title and band in one line, below it position, progress and length (96 high). Without a song one line of 44. The first start has none.
+- **New band:** fills the window, with a cross at the top and Cancel and Sign band at the bottom. Other dialogs are as on a desktop; the themes stand in one column.
+- **Messages:** one below the other, over the whole width.
+- **First start:** two steps, Connect Suno and the writer. The label lives in the folder of the app, so there is no folder to choose, neither here nor in Settings. A button stands below the text of its card or row.
+- **Writer:** "I write them" or Claude. A phone has no model of its own.
+- **Texts** that speak of "this computer" say "this phone":
+
+| Place | English | German |
+|---|---|---|
+| First start, line | Two steps. You can change all of it later in Settings. | Zwei Schritte. Du kannst alles später in den Einstellungen ändern. |
+| Settings, line | Everything here stays on this phone. | Alles hier bleibt auf diesem Handy. |
+| All songs, line | {n} songs, {m} with sound on this phone. | {n} Songs, {m} davon mit Ton auf diesem Handy. |
+| Who writes the lyrics | You, or Claude with your own key. | Du oder Claude mit deinem eigenen Schlüssel. |
+| Claude key | Kept in the keyring of this phone. Your request goes to Anthropic, which bills it. | Liegt im Schlüsselbund dieses Handys. Deine Anfrage geht an Anthropic und wird dort verrechnet. |
+
 ## Keyboard and focus
 
 - Everything works without a mouse. Tab goes through side bar, page header, page and player bar, in the order on the screen. F6 and Shift+F6 jump between these areas.
