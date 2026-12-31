@@ -1,6 +1,6 @@
 # The design of the app
 
-How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Sign a new band", the first start and Settings, with the choice of who writes the lyrics, and [All songs](#all-songs) with the Suno link and the download. Nothing writes lyrics yet. Adding files has the button, dropping files onto the window and the dialog. Not built yet: the song page, "Create music", "Add a member" and the trash with Undo.
+How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Sign a new band", the first start and Settings, with the choice of who writes the lyrics, and [All songs](#all-songs) with the Suno link and the download. Nothing writes lyrics yet. Adding files has the button, dropping files onto the window and the dialog, and [deleting](#deleting-and-the-trash) has Undo and the trash. Not built yet: the song page, "Create music" and "Add a member".
 
 The owner approved the screens on 2026-12-30: roster, empty roster, new band, band page and song page in the [mockups](https://claude.ai/artifact/MMQU17NHLmFcXBWW6aHCzi), and "Create music", "Add a member", Settings and first start in [BloodLabel app screens](https://canva.link/zgy8wk7fzu3ikwv) (both private). The list of all songs and adding files were approved the same day in [the song list screens](https://claude.ai/artifact/NRKV5MuXrjgdRVncfMZLW3) (private), see [All songs](#all-songs). Where they and this page differ, this page wins, see [Differences](#differences-from-the-approved-pictures). Every band, person and song in the pictures is a placeholder: **the app never shows sample data**.
 
@@ -120,7 +120,7 @@ A window narrower than 600 points has its own layout, approved by the owner on 2
 - **Back key:** Android's back key closes the topmost menu or dialog, else leads to the roster. On the roster it leaves the app.
 - **Page:** padding `m`. The title is 28. The button of a header fills the line.
 - **Roster:** title, the three numbers in one line with their words beside them, "Sign a new band" over the whole width, "Roster", then one card per line. The whole card opens the band, so it has no button, and its text has two lines.
-- **All songs:** the header and the filters scroll away with the list, because the list would have no room below them. Rows and filter bar are BloodTheme's narrow ones: a row has no column names, its source and second line stand under the title, then the length or the format, and the link. The chips of the filters stand in two or three columns.
+- **All songs:** the header and the filters scroll away with the list, because the list would have no room below them. Rows and filter bar are BloodTheme's narrow ones: a row has no column names, its source and second line stand under the title, then the length or the format, the link and the bin. The chips of the filters stand in two or three columns.
 - **Player:** button, title and band in one line, below it position, progress and length (96 high). Without a song one line of 44. The first start has none.
 - **New band:** fills the window, with a cross at the top and Cancel and Sign band at the bottom. Other dialogs are as on a desktop; the themes stand in one column.
 - **Messages:** one below the other, over the whole width.
@@ -233,7 +233,7 @@ The button at the start of a row says what can be done with the sound:
 | there | play or pause (`accent` while it is the current song). No download icon | band and status |
 | missing, from Suno | download icon, which opens the choice of WAV or MP3 | band and status |
 | loading | progress ring, not a button | Preparing the download / Download wird vorbereitet, and once there is a percent: Downloading, {p} % / Wird heruntergeladen, {p} % |
-| download failed | retry icon, edge `bad`, which opens the choice again | The download did not work. Check your internet. / Download hat nicht geklappt. Prüf dein Internet. (in `bad`; another reason gets its own sentence) |
+| download failed | retry icon, edge `bad`, which opens the choice again | Download failed. Check your internet. / Download misslungen. Prüf dein Internet. (in `bad`; another reason gets its own sentence) |
 | missing, not from Suno | a dash, not a button | {band} · No sound file / {band} · Tondatei fehlt |
 
 - **Format and size** show only when the sound is there. An unknown length or size is a dash. A size below ten megabytes has one decimal place: "9.6 MB", in German "9,6 MB".
@@ -254,7 +254,7 @@ The button at the start of a row says what can be done with the sound:
 - **A file that came but cannot be saved** is kept beside the song and saved at the next try, without asking Suno again. Until the sound is in the label, a version that was added meanwhile is not switched back.
 - **Other reasons for a failed download** have their own line: not signed in, no credit left, not in the plan, Suno busy, the song is not at Suno, the file cannot be saved, and "Try again" for the rest.
 - **A sound that was deleted by hand** is noticed when All songs is opened, at the next start, or when playing it fails. Then the row offers the download again.
-- **Keyboard:** the list has three Tab stops in the row that has the keyboard: its button, its format (if that is a button) and its link. Up and Down stay in the same column, past rows that have nothing there. The menu of formats starts on the format in use, Up and Down move in it, and Escape closes it. When the row with the keyboard leaves the list, for example with "Sound missing" on and its download done, the keyboard goes to that switch and not to the next song.
+- **Keyboard:** the list has four Tab stops in the row that has the keyboard: its button, its format (if that is a button), its link and its bin. Up and Down stay in the same column, past rows that have nothing there. The menu of formats starts on the format in use, Up and Down move in it, and Escape closes it. When the row with the keyboard leaves the list, for example with "Sound missing" on and its download done, the keyboard goes to that switch and not to the next song.
 
 ### What a screen reader is told
 
@@ -272,6 +272,17 @@ Files come in with "Add files" or by dropping them onto the window (#114). Nothi
 - **A file that cannot be added** is named in the dialog with the reason, edge `bad`, for example "{file} is not added: the app cannot play this kind of file. Use WAV, MP3, FLAC, AIFF, OGG or Opus." The other reasons: damaged, over 256 MB (MP3: 64 MB), over 20 minutes, not readable, not written, and a sound that a song of the label holds already.
 - **No band yet:** a message says to sign one first. **No file dialog** (no portal): a dialog asks for the path of one file.
 - A phone has no "Add files" yet.
+
+### Deleting and the trash
+
+Nothing is deleted at Suno, and nothing leaves the label folder until the user deletes it for good (`docs/library.md`, Trash). The bin is BloodTheme's, on a song row.
+
+- **Song:** the bin at the end of its row, on All songs and on the page of its band. No question: the song goes to the trash and a message says "“{title}” is in the trash." / "«{title}» liegt im Papierkorb.", with [Undo] / [Rückgängig]. The message stays 10 seconds, and as long as the keyboard is on Undo. A song that plays stops. The keyboard goes to the bin of the next row, else of the one before, else to "Add files".
+- **Band:** "Drop band" / "Entlassen" on its page, beside the header. It asks first, with the number of songs, and the keyboard starts on "Keep band". Then the roster shows, with the same message and Undo.
+- **Trash:** below the bands in the side bar, above Settings. A narrow window has a bin in the top bar, a phone a card in Settings and an arrow back. Sections "Bands" and "Songs", newest first. A band says how many songs are inside, a song its band. Each row has [Restore] / [Wiederherstellen] and [Delete for good] / [Endgültig löschen]; "Empty trash" / "Papierkorb leeren" is in the header, on a phone below the list.
+- **For good:** both ways ask first, say what is removed (for a Suno song, that it stays at Suno) and that it cannot be undone. The keyboard starts on Cancel.
+- **Undo and Restore** never bring back something else: if the trash holds a newer folder under the same name, nothing is moved and a message says so.
+- **After Restore or Delete for good** the keyboard stays at the same place in the list, else goes to the row before, else back to where the trash is reached from.
 
 ### Empty
 
@@ -310,7 +321,7 @@ An empty state says what is missing and offers the one next step. The roster sho
 | Damaged songs | {n} songs in your label cannot be read. Their files were left as they are. | {n} Songs in deinem Label lassen sich nicht lesen. Ihre Dateien bleiben, wie sie sind. |
 | No speaker | No speaker found. The song goes on when one is back. | Kein Lautsprecher gefunden. Der Song läuft weiter, sobald einer da ist. |
 | Changed elsewhere | This file was changed outside BloodLabel. Nothing was saved. [Load again] | Diese Datei wurde von einem anderen Programm geändert. Nichts wurde gespeichert. [Neu laden] |
-| Question | Drop {band}? The band and its songs move to the trash in your label folder. [Keep band] [Drop band] | {band} entlassen? Die Band und ihre Songs kommen in den Papierkorb in deinem Label-Ordner. [Behalten] [Entlassen] |
+| Question | Drop {band}? The band and its {n} songs move to the trash in your label folder. [Keep band] [Drop band] | {band} entlassen? Die Band und ihre {n} Songs kommen in den Papierkorb in deinem Label-Ordner. [Behalten] [Entlassen] |
 | Question, missing folder chosen | Create an empty label here? Your label was in this folder, and the folder is missing. If it is on a drive, cancel and connect the drive first. [Cancel] [Create label] | Hier ein leeres Label anlegen? In diesem Ordner lag dein Label, und der Ordner fehlt. Liegt er auf einem Laufwerk, brich ab und verbinde es zuerst. [Abbrechen] [Label anlegen] |
 | Question | Discard what you wrote? [Keep writing] [Discard] | Geschriebenes verwerfen? [Weiterschreiben] [Verwerfen] |
 

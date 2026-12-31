@@ -9,7 +9,7 @@ pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
     let l = s.look
     let pad = s.page_pad()
     let inner = std.f32.max(wide - pad * 2.0, 1.0)
-    let key = match s.page { .Roster => "roster", .Songs => "songs", .Settings => "settings", .Band { folder } => "band $folder" }
+    let key = match s.page { .Roster => "roster", .Songs => "songs", .Settings => "settings", .Trash => "trash", .Band { folder } => "band $folder" }
     v.scroll(key, ui.Box { h: .Fill }) { mut v =>
         mark(mut v, v.scope_id(), .PageScroll, "")
         v.col("page", ui.Box { pad: ui.Insets.all(pad), gap: l.d.space.l.to_f32() }) { mut v =>
@@ -21,7 +21,7 @@ pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
                     .Missing | .Broken => lost_folder(mut v, s, std.f32.min(inner, FORM_WIDE)),
                     .Ready => match s.open_band() {
                         .Some(ix) => band_page(mut v, s, s.bands[ix], std.f32.min(inner, CARDS_WIDE)),
-                        .None => if s.page is .Songs { phone_songs(mut v, s, inner) } else { roster(mut v, s, std.f32.min(inner, CARDS_WIDE)) },
+                        .None => if s.page is .Trash { trash_page(mut v, s, std.f32.min(inner, CARDS_WIDE)) } else if s.page is .Songs { phone_songs(mut v, s, inner) } else { roster(mut v, s, std.f32.min(inner, CARDS_WIDE)) },
                     }
                 }
             }
@@ -48,14 +48,17 @@ pub fn header(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str, lin
                 if !line.is_empty() { write(mut v, s, "line", line, .Text, l.p.quiet) }
             }
             v.spacer("room", .Fill, .Hug)
-            if beside { if action is .Some((spot, t)) { button(mut v, s, spot, "action", s.say(t), !(spot is .ClearFilters)) } }
+            if beside { if action is .Some((spot, t)) { button(mut v, s, spot, "action", s.say(t), leads(spot)) } }
         }
         if !beside {
-            if action is .Some((spot, t)) { button_sized(mut v, s, spot, "action", s.say(t), !(spot is .ClearFilters), if s.is_phone() { wide } else { reach }) }
+            if action is .Some((spot, t)) { button_sized(mut v, s, spot, "action", s.say(t), leads(spot), if s.is_phone() { wide } else { reach }) }
         }
         divider(mut v, "divider", l.d.line_width.to_f32(), l.p.text)
     }
 }
+
+// Whether the button of a header is what the page is for, and so has the accent.
+priv fn leads(spot: Spot) -> bool { !(spot is .ClearFilters || spot is .DropBand || spot is .EmptyTrash) }
 
 /// The font of the title of a page.
 pub fn App.title_font(s: App, text: str) -> ui.Font {
@@ -265,7 +268,7 @@ priv fn empty_roster(mut v: ui.View<Msg>, s: App, wide: f32) {
 
 priv fn band_page(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
     let l = s.look
-    header(mut v, s, wide, b.genre, b.name, b.about, .None)
+    header(mut v, s, wide, b.genre, b.name, b.about, .Some((.DropBand, .DropBand)))
     if !b.solo {
         write(mut v, s, "line-up", s.say(.LineUp), .Title, l.p.text)
         v.describe_heading()

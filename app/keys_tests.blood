@@ -98,7 +98,7 @@ test "Tab goes through the window in the order on the screen, and back" {
         let d = desk(size)
         d.turn(mut s)
         let bands: Spot = if size.w >= SIDE_FROM { .Band { ix: 0 } } else { .BandsMenu }
-        let way = [Spot.Roster, .AllSongs, bands, .AddBand, .Settings, .SignNew, .OpenBand { ix: 0 }, .OpenBand { ix: 1 }, .OpenBand { ix: 2 }, .AddCard, .Play, .Progress]
+        let way = [Spot.Roster, .AllSongs, bands, .AddBand, .Trash, .Settings, .SignNew, .OpenBand { ix: 0 }, .OpenBand { ix: 1 }, .OpenBand { ix: 2 }, .AddCard, .Play, .Progress]
         assert round(mut d, mut s, false) == way
         let back: Vec<Spot> = [Spot.Progress]
         for i in 1..way.len() { back.push(way[way.len() - 1 - i]) }
@@ -112,12 +112,12 @@ test "every page can be used with the keyboard, also without bands" {
         let s = label(0)
         let d = desk(size)
         d.turn(mut s)
-        assert round(mut d, mut s, false) == [Spot.Roster, .AllSongs, .AddBand, .Settings, .SignNew]
+        assert round(mut d, mut s, false) == [Spot.Roster, .AllSongs, .AddBand, .Trash, .Settings, .SignNew]
         // A label folder that is gone.
         s.known = true
         s.answer(.Missing)
         s.focus = .Nothing
-        assert round(mut d, mut s, false) == [Spot.Roster, .AllSongs, .Settings, .TryAgain, .ChangeFolder]
+        assert round(mut d, mut s, false) == [Spot.Roster, .AllSongs, .Trash, .Settings, .TryAgain, .ChangeFolder]
         d.key(mut s, .Enter)
         assert s.label is .Reading { since_ns: _ } || s.focus is .Roster
     }

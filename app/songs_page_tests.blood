@@ -76,7 +76,7 @@ test "Tab goes through the filter bar, and the arrows through the songs that can
     let s = record_label(.English)
     let d = on_songs(mut s, WINDOW)
     let way = round(mut d, mut s, false)
-    assert way == [Spot.Roster, .AllSongs, .Band { ix: 0 }, .AddBand, .Settings, .AddFiles, .Search, .FilterChip { ix: 0 }, .FilterChip { ix: 1 }, .FilterChip { ix: 2 }, .FilterChip { ix: 3 }, .Missing, .Song { ix: 0 }]
+    assert way == [Spot.Roster, .AllSongs, .Band { ix: 0 }, .AddBand, .Trash, .Settings, .AddFiles, .Search, .FilterChip { ix: 0 }, .FilterChip { ix: 1 }, .FilterChip { ix: 2 }, .FilterChip { ix: 3 }, .Missing, .Song { ix: 0 }, .SongBin { ix: 0 }]
     d.focus_on(mut s, .Song { ix: 0 })
     d.key(mut s, .Down)
     assert s.focus == .Song { ix: 2 }
@@ -476,7 +476,7 @@ test "a failed download says why, and the button tries again" {
     s.answer(.DownloadFailed { song: SLOW, problem: .Offline })
     d.turn(mut s)
     assert row_of(s, 1).sound == .Failed
-    assert on_screen(d, "The download did not work. Check your internet.")
+    assert on_screen(d, "Download failed. Check your internet.")
     d.fetch(mut s, 1)
     assert s.suno_jobs == [asked(false, .Wav)]
     assert row_of(s, 1).sound == .Loading
@@ -570,7 +570,7 @@ test "the arrows move through the rows, and Tab reaches the link of one" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
     let way = round(mut d, mut s, false)
-    assert way[way.len() - 3] == .Song { ix: 0 } && way[way.len() - 2] == .SongFormat { ix: 0 } && way[way.len() - 1] == .SongLink { ix: 0 }
+    assert way[way.len() - 4] == .Song { ix: 0 } && way[way.len() - 3] == .SongFormat { ix: 0 } && way[way.len() - 2] == .SongLink { ix: 0 } && way[way.len() - 1] == .SongBin { ix: 0 }
     d.focus_on(mut s, .Song { ix: 0 })
     d.key(mut s, .Down)
     assert s.focus == .Song { ix: 1 }

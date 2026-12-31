@@ -196,6 +196,11 @@ pub fn exchange(mut s: App, jobs: std.sync.Channel<Job>, answers: std.sync.Chann
             .Pause => p.pause(),
             .Resume => p.resume(),
             .Jump { ms } => p.jump(ms),
+            .Stop => {
+                if playing is .Some(old) { p.forget(old) }
+                playing = .None
+                s.deck = Deck {}
+            }
         }
     }
     let info: Option<player.SongInfo> = if playing is .Some(song) { p.song_info(song) } else { .None }

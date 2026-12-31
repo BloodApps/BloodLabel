@@ -6,7 +6,7 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
     let l = s.look
     let come = s.movement.at(.Dialog, .Open, 1.0)
     let rise = if s.less_motion { 0.0 } else { l.d.motion.open_distance.to_f32() * (1.0 - come) }
-    let wide = std.f32.min(match which { .NewBand | .Theme | .Writer | .FolderPath | .AddSongs | .FilePath => DIALOG_WIDE, .Discard | .FolderAsk | .FolderCreate | .Credit => QUESTION_WIDE }, s.size.w - DIALOG_ROOM * 2.0)
+    let wide = std.f32.min(match which { .NewBand | .Theme | .Writer | .FolderPath | .AddSongs | .FilePath => DIALOG_WIDE, .Discard | .FolderAsk | .FolderCreate | .Credit | .DropBand | .Purge | .EmptyTrash => QUESTION_WIDE }, s.size.w - DIALOG_ROOM * 2.0)
     let shadow = l.shadows.window
     let pad = l.d.space.l.to_f32()
     // The form for a new band fills a phone.
@@ -33,6 +33,11 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
                     .Credit => { v.describe_label(s.credit_words()); credit_dialog(mut v, s, wide - pad * 2.0, pad) }
                     .AddSongs => { v.describe_label(s.say(.AddTitle)); adding_dialog(mut v, s, wide - pad * 2.0, pad) }
                     .FilePath => { v.describe_label(s.say(.FilePathTitle)); file_dialog(mut v, s, wide - pad * 2.0, pad) }
+                    .DropBand => {
+                        if s.open_band() is .Some(ix) { v.describe_label(s.language.fill(.DropTitle, "band", s.bands[ix].name)) }
+                        drop_dialog(mut v, s, wide - pad * 2.0, pad)
+                    }
+                    .Purge | .EmptyTrash => { v.describe_label(s.purge_words().0); purge_dialog(mut v, s, wide - pad * 2.0, pad) }
                 }
             }
         }
@@ -336,7 +341,12 @@ pub fn notes(mut v: ui.View<Msg>, s: App, wide: f32) {
         return
     }
     v.row("notes", ui.Box { justify: .End, align: .End, gap, pad: ui.Insets.xy(NOTE_ROOM, 0.0) }) { mut v =>
-        for note in s.notes { one_note(mut v, s, note, one, sliding) }
+        // A message with Undo alone gets the room to stay on one line.
+        let alone = s.notes.len() == 1
+        for note in s.notes {
+            let width = if alone && note.undo.is_some() { std.f32.floor(std.f32.min(wide - NOTE_ROOM * 2.0, NOTE_UNDO_WIDE)) } else { one }
+            one_note(mut v, s, note, width, sliding)
+        }
     }
 }
 
@@ -358,6 +368,7 @@ priv fn one_note(mut v: ui.View<Msg>, s: App, note: Note, wide: f32, sliding: bo
             v.col("sign", ui.Box { w: .Fixed(16.0), pad: ui.Insets { left: 0.0, top: 4.0, right: 0.0, bottom: 0.0 } }) { mut v => icon(mut v, "icon", sign, 16.0, ink(colour)) }
             v.col("text", ui.Box {}) { mut v => write(mut v, s, "text", note.text, .Text, l.p.text) }
             v.describe_live_polite()
+            if note.undo.is_some() { button(mut v, s, .Undo { id: note.id }, "undo", s.say(.Undo), false) }
             if note.stays() {
                 let b = Shape { w: .Fixed(24.0), h: 24.0, hover: .Some(l.p.raised), radius: l.d.corners.small.to_f32(), ring: l.p.accent_text }
                 press_box(mut v, s, .Hide { id: note.id }, "hide", s.say(.Hide), s.say(.Hide), b) { mut v => icon(mut v, "close", .Close, 16.0, ink(l.p.quiet)) }

@@ -33,6 +33,16 @@ pub enum Job {
     Switch { folder: str, path: str, text: str },
     /// Use the file of `format` for the song in the folder `song` of the label in `folder`.
     UseSound { folder: str, song: str, format: library.SoundFormat },
+    /// Move the song in the folder `song` to the trash.
+    DeleteSong { folder: str, song: str },
+    /// Move the band in the folder `band` to the trash, with its songs.
+    DropBand { folder: str, band: str },
+    /// List what the trash holds.
+    ReadTrash { folder: str },
+    /// Bring something back from the trash.
+    Restore { folder: str, item: library.Deleted, name: str },
+    /// Delete these from the trash for good.
+    Purge { folder: str, items: Vec<library.Deleted> },
     /// Say what each of these files of the user is.
     LookInto { paths: Vec<str> },
     /// Create these songs in the label in `folder`.
@@ -88,6 +98,14 @@ pub enum Answer {
     /// The other format of a song could not be taken into use.
     SwitchFailed,
     LookedInto { files: Vec<Looked> },
+    /// It is in the trash, and `undo` brings it back.
+    Deleted { undo: Undo },
+    NotDeleted,
+    /// What the trash holds. `.None` if it cannot be read.
+    Trash { items: Option<Vec<TrashItem>> },
+    Restored { ok: bool, name: str },
+    /// `failed` of the things could not be deleted for good.
+    Purged { failed: u64 },
     /// How many songs were created, and what was not.
     Added { added: u64, failed: Vec<Looked> },
 }
@@ -124,10 +142,77 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Fs } {
             .Switched { folder, made, saved }
         }
         .UseSound { folder, song, format } => switch_sound(folder, song, format),
+        .DeleteSong { folder, song } => delete(folder, song, .Song),
+        .DropBand { folder, band } => delete(folder, band, .Band),
+        .ReadTrash { folder } => .Trash { items: trash_of(folder) },
+        .Restore { folder, item, name } => .Restored { ok: restore(folder, item), name },
+        .Purge { folder, items } => .Purged { failed: purge_all(folder, items) },
         .LookInto { paths } => look_into_all(paths),
         .AddSongs { folder, songs } => add_all(folder, songs),
         .Quit => .NotSigned,
     }
+}
+
+// Moves the band or the song in the folder `what` to the trash.
+priv fn delete(label: str, what: str, kind: TrashKind) -> Answer needs { std.sys.Fs } {
+    let .Ok(lib) = try library.Library.open(label) else { return .NotDeleted }
+    let .Ok(artists) = try lib.artists() else { return .NotDeleted }
+    for artist in artists.entries {
+        if kind is .Band {
+            if artist.folder() != what { continue }
+            let deleted: Option<library.Deleted> = try lib.delete_artist(artist)
+            let .Some(item) = move deleted else { return .NotDeleted }
+            return .Deleted { undo: Undo { item, kind, folder: what.clone(), name: artist.value.name.clone() } }
+        }
+        if !what.starts_with("${artist.folder()}/") { continue }
+        let .Ok(songs) = try lib.songs(artist) else { return .NotDeleted }
+        for song in songs.entries {
+            if song.folder() != what { continue }
+            let deleted: Option<library.Deleted> = try lib.delete_song(song)
+            let .Some(item) = move deleted else { return .NotDeleted }
+            return .Deleted { undo: Undo { item, kind, folder: what.clone(), name: song.value.title.clone() } }
+        }
+    }
+    .NotDeleted
+}
+
+// The bands in the trash, then the deleted songs of the other bands.
+priv fn trash_of(label: str) -> Option<Vec<TrashItem>> needs { std.sys.Fs } {
+    let .Ok(lib) = try library.Library.open(label) else { return .None }
+    let listed: Option<Vec<library.TrashedArtist>> = try lib.trashed_artists()
+    let .Some(bands) = move listed else { return .None }
+    let .Ok(artists) = try lib.artists() else { return .None }
+    let out: Vec<TrashItem> = []
+    for one in bands {
+        out.push(TrashItem { item: one.item.clone(), kind: .Band, name: one.name.clone(), colour: if one.colours.is_empty() { .None } else { colour(one.colours[0]) }, songs: one.songs })
+    }
+    for artist in artists.entries {
+        let deleted: Option<Vec<library.TrashedSong>> = try lib.trashed_songs(artist)
+        let .Some(songs) = move deleted else { return .None }
+        let tint: Option<u32> = if artist.value.colours.is_empty() { .None } else { colour(artist.value.colours[0]) }
+        for one in songs {
+            let format = if one.about.sound is .Some(sound) && sound.format is .Some(f) { format_name(f) } else { "" }
+            out.push(TrashItem { item: one.item.clone(), kind: .Song, name: one.title.clone(), band: artist.value.name.clone(), colour: tint, format, suno: one.about.source == .Some(.Suno) })
+        }
+    }
+    .Some(out)
+}
+
+priv fn restore(label: str, item: library.Deleted) -> bool needs { std.sys.Fs } {
+    let .Ok(lib) = try library.Library.open(label) else { return false }
+    let done: Option<()> = try lib.undo(item)
+    done.is_some()
+}
+
+// How many of them are still there.
+priv fn purge_all(label: str, items: Vec<library.Deleted>) -> u64 needs { std.sys.Fs } {
+    let .Ok(lib) = try library.Library.open(label) else { return items.len() }
+    let failed: u64 = 0
+    for item in items {
+        let done: Option<()> = try lib.purge(item.clone())
+        if done.is_none() { failed += 1 }
+    }
+    failed
 }
 
 // Creates the label folder if needed. The settings are written only when it is there; "" is no file.

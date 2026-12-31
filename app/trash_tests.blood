@@ -1,0 +1,176 @@
+/// Deleting and the trash, without a window: the disk in memory and the state.
+namespace app
+
+// Does what the app asked of the disk, until it asks for nothing more.
+priv fn work_off(mut s: App) needs { std.sys.Fs } {
+    for _turn in 0..5u64 {
+        if s.jobs.is_empty() { return }
+        for job in move std.mem.replace(mut s.jobs, []) { s.answer(perform(move job)) }
+    }
+}
+
+// A label in memory with a band of two songs, read by the app.
+priv fn two_songs() -> App needs { std.sys.Fs } fails { std.sys.IoError, library.Error } {
+    let lib = library.Library.create("/l")?
+    let harbor = lib.create_artist(library.Artist { name: "Neon Harbor" })?
+    let _ = lib.create_song(harbor, library.Song { title: "Glass Rooftops" })?
+    let _ = lib.create_song(harbor, library.Song { title: "Night Ferry" })?
+    let s = App.new(.English, "/l", "", true, 0)
+    work_off(mut s)
+    s
+}
+
+priv fn names(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for b in s.bands { for t in b.songs { out.push(t.title.clone()) } }
+    out
+}
+
+priv fn undo_note(s: App) -> Option<u64> {
+    for n in s.notes { if n.undo.is_some() { return .Some(n.id) } }
+    .None
+}
+
+test "a deleted song leaves the list without a question, and Undo brings it back" {
+    provide { std.sys.MemFs } {
+        let s = two_songs()?
+        s.page = .Songs
+        say(mut s, .Row { folder: s.bands[0].songs[0].folder.clone(), action: .Delete })
+        assert s.dialog is .None && names(s) == ["Night Ferry"]
+        // The next row has the keyboard, on its bin.
+        assert s.focus == .SongBin { ix: 0 }
+        work_off(mut s)
+        let .Some(id) = undo_note(s) else { assert false; return }
+        assert s.notes.any(|n| n.text == "“Glass Rooftops” is in the trash.")
+        say(mut s, .Press { spot: .Undo { id } })
+        work_off(mut s)
+        assert names(s) == ["Glass Rooftops", "Night Ferry"]
+        assert s.focus == .SongBin { ix: 0 } && undo_note(s) is .None
+    }
+}
+
+test "the message with Undo stays for ten seconds, and longer while the keyboard is on it" {
+    provide { std.sys.MemFs } {
+        let s = two_songs()?
+        s.page = .Songs
+        s.delete_song(s.bands[0].songs[0].folder.clone())
+        work_off(mut s)
+        let .Some(id) = undo_note(s) else { assert false; return }
+        let _ = s.tick(9_000_000_000)
+        assert undo_note(s) is .Some(_)
+        s.focus = .Undo { id }
+        let _ = s.tick(30_000_000_000)
+        assert undo_note(s) is .Some(_)
+        s.focus = .Nothing
+        let _ = s.tick(32_000_000_000)
+        assert undo_note(s) is .None
+    }
+}
+
+test "deleting the song in the player ends it" {
+    provide { std.sys.MemFs } {
+        let s = two_songs()?
+        s.page = .Songs
+        let folder = s.bands[0].songs[0].folder.clone()
+        s.deck = Deck { state: .Playing, path: "$folder/song.wav" }
+        s.delete_song(folder)
+        assert s.orders == [Order.Stop]
+    }
+}
+
+test "a band is dropped only after a yes, and the trash brings it back" {
+    provide { std.sys.MemFs } {
+        let s = two_songs()?
+        say(mut s, .Press { spot: .OpenBand { ix: 0 } })
+        say(mut s, .Press { spot: .DropBand })
+        assert s.dialog == .Some(.DropBand) && s.focus == .Cancel && s.jobs.is_empty()
+        say(mut s, .Escape)
+        assert s.dialog is .None && s.bands.len() == 1
+        say(mut s, .Press { spot: .DropBand })
+        say(mut s, .Press { spot: .Done })
+        assert s.bands.is_empty() && s.page == .Roster
+        work_off(mut s)
+        say(mut s, .Press { spot: .Trash })
+        work_off(mut s)
+        assert s.trash.len() == 1
+        assert s.trash_line(s.trash[0]) == "Band · 2 songs inside"
+        say(mut s, .Press { spot: .TrashRestore { ix: 0 } })
+        work_off(mut s)
+        assert s.trash.is_empty() && s.bands.len() == 1
+        assert s.notes.any(|n| n.text == "“Neon Harbor” is back.")
+    }
+}
+
+test "deleting for good asks first, and Cancel keeps everything" {
+    provide { std.sys.MemFs } {
+        let s = two_songs()?
+        s.page = .Songs
+        s.delete_song(s.bands[0].songs[0].folder.clone())
+        s.delete_song(s.bands[0].songs[0].folder.clone())
+        work_off(mut s)
+        say(mut s, .Press { spot: .Trash })
+        work_off(mut s)
+        assert s.trash.len() == 2
+        assert s.trash_line(s.trash[0]) == "Neon Harbor · Song"
+        say(mut s, .Press { spot: .TrashPurge { ix: 0 } })
+        assert s.dialog == .Some(.Purge) && s.focus == .Cancel
+        assert s.purge_words().1 == "Its sound, lyrics and cover are removed from this computer. This cannot be undone."
+        say(mut s, .Press { spot: .Cancel })
+        assert s.dialog is .None && s.jobs.is_empty() && s.trash.len() == 2
+        say(mut s, .Press { spot: .TrashPurge { ix: 0 } })
+        say(mut s, .Press { spot: .Done })
+        work_off(mut s)
+        assert s.trash.len() == 1
+        say(mut s, .Press { spot: .EmptyTrash })
+        assert s.dialog == .Some(.EmptyTrash)
+        assert s.purge_words().1.starts_with("This removes 1 song,")
+        say(mut s, .Press { spot: .Done })
+        work_off(mut s)
+        assert s.trash.is_empty() && s.focus == .Trash
+        let lib = library.Library.open("/l")?
+        assert lib.deleted_songs(lib.artists()?.entries[0])?.is_empty()
+    }
+}
+
+// The trash page with one song, drawn.
+priv fn one_deleted(size: ui.Size) -> App needs { std.sys.Fs } fails { std.sys.IoError, library.Error } {
+    let s = two_songs()?
+    s.size = size
+    s.delete_song(s.bands[0].songs[0].folder.clone())
+    work_off(mut s)
+    s.show_trash()
+    work_off(mut s)
+    s
+}
+
+test "the bin, the trash page and its questions work with the keyboard, also on a phone" {
+    provide { std.sys.MemFs } {
+        let s = one_deleted(PHONE)?
+        let d = desk(PHONE)
+        d.turn(mut s)
+        assert round(mut d, mut s, false).contains(.TrashRestore { ix: 0 })
+        d.click(mut s, .TrashPurge { ix: 0 })
+        assert s.dialog == .Some(.Purge) && s.focus == .Cancel
+        d.key(mut s, .Escape)
+        assert s.dialog is .None
+        d.click(mut s, .Back)
+        assert s.page == .Settings && s.id_of(.Trash) is .Some(_)
+    }
+}
+
+test "the trash fits in every size and language" {
+    provide { std.sys.MemFs } {
+        let s = one_deleted(WINDOW)?
+        for language in [Language.English, .German] {
+            for size in [PHONE, WINDOW_MIN, WINDOW] {
+                s.language = language
+                let d = desk(size)
+                d.turn(mut s)
+                let found = ui.lint_layout(d.w, ui.LayoutLintConfig {})
+                let report = ""
+                for f in found { report.push("${size.w} ${f.rule.slug()}: ${f.detail}; ") }
+                assert report == ""
+            }
+        }
+    }
+}

@@ -52,6 +52,15 @@ pub enum Spot {
     SongLink { ix: u64 },
     /// The format of a row where it is a button, and a line of the choice it opens.
     SongFormat { ix: u64 },
+    SongBin { ix: u64 },
+    // The button of a band page that drops the band, and the trash.
+    DropBand,
+    Trash,
+    EmptyTrash,
+    TrashRestore { ix: u64 },
+    TrashPurge { ix: u64 },
+    /// "Undo" of a message.
+    Undo { id: u64 },
     FormatItem { ix: u64 },
     // Messages.
     Hide { id: u64 },
@@ -146,6 +155,9 @@ pub fn Spot.place(spot: Spot) -> Option<u64> {
         .Song { ix } => .Some(ix),
         .SongLink { ix } => .Some(ix),
         .SongFormat { ix } => .Some(ix),
+        .SongBin { ix } => .Some(ix),
+        .TrashRestore { ix } => .Some(ix),
+        .TrashPurge { ix } => .Some(ix),
         .FormatItem { ix } => .Some(ix),
         .Format { ix } => .Some(ix),
         .FilterItem { ix } => .Some(ix),
@@ -167,6 +179,9 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
         .Song { ix: _ } => .Song { ix },
         .SongLink { ix: _ } => .SongLink { ix },
         .SongFormat { ix: _ } => .SongFormat { ix },
+        .SongBin { ix: _ } => .SongBin { ix },
+        .TrashRestore { ix: _ } => .TrashRestore { ix },
+        .TrashPurge { ix: _ } => .TrashPurge { ix },
         .FormatItem { ix: _ } => .FormatItem { ix },
         .Format { ix: _ } => .Format { ix },
         .FilterItem { ix: _ } => .FilterItem { ix },
@@ -186,7 +201,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
     match spot {
         .Band { ix: _ } => .SideScroll,
         .MenuBand { ix: _ } => .MenuScroll,
-        .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .ClearFiltersHere => .PageScroll,
+        .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .ClearFiltersHere | .DropBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Key | .KeyButton | .Address => .PageScroll,
         .Name | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } => .DialogScroll,
@@ -236,6 +251,10 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         }
         .Some(.Credit) => {
             if s.question is .Some(q) && s.asks_format(q.song) { out.push(Halt { zone: .Above, spot: .Format { ix: if q.mp3 { 1 } else { 0 } } }) }
+            for spot in [Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
+            return out
+        }
+        .Some(.DropBand) | .Some(.Purge) | .Some(.EmptyTrash) => {
             for spot in [Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
             return out
         }
@@ -297,6 +316,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         out.push(Halt { zone: .Side, spot: if s.is_wide() { .Band { ix } } else { .BandsMenu } })
     }
     if s.can_sign() && !s.is_phone() { out.push(Halt { zone: .Side, spot: .AddBand }) }
+    if !s.is_phone() { out.push(Halt { zone: .Side, spot: .Trash }) }
     out.push(Halt { zone: .Side, spot: .Settings })
     match s.page {
         .Roster => {
@@ -308,6 +328,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         }
         .Band { folder: _ } => {
             if s.is_phone() { out.push(Halt { zone: .Header, spot: .Back }) }
+            if s.label is .Ready && s.open_band() is .Some(_) { out.push(Halt { zone: .Header, spot: .DropBand }) }
             let empty = if s.open_band() is .Some(ix) { s.bands[ix].songs.is_empty() } else { false }
             if s.label is .Ready && empty && !(s.suno is .SignedIn { kept: _ }) { out.push(Halt { zone: .Page, spot: .ConnectSuno }) }
             s.row_stop(mut out)
@@ -323,11 +344,23 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             if s.shown_songs().is_empty() { out.push(Halt { zone: .Page, spot: .ClearFiltersHere }) }
             s.row_stop(mut out)
         }
+        .Trash => {
+            if s.is_phone() { out.push(Halt { zone: .Header, spot: .Back }) }
+            if s.label is .Ready && !s.trash.is_empty() {
+                let ix = match s.focus { .TrashRestore { ix } | .TrashPurge { ix } => std.num.min(ix, s.trash.len() - 1), _ => 0 }
+                // A phone has "Empty trash" below the list, a desktop above it.
+                if !s.is_phone() { out.push(Halt { zone: .Header, spot: .EmptyTrash }) }
+                out.push(Halt { zone: .Page, spot: .TrashRestore { ix } })
+                out.push(Halt { zone: .Page, spot: .TrashPurge { ix } })
+                if s.is_phone() { out.push(Halt { zone: .Page, spot: .EmptyTrash }) }
+            }
+        }
         .Settings => {
             out.push(Halt { zone: .Page, spot: .Suno })
             if s.address() is .Some(_) { out.push(Halt { zone: .Page, spot: .CopyAddress }) }
             for spot in [Spot.Writer, Spot.Landr, Spot.ThemeChange, Spot.LessMotion, Spot.LanguageMenu] { out.push(Halt { zone: .Page, spot }) }
             if s.has(.LabelFolder) { out.push(Halt { zone: .Page, spot: .ChangeFolder }) }
+            if s.is_phone() { out.push(Halt { zone: .Page, spot: .Trash }) }
         }
     }
     if s.has_lost_folder() {
@@ -341,7 +374,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
 /// The row of the list of songs that has the keyboard, on its button, its format or its link.
 pub fn App.focused_row(s: App) -> Option<u64> {
     match s.focus {
-        .Song { ix } | .SongFormat { ix } | .SongLink { ix } => .Some(ix),
+        .Song { ix } | .SongFormat { ix } | .SongLink { ix } | .SongBin { ix } => .Some(ix),
         _ => .None,
     }
 }
@@ -354,28 +387,30 @@ pub fn App.same_column(s: App, places: Vec<Place>, ix: u64) -> Spot { s.same_col
 pub fn App.same_column_as(s: App, spot: Spot, places: Vec<Place>, ix: u64) -> Spot {
     if spot is .SongLink { ix: _ } && ix < places.len() && s.has_link(places[ix]) { .SongLink { ix } }
     else if spot is .SongFormat { ix: _ } && ix < places.len() && s.has_format(places[ix]) { .SongFormat { ix } }
+    else if spot is .SongBin { ix: _ } { .SongBin { ix } }
     else { .Song { ix } }
 }
 
-// The list of songs has up to three stops: the button, the format and the link of the row that has
-// the keyboard, or of the first one with a button.
+// The list of songs has up to four stops: the button, the format, the link and the bin of the row
+// that has the keyboard, or of the first one with a button.
 priv fn App.row_stop(s: App, mut out: Vec<Halt>) {
     let places = s.shown_songs()
-    let from = s.focused_row() ?? 0
-    let ix: Option<u64> = match s.next_usable(places, from, false) {
-        .Some(ix) => Option.Some(ix),
-        .None => s.next_usable(places, from, true),
+    if places.is_empty() { return }
+    let at: u64 = if s.focused_row() is .Some(held) && held < places.len() { held } else {
+        s.next_usable(places, 0, false) ?? 0
     }
-    if ix is .Some(ix) {
-        out.push(Halt { zone: .Page, spot: .Song { ix } })
-        if s.has_format(places[ix]) { out.push(Halt { zone: .Page, spot: .SongFormat { ix } }) }
-        if s.has_link(places[ix]) { out.push(Halt { zone: .Page, spot: .SongLink { ix } }) }
-    }
+    if s.can_use(places[at]) { out.push(Halt { zone: .Page, spot: .Song { ix: at } }) }
+    if s.has_format(places[at]) { out.push(Halt { zone: .Page, spot: .SongFormat { ix: at } }) }
+    if s.has_link(places[at]) { out.push(Halt { zone: .Page, spot: .SongLink { ix: at } }) }
+    out.push(Halt { zone: .Page, spot: .SongBin { ix: at } })
 }
 
 // The messages and the player bar, which end every page.
 priv fn App.last_stops(s: App, mut out: Vec<Halt>) {
-    for note in s.notes { if note.stays() { out.push(Halt { zone: .Notes, spot: .Hide { id: note.id } }) } }
+    for note in s.notes {
+        if note.stays() { out.push(Halt { zone: .Notes, spot: .Hide { id: note.id } }) }
+        else if note.undo.is_some() { out.push(Halt { zone: .Notes, spot: .Undo { id: note.id } }) }
+    }
     if s.deck.can_play() { out.push(Halt { zone: .Player, spot: .Play }) }
     if s.deck.can_jump() { out.push(Halt { zone: .Player, spot: .Progress }) }
 }
@@ -431,6 +466,7 @@ pub fn App.roved(s: App, to: Rove) -> Spot {
         .Choice { ix: _ } => s.ways(),
         .Format { ix: _ } | .FormatItem { ix: _ } => 2,
         .BandItem { ix: _ } => s.bands.len(),
+        .TrashRestore { ix: _ } | .TrashPurge { ix: _ } => s.trash.len(),
         _ => s.bands.len(),
     }
     if n == 0 { return .Nothing }
