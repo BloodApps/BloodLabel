@@ -1,0 +1,20 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "enabledManagers": ["custom.regex"],
+  "dependencyDashboard": false,
+  "semanticCommits": "enabled",
+  "semanticCommitType": "build",
+  "semanticCommitScope": "app",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "The BloodTheme commit that ui.sh pins follows BloodTheme's main branch",
+      "managerFilePatterns": ["/^ui\\.sh$/"],
+      "matchStrings": ["theme_commit=(?<currentDigest>[a-f0-9]{40})"],
+      "depNameTemplate": "BloodTheme",
+      "packageNameTemplate": "https://github.com/BloodApps/BloodTheme",
+      "currentValueTemplate": "main",
+      "datasourceTemplate": "git-refs"
+    }
+  ]
+}

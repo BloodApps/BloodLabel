@@ -73,6 +73,10 @@ END
   mv build/controls.package build/deps/controls/package.blood
   echo "$want" > build/deps/.installed
 fi
+# The app loads its fonts from app/fonts and ships them with their licences. They are the ones of
+# the pinned theme, so they are copied here and not committed: raising theme_commit is one line.
+rm -rf app/fonts
+cp -R build/deps/theme/fonts app/fonts
 # Set BLOOD_NO_WINDOW to get only the Blood package, without what the window needs to build.
 [ "$(uname -s)" = Linux ] && [ -z "${BLOOD_NO_WINDOW:-}" ] || exit 0
 
