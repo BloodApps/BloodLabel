@@ -1,0 +1,122 @@
+namespace library
+
+// Adding a file of the user as a new song. Every sound here is made by the test.
+
+/// A WAV of `seconds` with one byte per second, so that any length is small.
+priv fn seconds_wav(seconds: u32) -> Vec<u8> {
+    riff(joined(fmt_chunk(1), chunk("data", zeros(seconds.to_u64()))))
+}
+
+priv fn put(name: str, sound: Vec<u8>) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("/in")?
+    std.sys.Fs.write("/in/$name", sound)?
+    "/in/$name"
+}
+
+priv fn label() -> Entry<Artist> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    Library.create("/l")?.create_artist(Artist { name: "A" })?
+}
+
+priv fn refusal(path: str) -> Option<Refusal> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { let _ = look_into(path)?; .None } catch {
+        Refusal.Unknown => .Some(.Unknown),
+        Refusal.Damaged => .Some(.Damaged),
+        Refusal.TooLarge => .Some(.TooLarge),
+        Refusal.TooLong => .Some(.TooLong),
+        _ => ?,
+    }
+}
+
+priv fn song_count(artist: Entry<Artist>) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    Library.open("/l")?.songs(artist)?.entries.len()
+}
+
+test "a file is looked into before it is added" {
+    provide { std.sys.MemFs } {
+        let path = put("A Song.wav", seconds_wav(3))?
+        let found = look_into(path)?
+        assert found.format == .Wav && found.seconds == 3
+        assert found.bytes == std.sys.Fs.stat(path)?.len
+        // Without a title in the file, the name of the file is the title.
+        assert found.tags.title == "A Song"
+    }
+}
+
+test "what cannot be played is refused" {
+    provide { std.sys.MemFs } {
+        assert refusal(put("text.wav", bytes("not a sound at all"))?)? == .Some(.Unknown)
+        assert refusal(put("empty.mp3", [])?)? == .Some(.Unknown)
+        // Begins like a WAV file, and nothing follows.
+        assert refusal(put("cut.wav", bytes("RIFF1234WAVE"))?)? == .Some(.Damaged)
+        assert refusal(put("cut.flac", bytes("fLaC"))?)? == .Some(.Damaged)
+        // An OGG Vorbis header, and no page that says how far the sound goes.
+        let head = joined([1u8, 'v', 'o', 'r', 'b', 'i', 's', 0, 0, 0, 0, 2], joined(little(44100), zeros(20)))
+        assert refusal(put("cut.ogg", joined(page(0xffffffffffffffff), head))?)? == .Some(.Damaged)
+        assert refusal(put("long.wav", seconds_wav(20 * 60 + 1))?)? == .Some(.TooLong)
+        assert refusal(put("as long as allowed.wav", seconds_wav(20 * 60))?)? == .None
+    }
+}
+
+test "a file larger than the player reads is refused" {
+    assert too_large(.Mp3, (64 << 20) + 1) && !too_large(.Mp3, 64 << 20)
+    assert too_large(.Wav, (256 << 20) + 1) && !too_large(.Wav, 256 << 20)
+}
+
+test "a file becomes a song with its sound and cover" {
+    provide { std.sys.MemFs } {
+        let artist = label()?
+        let lib = Library.open("/l")?
+        let path = put("x.wav", seconds_wav(2))?
+        let cover = png("art")
+        let song = lib.add_own_song(artist, "Tide", .FlStudio, .Some(cover.clone()), path)?
+        assert song.value.title == "Tide"
+        let about = lib.about(song)
+        assert about.source == .Some(.FlStudio) && about.seconds == .Some(2)
+        let .Some(sound) = about.sound else { assert false; return }
+        assert std.sys.Fs.read(sound.path)? == seconds_wav(2)
+        let .Some(picture) = lib.cover(song)? else { assert false; return }
+        assert std.sys.Fs.read(picture)? == cover
+        // The original stays as it was.
+        assert std.sys.Fs.read(path)? == seconds_wav(2)
+    }
+}
+
+/// The disk is full as soon as the sound is copied.
+layer FullDisk: std.sys.Fs needs { std.sys.Fs } {
+    fn copy_file_with(from: str, to: str, options: std.sys.CopyOptions) -> u64 fails { std.sys.IoError } {
+        fail std.sys.IoError { kind: std.sys.IoKind.Denied, path: to.clone() }
+    }
+    ..
+}
+
+test "nothing half added stays behind" {
+    provide { std.sys.MemFs } {
+        let artist = label()?
+        let lib = Library.open("/l")?
+        let path = put("x.wav", seconds_wav(2))?
+        provide { FullDisk } {
+            assert try { let _ = lib.add_own_song(artist, "Tide", .File, .None, path)?; false } catch { std.sys.IoError { .. } => true, _ => ? }
+        }
+        assert song_count(artist)? == 0
+        assert lib.deleted_songs(artist)?.is_empty()
+        // A cover that is none takes the song with it, too.
+        assert try { let _ = lib.add_own_song(artist, "Tide", .File, .Some(bytes("GIF89a")), path)?; false } catch { Error.NotPng => true, _ => ? }
+        assert song_count(artist)? == 0
+    }
+}
+
+test "the same file is found again" {
+    provide { std.sys.MemFs } {
+        let artist = label()?
+        let lib = Library.open("/l")?
+        let path = put("x.wav", seconds_wav(2))?
+        assert lib.holder_of(path)?.is_none()
+        let _ = lib.add_own_song(artist, "Tide", .File, .None, path)?
+        assert lib.holder_of(path)? == .Some("Tide")
+        // Under another name it is still the same, and another sound of the same size is not.
+        assert lib.holder_of(put("y.wav", seconds_wav(2))?)? == .Some("Tide")
+        let other = seconds_wav(2)
+        other[other.len() - 1] = 1
+        assert lib.holder_of(put("z.wav", other)?)?.is_none()
+    }
+}

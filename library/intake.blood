@@ -1,0 +1,106 @@
+namespace library
+
+// A file of the user that becomes a new song: looked into first, then added, all or nothing.
+
+/// Why a file is not added. Problems of the disk itself are `std.sys.IoError` instead.
+@derive(Copy, Eq, Show)
+pub enum Refusal {
+    /// It does not begin like a WAV, MP3, FLAC, AIFF, OGG Vorbis or Opus file.
+    Unknown,
+    /// It begins like a sound, and its length cannot be told: it is cut off or broken.
+    Damaged,
+    /// Larger than the player reads.
+    TooLarge,
+    /// Longer than the player plays.
+    TooLong,
+}
+
+/// What a file is, before it is added.
+pub struct Candidate {
+    pub format: SoundFormat,
+    pub bytes: u64,
+    pub seconds: u32,
+    /// What the file says about itself. Without a title there, the name of the file is the title.
+    pub tags: Tags,
+}
+
+// The limits of the player, see player/intake.blood and player/mp3.blood.
+priv const LARGEST_SOUND: u64 = 256 << 20
+priv const LARGEST_MP3: u64 = 64 << 20
+priv const LONGEST_SECONDS: u32 = 20 * 60
+
+/// How much of two files is compared at a time.
+priv const COMPARED: u64 = 1 << 20
+
+/// Says what the file `path` is. Nothing is written.
+pub fn look_into(path: str) -> Candidate needs { std.sys.Fs } fails { std.sys.IoError, Refusal } {
+    let sound = measure(path)?
+    let .Some(format) = sound.format else { fail .Unknown }
+    if too_large(format, sound.bytes) { fail .TooLarge }
+    let .Some(seconds) = sound.seconds else { fail .Damaged }
+    if seconds > LONGEST_SECONDS { fail .TooLong }
+    let tags = read_tags(path)?
+    if tags.title.is_empty() { tags.title = title_from(path) }
+    Candidate { format, bytes: sound.bytes, seconds, tags }
+}
+
+priv fn too_large(format: SoundFormat, bytes: u64) -> bool {
+    bytes > if format == .Mp3 { LARGEST_MP3 } else { LARGEST_SOUND }
+}
+
+/// The name of the file without its ending.
+priv fn title_from(path: str) -> str {
+    let name = leaf(path)
+    let end = name.len()
+    for i in 1..name.len() { if name.byte(i) == '.' { end = i } }
+    let stem: Option<str> = try std.text.from_utf8_slice(std.bytes.of_str(name).view_of()[0..end])
+    stem ?? name.clone()
+}
+
+/// Creates a song of `artist` with the sound file `from`, which is never changed, and the PNG
+/// `cover`. `source` says what it was made with and is not `Suno`. After a failure no song is
+/// left, also none in the trash.
+pub fn Library.add_own_song(lib: Library, artist: Entry<Artist>, move title: str, source: Source, move cover: Option<Vec<u8>>, from: str) -> Entry<Song> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let song = lib.create_song(artist, Song { title })?
+    try {
+        let _ = lib.add_version(song, Version { source }, from)?
+        if cover is .Some(png) { lib.set_cover(song, png.view_of())? }
+    } catch {
+        error => {
+            // Made a moment ago by this call, so there is nothing of the user in it.
+            discard(song.folder())
+            fail error
+        },
+    }
+    move song
+}
+
+/// The title of a song that holds the same sound as the file `path`, if there is one.
+pub fn Library.holder_of(lib: Library, path: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let size = std.sys.Fs.stat(path)?.len
+    for artist in lib.artists()?.entries {
+        for song in lib.songs(artist)?.entries {
+            for version in lib.versions(song)?.entries {
+                let id = version.value.key()
+                if !is_own_id(id) { continue }
+                let .Some(sound) = own_sound(song, id)? else { continue }
+                if std.sys.Fs.stat(sound)?.len == size && same_bytes(path, sound, size)? { return .Some(song.value.title.clone()) }
+            }
+        }
+    }
+    .None
+}
+
+priv fn same_bytes(one: str, other: str, size: u64) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let a = std.sys.Fs.open(one, .Read)?
+    defer std.sys.Fs.close_quiet(move a)
+    let b = std.sys.Fs.open(other, .Read)?
+    defer std.sys.Fs.close_quiet(move b)
+    let at: u64 = 0
+    while at < size {
+        let part = std.num.min(COMPARED, size - at)
+        if peek(a, at, part)? != peek(b, at, part)? { return false }
+        at += part
+    }
+    true
+}
