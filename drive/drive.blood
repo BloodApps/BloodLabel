@@ -53,10 +53,10 @@ pub enum Error {
     /// The file at Google is not the one that `Place.Replace` names, or the local file changed while
     /// it was sent. Nothing was replaced.
     Changed,
-    /// The content that arrived is not the content that was sent. A download is empty now, a new file
-    /// is in Drive's bin. After `Place.Replace` another device may also have been faster.
+    /// The content that arrived is not the content that was sent. A download is gone, a new file is in
+    /// Drive's bin. After `Place.Replace` another device may also have been faster.
     Damaged,
-    /// The local file cannot be read or written.
+    /// The local file cannot be read or written, or another download to the same place is running.
     LocalFile,
 }
 
@@ -220,9 +220,11 @@ pub shareable service Drive {
     /// through a channel made with `unbounded`. After a failure the same call goes on where it
     /// stopped, as long as this app runs and the file is the same. Do not change the file meanwhile.
     fn upload(path: str, to: Place, told: std.sync.Channel<u64>) -> Entry fails { Error }
-    /// Fetches the content of `file`, an entry of `list`, to `path`, and checks it. If a part of it
-    /// is there already, it goes on with that. So use a place of its own for each content, and move
-    /// the file when this has worked. After a failure the part stays.
+    /// Fetches the content of `file`, an entry of `list`, to `path`, and checks it. It writes to
+    /// `path` with `.part` behind it, and only a whole and right file takes the place of the one at
+    /// `path`. After a failure `path` is as before, and the part stays, except after `Damaged`: the
+    /// next call goes on with it. So use a place of its own for each content. Two downloads to one
+    /// place at once do not work: the second one fails with `LocalFile`.
     fn download(file: Entry, path: str, told: std.sync.Channel<u64>) fails { Error }
     /// Ends the connection to Drive. The account stays signed in, and the files stay in Drive. Every
     /// other call that is waiting ends with `Stopped`, a `sign_in` too; only a revocation goes on.

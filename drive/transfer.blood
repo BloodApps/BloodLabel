@@ -49,8 +49,8 @@ priv fn check_source(file: std.os.Fd, source: Source) needs { std.sys.Fs } fails
     if now.0 != source.size || now.1 != source.modified_ns { fail .Changed }
 }
 
-/// The checksum of the first `size` bytes, not finished yet.
-priv fn begin_checksum(calls: std.sync.Mutex<Calls>, call: Call, file: std.os.Fd, size: u64) -> std.crypto.Sha256 needs { std.sys.Fs } fails { Error } {
+/// SHA-256 of the first `size` bytes.
+priv fn hash_of(calls: std.sync.Mutex<Calls>, call: Call, file: std.os.Fd, size: u64) -> str needs { std.sys.Fs } fails { Error } {
     let sum = std.crypto.Sha256.new()
     let buffer = std.bytes.Bytes.new()
     let at: u64 = 0
@@ -62,7 +62,7 @@ priv fn begin_checksum(calls: std.sync.Mutex<Calls>, call: Call, file: std.os.Fd
         std.crypto.Sha256.update(mut sum, buffer.view_of())
         at += n
     }
-    sum
+    std.enc.hex_str(std.crypto.Sha256.finish(mut sum))
 }
 
 /// Whether the file has the content that Google describes. MD5 only counts when Google has no
@@ -99,8 +99,7 @@ priv fn upload_file(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex
     let _ = drive_token(site, held, view, calls, call, "")?
     let account = connected_account(view)?
     let (size, modified_ns) = size_and_time(file)?
-    let sum = begin_checksum(calls, call, file, size)?
-    let source = Source { size, modified_ns, sha256: std.enc.hex_str(std.crypto.Sha256.finish(mut sum)) }
+    let source = Source { size, modified_ns, sha256: hash_of(calls, call, file, size)? }
     check_source(file, source)?
 
     let known = sessions.with { mut all =>
@@ -292,19 +291,23 @@ priv fn received(answer: web.Answer, size: u64) -> u64 fails { Error } {
 priv fn download_file(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, file: Entry, path: str, told: std.sync.Channel<u64>) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
     if !is_id(file.id) || file.folder { fail .NotFound }
     let _ = drive_token(site, held, view, calls, call, "")?
-    let out = std.sys.Fs.open(path, .ReadWriteCreateNoFollow) catch { std.sys.IoError { .. } => fail .LocalFile }
+    // Only a file may be replaced in the end.
+    let there = (try std.sys.Fs.stat(path)).ok()
+    if there is .Some(s) && s.kind != .File { fail .LocalFile }
+    let part = "$path.part"
+    let out = std.sys.Fs.open(part, .ReadWriteCreateNoFollow) catch { std.sys.IoError { .. } => fail .LocalFile }
     defer std.sys.Fs.close_quiet(move out)
     let (at, _) = size_and_time(out)?
+    claim(out, part)?
     if at > file.size {
         cut(out)?
         at = 0
     }
-    let sum = begin_checksum(calls, call, out, at)?
     let best = at
     let repeats: u32 = 0
     while at < file.size {
         let wished: Option<u32> = .None
-        match move (try fetch(site, held, view, calls, call, file, out, false, mut at, mut sum, mut wished, told)) {
+        match move (try fetch(site, held, view, calls, call, file, out, false, mut at, mut wished, told)) {
             .Ok(_) => {}
             .Err(why) => {
                 if at > best {
@@ -316,19 +319,38 @@ priv fn download_file(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mut
             }
         }
     }
-    let sha256 = std.enc.hex_str(std.crypto.Sha256.finish(mut sum))
-    let right = if file.sha256.is_empty() { is_content(out, file.size, sha256, item_by_id(site, held, view, calls, call, file.id)?)? } else { file.sha256 == sha256 }
-    if !right {
-        cut(out)?
+    // What counts is what lies on the disk now, not what came.
+    if !is_download(site, held, view, calls, call, file, out)? {
+        std.sys.Fs.remove(part) catch { std.sys.IoError { .. } => fail .LocalFile }
         fail .Damaged
     }
     std.sys.Fs.sync(out, std.os.SyncMode.Stable) catch { std.sys.IoError { .. } => fail .LocalFile }
+    std.sys.Fs.rename(part, path) catch { std.sys.IoError { .. } => fail .LocalFile }
+}
+
+/// Fails with `LocalFile` when another download, also of another copy of the app, has the part. The
+/// lock ends with the open file.
+priv fn claim(out: std.os.Fd, part: str) needs { std.sys.Fs } fails { Error } {
+    std.sys.Fs.lock(out, .ExclusiveNonBlocking) catch { std.sys.IoError { .. } => fail .LocalFile }
+    // The other one may have finished since the file was opened: then this is its result.
+    let mine = std.sys.Fs.stat_fd(out) catch { std.sys.IoError { .. } => fail .LocalFile }
+    let there = std.sys.Fs.stat(part) catch { std.sys.IoError { .. } => fail .LocalFile }
+    if mine.inode != there.inode || mine.dev != there.dev { fail .LocalFile }
+}
+
+/// Reads all of `out` again and compares it.
+priv fn is_download(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, file: Entry, out: std.os.Fd) -> bool needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let (size, _) = size_and_time(out)?
+    if size != file.size { return false }
+    let sha256 = hash_of(calls, call, out, size)?
+    if !file.sha256.is_empty() { return file.sha256 == sha256 }
+    is_content(out, size, sha256, item_by_id(site, held, view, calls, call, file.id)?)?
 }
 
 priv fn cut(out: std.os.Fd) needs { std.sys.Fs } fails { Error } { std.sys.Fs.truncate(out, 0) catch { std.sys.IoError { .. } => fail .LocalFile } }
 
-/// One request for the rest of the content. `at` and `sum` go up with every byte that is on the disk.
-priv fn fetch(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, file: Entry, out: std.os.Fd, renewed: bool, mut at: u64, mut sum: std.crypto.Sha256, mut wished: Option<u32>, told: std.sync.Channel<u64>) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Fs } fails { Error } {
+/// One request for the rest of the content. `at` goes up with every byte that is written.
+priv fn fetch(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, file: Entry, out: std.os.Fd, renewed: bool, mut at: u64, mut wished: Option<u32>, told: std.sync.Channel<u64>) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Fs } fails { Error } {
     let token = drive_token(site, held, view, calls, call, "")?
     let id = open_request(calls, call, media_request(site, file, token, at))?
     defer close_request(calls, id)
@@ -336,7 +358,7 @@ priv fn fetch(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State
     // Once more with a new token.
     if head.status == 401 && !renewed {
         let _ = drive_token(site, held, view, calls, call, token)?
-        return fetch(site, held, view, calls, call, file, out, true, mut at, mut sum, mut wished, told)?
+        return fetch(site, held, view, calls, call, file, out, true, mut at, mut wished, told)?
     }
     let begins = "bytes $at-"
     let right_part = head.status == 206 && (web.header(head.headers, "content-range") ?? "").starts_with(begins)
@@ -345,7 +367,6 @@ priv fn fetch(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State
         if at > 0 {
             cut(out)?
             at = 0
-            sum = std.crypto.Sha256.new()
         }
         if head.status == 416 { fail .Lost }
     } else if !right_part {
@@ -359,7 +380,6 @@ priv fn fetch(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State
         // The connection ended too early.
         if n == 0 { fail .Lost }
         let _ = std.sys.Fs.write_at(out, at, buffer.view_of()[0..n]) catch { std.sys.IoError { .. } => fail .LocalFile }
-        std.crypto.Sha256.update(mut sum, buffer.view_of()[0..n])
         at += n
         tell(told, at)
     }

@@ -5,6 +5,7 @@ namespace drive
 
 priv const SONG: str = "/song.wav"
 priv const COPY: str = "/copy.wav"
+priv const PART: str = "/copy.wav.part"
 priv const UPLOADS: str = "/upload/drive/v3/files"
 
 /// Invented content that repeats nowhere, so that a piece in the wrong place is noticed.
@@ -50,9 +51,9 @@ priv fn pieces() -> Vec<str> needs { drive_fake.Fake } { drive_fake.Fake.seen().
 /// How often an upload began.
 priv fn starts() -> u64 needs { drive_fake.Fake } { drive_fake.Fake.seen().filter({ s => s.path.starts_with(UPLOADS) && s.method != "PUT" }).len() }
 
-/// Changes a byte of the song in place, or adds one at its end.
-priv fn overwrite(at: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
-    let file = std.sys.Fs.open(SONG, .ReadWriteCreateNoFollow)?
+/// Changes a byte of the file in place, or adds one at its end.
+priv fn overwrite(path: str, at: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .ReadWriteCreateNoFollow)?
     defer std.sys.Fs.close_quiet(move file)
     let _ = std.sys.Fs.write_at(file, at, noise(1, 7))?
 }
@@ -408,7 +409,7 @@ test "a file that changes while it is sent is not kept" {
                         upload_error(.New { parent: root.clone(), name: "song.wav" }),
                         {
                             while pieces().len() == before { pause(5) }
-                            overwrite(at)?
+                            overwrite(SONG, at)?
                             // The clock of this file system stands still.
                             if at == 1000000 { std.sys.Fs.set_times(SONG, .Now, .At { value: std.time.Timestamp { ns: 5 } })? }
                         }
@@ -469,7 +470,7 @@ test "a file that changes while Google is asked for the last time replaces nothi
                     upload_error(place),
                     {
                         while asked(path) < before + 2 { pause(5) }
-                        overwrite(1000)?
+                        overwrite(SONG, 1000)?
                         std.sys.Fs.set_times(SONG, .Now, .At { value: std.time.Timestamp { ns: 5 } })?
                     }
                 }
@@ -605,7 +606,7 @@ test "damage on the way is noticed, also with the older checksum" {
                     drive_fake.Fake.set(.Damage { on: true })
                     std.sys.Fs.remove(COPY) ?? ()
                     assert download_error(entry) == .Some(.Damaged)
-                    assert std.sys.Fs.read(COPY)?.is_empty()
+                    assert !std.sys.Fs.exists(COPY)? && !std.sys.Fs.exists(PART)?
                     drive_fake.Fake.set(.Damage { on: false })
                     download(entry)?
                     assert is_copy(sum)?
@@ -667,9 +668,7 @@ test "a download goes on where the connection broke" {
                 let seen = drive_fake.Fake.seen()
                 let asked_for = seen[before..seen.len()].to_vec().map { s => s.range.clone() }
                 assert asked_for == ["", "bytes=100000-", "bytes=200000-", "bytes=300000-", "bytes=400000-", "bytes=500000-", "bytes=600000-", "bytes=700000-", "bytes=800000-"]
-                // Nothing to do, and no request.
-                download(entry)?
-                assert drive_fake.Fake.seen().len() == before + 9
+                assert !std.sys.Fs.exists(PART)?
             }
         }
     }
@@ -688,36 +687,120 @@ test "a download uses a part that is there, if it is a part of this file" {
                 let content = std.sys.Fs.read(SONG)?
                 let entry = upload(.New { parent: root, name: "song.wav" })?
                 for _ in 0..7 { drive_fake.Fake.fault("content", .DropBefore) }
-                std.sys.Fs.write(COPY, content[0..100].to_vec())?
+                std.sys.Fs.write(PART, content[0..100].to_vec())?
                 assert download_error(entry) == .Some(.Lost)
-                assert std.sys.Fs.read(COPY)?.len() == 100
+                assert std.sys.Fs.read(PART)?.len() == 100 && !std.sys.Fs.exists(COPY)?
                 download(entry)?
                 assert drive_fake.Fake.seen()[drive_fake.Fake.seen().len() - 1].range == "bytes=100-"
                 assert is_copy(sum)?
                 // Too long, so it is something else.
-                std.sys.Fs.write(COPY, noise(700000, 15))?
+                std.sys.Fs.write(PART, noise(700000, 15))?
                 download(entry)?
                 assert is_copy(sum)?
                 // The beginning of another file is only noticed at the end. The next try is right.
-                std.sys.Fs.write(COPY, noise(100, 15))?
+                std.sys.Fs.write(PART, noise(100, 15))?
                 assert download_error(entry) == .Some(.Damaged)
                 download(entry)?
                 assert is_copy(sum)?
                 // Google sends everything although it was asked for a part.
                 drive_fake.Fake.set(.NoRanges { on: true })
-                std.sys.Fs.write(COPY, content[0..100].to_vec())?
+                std.sys.Fs.write(PART, content[0..100].to_vec())?
                 download(entry)?
                 assert is_copy(sum)?
                 drive_fake.Fake.set(.NoRanges { on: false })
                 // Another device has replaced the content since the list.
-                std.sys.Fs.remove(COPY)?
                 for text in ["short", std.text.repeat("long", 200000)] {
                     drive_fake.Fake.change_file(entry.id, .Write { text: text.clone() })
                     assert download_error(entry).is_some()
-                    assert std.sys.Fs.read(COPY)?.len() < 600000
+                    assert is_copy(sum)?
                 }
                 drive_fake.Fake.change_file(entry.id, .Destroy)
                 assert download_error(entry) == .Some(.NotFound)
+            }
+        }
+    }
+}
+
+test "a failed download leaves alone what lies there" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(600000, 31)?
+                let entry = upload(.New { parent: root, name: "song.wav" })?
+                std.sys.Fs.write(COPY, noise(700000, 32))?
+                let old = hash(noise(700000, 32))
+                for _ in 0..6 { drive_fake.Fake.fault("content", .DropBefore) }
+                assert download_error(entry) == .Some(.Lost)
+                assert is_copy(old)?
+                drive_fake.Fake.set(.Damage { on: true })
+                assert download_error(entry) == .Some(.Damaged)
+                assert is_copy(old)? && !std.sys.Fs.exists(PART)?
+                drive_fake.Fake.set(.Damage { on: false })
+                download(entry)?
+                assert is_copy(sum)? && !std.sys.Fs.exists(PART)?
+            }
+        }
+    }
+}
+
+test "two downloads to one place do not mix" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(600000, 33)?
+                let entry = upload(.New { parent: root, name: "song.wav" })?
+                drive_fake.Fake.fault("content", .BreakInside { bytes: 100000 })
+                drive_fake.Fake.fault("content", .Slow { ms: 500 })
+                let (first, second) = all {
+                    download_error(entry),
+                    {
+                        while downloads() < 2 { pause(5) }
+                        download_error(entry)
+                    }
+                }
+                assert first.is_none() && second == .Some(.LocalFile)
+                assert is_copy(sum)? && downloads() == 2
+            }
+        }
+    }
+}
+
+test "a part that somebody changes does not count as whole" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let _ = new_song(600000, 34)?
+                let entry = upload(.New { parent: root, name: "song.wav" })?
+                // A hole, and something behind the end.
+                for at in [50000u64, 600000] {
+                    drive_fake.Fake.fault("content", .BreakInside { bytes: 100000 })
+                    drive_fake.Fake.fault("content", .Slow { ms: 300 })
+                    let before = downloads()
+                    let (error, _) = all {
+                        download_error(entry),
+                        {
+                            while downloads() < before + 2 { pause(5) }
+                            overwrite(PART, at)?
+                        }
+                    }
+                    assert error == .Some(.Damaged)
+                    assert !std.sys.Fs.exists(COPY)? && !std.sys.Fs.exists(PART)?
+                }
             }
         }
     }
@@ -773,7 +856,7 @@ test "stop ends a download, and the next call goes on" {
                     }
                 }
                 assert stopped == .Some(.Stopped)
-                assert std.sys.Fs.read(COPY)?.len() == 100000
+                assert std.sys.Fs.read(PART)?.len() == 100000
                 download(entry)?
                 assert is_copy(sum)?
             }
@@ -898,11 +981,24 @@ test "files that cannot be read or written" {
                 let entry = upload(.New { parent: root.clone(), name: "a" })?
                 std.sys.Fs.create_dir(COPY)?
                 assert download_error(entry) == .Some(.LocalFile)
+                assert !std.sys.Fs.exists(PART)?
                 let folder = Entry { folder: true, ..entry.clone() }
                 assert download_error(folder) == .Some(.NotFound)
                 assert download_error(Entry { id: "../about", ..entry.clone() }) == .Some(.NotFound)
             }
         }
+    }
+}
+
+test "a part that became the result of another download is not touched" {
+    provide { std.sys.MemFs } {
+        let out = std.sys.Fs.open(PART, .ReadWriteCreateNoFollow)?
+        defer std.sys.Fs.close_quiet(move out)
+        claim(out, PART)?
+        std.sys.Fs.rename(PART, COPY)?
+        assert (try claim(out, PART)).err() == .Some(.LocalFile)
+        std.sys.Fs.write(PART, noise(10, 1))?
+        assert (try claim(out, PART)).err() == .Some(.LocalFile)
     }
 }
 
