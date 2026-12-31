@@ -1,7 +1,8 @@
-/// The downloads as the list of songs shows them, and the question before a credit is spent.
+/// The downloads as the list of songs shows them, the choice between WAV and MP3, and the question
+/// before a credit is spent.
 ///
-/// Nothing is downloaded by itself: a job goes out only after a press on the download button of a
-/// row, and one that may spend a credit only after Download in the question.
+/// Nothing is downloaded by itself: a job goes out only after a format was chosen at the button or
+/// the format of a row, and one that may spend a credit only after Download in the question.
 namespace app
 
 /// A download that was asked for here, by the folder of its song.
@@ -13,6 +14,8 @@ pub struct Load {
     pub version: str = ""
     /// A yes was said after this download was asked for: what it answers about credits is old.
     pub stale: bool = false
+    /// The format that was asked for.
+    pub format: suno.AudioFormat = .Wav
 }
 
 /// How far a download is.
@@ -20,7 +23,7 @@ pub struct Load {
 pub enum LoadState {
     Running { percent: u32 },
     /// Suno wants a credit, and the user has not answered yet.
-    /// `mp3`: the question starts with MP3 chosen, because an earlier yes was for that.
+    /// `mp3`: the question starts with MP3 chosen, because MP3 was asked for.
     Asks { left: Option<u64>, again: bool, mp3: bool },
     Failed { problem: DownloadProblem },
 }
@@ -66,9 +69,17 @@ pub fn App.load_of(s: App, song: str) -> Option<LoadState> {
     .None
 }
 
+// Also keeps the format that was asked for.
 priv fn App.set_load(mut s: App, song: str, now: LoadState) {
+    let format = s.asked_format(song)
     s.loads.retain(|load| load.song != song)
-    s.loads.push(Load { song: song.clone(), now })
+    s.loads.push(Load { song: song.clone(), now, format })
+}
+
+/// The format of the download of the song, WAV if none was asked for.
+pub fn App.asked_format(s: App, song: str) -> suno.AudioFormat {
+    for load in s.loads { if load.song == song { return load.format } }
+    .Wav
 }
 
 priv fn App.has_song(s: App, song: str) -> bool {
@@ -77,16 +88,17 @@ priv fn App.has_song(s: App, song: str) -> bool {
 }
 
 priv fn App.send_download(mut s: App, song: str, format: suno.AudioFormat, yes: bool, move version: str) {
-    s.set_load(song, .Running { percent: 0 })
+    s.loads.retain(|load| load.song != song)
+    s.loads.push(Load { song: song.clone(), now: .Running { percent: 0 }, format })
     s.suno_jobs.push(.Download { job: .Get { label: s.folder.clone(), song: song.clone(), format, yes, version } })
 }
 
-/// The download button of a row: asks Suno for the file, without a yes to any cost. While the
-/// download runs or its question waits, it does nothing.
-pub fn App.press_download(mut s: App, song: str) {
+/// Asks Suno for the file of the song as `format`, without a yes to any cost. While a download of
+/// the song runs or its question waits, it does nothing.
+pub fn App.press_download(mut s: App, song: str, format: suno.AudioFormat) {
     match s.load_of(song) {
         .Some(.Running { percent: _ }) | .Some(.Asks { left: _, again: _, mp3: _ }) => (),
-        _ => if s.has_song(song) { s.send_download(song, .Wav, false, "") },
+        _ => if s.has_song(song) { s.send_download(song, format, false, "") },
     }
 }
 
@@ -104,17 +116,18 @@ pub fn App.download_moved(mut s: App, song: str, percent: u32) {
 
 /// Suno wants a credit: the question comes as soon as nothing else is open.
 pub fn App.credit_needed(mut s: App, song: str, version: str, asks: LoadState) {
-    if s.loads.any({ load => load.song == song && load.stale }) { s.send_download(song, .Wav, false, "") }
+    let format = s.asked_format(song)
+    if s.loads.any({ load => load.song == song && load.stale }) { s.send_download(song, format, false, "") }
     else if s.load_of(song) is .Some(.Running { percent: _ }) {
         s.loads.retain(|load| load.song != song)
-        s.loads.push(Load { song: song.clone(), now: asks, version: version.clone() })
+        s.loads.push(Load { song: song.clone(), now: asks, version: version.clone(), format })
     }
 }
 
 // The song whose row the keyboard is on at `spot`.
 priv fn App.song_at(s: App, spot: Spot) -> Option<str> {
     let ix: u64 = match spot {
-        .Song { ix } | .SongLink { ix } => ix,
+        .Song { ix } | .SongFormat { ix } | .SongLink { ix } => ix,
         _ => return .None,
     }
     let places = s.shown_songs()
@@ -128,7 +141,7 @@ priv fn App.spot_after(s: App, spot: Spot, song: str) -> Spot {
     let places = s.shown_songs()
     for ix in 0..places.len() {
         if s.bands[places[ix].band].songs[places[ix].song].folder == song {
-            return if spot is .SongLink { ix: _ } { .SongLink { ix } } else { .Song { ix } }
+            return s.same_column_as(spot, places, ix)
         }
     }
     if s.filter.missing { .Missing } else { .Search }
@@ -163,6 +176,7 @@ pub fn App.tidy_loads(mut s: App) {
     let kept: Vec<Load> = []
     for load in s.loads { if s.has_song(load.song) { kept.push(load.clone()) } }
     s.loads = move kept
+    if s.format_menu is .Some(song) && !s.has_song(song) { s.close_formats() }
     // A question about a song that is gone cannot be answered any more.
     if s.question is .Some(q) && s.load_of(q.song) is .None {
         s.question = .None
@@ -173,7 +187,7 @@ pub fn App.tidy_loads(mut s: App) {
 /// Opens the next question about a credit, once no dialog and no menu is in the way. Says whether
 /// it did.
 pub fn App.ask_next(mut s: App) -> bool {
-    if s.dialog is .Some(_) || s.menu || s.tongues || s.open_filter is .Some(_) || s.setup { return false }
+    if s.dialog is .Some(_) || s.menu || s.tongues || s.open_filter is .Some(_) || s.format_menu is .Some(_) || s.setup { return false }
     let found: Option<Question> = .None
     for load in s.loads {
         if load.now is .Asks { left, again, mp3 } {
@@ -203,7 +217,7 @@ priv fn App.ask_anew(mut s: App, agreed: str) {
             .Failed { problem: _ } => (),
         }
     }
-    for song in waiting { s.send_download(song, .Wav, false, "") }
+    for song in waiting { s.send_download(song, s.asked_format(song), false, "") }
 }
 
 /// Closes the question. With `yes` the download goes on and may spend one credit. A yes to a

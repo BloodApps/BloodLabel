@@ -42,12 +42,26 @@ pub fn App.has_link(s: App, p: Place) -> bool { s.bands[p.band].songs[p.song].ab
 // Only a song from Suno can be downloaded, and only one with a page has an id that Suno knows.
 priv fn can_download(about: library.About) -> bool { about.source == .Some(.Suno) && about.page.is_some() }
 
-/// Like `next_usable`, and in the column of the links only the rows that have one.
+/// Whether the format of the row at `p` is a button: there is something to choose, the other
+/// format to download or to switch to.
+pub fn App.has_format(s: App, p: Place) -> bool { can_choose(s.bands[p.band].songs[p.song].about) }
+
+priv fn can_choose(about: library.About) -> bool {
+    // Without a known format the row shows none, and so has no button.
+    about.sound is .Some(sound) && sound.format.is_some() && (can_download(about) || about.formats.len() > 1)
+}
+
+/// Like `next_usable`, and in the columns of the formats and the links only the rows that have one.
 pub fn App.next_in_column(s: App, places: Vec<Place>, from: u64, back: bool, column: Spot) -> Option<u64> {
     let at = from
     loop {
         let .Some(ix) = s.next_usable(places, at, back) else { return .None }
-        if !(column is .SongLink { ix: _ }) || s.has_link(places[ix]) { return .Some(ix) }
+        let there = match column {
+            .SongFormat { ix: _ } => s.has_format(places[ix]),
+            .SongLink { ix: _ } => s.has_link(places[ix]),
+            _ => true,
+        }
+        if there { return .Some(ix) }
         if back { if ix == 0 { return .None }; at = ix - 1 }
         else { if ix + 1 == places.len() { return .None }; at = ix + 1 }
     }
@@ -103,6 +117,7 @@ priv fn song_words(s: App) -> controls.RowWords {
         length: s.say(.ColumnLength)
         size: s.say(.ColumnSize)
         link: s.say(.ColumnLink)
+        choose_format: s.say(.ChooseFormat)
     }
 }
 
@@ -134,6 +149,19 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
                 .Paused => .Paused,
                 _ => .Ready,
             }
+        }
+        row.choose_format = can_choose(about)
+        // The other format is on its way, or did not come. The sound that is here stays usable.
+        match s.load_of(song.folder) {
+            .Some(.Running { percent }) => {
+                let name = audio_name(s.asked_format(song.folder))
+                row.subtitle = s.language.fill(.DownloadingFormat, "f", name).replace("{p}", "$percent")
+            }
+            .Some(.Failed { problem }) => {
+                row.subtitle = s.say(problem_line(problem))
+                row.warn = true
+            }
+            _ => (),
         }
     } else if can_download(about) {
         row.sound = .Missing
@@ -170,6 +198,7 @@ priv fn song_line(mut v: ui.View<Msg>, s: App, places: Vec<Place>, ix: u64, word
     let folder = song.folder.clone()
     controls.media_row(mut v, key, s.song_row(p), words, look, wide) { action => .Row { folder: folder.clone(), action } }
     if s.can_use(p) { mark(mut v, controls.media_sound_id(v.scope_id(), key), .Song { ix }, "") }
+    if s.has_format(p) { mark(mut v, controls.media_format_id(v.scope_id(), key), .SongFormat { ix }, "") }
     if s.has_link(p) { mark(mut v, controls.media_link_id(v.scope_id(), key), .SongLink { ix }, "") }
 }
 
@@ -348,4 +377,114 @@ pub fn filter_layer(mut v: ui.View<Msg>, s: App) {
         v.key(.Home, ui.Mods {}, .Rove { to: .First })
         v.key(.End, ui.Mods {}, .Rove { to: .Last })
     }
+}
+
+priv fn audio_name(format: suno.AudioFormat) -> str {
+    format_name(if format is .Mp3 { .Mp3 } else { .Wav })
+}
+
+priv fn App.about_of(s: App, song: str) -> Option<library.About> {
+    for b in s.bands { for t in b.songs { if t.folder == song { return .Some(t.about.clone()) } } }
+    .None
+}
+
+// Whether the file of `format` is the one that is used.
+priv fn in_use(about: library.About, format: library.SoundFormat) -> bool {
+    let name = if format is .Mp3 { "song.mp3" } else { "song.wav" }
+    about.sound is .Some(sound) && sound.path.ends_with(name)
+}
+
+/// The lines of the choice of a format: WAV and MP3, each to switch to or to download.
+pub fn App.format_choices(s: App, song: str) -> Vec<controls.Choice> {
+    let .Some(about) = s.about_of(song) else { return [] }
+    let coming: Option<suno.AudioFormat> = if s.load_of(song) is .Some(.Running { percent: _ }) { .Some(s.asked_format(song)) } else { .None }
+    let out: Vec<controls.Choice> = []
+    for format in FORMATS {
+        let name = format_name(format)
+        if about.formats.contains(format) {
+            out.push(controls.Choice { label: name, on: .Some(in_use(about, format)) })
+            continue
+        }
+        let running = coming is .Some(asked) && audio_name(asked) == name
+        let choice = controls.Choice { label: s.language.fill(if running { .FormatComing } else { .DownloadAs }, "f", name) }
+        if !running { choice.sign = .Some(.Download) }
+        // Beside a format that is here, this one is the other of two.
+        if about.sound.is_some() { choice.on = .Some(false) }
+        out.push(choice)
+    }
+    out
+}
+
+// The button that the choice of the song's format belongs to: its format, or before the first
+// download its download button.
+pub fn App.format_spot(s: App, song: str) -> Option<Spot> {
+    let places = s.shown_songs()
+    for ix in 0..places.len() {
+        if s.bands[places[ix].band].songs[places[ix].song].folder != song { continue }
+        return .Some(if s.has_format(places[ix]) { .SongFormat { ix } } else { .Song { ix } })
+    }
+    .None
+}
+
+/// Opens the choice of the format of the song, at its button.
+pub fn App.open_formats(mut s: App, song: str) {
+    let choices = s.format_choices(song)
+    if choices.is_empty() { return }
+    let used: u64 = 0
+    for ix in 0..choices.len() { if choices[ix].on == .Some(true) { used = ix } }
+    s.format_menu = .Some(song.clone())
+    s.format_at = ui.Rect.zero()
+    s.go_to(.FormatItem { ix: used })
+}
+
+/// Closes the choice of the format and puts the keyboard back on its button.
+pub fn App.close_formats(mut s: App) {
+    let .Some(song) = s.format_menu.clone() else { return }
+    s.format_menu = .None
+    s.go_to(s.format_spot(song) ?? .Search)
+}
+
+// Takes the format into use that was chosen, or downloads it first.
+priv fn App.choose_format(mut s: App, ix: u64) {
+    let .Some(song) = s.format_menu.clone() else { return }
+    let about = s.about_of(song)
+    s.close_formats()
+    if ix >= FORMATS.len() { return }
+    let format = FORMATS[ix]
+    if about is .Some(found) && found.formats.contains(format) {
+        if !in_use(found, format) { s.jobs.push(.UseSound { folder: s.folder.clone(), song: song.clone(), format }) }
+    } else {
+        s.press_download(song, if format is .Mp3 { .Mp3 } else { .Wav })
+    }
+}
+
+/// What the user did in the choice of a format.
+pub fn App.take_format(mut s: App, action: controls.ChoiceAction) {
+    match action {
+        .Pick { choice } => s.choose_format(choice),
+        .Close => s.close_formats(),
+        .Step { down } => {
+            s.by_key = true
+            let at = if s.focus is .FormatItem { ix } { ix } else { 0 }
+            s.go_to(.FormatItem { ix: if down { std.num.min(at + 1, FORMATS.len() - 1) } else if at > 0 { at - 1 } else { 0 } })
+        }
+    }
+}
+
+/// The open choice of a format, over the whole window.
+pub fn format_layer(mut v: ui.View<Msg>, s: App) {
+    let .Some(song) = s.format_menu.clone() else { return }
+    // Where its button is known only after a picture.
+    if s.format_at.w <= 0.0 { return }
+    let title = s.song_title_of(song)
+    let name = s.language.fill(.FormatOf, "title", title)
+    let look = s.look.controls_for(name, s.less_motion)
+    controls.choice_menu(mut v, "format menu", name, s.format_choices(song), look, s.format_at, s.size) { move action => .Formats { action } }
+    let scope = v.scope_id()
+    for ix in 0..FORMATS.len() { mark(mut v, controls.choice_item_id(scope, "format menu", ix), .FormatItem { ix }, "") }
+}
+
+priv fn App.song_title_of(s: App, song: str) -> str {
+    for b in s.bands { for t in b.songs { if t.folder == song { return s.song_title(t.title) } } }
+    s.say(.Untitled)
 }

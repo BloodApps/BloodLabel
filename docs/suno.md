@@ -15,6 +15,8 @@ BloodLabel uses the user's own Suno account through [Suno's official MCP server]
 
 **Listening:** `song_url` is a web page and not a sound file. Suno's stream address answered our sign-in with 403, so the app cannot stream a song. To listen, the app opens the song's page in the browser, which the owner chose on 2026-12-30 over downloading first. Downloading stays an extra and can cost a download credit.
 
+**WAV and MP3:** the user chooses the format at the song. Suno describes its download credit as unlocking a song, so the other format of the same song should cost nothing more; this has not been tried with the real Suno. The app does not rely on it: `download` never spends, and if Suno asks for a credit again, the app asks the user again.
+
 ## Using it
 
 A program provides `{ secrets.Host, suno.Curl, suno.Browser.System, suno.Suno.Live(suno.Site.suno()) }` and needs the caps `[.Clock, .Fs, .Net, .Process, .Random]`. To run, it needs these packages: Ubuntu `libcurl4t64 libsecret-1-0 xdg-utils`, Arch `curl libsecret xdg-utils`.

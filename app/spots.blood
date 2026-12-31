@@ -46,6 +46,9 @@ pub enum Spot {
     /// The button for the sound of a row, and the link of that row.
     Song { ix: u64 },
     SongLink { ix: u64 },
+    /// The format of a row where it is a button, and a line of the choice it opens.
+    SongFormat { ix: u64 },
+    FormatItem { ix: u64 },
     // Messages.
     Hide { id: u64 },
     // Player bar.
@@ -130,6 +133,8 @@ pub fn Spot.place(spot: Spot) -> Option<u64> {
         .Mode { ix } => .Some(ix),
         .Song { ix } => .Some(ix),
         .SongLink { ix } => .Some(ix),
+        .SongFormat { ix } => .Some(ix),
+        .FormatItem { ix } => .Some(ix),
         .Format { ix } => .Some(ix),
         .FilterItem { ix } => .Some(ix),
         _ => .None,
@@ -148,6 +153,8 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
         .Mode { ix: _ } => .Mode { ix },
         .Song { ix: _ } => .Song { ix },
         .SongLink { ix: _ } => .SongLink { ix },
+        .SongFormat { ix: _ } => .SongFormat { ix },
+        .FormatItem { ix: _ } => .FormatItem { ix },
         .Format { ix: _ } => .Format { ix },
         .FilterItem { ix: _ } => .FilterItem { ix },
         other => other,
@@ -165,7 +172,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
     match spot {
         .Band { ix: _ } => .SideScroll,
         .MenuBand { ix: _ } => .MenuScroll,
-        .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongLink { ix: _ } | .ClearFiltersHere => .PageScroll,
+        .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .ClearFiltersHere => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Key | .KeyButton | .Address => .PageScroll,
         .Name | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } => .DialogScroll,
@@ -218,6 +225,11 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             return out
         }
         .None => (),
+    }
+    if s.format_menu is .Some(_) {
+        let ix = if s.focus is .FormatItem { ix } { ix } else { 0 }
+        out.push(Halt { zone: .Above, spot: .FormatItem { ix } })
+        return out
     }
     if s.open_filter is .Some(menu) {
         let ix = if s.focus is .FilterItem { ix } { ix } else { s.chosen_line(menu) }
@@ -283,22 +295,27 @@ pub fn App.stops(s: App) -> Vec<Halt> {
     out
 }
 
-/// The row of the list of songs that has the keyboard, on its button or on its link.
+/// The row of the list of songs that has the keyboard, on its button, its format or its link.
 pub fn App.focused_row(s: App) -> Option<u64> {
     match s.focus {
-        .Song { ix } | .SongLink { ix } => .Some(ix),
+        .Song { ix } | .SongFormat { ix } | .SongLink { ix } => .Some(ix),
         _ => .None,
     }
 }
 
-/// The button of the row at `ix` of `places`, or its link if the keyboard is on a link and the row
-/// has one.
-pub fn App.same_column(s: App, places: Vec<Place>, ix: u64) -> Spot {
-    if s.focus is .SongLink { ix: _ } && ix < places.len() && s.has_link(places[ix]) { .SongLink { ix } } else { .Song { ix } }
+/// The button of the row at `ix` of `places`, or its format or link if the keyboard is on one of
+/// those and the row has it.
+pub fn App.same_column(s: App, places: Vec<Place>, ix: u64) -> Spot { s.same_column_as(s.focus, places, ix) }
+
+/// `same_column` for the column of `spot`.
+pub fn App.same_column_as(s: App, spot: Spot, places: Vec<Place>, ix: u64) -> Spot {
+    if spot is .SongLink { ix: _ } && ix < places.len() && s.has_link(places[ix]) { .SongLink { ix } }
+    else if spot is .SongFormat { ix: _ } && ix < places.len() && s.has_format(places[ix]) { .SongFormat { ix } }
+    else { .Song { ix } }
 }
 
-// The list of songs has up to two stops: the button and the link of the row that has the keyboard,
-// or of the first one with a button.
+// The list of songs has up to three stops: the button, the format and the link of the row that has
+// the keyboard, or of the first one with a button.
 priv fn App.row_stop(s: App, mut out: Vec<Halt>) {
     let places = s.shown_songs()
     let from = s.focused_row() ?? 0
@@ -308,6 +325,7 @@ priv fn App.row_stop(s: App, mut out: Vec<Halt>) {
     }
     if ix is .Some(ix) {
         out.push(Halt { zone: .Page, spot: .Song { ix } })
+        if s.has_format(places[ix]) { out.push(Halt { zone: .Page, spot: .SongFormat { ix } }) }
         if s.has_link(places[ix]) { out.push(Halt { zone: .Page, spot: .SongLink { ix } }) }
     }
 }
@@ -368,7 +386,7 @@ pub fn App.roved(s: App, to: Rove) -> Spot {
         .ThemeCard { ix: _ } => theme.all().len(),
         .FilterItem { ix: _ } => if s.open_filter is .Some(menu) { s.menu_lines(menu) } else { 0 },
         .Choice { ix: _ } => 3,
-        .Format { ix: _ } => 2,
+        .Format { ix: _ } | .FormatItem { ix: _ } => 2,
         _ => s.bands.len(),
     }
     if n == 0 { return .Nothing }

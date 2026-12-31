@@ -162,6 +162,8 @@ pub enum Msg {
     Filter { action: controls.FilterAction },
     /// A button of the row of a song.
     Row { folder: str, action: controls.RowAction },
+    /// The choice between WAV and MP3 of a song.
+    Formats { action: controls.ChoiceAction },
     /// Never sent. It says which part of the picture is which, see `mark`.
     Here { part: Seen },
 }
@@ -219,6 +221,9 @@ pub struct App {
     /// The open menu of the filter bar, and where its button is.
     pub open_filter: Option<u64> = .None
     pub filter_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    /// The song whose choice of a format is open, by its folder, and where its button is.
+    pub format_menu: Option<str> = .None
+    pub format_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     pub dialog: Option<Dialog> = .None
     /// The menu with the bands is open.
     pub menu: bool = false
@@ -614,6 +619,11 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .Downloaded { song, about } => s.downloaded(song, about),
         .DownloadFailed { song, problem } => s.download_failed(song, problem),
         .NotOpened => { let _ = s.notify(.Warn, s.say(.BrowserNotOpened)) }
+        .SwitchFailed => {
+            let _ = s.notify(.Warn, s.say(.FormatNotChanged))
+            // The row may show a file that is gone.
+            s.read_again()
+        }
         .Picked { picked } => {
             s.picking = false
             if s.dialog is .Some(_) || s.finishing { s.later = .Some(picked) } else { s.take_picked(move picked) }
@@ -967,6 +977,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 .Some(.Discard) => s.act(.KeepWriting),
                 .Some(_) => s.cancel(),
                 .None => if s.menu { s.menu = false; s.go_to(.BandsMenu) } else if s.tongues { s.tongues = false; s.go_to(.LanguageMenu) }
+                    else if s.format_menu is .Some(_) { s.close_formats() }
                     else if s.open_filter is .Some(_) { s.close_filter() },
             }
         }
@@ -1003,6 +1014,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.seek(if at < 0 { 0 } else { at.to_u64() })
         }
         .Filter { action } => s.take_filter(action),
+        .Formats { action } => s.take_format(action),
         .Row { folder, action } => s.take_row(folder, action),
         .Here { part: _ } => (),
     }
@@ -1084,7 +1096,7 @@ priv fn App.turn_to_top(mut s: App) {
 
 priv fn App.take_row(mut s: App, folder: str, action: controls.RowAction) {
     match action {
-        .Download => s.press_download(folder),
+        .Download | .Format => s.open_formats(folder),
         .Open => s.open_song_page(folder),
         .Play | .Pause => {
             let found: Option<(str, str, str)> = .None

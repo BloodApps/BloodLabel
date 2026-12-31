@@ -89,7 +89,7 @@ priv fn App.uncover(mut s: App, mut w: ui.Scene<Msg>, spot: Spot) -> bool {
         .AddCard => (s.card_top(s.bands.len()), s.scrolls.page),
         // A row below the view comes in at its bottom edge, so that no row is passed over on the way
         // there. On the page of a band the rows begin further down, and `reveal` does the rest.
-        .Song { ix } | .SongLink { ix } => {
+        .Song { ix } | .SongFormat { ix } | .SongLink { ix } => {
             let y = song_top(ix) + (if s.page is .Songs { 0.0 } else { s.rows_top })
             let room = std.f32.max(s.page_high - controls.MEDIA_ROW_HEIGHT, 0.0)
             (if y > s.scrolls.page + room { y - room } else { y }, s.scrolls.page)
@@ -170,6 +170,7 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
     let over = if !(s.press is .Nothing) { Spot.Nothing } else if long && !(s.hover is .Nothing) { s.hover } else if s.by_key && s.hover is .Nothing { s.focus } else { Spot.Nothing }
     let tip: Option<(str, ui.Rect)> = .None
     if s.open_filter is .Some(menu) { if s.id_of(.FilterChip { ix: menu }) is .Some(id) { if w.rect_of(id) is .Some(r) { if r != s.filter_at { s.filter_at = r; changed = true } } } }
+    if s.format_menu is .Some(song) { if s.format_spot(song) is .Some(spot) { if s.id_of(spot) is .Some(id) { if w.rect_of(id) is .Some(r) { if r != s.format_at { s.format_at = r; changed = true } } } } }
     if s.id_of(.LanguageMenu) is .Some(id) { if w.rect_of(id) is .Some(r) { if r != s.anchor { s.anchor = r; changed = true } } }
     let text = s.tip_of(over)
     if !text.is_empty() { if s.id_of(over) is .Some(id) { if w.rect_of(id) is .Some(r) { tip = .Some((text, r)) } } }

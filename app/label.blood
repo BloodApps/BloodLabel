@@ -31,6 +31,8 @@ pub enum Job {
     SetUp { folder: str, path: str, text: str },
     /// Open another label folder, creating it if needed, then write the settings file.
     Switch { folder: str, path: str, text: str },
+    /// Use the file of `format` for the song in the folder `song` of the label in `folder`.
+    UseSound { folder: str, song: str, format: library.SoundFormat },
     Quit,
 }
 
@@ -76,6 +78,8 @@ pub enum Answer {
     DownloadFailed { song: str, problem: DownloadProblem },
     /// No browser started for the page that was to be shown.
     NotOpened,
+    /// The other format of a song could not be taken into use.
+    SwitchFailed,
 }
 
 /// Does jobs until `Job.Quit`. Runs on a task of its own.
@@ -109,6 +113,7 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Fs } {
             let (made, saved) = open_and_keep(folder, path, text)
             .Switched { folder, made, saved }
         }
+        .UseSound { folder, song, format } => switch_sound(folder, song, format),
         .Quit => .NotSigned,
     }
 }

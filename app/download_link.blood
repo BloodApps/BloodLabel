@@ -101,25 +101,30 @@ priv fn get_sound(label: str, song: str, format: suno.AudioFormat, yes: bool, as
     let .Some((lib, entry)) = find_song(label, song) else { return .DownloadFailed { song: song.clone(), problem: .Disk } }
     let about = lib.about(entry)
     let version = lib.standing_version(entry)
-    // The sound is here already: from an earlier job, or somebody put it there.
-    if about.sound is .Some(_) {
-        if version is .Some(id) { forget(song, id) }
-        return .Downloaded { song: song.clone(), about: move about }
+    let mp3 = format is .Mp3
+    let kind: library.SoundFormat = if mp3 { .Mp3 } else { .Wav }
+    // The file is here already: from an earlier job, or somebody put it there. It is the one that
+    // is used from now on.
+    if about.formats.contains(kind) {
+        if version is .Some(id) { std.sys.Fs.remove("$song/$CREDIT-$id") ?? () }
+        return switch_sound(label, song, kind).or_failed(song)
     }
-    if about.source != .Some(.Suno) { return .DownloadFailed { song: song.clone(), problem: .Other } }
+    if about.source != .Some(.Suno) {
+        // A sound from somewhere else has one format only.
+        if about.sound is .Some(_) { return .Downloaded { song: song.clone(), about: move about } }
+        return .DownloadFailed { song: song.clone(), problem: .Other }
+    }
     let .Some(id) = version else { return .DownloadFailed { song: song.clone(), problem: .Gone } }
     // A file that came earlier and could not be saved.
     let unsaved = "$song/$UNSAVED-$id"
-    if std.sys.Fs.exists(unsaved) ?? false { return put_sound(Version { label: label.clone(), song: song.clone(), id: id.clone() }, unsaved) }
+    if std.sys.Fs.exists(unsaved) ?? false {
+        let kept = put_sound(Version { label: label.clone(), song: song.clone(), id: id.clone() }, unsaved)
+        // Done, unless it is now here in the other format than the one asked for.
+        if !(kept is .Downloaded { song: _, about: now } && !now.formats.is_empty() && !now.formats.contains(kind)) { return kept }
+    }
     // A yes counts only for the version that the question was about.
     let agreed = yes && asked == id
-    // What a yes may have paid for is asked for again in its own format.
-    let wanted = match paid_format(song, id) {
-        .Some(paid) => if agreed { format } else { paid },
-        .None => format,
-    }
-    let mp3 = wanted is .Mp3
-    match move file_at(song, id, wanted, agreed, closing) {
+    match move file_at(song, id, format, agreed, closing) {
         .Address { link } => keep_sound(label, song, id, link, answers),
         .Ask { left, again } => .CreditNeeded { song: song.clone(), left, again, version: id.clone(), mp3 },
         .Failed { problem } => .DownloadFailed { song: song.clone(), problem },
@@ -130,6 +135,22 @@ priv fn get_sound(label: str, song: str, format: suno.AudioFormat, yes: bool, as
 priv fn write_note(song: str, id: str, format: suno.AudioFormat) -> bool needs { std.sys.Fs } {
     let note = std.bytes.of_str(if format is .Mp3 { "mp3" } else { "wav" })
     (try std.sys.Fs.write_durable("$song/$CREDIT-$id", note.view_of(), std.os.SyncMode.Stable)) is .Ok(_)
+}
+
+/// Makes the file of `format` the one that is used for the song in the folder `song` of the label
+/// in `label`. It is on the computer already, so Suno is not asked. `.SwitchFailed` if the file is
+/// gone or the song cannot be written.
+pub fn switch_sound(label: str, song: str, format: library.SoundFormat) -> Answer needs { std.sys.Fs } {
+    let .Some((lib, entry)) = find_song(label, song) else { return .SwitchFailed }
+    if !lib.about(entry).formats.contains(format) { return .SwitchFailed }
+    entry.value.sound_format = .Some(format)
+    try { lib.save(mut entry)? } catch { e => { let _ = e; return .SwitchFailed } }
+    .Downloaded { song: song.clone(), about: lib.about(entry) }
+}
+
+// A download that could not switch to the file has failed like one that could not be saved.
+priv fn Answer.or_failed(move answer: Answer, song: str) -> Answer {
+    if answer is .SwitchFailed { .DownloadFailed { song: song.clone(), problem: .Disk } } else { answer }
 }
 
 // The format that a yes for the version `id` was for, if it may have cost a credit.
