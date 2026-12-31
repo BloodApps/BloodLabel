@@ -154,6 +154,12 @@ pub fn header(headers: Vec<(str, str)>, name: str) -> Option<str> {
 pub fn exchange(request: Request, max: u64) -> Answer needs { Transport } fails { TransportError, TooLarge } {
     let id = Transport.open(request)?
     defer Transport.close(id)
+    whole_answer(id, max)?
+}
+
+/// The second half of `exchange`, for a caller that opens the request itself, so that another task
+/// can end it with `Transport.close(id)`. The caller closes it in every case.
+pub fn whole_answer(id: u64, max: u64) -> Answer needs { Transport } fails { TransportError, TooLarge } {
     let head = Transport.head(id)?
     let body = std.bytes.Bytes.new()
     let buffer = Vec.filled<u8>(65536, 0)
