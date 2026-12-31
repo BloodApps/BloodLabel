@@ -22,6 +22,8 @@ The caps of planned packages are a first proposal. The task that creates a packa
 | `scene` | exists | #4 | Draws 3D scenes in the window, see [scene.md](scene.md); `scene/example` (`[.Env, .Stdio]`) shows it | `[]`, reaches the graphics device and X11 through C |
 | `library` | exists | #5 | Stores artists, songs and versions in the user's data folder, see [library.md](library.md) | `[.Fs]`, tests also `[.Env]` |
 | `player` | exists | #6 | Plays songs, gives loudness and spectrum, decodes MP3 through C | `[]`, tests also `[.Fs, .Env, .Process, .Scheduler]` |
+| `flstudio` | exists | #87 | Will drive FL Studio. So far: sends SysEx messages through two ALSA sequencer ports of our own | `[]`, reaches the sequencer through C; tests also `[.Env, .Scheduler]` |
+| `flstudio_try` | exists | #87 | A command to try `flstudio`: messages there and back, without FL Studio | `[.Env, .Stdio]` |
 | `writer` | exists | #7 | Suggests artists, lyrics and style prompts, through Claude or a local model, see [writer.md](writer.md) | `[.Clock, .Net, .Process, .Random]`, only because it sends its requests through `web.Transport`; tests also `[.Scheduler]` |
 | `app` | exists | #8 | The app itself: frame, pages, texts, first start and settings, see [design.md](design.md). Connects the other packages | `[.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]`, `.Net`, `.Process` and `.Random` for Suno and the writer; reaches the desktop portal through C |
 | `landr` | only if built | #13 | Mastering through LANDR's API | `[.Net]` |
@@ -39,7 +41,7 @@ The other tasks add no package:
 
 ## Rules
 
-- `caps` does not limit C code, or access that a caller passes in. `secrets`, `sound`, `scene` and `web` can do more through C than their `caps` say.
+- `caps` does not limit C code, or access that a caller passes in. `secrets`, `sound`, `scene`, `web` and `flstudio` can do more through C than their `caps` say.
 - A package without a `caps` line may access everything. `check.sh` fails in that case.
 - A package that uses another one must itself have the caps that the other one passes on.
 - No package uses raw memory (`std.Unsafe`). `check.sh` refuses it.

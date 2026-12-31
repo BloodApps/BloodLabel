@@ -1,0 +1,158 @@
+namespace flstudio
+
+// Only the last tests need an ALSA sequencer. `BL_MIDI=1` says that there is one, for example in a
+// virtual machine: containers and build servers have none.
+
+/// Whether to run a test with real ports. Without a sequencer `open` has to say so.
+priv fn has_sequencer() -> bool needs { Midi, std.sys.Env } {
+    let wanted = std.sys.Env.var("BL_MIDI") is .Some(_)
+    match try Midi.open() {
+        .Ok(id) => Midi.close(id),
+        .Err(e) => assert !wanted && (e == .NoSequencer || e == .NoLibrary),
+    }
+    wanted
+}
+
+/// A SysEx message of `length` bytes, each of them below 128.
+priv fn example(length: u64) -> Vec<u8> {
+    let message: Vec<u8> = []
+    message.push(0xF0)
+    for i in 0..length - 2 { message.push((i % 101).to_u8()) }
+    message.push(0xF7)
+    message
+}
+
+priv fn sleep_ms(ms: i64) needs { std.tasks.Tasks } { std.tasks.sleep(std.time.millis(ms)) ?? () }
+
+/// Two clients of this process that hear each other.
+priv fn pair() -> (u64, u64) needs { Midi, MidiNative } fails { MidiError } {
+    let a = Midi.open()?
+    let b = Midi.open()?
+    assert MidiNative.connect(a, b) == 0
+    (a, b)
+}
+
+/// The message that arrives at `id`, or nothing.
+priv fn heard(id: u64, wait_ms: u32) -> Vec<u8> needs { Midi } fails { MidiError } {
+    let .Some(h) = Midi.receive(id, wait_ms)? else { return [] }
+    h.message.clone()
+}
+
+test "without a sequencer open says why" {
+    provide { std.sys.Host, Alsa } {
+        let opened = try Midi.open()
+        // This computer may have one after all.
+        assert opened.is_ok() || opened == .Err(.NoSequencer) || opened == .Err(.NoLibrary)
+        if opened is .Ok(id) { Midi.close(id) }
+    }
+}
+
+test "a message above 2048 bytes is refused" {
+    provide { Alsa } {
+        // Nothing is open, so the length is what comes first.
+        assert (try Midi.send(0, example(2049))) == .Err(.TooLong)
+        assert (try Midi.send(0, example(2048))) == .Err(.Closed)
+    }
+}
+
+test "a closed or unknown number fails" {
+    provide { Alsa } {
+        for id in [0u64, 5, std.u64.MAX] {
+            assert (try Midi.send(id, example(16))) == .Err(.Closed)
+            assert (try Midi.receive(id, 0)).err() == .Some(.Closed)
+            assert (try Midi.listeners(id)) == .Err(.Closed)
+            Midi.close(id)
+        }
+    }
+}
+
+test "messages go there and back" {
+    provide { std.sys.Host, Alsa } {
+        if has_sequencer() {
+            let (a, b) = pair()?
+            assert Midi.listeners(a)? == 1
+            for length in [16u64, 1024, 2048] {
+                Midi.send(a, example(length))?
+                let .Some(there) = Midi.receive(b, 1000)? else { fail MidiError.Closed }
+                assert there.message == example(length)
+                Midi.send(b, there.message)?
+                let .Some(back) = Midi.receive(a, 1000)? else { fail MidiError.Closed }
+                assert back.message == example(length)
+                // Two programs, so two addresses.
+                assert there.from != back.from
+            }
+            // Two of the longest fit into the queue.
+            Midi.send(a, example(2048))?
+            Midi.send(a, example(2048))?
+            assert heard(b, 1000)? == example(2048)
+            assert heard(b, 1000)? == example(2048)
+            assert heard(b, 0)?.is_empty()
+            Midi.close(a)
+            assert Midi.listeners(b)? == 0
+            assert (try Midi.send(a, example(16))) == .Err(.Closed)
+            Midi.close(b)
+        }
+    }
+}
+
+test "pieces of a message are joined" {
+    provide { std.sys.Host, Alsa } {
+        if has_sequencer() {
+            let (a, b) = pair()?
+            let whole = example(1000)
+            Midi.send(a, whole.slice(0, 300))?
+            // The first piece alone is no message, and it is kept.
+            assert heard(b, 50)?.is_empty()
+            Midi.send(a, whole.slice(300, 1000))?
+            assert heard(b, 1000)? == whole
+            // A new start drops what was not finished.
+            Midi.send(a, whole.slice(0, 300))?
+            Midi.send(a, example(20))?
+            assert heard(b, 1000)? == example(20)
+            // More than 4096 bytes is no message of ours.
+            Midi.send(a, whole.slice(0, 999))?
+            for _ in 0..4 { Midi.send(a, whole.slice(1, 999))? }
+            Midi.send(a, whole.slice(990, 1000))?
+            assert heard(b, 50)?.is_empty()
+            Midi.send(a, example(30))?
+            assert heard(b, 1000)? == example(30)
+            Midi.close(a)
+            Midi.close(b)
+        }
+    }
+}
+
+test "a full queue is an error, and the ports work afterwards" {
+    provide { std.sys.Host, Alsa } {
+        if has_sequencer() {
+            let (a, b) = pair()?
+            let refused = false
+            for _ in 0..10 {
+                if (try Midi.send(a, example(2048))) == .Err(.Full) { refused = true }
+            }
+            assert refused
+            // What was in the queue may be gone, but never cut.
+            while Midi.receive(b, 50)? is .Some(h) { assert h.message == example(2048) }
+            Midi.send(a, example(16))?
+            assert heard(b, 1000)? == example(16)
+            Midi.close(a)
+            Midi.close(b)
+        }
+    }
+}
+
+test "close ends a receive that waits" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Alsa } {
+        if has_sequencer() {
+            let id = Midi.open()?
+            scope {
+                let waiting = fork { Midi.receive(id, 20000)? }
+                sleep_ms(200)
+                // Sending does not have to wait for the one that receives.
+                assert (try Midi.send(id, example(16))).is_ok()
+                Midi.close(id)
+                assert std.tasks.Task.join(move waiting).err() == .Some(.Closed)
+            }
+        }
+    }
+}
