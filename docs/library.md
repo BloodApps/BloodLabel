@@ -29,7 +29,7 @@ The library folder is never inside the source code repository.
         song.wav or song.mp3      optional, the sound of the chosen version
         versions/
           <id>.json               one small file per version
-          <id>.wav or <id>.mp3    the sound of a version from FL Studio or an own file
+          <id>.wav, .mp3, .flac, .aiff, .ogg or .opus   the sound of a version from FL Studio or an own file
           .trash/                 see "Trash"
         .trash/                   sounds of versions that were chosen before
       .trash/
@@ -136,8 +136,8 @@ A version has one of three sources. The file has the name of the version's id, o
 | Source | `source` | The id | Where the sound is |
 |---|---|---|---|
 | Suno | not written | `suno_id`, the id of the song at Suno | `song.wav` or `song.mp3` of the song, only for the chosen version |
-| FL Studio | `"fl_studio"` | `id`, `fl-1`, `fl-2` and so on | `versions/<id>.wav` or `.mp3`, for every version |
-| Own file | `"file"` | `id`, `file-1`, `file-2` and so on | `versions/<id>.wav` or `.mp3`, for every version |
+| FL Studio | `"fl_studio"` | `id`, `fl-1`, `fl-2` and so on | `versions/<id>.wav`, `.mp3`, `.flac`, `.aiff`, `.ogg` or `.opus`, for every version |
+| Own file | `"file"` | `id`, `file-1`, `file-2` and so on | `versions/<id>.wav`, `.mp3`, `.flac`, `.aiff`, `.ogg` or `.opus`, for every version |
 
 | Key | Value | Default |
 |---|---|---|
@@ -189,7 +189,7 @@ Only the lyrics, exactly as written.
 
 ## Pictures and sound
 
-Pictures are PNG. The sound is WAV or MP3. The app checks only how the file begins, so a WAV file in the RF64 form, for more than 4 GB, is refused. If both a `.wav` and an `.mp3` file of the same name exist, the `.wav` counts, except where `sound_format` names the other one for Suno's download.
+Pictures are PNG. Suno's download is WAV or MP3. Own files and versions from FL Studio can also be FLAC, AIFF, OGG Vorbis or Opus. The app checks only how the file begins, so a WAV file in the RF64 form, for more than 4 GB, is refused. If both a `.wav` and an `.mp3` file of the same name exist, the `.wav` counts, except where `sound_format` names the other one for Suno's download.
 
 `song.wav` and `song.mp3` are Suno's download and always belong to `chosen_version`. A song can have one of them or both, and `sound_format` says which one is used. When the user chooses another version, from any source, the app moves both into the `.trash` folder of the song. Nothing is deleted, because a download can cost money. Anyone who changes `chosen_version` by hand has to remove or replace them, too.
 
