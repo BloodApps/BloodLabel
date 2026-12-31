@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Puts Blood's window library `ui` into build/deps, with our patch for text and input methods on
-# Linux, BloodTheme's `theme` and `controls` beside it, and on Linux also wgpu-native, which `ui`
-# draws with. setup.sh calls this.
+# Puts Blood's window library `ui` into build/deps, with our patch for text, input methods and
+# dropped files on Linux, BloodTheme's `theme` and `controls` beside it, and on Linux also
+# wgpu-native, which `ui` draws with. setup.sh calls this.
 set -euo pipefail
 cd "$(dirname "$0")"
 

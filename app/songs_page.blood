@@ -367,7 +367,7 @@ priv fn songs_top(mut v: ui.View<Msg>, s: App, inner: f32) -> bool {
     let line = s.songs_line()
     header(mut v, s, inner, if phone { "" } else { s.say(.Songs) }, s.say(.SongsTitle), line, if on { .Some((.ClearFilters, .ClearFilters)) } else if all > 0 && s.has(.AddFiles) { .Some((.AddFiles, .AddFiles)) } else { .None })
     if all == 0 {
-        nothing(mut v, s, inner, .NoSongsTitle, .NoSongsLine, false)
+        nothing(mut v, s, inner, .NoSongsTitle, if s.has(.AddFiles) { .NoSongsDropLine } else { .NoSongsLine }, false)
         return false
     }
     controls.filter_bar(mut v, "filters", s.filters(), filter_words(s), l.controls_for(s.say(.SearchSongs), s.less_motion), inner) { move action => .Filter { action } }
