@@ -193,6 +193,68 @@ priv fn known_setup(mut l: Line, place: Place, folder: str) -> Option<Setup> nee
     setup
 }
 
+// --- Working ---
+
+/// A copy of the session for a call that reads or changes something, once it is sure that no other
+/// FL Studio runs, and that ours answers and has our copy open. Give it back with `keep`.
+priv fn ours(mut l: Line, place: Place, folder: str, limits: Limits, w: Watch) -> Session needs { Midi, Machine, std.sys.Fs, std.sys.Clock } fails { Error } {
+    let .Some(session) = l.session.clone() else { fail .NotStarted }
+    let s = session.clone()
+    let running = all_running()?
+    if !has_token(running, s.token) {
+        show(w, look_around(mut l, place, folder, limits, w))
+        fail .NotStarted
+    }
+    let other = others(running, s.token)
+    if !other.is_empty() {
+        let why: Error = .NotOurs { whose: whose(other) }
+        let _ = show_error(w, why)
+        fail why
+    }
+    if s.doubt { fail .NotOurs { whose: .TakenOver } }
+    let before = file_mark(s.copy)
+    let answer = try greet(mut s.link, w)
+    // Its numbers are used, whatever came of it.
+    l.session = .Some(s.clone())
+    // After `silent_ms` everybody sees that it does not answer.
+    let hello = move answer?
+    s.silent_since = .None
+    notice(mut s, hello, before)
+    l.session = .Some(s.clone())
+    let state = state_of(hello, s)
+    show(w, state)
+    if state is .NotOurs { whose } { fail .NotOurs { whose } }
+    s
+}
+
+/// Takes the session back after a call, shows how it ended and returns its result.
+priv fn keep<T>(mut l: Line, limits: Limits, w: Watch, s: Session, move result: Result<T, Error>) -> T needs { Midi, std.sys.Fs, std.sys.Clock } fails { Error } {
+    let session = s.clone()
+    if result is .Err(why) && show_error(w, why) {
+        if why == (Error.NotOurs { whose: .TakenOver }) { session.doubt = true }
+        l.session = .Some(session)
+        return move result?
+    }
+    // Either it waited in between, and that is over. Or the project has changed: only who has seen that
+    // there is something to save can notice that the user has saved it elsewhere.
+    let changed = l.session is .Some(old) && old.link.changes != s.link.changes
+    if changed || !(state_in(w.shown) is .Ready { .. }) { show(w, ask_state(mut session, limits, w)) }
+    l.session = .Some(session)
+    move result?
+}
+
+/// Shows an error that says how FL Studio is. False: it says nothing about that.
+priv fn show_error(w: Watch, why: Error) -> bool {
+    match why {
+        .NotOurs { whose } => show(w, .NotOurs { whose }),
+        .Blocked { window } => show(w, .Blocked { window: window.clone() }),
+        .NotAnswering | .Unknown => show(w, .NotAnswering),
+        .Stopped => {}
+        _ => return false,
+    }
+    true
+}
+
 // --- Starting ---
 
 /// Starts ours and opens a copy of `template`. After a failure the caller has to `put_away`.

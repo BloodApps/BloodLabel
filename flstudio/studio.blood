@@ -59,6 +59,25 @@ pub shareable service Studio {
     /// Every call that waits now fails with `Stopped`. An order that was sent may still run.
     /// FL Studio stays open. Later calls work as usual.
     fn stop()
+
+    // Every function from here on fails with `NotStarted` before `start`, and touches nothing while
+    // another FL Studio runs or another project is open in ours. One that changes something checks all
+    // values first, sends each change once, and returns what FL Studio has afterwards.
+
+    /// In beats per minute.
+    fn tempo() -> f64 fails { Error }
+    /// From 10 to 999. FL Studio itself may stop earlier, which is `NotDone`.
+    fn set_tempo(bpm: f64) -> f64 fails { Error }
+    fn transport() -> Transport fails { Error }
+    /// First the mode, then stopping, then the position, and starting last.
+    fn set_transport(change: TransportChange) -> Transport fails { Error }
+    /// Every pattern that is in use, and the selected one, which can be empty.
+    fn patterns() -> Vec<Pattern> fails { Error }
+    /// Selects a pattern, also an empty one.
+    fn select_pattern(number: u32) -> Pattern fails { Error }
+    /// Selects the first empty pattern and gives it this name and length. `Refused`: all are in use.
+    fn new_pattern(name: str, beats: u32) -> Pattern fails { Error }
+    fn change_pattern(number: u32, change: PatternChange) -> Pattern fails { Error }
 }
 
 /// Drives the FL Studio at `place`. `folder` is `flstudio` in BloodLabel's data folder, the same as for
@@ -115,4 +134,82 @@ pub layer Studio.Live(place: Place, folder: str, limits: Limits): Studio needs {
     }
 
     fn stop() { shown.with { mut s => s.stops += 1 } }
+
+    fn tempo() -> f64 fails { Error } {
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try read_tempo(mut s, w)
+            keep(mut l, limits, w, s, move result)?
+        }
+    }
+    fn set_tempo(bpm: f64) -> f64 fails { Error } {
+        check_range("tempo", bpm, 10.0, 999.0)?
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try write_tempo(mut s, w, bpm)
+            keep(mut l, limits, w, s, move result)?
+        }
+    }
+    fn transport() -> Transport fails { Error } {
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try read_transport(mut s, w)
+            keep(mut l, limits, w, s, move result)?
+        }
+    }
+    fn set_transport(change: TransportChange) -> Transport fails { Error } {
+        if change.position is .Some(position) { check_range("position", position, 0.0, 1.0)? }
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try write_transport(mut s, w, change)
+            keep(mut l, limits, w, s, move result)?
+        }
+    }
+    fn patterns() -> Vec<Pattern> fails { Error } {
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try read_patterns(mut s, w)
+            keep(mut l, limits, w, s, move result)?
+        }
+    }
+    fn select_pattern(number: u32) -> Pattern fails { Error } {
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try write_selected(mut s, w, number)
+            keep(mut l, limits, w, s, move result)?
+        }
+    }
+    fn new_pattern(name: str, beats: u32) -> Pattern fails { Error } {
+        let change = PatternChange { name: .Some(name.clone()), beats: .Some(beats) }
+        check_pattern(change)?
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try add_pattern(mut s, w, change)
+            keep(mut l, limits, w, s, move result)?
+        }
+    }
+    fn change_pattern(number: u32, change: PatternChange) -> Pattern fails { Error } {
+        check_pattern(change)?
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try write_pattern(mut s, w, number, change)
+            keep(mut l, limits, w, s, move result)?
+        }
+    }
 }

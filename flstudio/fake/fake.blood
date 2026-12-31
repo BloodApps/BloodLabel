@@ -28,6 +28,10 @@ pub enum Fault {
     ScriptRestarts,
     /// The next call of this function fails, for example `mixer.setTrackVolume`.
     Raises { call: str },
+    /// The next change can be read only after this many orders that read.
+    Lags { reads: u32 },
+    /// The next call of this function changes nothing and does not say so.
+    Ignores { call: str },
     /// The next Wine command with this word fails and does nothing, for example `import`.
     WineFails { word: str },
     /// The next `reg import` says that all went well, and does nothing.
@@ -39,6 +43,8 @@ pub enum Fault {
     UserIsFirst,
     /// The user starts one in another prefix right after the next message to FL Studio.
     FlFollows,
+    /// The user opens this project right after the next hello was answered.
+    OpensAfterHello { title: str },
     /// The next FL Studio that starts ends at once.
     EndsAtOnce,
     /// The next file that is handed to a running FL Studio gets lost.
@@ -63,6 +69,8 @@ pub enum Setting {
     Idle { ms: u64 },
     /// Every message to FL Studio comes back to us, too, as if somebody had connected our two ports.
     Echo,
+    /// A pattern that is in use, from 1 to 999. A beat has four steps.
+    Pattern { number: u64, name: str, steps: u64 },
     /// A setting of FL Studio or Wine. `key` is without `HKEY_CURRENT_USER\`, and `data` as in a
     /// `.reg` file, for example `"text"` in quotes. `None` removes the setting.
     Registry { key: str, name: str, data: Option<str> },
@@ -91,6 +99,9 @@ pub enum Act {
     Saves,
     /// Saves the open project as this file, a path as in Windows. From then on that one is open.
     SavesAs { file: str },
+    /// Does something with the mouse right after the next change that BloodLabel makes. `call` is the
+    /// function that does the same, as in an order: `["mixer.setTrackVolume",1,0.5]`.
+    Moves { call: str },
     /// Closes every FL Studio.
     ClosesFl,
 }
@@ -111,6 +122,11 @@ pub struct Received {
 /// end, or of the only one.
 pub struct World {
     pub tracks: Vec<Track>
+    /// In beats per minute.
+    pub tempo: f64
+    pub playing: bool
+    /// The number, name and steps of each pattern that is in use.
+    pub patterns: Vec<(u64, str, u64)>
     /// The title of the main window.
     pub title: str
     pub changed: bool
@@ -151,6 +167,8 @@ pub shareable service Fake {
     fn user(what: Act)
     /// Every function that ran, in order, for example `mixer.getTrackName(1)`.
     fn calls() -> Vec<str>
+    /// Empties the list of `calls`.
+    fn forget_calls()
     fn world() -> World
 
     /// For `Fake.Cable`: a message for FL Studio. False: the queue is full.
@@ -202,7 +220,7 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
     fn set(what: Setting) {
         let now = std.sys.Clock.now()
         state.with { mut s => match what {
-            .Waits { .. } | .Api { .. } | .Track { .. } | .Title { .. } | .Loading { .. } => {
+            .Waits { .. } | .Api { .. } | .Track { .. } | .Pattern { .. } | .Title { .. } | .Loading { .. } => {
                 adjust(mut s.fresh, what, now)
                 for i in 0..s.programs.len() { adjust(mut s.programs[i].fl, what, now) }
             }
@@ -220,13 +238,7 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
     fn user(what: Act) {
         let now = std.sys.Clock.now()
         state.with { mut s => match what {
-            .OpensProject { title } => {
-                for i in 0..s.programs.len() {
-                    s.programs[i].fl.title = "$title - FL Studio"
-                    s.programs[i].fl.changed = false
-                    s.programs[i].file = .None
-                }
-            }
+            .OpensProject { title } => user_opens(mut s, title),
             .Edits => for i in 0..s.programs.len() { s.programs[i].fl.changed = true },
             .Saves => for i in 0..s.programs.len() { write_project(mut s, i) },
             .SavesAs { file } => for i in 0..s.programs.len() {
@@ -235,6 +247,7 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
                 s.programs[i].fl.title = "${parts[parts.len() - 1]} - FL Studio"
                 write_project(mut s, i)
             },
+            .Moves { call } => s.moves.push(call.clone()),
             .StartsOwn { unsaved } => user_starts(mut s, unsaved, now),
             .ClosesFl => for i in 0..s.programs.len() { s.programs[i].on = false },
         } }
@@ -246,11 +259,12 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
             all
         }
     }
+    fn forget_calls() { state.with { mut s => for i in 0..s.programs.len() { s.programs[i].fl.calls = [] } } }
     fn world() -> World {
         state.with { mut s =>
             let fl = shown_fl(s)
             World {
-                tracks: fl.tracks.clone(), title: fl.title.clone(), changed: fl.changed,
+                tracks: fl.tracks.clone(), tempo: fl.tempo, playing: fl.playing, patterns: used_patterns(fl), title: fl.title.clone(), changed: fl.changed,
                 orders: s.orders, longest: s.longest, highest_byte: s.highest_byte,
                 registry: lines_of(s.keys), wine: s.wine.clone(),
                 files: s.files.clone(), starts: s.starts, user_heard: s.user_heard, ports: s.ports,
@@ -369,6 +383,11 @@ priv struct Program {
     file: Option<str> = .None
     fl: Studio
     script: Script = Script {}
+    // What FL Studio will be like after some more orders that read.
+    late: Option<Studio> = .None
+    late_reads: u32 = 0
+    // The numbers of all orders so far.
+    numbers: Vec<u64> = []
 }
 
 priv struct State {
@@ -392,6 +411,8 @@ priv struct State {
     highest_byte: u8 = 0
     keys: Vec<Key>
     wine: Vec<str> = []
+    // What the user does after the next change.
+    moves: Vec<str> = []
     files: Vec<Received> = []
     starts: u64 = 0
     user_heard: u64 = 0
@@ -419,6 +440,7 @@ priv fn adjust(mut fl: Studio, what: Setting, now: u64) {
         }
         .Api { version } => fl.api = version,
         .Track { index, name, volume } => fl.tracks[index] = Track { name: name.clone(), volume },
+        .Pattern { number, name, steps } => fl.patterns[number - 1] = Pattern { name: name.clone(), steps, used: true },
         .Title { hides_name } => fl.hides_name = hides_name,
         .Loading { ms } => fl.loading_ms = ms,
         _ => {}
@@ -466,6 +488,14 @@ priv fn start_ours(mut s: State, token: Option<str>, file: Option<str>, now: u64
     }
 }
 
+priv fn user_opens(mut s: State, title: str) {
+    for i in 0..s.programs.len() {
+        s.programs[i].fl.title = "$title - FL Studio"
+        s.programs[i].fl.changed = false
+        s.programs[i].file = .None
+    }
+}
+
 /// The user saves, and nothing goes wrong.
 priv fn write_project(mut s: State, i: u64) {
     if s.programs[i].file is .Some(file) { s.written.push(file.clone()) }
@@ -497,6 +527,15 @@ priv fn next(mut s: State, now: u64) -> Next {
         for message in waiting {
             handle(mut s, message, now)
             if meets(mut s, { f => f is .FlFollows }) { user_starts(mut s, false, now) }
+            if !is_order(message) {
+                for k in 0..s.faults.len() {
+                    if s.faults[k] is .OpensAfterHello { title } {
+                        user_opens(mut s, title)
+                        s.faults = without(s.faults, k)
+                        break
+                    }
+                }
+            }
         }
     }
     let taken: u64 = 0
@@ -599,6 +638,11 @@ priv fn work(mut s: State, message: Vec<u8>, now: u64) -> Option<Vec<u8>> {
         if !listens(s, i, now) { continue }
         if is_order(message) { s.orders += 1 }
         if s.programs[i].token.is_none() { s.user_heard += 1 }
+        match numbers_of(message) {
+            // A number belongs to one message, or an old answer could pass for a new one.
+            (0, hi) => assert !s.programs[i].numbers.contains(hi)
+            (number, _) => s.programs[i].numbers.push(number)
+        }
         on_sysex(mut s.programs[i].script, message, now / 1_000_000)
         if has_time(s, i, now) { answer = idle(mut s, i, now) }
     }
@@ -618,101 +662,71 @@ priv fn idle(mut s: State, i: u64, now: u64) -> Option<Vec<u8>> {
     s.programs[i].fl.loading = now < s.programs[i].fl.loads_until
     s.programs[i].fl.safe = now >= s.programs[i].fl.waits_until && !s.programs[i].fl.loading
     for k in 0..s.faults.len() {
-        if s.faults[k] is .Raises { call } {
-            s.programs[i].fl.raises.push(call.clone())
+        let taken = true
+        match s.faults[k] {
+            .Raises { call } => s.programs[i].fl.raises.push(call.clone()),
+            .Ignores { call } => s.programs[i].fl.ignores.push(call.clone()),
+            _ => taken = false,
+        }
+        if taken {
             s.faults = without(s.faults, k)
             break
         }
     }
-    on_idle(mut s.programs[i].script, mut s.programs[i].fl, now / 1_000_000)
+    work_in(mut s, i, now / 1_000_000)
 }
 
-// --- FL Studio ---
-
-priv struct Studio {
-    tracks: Vec<Track>
-    title: str
-    form: str = "Example window"
-    api: u32 = 46
-    safe: bool = true
-    waits_until: u64 = 0
-    loading_ms: u64 = 0
-    loads_until: u64 = 0
-    // While it opens a project, no window is in front.
-    loading: bool = false
-    hides_name: bool = false
-    changed: bool = false
-    calls: Vec<str> = []
-    // Functions that fail the next time.
-    raises: Vec<str> = []
-}
-
-priv fn new_studio() -> Studio {
-    let tracks: Vec<Track> = [Track { name: "Master" }]
-    for i in 1..500 { tracks.push(Track { name: "Insert $i" }) }
-    Studio { tracks, title: "$PROJECT - FL Studio" }
-}
-
-/// An exception in Python, `TypeError: ...`.
-priv struct Raised { what: str }
-
-/// The value at `at`, after the name of the function.
-priv fn whole(c: std.json.Value, at: u64) -> u64 fails { Raised } {
-    if c.at_view(at) is .Some(v) && v.as_u64() is .Some(n) { return n }
-    fail Raised { what: "TypeError: an integer is required" }
-}
-
-priv fn number(c: std.json.Value, at: u64) -> f64 fails { Raised } {
-    if c.at_view(at) is .Some(v) && v.as_f64() is .Some(x) { return x }
-    fail Raised { what: "TypeError: must be real number" }
-}
-
-priv fn text(c: std.json.Value, at: u64) -> str fails { Raised } {
-    if c.at_view(at) is .Some(v) && v.as_str() is .Some(t) { return t.clone() }
-    fail Raised { what: "TypeError: must be str" }
-}
-
-/// `from_f64` would hide "not a number", which the script has to notice.
-priv fn float(x: f64) -> std.json.Value {
-    if std.f64.is_finite(x) { std.json.Value.from_f64(x) } else { .Number { value: std.json.Number { text: "NaN" } } }
-}
-
-/// Runs one function of FL Studio. `c` is its name and its values. The functions of the lists that
-/// are not here yet fail like a function that FL Studio does not have.
-priv fn run_function(mut fl: Studio, c: std.json.Value) -> std.json.Value fails { Raised } {
-    let name = text(c, 0)?
-    let shown: Vec<str> = []
-    for i in 1..c.len() { if c.at_view(i) is .Some(v) { shown.push(v.encode()) } }
-    fl.calls.push("$name(${std.text.join(shown, ", ")})")
-    if fl.raises.contains(name) {
-        fl.raises.retain { r => r != name }
-        fail Raised { what: "TypeError: Example failure" }
+/// The script takes its next message, with what happens around a change.
+priv fn work_in(mut s: State, i: u64, now_ms: u64) -> Option<Vec<u8>> {
+    drop_old(mut s.programs[i].script, now_ms)
+    if s.programs[i].script.waiting.is_empty() { return .None }
+    let json = s.programs[i].script.waiting[0].1.clone()
+    if numbers_in(json).0 != 0 && s.programs[i].late.is_some() {
+        if s.programs[i].late_reads > 0 {
+            s.programs[i].late_reads -= 1
+        } else if std.mem.replace(mut s.programs[i].late, .None) is .Some(late) {
+            let calls = s.programs[i].fl.calls.clone()
+            s.programs[i].fl = late.clone()
+            s.programs[i].fl.calls = calls
+        }
     }
-    // The number of values that the function takes.
-    let takes: u64 = match name {
-        "mixer.getTrackCount" | "save" => 0,
-        "mixer.getTrackName" | "mixer.getTrackVolume" | "mixer.getTrackPan" | "mixer.isTrackMuted" => 1,
-        "mixer.setTrackName" | "mixer.setTrackVolume" | "mixer.setTrackPan" | "mixer.muteTrack" => 2,
-        _ => fail Raised { what: "AttributeError: the fake has no $name" },
+    let before = s.programs[i].fl.clone()
+    let answer = on_idle(mut s.programs[i].script, mut s.programs[i].fl, now_ms)
+    let changed = is_change(json) && s.programs[i].fl.calls.len() > before.calls.len()
+    if changed && !s.moves.is_empty() {
+        let calls = s.programs[i].fl.calls.clone()
+        for call in std.mem.take(mut s.moves) {
+            // Otherwise the test asks for something that nobody can do.
+            assert (try run_function(mut s.programs[i].fl, std.json.Value.parse(call) ?? std.json.Value.Null)).is_ok()
+        }
+        s.programs[i].fl.calls = calls
     }
-    if shown.len() != takes { fail Raised { what: "TypeError: wrong number of arguments" } }
-    if name == "mixer.getTrackCount" { return std.json.Value.from_u64(fl.tracks.len()) }
-    if name == "save" {
-        fl.changed = false
-        return .Null
+    if changed {
+        let reads: Option<u32> = .None
+        for k in 0..s.faults.len() { if s.faults[k] is .Lags { reads: n } { reads = .Some(n) } }
+        if reads is .Some(n) {
+            let _ = meets(mut s, { f => f is .Lags { .. } })
+            let late = std.mem.replace(mut s.programs[i].fl, move before)
+            s.programs[i].fl.calls = late.calls.clone()
+            s.programs[i].late = .Some(move late)
+            s.programs[i].late_reads = n
+        }
     }
-    let i = whole(c, 1)?
-    if i >= fl.tracks.len() { fail Raised { what: "TypeError: index out of range" } }
-    match name {
-        "mixer.getTrackName" => return .Str { value: fl.tracks[i].name.clone() },
-        "mixer.getTrackVolume" => return float(fl.tracks[i].volume),
-        "mixer.getTrackPan" => return float(fl.tracks[i].pan),
-        "mixer.isTrackMuted" => return std.json.Value.from_u64(if fl.tracks[i].muted { 1 } else { 0 }),
-        "mixer.setTrackName" => fl.tracks[i].name = text(c, 2)?,
-        "mixer.setTrackVolume" => fl.tracks[i].volume = number(c, 2)?,
-        "mixer.setTrackPan" => fl.tracks[i].pan = number(c, 2)?,
-        _ => fl.tracks[i].muted = whole(c, 2)? != 0,
-    }
-    fl.changed = true
-    .Null
+    answer
+}
+
+/// The number of an order, or 0 and that of a hello.
+priv fn numbers_of(message: Vec<u8>) -> (u64, u64) { numbers_in(flstudio.unframe(message) ?? "") }
+
+priv fn numbers_in(json: str) -> (u64, u64) {
+    let v = std.json.Value.parse(json) ?? std.json.Value.Null
+    let i: u64 = if v.get_view("i") is .Some(n) { n.as_u64() ?? 0 } else { 0 }
+    let hi: u64 = if v.get_view("hi") is .Some(n) { n.as_u64() ?? 0 } else { 0 }
+    (i, hi)
+}
+
+/// Only a change names its project.
+priv fn is_change(json: str) -> bool {
+    let v = std.json.Value.parse(json) ?? std.json.Value.Null
+    v.get_view("p").is_some()
 }

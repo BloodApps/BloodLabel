@@ -1,0 +1,211 @@
+namespace flstudio_fake
+
+// What the script finds inside FL Studio: a project, and the functions of the scripting manual that
+// the script may call. Values that the real one would not take raise an error, as in Python.
+
+priv struct Pattern { name: str, steps: u64 = 16, used: bool = false }
+
+priv struct Studio {
+    tracks: Vec<Track>
+    tempo: f64 = 130.0
+    playing: bool = false
+    song_mode: bool = false
+    // From 0 to 1.
+    position: f64 = 0.0
+    patterns: Vec<Pattern>
+    // From 1, as FL Studio counts.
+    selected: u64 = 1
+    title: str
+    form: str = "Example window"
+    api: u32 = 46
+    safe: bool = true
+    waits_until: u64 = 0
+    loading_ms: u64 = 0
+    loads_until: u64 = 0
+    // While it opens a project, no window is in front.
+    loading: bool = false
+    hides_name: bool = false
+    changed: bool = false
+    calls: Vec<str> = []
+    // Functions that fail or do nothing the next time.
+    raises: Vec<str> = []
+    ignores: Vec<str> = []
+}
+
+priv fn new_studio() -> Studio {
+    let tracks: Vec<Track> = [Track { name: "Master" }]
+    for i in 1..500 { tracks.push(Track { name: "Insert $i" }) }
+    let patterns = [Pattern { name: "Pattern ${i + 1}" } for i in 0..999]
+    Studio { tracks, patterns, title: "$PROJECT - FL Studio" }
+}
+
+priv fn used_patterns(fl: Studio) -> Vec<(u64, str, u64)> {
+    let used: Vec<(u64, str, u64)> = []
+    for i in 0..fl.patterns.len() { if fl.patterns[i].used { used.push((i + 1, fl.patterns[i].name.clone(), fl.patterns[i].steps)) } }
+    used
+}
+
+/// An exception in Python, `TypeError: ...`.
+priv struct Raised { what: str }
+
+/// The value at `at`, after the name of the function. Python takes `True` as 1.
+priv fn whole(c: std.json.Value, at: u64) -> i64 fails { Raised } {
+    if c.at_view(at) is .Some(v) {
+        if v.as_i64() is .Some(n) { return n }
+        if v.as_bool() is .Some(on) { return if on { 1 } else { 0 } }
+    }
+    fail Raised { what: "TypeError: an integer is required" }
+}
+
+/// The same, if it is one of the numbers from `low` to before `end`.
+priv fn index(c: std.json.Value, at: u64, low: u64, end: u64) -> u64 fails { Raised } {
+    let i = whole(c, at)?
+    if i < low.to_i64() || i >= end.to_i64() { fail Raised { what: "TypeError: index out of range" } }
+    i.to_u64()
+}
+
+priv fn number(c: std.json.Value, at: u64) -> f64 fails { Raised } {
+    if c.at_view(at) is .Some(v) && v.as_f64() is .Some(x) { return x }
+    fail Raised { what: "TypeError: must be real number" }
+}
+
+priv fn text(c: std.json.Value, at: u64) -> str fails { Raised } {
+    if c.at_view(at) is .Some(v) && v.as_str() is .Some(t) { return t.clone() }
+    fail Raised { what: "TypeError: must be str" }
+}
+
+/// Fails unless the function got from `low` to `high` values.
+priv fn takes(c: std.json.Value, low: u64, high: u64) fails { Raised } {
+    if c.len() < low + 1 || c.len() > high + 1 { fail Raised { what: "TypeError: wrong number of arguments" } }
+}
+
+/// `from_f64` would hide "not a number", which the script has to notice.
+priv fn float(x: f64) -> std.json.Value {
+    if std.f64.is_finite(x) { std.json.Value.from_f64(x) } else { .Number { value: std.json.Number { text: "NaN" } } }
+}
+
+priv fn int(on: bool) -> std.json.Value { std.json.Value.from_u64(if on { 1 } else { 0 }) }
+
+priv fn unknown(name: str) -> Raised { Raised { what: "AttributeError: the fake has no $name" } }
+
+/// Whether the name is in the list, and removes it once.
+priv fn take_one(mut names: Vec<str>, name: str) -> bool {
+    let .Some(at) = names.find_index({ n => n == name }) else { return false }
+    names[at] = names[names.len() - 1].clone()
+    names.truncate(names.len() - 1)
+    true
+}
+
+/// Runs one function of FL Studio. `c` is its name and its values.
+priv fn run_function(mut fl: Studio, c: std.json.Value) -> std.json.Value fails { Raised } {
+    let name = text(c, 0)?
+    let shown: Vec<str> = []
+    for i in 1..c.len() { if c.at_view(i) is .Some(v) { shown.push(v.encode()) } }
+    fl.calls.push("$name(${std.text.join(shown, ", ")})")
+    if take_one(mut fl.raises, name) { fail Raised { what: "TypeError: Example failure" } }
+    if take_one(mut fl.ignores, name) { return .Null }
+    if name == "save" {
+        takes(c, 0, 0)?
+        fl.changed = false
+        return .Null
+    }
+    let result = match name.split(".")[0] {
+        "mixer" => mixer(mut fl, name, c)?,
+        "transport" => transport(mut fl, name, c)?,
+        "patterns" => patterns(mut fl, name, c)?,
+        _ => fail unknown(name),
+    }
+    // Only getters return something, and playing is no change of the project.
+    if result is .Null && !name.starts_with("transport.") { fl.changed = true }
+    result
+}
+
+priv fn mixer(mut fl: Studio, name: str, c: std.json.Value) -> std.json.Value fails { Raised } {
+    match name {
+        "mixer.getCurrentTempo" => {
+            takes(c, 0, 1)?
+            // In thousandths, whatever `asInt` is.
+            return float(std.f64.round(fl.tempo * 1000.0))
+        }
+        "mixer.setCurrentTempo" => {
+            takes(c, 1, 2)?
+            fl.tempo = std.num.clamp(number(c, 1)?, 10.0, 522.0)
+            return .Null
+        }
+        "mixer.getTrackCount" => {
+            takes(c, 0, 0)?
+            // The master does not count.
+            return std.json.Value.from_u64(fl.tracks.len() - 1)
+        }
+        _ => {}
+    }
+    let sets = name.starts_with("mixer.set") || name == "mixer.muteTrack"
+    takes(c, if sets { 2 } else { 1 }, if sets { 3 } else { 2 })?
+    let i = index(c, 1, 0, fl.tracks.len())?
+    match name {
+        "mixer.getTrackName" => return .Str { value: fl.tracks[i].name.clone() },
+        "mixer.getTrackVolume" => return float(fl.tracks[i].volume),
+        "mixer.getTrackPan" => return float(fl.tracks[i].pan),
+        "mixer.isTrackMuted" => return int(fl.tracks[i].muted),
+        "mixer.setTrackName" => fl.tracks[i].name = text(c, 2)?,
+        "mixer.setTrackVolume" => fl.tracks[i].volume = number(c, 2)?,
+        "mixer.setTrackPan" => fl.tracks[i].pan = number(c, 2)?,
+        "mixer.muteTrack" => fl.tracks[i].muted = whole(c, 2)? != 0,
+        _ => fail unknown(name),
+    }
+    .Null
+}
+
+priv fn transport(mut fl: Studio, name: str, c: std.json.Value) -> std.json.Value fails { Raised } {
+    if name == "transport.setSongPos" {
+        takes(c, 1, 2)?
+        // It can only be at a tick. A bar has 384 of them.
+        fl.position = std.f64.floor(std.num.clamp(number(c, 1)?, 0.0, 1.0) * 384.0) / 384.0
+        return .Null
+    }
+    takes(c, 0, if name == "transport.getSongPos" { 1 } else { 0 })?
+    match name {
+        "transport.isPlaying" => return int(fl.playing),
+        "transport.getLoopMode" => return int(fl.song_mode),
+        "transport.getSongPos" => {
+            if fl.playing { fl.position = if fl.position < 0.98 { fl.position + 0.01 } else { 0.0 } }
+            return float(fl.position)
+        }
+        // "Play or pause".
+        "transport.start" => fl.playing = !fl.playing,
+        "transport.stop" => {
+            fl.playing = false
+            fl.position = 0.0
+        }
+        "transport.setLoopMode" => fl.song_mode = !fl.song_mode,
+        _ => fail unknown(name),
+    }
+    .Null
+}
+
+priv fn patterns(mut fl: Studio, name: str, c: std.json.Value) -> std.json.Value fails { Raised } {
+    if name == "patterns.patternNumber" || name == "patterns.patternMax" {
+        takes(c, 0, 0)?
+        return std.json.Value.from_u64(if name == "patterns.patternMax" { fl.patterns.len() } else { fl.selected })
+    }
+    let sets = name.starts_with("patterns.set")
+    takes(c, if sets { 2 } else { 1 }, if sets { 2 } else { 1 })?
+    let n = index(c, 1, 1, fl.patterns.len() + 1)?
+    let at = n - 1
+    match name {
+        "patterns.isPatternDefault" => return .Bool { value: !fl.patterns[at].used },
+        "patterns.getPatternName" => return .Str { value: fl.patterns[at].name.clone() },
+        "patterns.getPatternLength" => return std.json.Value.from_u64(fl.patterns[at].steps),
+        "patterns.jumpToPattern" => fl.selected = n,
+        "patterns.setPatternName" => {
+            fl.patterns[at].name = text(c, 2)?
+            fl.patterns[at].used = true
+        }
+        "patterns.setPatternLength" => {
+            fl.patterns[at].steps = index(c, 2, 1, 100_000)?
+            fl.patterns[at].used = true
+        }
+        _ => fail unknown(name),
+    }
+    .Null
+}

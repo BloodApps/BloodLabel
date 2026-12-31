@@ -1,0 +1,379 @@
+namespace flstudio
+
+// All of them talk to the fake FL Studio through a whole `Studio`.
+
+/// How often a function of FL Studio ran.
+priv fn runs_of(function: str) -> u64 needs { flstudio_fake.Fake } {
+    flstudio_fake.Fake.calls().filter({ c => c.starts_with("$function(") }).len()
+}
+
+/// Every function that changed something.
+priv fn changes_made() -> Vec<str> needs { flstudio_fake.Fake } {
+    flstudio_fake.Fake.calls().filter { c => c.contains(".set") || c.contains(".mute") || c.contains(".jump") || c.contains(".start") || c.contains(".stop") || c.starts_with("save") }
+}
+
+test "the tempo can be read and set" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            assert Studio.tempo()? == 130.0
+            assert Studio.set_tempo(120.5)? == 120.5
+            assert Studio.tempo()? == 120.5
+            assert flstudio_fake.Fake.world().tempo == 120.5
+            assert changes_made() == ["mixer.setCurrentTempo(120.5, 1)"]
+        }
+    }
+}
+
+test "each value of the transport can be read and set" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            assert Studio.transport()? == Transport { playing: false, mode: .Pattern, position: 0.0 }
+            assert Studio.set_transport(TransportChange { mode: .Some(.Song) })? == Transport { playing: false, mode: .Song, position: 0.0 }
+            assert Studio.set_transport(TransportChange { position: .Some(0.25) })? == Transport { playing: false, mode: .Song, position: 0.25 }
+            let playing = Studio.set_transport(TransportChange { playing: .Some(true) })?
+            assert playing.playing && playing.mode == .Song && playing.position >= 0.25
+            assert flstudio_fake.Fake.world().playing
+            assert !Studio.set_transport(TransportChange { playing: .Some(false) })?.playing
+            assert !flstudio_fake.Fake.world().playing
+            // All at once: the position counts in the new mode, and starting comes last.
+            flstudio_fake.Fake.forget_calls()
+            let all = Studio.set_transport(TransportChange { playing: .Some(true), mode: .Some(.Pattern), position: .Some(0.5) })?
+            assert all.playing && all.mode == .Pattern && all.position >= 0.5
+            assert changes_made() == ["transport.setLoopMode()", "transport.setSongPos(0.5)", "transport.start()"]
+            // Stopping goes to the start, so the position comes after it.
+            assert Studio.set_transport(TransportChange { playing: .Some(false), position: .Some(0.75) })?.position == 0.75
+            assert Studio.set_transport(TransportChange {})?.position == 0.75
+        }
+    }
+}
+
+test "a position can be set while it plays" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            let _ = Studio.set_transport(TransportChange { playing: .Some(true) })?
+            // It moves on before anybody can read it.
+            let t = Studio.set_transport(TransportChange { position: .Some(0.5) })?
+            assert t.playing && t.position > 0.5 && t.position < 0.6
+        }
+    }
+}
+
+test "a toggle is only sent when needed" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            for _ in 0..2 { assert Studio.set_transport(TransportChange { mode: .Some(.Song) })?.mode == .Song }
+            assert runs_of("transport.setLoopMode") == 1
+            // A second start would pause it.
+            for _ in 0..2 { assert Studio.set_transport(TransportChange { playing: .Some(true) })?.playing }
+            assert runs_of("transport.start") == 1
+            for _ in 0..2 { assert !Studio.set_transport(TransportChange { playing: .Some(false) })?.playing }
+            assert runs_of("transport.stop") == 1
+        }
+    }
+}
+
+test "a toggle whose answer gets lost runs once" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.fault(.LoseAnswer)
+            assert Studio.set_transport(TransportChange { mode: .Some(.Song) })?.mode == .Song
+            assert runs_of("transport.setLoopMode") == 1
+        }
+    }
+}
+
+test "the name and length of a pattern can be read and set" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        flstudio_fake.Fake.set(.Pattern { number: 2, name: "Example beat", steps: 16 })
+        flstudio_fake.Fake.set(.Pattern { number: 999, name: "Example end", steps: 6 })
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            // The selected one is there although it is empty. FL Studio counts steps, four for a beat.
+            let first = Pattern { number: 1, name: "Pattern 1", beats: 4, selected: true }
+            let last = Pattern { number: 999, name: "Example end", beats: 2, selected: false }
+            assert Studio.patterns()? == [first.clone(), Pattern { number: 2, name: "Example beat", beats: 4, selected: false }, last.clone()]
+            let changed = Studio.change_pattern(2, PatternChange { name: .Some("Bäßchen \"süß\" 🎹"), beats: .Some(8) })?
+            assert changed == Pattern { number: 2, name: "Bäßchen \"süß\" 🎹", beats: 8, selected: false }
+            assert Studio.patterns()? == [first, changed, last]
+            assert flstudio_fake.Fake.world().patterns[0] == (2, "Bäßchen \"süß\" 🎹", 32)
+            assert changes_made().len() == 2
+            assert Studio.change_pattern(2, PatternChange {})?.beats == 8
+            assert changes_made().len() == 2
+        }
+    }
+}
+
+test "a pattern can be selected, also an empty one" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            assert Studio.select_pattern(7)? == Pattern { number: 7, name: "Pattern 7", beats: 4, selected: true }
+            assert Studio.patterns()?.map({ p => p.number }) == [7]
+            for number in [0u32, 1000] { assert (try Studio.select_pattern(number)).err() == .Some(.BadValue { field: "number" }) }
+            assert (try Studio.change_pattern(1000, PatternChange { beats: .Some(4) })).err() == .Some(.BadValue { field: "number" })
+            assert runs_of("patterns.jumpToPattern") == 1
+        }
+    }
+}
+
+test "a new pattern is the first empty one, with a gap in the numbers" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        for number in [1u64, 2, 4] { flstudio_fake.Fake.set(.Pattern { number, name: "Example $number", steps: 16 }) }
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            assert Studio.new_pattern("Strophe", 32)? == Pattern { number: 3, name: "Strophe", beats: 32, selected: true }
+            assert Studio.new_pattern("Refrain", 16)?.number == 5
+            assert Studio.patterns()?.map({ p => p.number }) == [1, 2, 3, 4, 5]
+            for number in 1u64..1000 { flstudio_fake.Fake.set(.Pattern { number, name: "Example $number", steps: 16 }) }
+            flstudio_fake.Fake.forget_calls()
+            assert (try Studio.new_pattern("Outro", 4)).err() is .Some(.Refused { .. })
+            assert changes_made().is_empty()
+        }
+    }
+}
+
+test "a value that comes late is not an error" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.fault(.Lags { reads: 3 })
+            assert Studio.set_tempo(90.0)? == 90.0
+            flstudio_fake.Fake.fault(.Lags { reads: 3 })
+            assert Studio.set_transport(TransportChange { mode: .Some(.Song) })?.mode == .Song
+            assert runs_of("mixer.setCurrentTempo") == 1 && runs_of("transport.setLoopMode") == 1
+        }
+    }
+}
+
+test "a value that FL Studio does not take is an error" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.fault(.Ignores { call: "mixer.setCurrentTempo" })
+            assert (try Studio.set_tempo(90.0)).err() == .Some(.NotDone { what: "tempo", asked: "90", found: "130" })
+            // FL Studio stops at its own limit.
+            assert (try Studio.set_tempo(900.0)).err() == .Some(.NotDone { what: "tempo", asked: "900", found: "522" })
+            flstudio_fake.Fake.fault(.Ignores { call: "transport.start" })
+            assert (try Studio.set_transport(TransportChange { playing: .Some(true) })).err() == .Some(.NotDone { what: "playing", asked: "true", found: "false" })
+            flstudio_fake.Fake.fault(.Ignores { call: "patterns.setPatternLength" })
+            assert (try Studio.change_pattern(1, PatternChange { beats: .Some(8) })).err() == .Some(.NotDone { what: "beats", asked: "8", found: "4" })
+            assert runs_of("mixer.setCurrentTempo") == 2 && runs_of("transport.start") == 1 && runs_of("patterns.setPatternLength") == 1
+            flstudio_fake.Fake.fault(.Ignores { call: "transport.setLoopMode" })
+            assert (try Studio.set_transport(TransportChange { mode: .Some(.Song) })).err() == .Some(.NotDone { what: "mode", asked: "Song", found: "Pattern" })
+            flstudio_fake.Fake.fault(.Ignores { call: "transport.setSongPos" })
+            assert (try Studio.set_transport(TransportChange { position: .Some(0.004) })).err() == .Some(.NotDone { what: "position", asked: "0.004", found: "0" })
+            // The fields before it stay changed.
+            flstudio_fake.Fake.fault(.Raises { call: "patterns.setPatternLength" })
+            assert (try Studio.change_pattern(1, PatternChange { name: .Some("Strophe"), beats: .Some(8) })).err() == .Some(.Refused { what: "patterns.setPatternLength: TypeError" })
+            assert flstudio_fake.Fake.world().patterns == [(1, "Strophe", 16)]
+            flstudio_fake.Fake.forget_calls()
+            for _ in 0..2 { flstudio_fake.Fake.fault(.Ignores { call: "patterns.jumpToPattern" }) }
+            assert (try Studio.select_pattern(3)).err() == .Some(.NotDone { what: "number", asked: "3", found: "1" })
+            // Another pattern than the new one is never named.
+            assert (try Studio.new_pattern("Refrain", 4)).err() == .Some(.NotDone { what: "number", asked: "2", found: "1" })
+            assert changes_made() == ["patterns.jumpToPattern(3)", "patterns.jumpToPattern(2)"]
+            assert Studio.state() == .Ready { changed: true }
+        }
+    }
+}
+
+test "a value the user moves back is reported once" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.user(.Moves { call: "[\"mixer.setCurrentTempo\",77.7,1]" })
+            assert (try Studio.set_tempo(90.0)).err() == .Some(.NotDone { what: "tempo", asked: "90", found: "77.7" })
+            assert runs_of("mixer.setCurrentTempo") == 1 && flstudio_fake.Fake.world().tempo == 77.7
+        }
+    }
+}
+
+test "wrong values are refused before sending" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            for bpm in [0.0f64, -120.0, 9.9, 1000.0, std.f64.NAN, std.f64.INFINITY] { assert (try Studio.set_tempo(bpm)).err() == .Some(.BadValue { field: "tempo" }) }
+            for position in [2.0f64, -0.1, std.f64.NAN] {
+                // The good field beside it is not sent either.
+                assert (try Studio.set_transport(TransportChange { mode: .Some(.Song), position: .Some(position) })).err() == .Some(.BadValue { field: "position" })
+            }
+            for name in ["", std.text.repeat("ä", 129)] {
+                assert (try Studio.new_pattern(name, 4)).err() == .Some(.BadValue { field: "name" })
+                assert (try Studio.change_pattern(1, PatternChange { beats: .Some(8), name: .Some(name.clone()) })).err() == .Some(.BadValue { field: "name" })
+            }
+            assert (try Studio.new_pattern("Strophe", 0)).err() == .Some(.BadValue { field: "beats" })
+            assert (try Studio.change_pattern(1, PatternChange { name: .Some("Strophe"), beats: .Some(0) })).err() == .Some(.BadValue { field: "beats" })
+            assert changes_made().is_empty()
+            // The longest one that fits.
+            let longest = std.text.repeat("🎹", 128)
+            assert Studio.new_pattern(longest, 4)?.name == longest
+        }
+    }
+}
+
+test "calls without our FL Studio say why" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            assert (try Studio.tempo()).err() == .Some(.NotStarted)
+            let _ = Studio.start(TEMPLATE)?
+            // One of the user gets no message.
+            flstudio_fake.Fake.user(.StartsOwn { unsaved: true })
+            assert (try Studio.set_tempo(90.0)).err() == .Some(.NotOurs { whose: .User })
+            assert flstudio_fake.Fake.world().user_heard == 0 && Studio.state() == .NotOurs { whose: .User }
+            flstudio_fake.Fake.user(.ClosesFl)
+            assert (try Studio.tempo()).err() == .Some(.NotStarted)
+            assert flstudio_fake.Fake.world().ports == 0 && Studio.state() == .Closed
+
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.set(.Waits { ms: 1_000_000, window: "Example dialog" })
+            assert (try Studio.set_tempo(90.0)).err() == .Some(.Blocked { window: "Example dialog" })
+            assert Studio.state() == .Blocked { window: "Example dialog" }
+            assert changes_made().is_empty()
+        }
+    }
+}
+
+test "after a wait that ends well the state is right again" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let limits = Limits.short()
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, limits) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.set(.Waits { ms: 100, window: "Example dialog" })
+            assert Studio.set_tempo(90.0)? == 90.0 && Studio.state() == .Ready { changed: true }
+            flstudio_fake.Fake.fault(.Hang { ms: limits.silent_ms + 20 })
+            assert Studio.set_tempo(91.0)? == 91.0 && Studio.state() == .Ready { changed: true }
+            assert Studio.set_tempo(92.0)? == 92.0
+            assert runs_of("mixer.setCurrentTempo") == 3
+        }
+    }
+}
+
+test "an answer of another type is refused" {
+    let calls: Vec<Call> = [fl_call("transport.isPlaying", [])]
+    let null: Vec<std.json.Value> = [std.json.Value.Null]
+    let text: Vec<std.json.Value> = [.Str { value: "Example" }]
+    let refused: Error = .Refused { what: "transport.isPlaying: another type" }
+    for values in [null.clone(), text, []] {
+        let a = Answers { calls: calls.clone(), values: values.clone() }
+        assert (try next_flag(mut a)).err() == .Some(refused.clone())
+    }
+    let a = Answers { calls: calls.clone(), values: null.clone() }
+    assert (try next_text(mut a)).err() == .Some(refused.clone())
+    let b = Answers { calls: calls.clone(), values: [std.json.Value.from_f64(-1.0)] }
+    assert (try next_whole(mut b)).err() == .Some(refused.clone())
+}
+
+test "another project in our FL Studio is never read or changed" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.user(.OpensProject { title: "Example song" })
+            flstudio_fake.Fake.forget_calls()
+            assert (try Studio.set_tempo(90.0)).err() == .Some(.NotOurs { whose: .TakenOver })
+            assert (try Studio.transport()).err() == .Some(.NotOurs { whose: .TakenOver })
+            assert (try Studio.new_pattern("Strophe", 4)).err() == .Some(.NotOurs { whose: .TakenOver })
+            assert flstudio_fake.Fake.calls().is_empty() && Studio.state() == .NotOurs { whose: .TakenOver }
+        }
+    }
+}
+
+test "a hanging FL Studio is reported, and numbers go on afterwards" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let limits = Limits.short()
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, limits) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.fault(.Hang { ms: 3 * limits.order_ms })
+            assert (try Studio.set_tempo(90.0)).err() == .Some(.NotAnswering)
+            assert Studio.state() == .NotAnswering
+            pass_time(3 * limits.order_ms)
+            assert Studio.set_tempo(91.0)? == 91.0
+            assert changes_made() == ["mixer.setCurrentTempo(91.0, 1)"]
+            // The answers to a change get lost altogether.
+            for _ in 0..4 { flstudio_fake.Fake.fault(.LoseAnswer) }
+            assert (try Studio.set_tempo(92.0)).err() == .Some(.Unknown)
+            assert Studio.tempo()? == 92.0 && Studio.set_tempo(93.0)? == 93.0
+            assert runs_of("mixer.setCurrentTempo") == 3
+        }
+    }
+}
+
+test "stop ends an order that waits" {
+    provide { std.sys.MemFs, std.sys.Clock.Live, std.tasks.PoolTasks, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits { silent_ms: 100, ..Limits {} }) } {
+            let _ = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.fault(.Hang { ms: 3000 })
+            let since = std.sys.Clock.now()
+            scope {
+                let first = fork { Studio.set_tempo(90.0)? }
+                let second = fork { Studio.tempo()? }
+                // `state` says it while the call still waits.
+                for _ in 0..500 { if Studio.state() == .NotAnswering { break }; pass_time(5) }
+                assert Studio.state() == .NotAnswering
+                Studio.stop()
+                assert std.tasks.Task.join(move first).err() == .Some(.Stopped)
+                // One that waits for the first is a call that waits, too.
+                assert std.tasks.Task.join(move second).err() == .Some(.Stopped)
+            }
+            assert (std.sys.Clock.now() - since) / 1_000_000 < 2500
+            // Everything goes on as before.
+            assert Studio.set_tempo(95.0)? == 95.0
+        }
+    }
+}
+
+test "a copy that the user has saved elsewhere is never changed" {
+    // Once somebody looks, or not before the next change.
+    for looks in [true, false] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+            let place = furnish()?
+            provide { Studio.Live(place, FOLDER, Limits.short()) } {
+                let copy = Studio.start(TEMPLATE)?
+                let _ = Studio.set_tempo(121.0)?
+                flstudio_fake.Fake.user(.SavesAs { file: "Z:\\music\\${name_of(copy)}" })
+                if looks { let _ = Studio.check() }
+                assert (try Studio.set_tempo(122.0)).err() == .Some(.NotOurs { whose: .TakenOver })
+                assert Studio.state() == .NotOurs { whose: .TakenOver }
+                // Not later either, whatever happens there.
+                flstudio_fake.Fake.user(.Edits)
+                assert (try Studio.set_tempo(122.0)).err() == .Some(.NotOurs { whose: .TakenOver })
+                assert (try Studio.tempo()).err() == .Some(.NotOurs { whose: .TakenOver })
+                assert runs_of("mixer.setCurrentTempo") == 1 && flstudio_fake.Fake.world().tempo == 121.0
+            }
+        }
+    }
+}
+
+test "another project that comes just before a change ends all changes" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer } {
+        let place = furnish()?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let copy = Studio.start(TEMPLATE)?
+            flstudio_fake.Fake.fault(.OpensAfterHello { title: "Example song" })
+            assert (try Studio.set_tempo(121.0)).err() == .Some(.NotOurs { whose: .TakenOver })
+            flstudio_fake.Fake.user(.OpensProject { title: name_of(copy) })
+            assert Studio.check() == .NotOurs { whose: .TakenOver } && changes_made().is_empty()
+        }
+    }
+}
