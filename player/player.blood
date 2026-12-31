@@ -476,7 +476,7 @@ priv fn load_songs(p: Player) needs { Decoder, sound.Native, std.sys.Fs } {
     }
 }
 
-priv fn take_work(p: Player, mut jobs: Vec<Job>, move work: Work) needs { std.sys.Fs } {
+priv fn take_work(p: Player, mut jobs: Vec<Job>, move work: Work) needs { Decoder, std.sys.Fs } {
     match move work {
         .File { song, path } => {
             let intake = read_file(path)
@@ -496,7 +496,7 @@ priv fn take_work(p: Player, mut jobs: Vec<Job>, move work: Work) needs { std.sy
     }
 }
 
-priv fn read_file(path: str) -> Intake needs { std.sys.Fs } {
+priv fn read_file(path: str) -> Intake needs { Decoder, std.sys.Fs } {
     try {
         let bytes = std.sys.Fs.read_regular_bounded(path, MAX_WAV_BYTES)?
         intake_file(std.bytes.Bytes.into_vec(move bytes), MAX_FRAMES)
