@@ -152,8 +152,11 @@ pub fn App.downloaded(mut s: App, song: str, about: library.About) {
     // The rows count from the top: the keyboard is put back on the song it was on.
     let held = s.song_at(s.focus)
     let back = s.song_at(s.back)
+    // Told only to somebody who asked for it.
+    let asked = s.load_of(song) is .Some(.Running { percent: _ })
     s.loads.retain(|load| load.song != song)
     s.take_about(song, about, held, back)
+    if asked && s.has_song(song) { let _ = s.notify(.Ok, s.language.fill(.SongDownloaded, "title", s.song_title_of(song))) }
 }
 
 /// A file of the song is in the label now, and the download that was asked for goes on.
@@ -180,7 +183,10 @@ priv fn App.take_about(mut s: App, song: str, about: library.About, held: Option
 }
 
 pub fn App.download_failed(mut s: App, song: str, problem: DownloadProblem) {
+    let running = s.load_of(song) is .Some(.Running { percent: _ })
     if s.load_of(song) is .Some(_) { s.set_load(song, .Failed { problem }) }
+    // The row says why. A screen reader that is elsewhere hears it, too.
+    if running && s.has_song(song) { s.said.push("${s.song_title_of(song)}: ${s.say(problem_line(problem))}") }
 }
 
 /// Forgets the downloads of songs that are not there any more, after the label was read or left.

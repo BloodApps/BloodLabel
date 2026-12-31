@@ -287,6 +287,9 @@ pub struct App {
     pub notes: Vec<Note> = []
     /// The message under the mouse.
     pub on_note: Option<u64> = .None
+    /// What a screen reader is to be told. `ui` marks live regions but does not announce them, so
+    /// the loop in main.blood hands these texts to the window.
+    pub said: Vec<str> = []
     priv next_note: u64 = 1
     pub deck: Deck = Deck {}
     priv speaker_note: Option<u64> = .None
@@ -440,6 +443,7 @@ priv fn App.make_room(mut s: App) { s.room_until_ns = s.movement.now_ns + s.move
 /// Shows a message. At most three are there, and the oldest gives way. A message that is still there
 /// is not shown twice: it fades in again.
 pub fn App.notify(mut s: App, kind: NoteKind, move text: str) -> u64 {
+    s.said.push(text.clone())
     for i in 0..s.notes.len() {
         if s.notes[i].kind != kind || s.notes[i].text != text { continue }
         let id = s.notes[i].id
@@ -1115,6 +1119,7 @@ priv fn App.close_filter(mut s: App) {
 }
 
 priv fn App.take_filter(mut s: App, action: controls.FilterAction) {
+    let before = s.songs_line()
     match action {
         .Search { text } => { s.filter.search = text.clone(); s.turn_to_top() }
         .Open { menu } => if s.open_filter == .Some(menu) { s.close_filter() } else {
@@ -1132,6 +1137,9 @@ priv fn App.take_filter(mut s: App, action: controls.FilterAction) {
             s.go_to(.FilterItem { ix: if down { std.num.min(at + 1, last) } else if at > 0 { at - 1 } else { 0 } })
         },
     }
+    // The list changed under the reader: how many songs it has now is told.
+    let after = s.songs_line()
+    if after != before { s.said.push(after) }
 }
 
 // A list that changed starts at its top again.

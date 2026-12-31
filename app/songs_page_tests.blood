@@ -1039,7 +1039,7 @@ test "a saved file shows in its row while the asked format still comes" {
     d.click(mut s, .FormatItem { ix: 1 })
     s.answer(.Arrived { song: SLOW, about: arrived() })
     d.turn(mut s)
-    assert row_of(s, 1).sound == .Ready && row_of(s, 1).subtitle == "Downloading MP3, 0 %"
+    assert row_of(s, 1).sound == .Ready && row_of(s, 1).subtitle == "Preparing MP3"
     s.answer(.CreditNeeded { song: SLOW, left: .Some(3), again: false, version: "v1", mp3: true })
     d.turn(mut s)
     assert s.dialog == .Some(.Credit)
@@ -1091,4 +1091,72 @@ test "an old answer about MP3 is asked for again as MP3" {
     s.answer(.CreditNeeded { song: SLOW, left: .Some(2), again: false, version: "v1", mp3: true })
     d.turn(mut s)
     assert s.suno_jobs == [asked(false, .Mp3)]
+}
+
+// What a screen reader is told, tooltips and waiting.
+
+test "while a download is prepared the row says so, and names no percent" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.fetch(mut s, 1)
+    d.turn(mut s)
+    assert row_of(s, 1).subtitle == "Preparing the download" && on_screen(d, "Preparing the download")
+    s.answer(.Downloading { song: SLOW, percent: 40 })
+    d.turn(mut s)
+    assert row_of(s, 1).subtitle == "Downloading, 40 %"
+}
+
+test "a download that is done is shown and told to a screen reader" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.fetch(mut s, 1)
+    s.said = []
+    s.answer(.Downloaded { song: SLOW, about: arrived() })
+    assert s.notes.len() == 1 && s.notes[0].kind == .Ok && s.notes[0].text == "“Slow Morning” is downloaded."
+    assert s.said == ["“Slow Morning” is downloaded."]
+}
+
+test "a sound that is found without a download is not told" {
+    let s = from_suno(.English)
+    let _d = on_songs(mut s, WINDOW)
+    s.said = []
+    s.answer(.Downloaded { song: SLOW, about: arrived() })
+    assert s.notes.is_empty() && s.said.is_empty()
+}
+
+test "a download that fails is told to a screen reader" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.fetch(mut s, 1)
+    s.said = []
+    s.answer(.DownloadFailed { song: SLOW, problem: .Offline })
+    d.turn(mut s)
+    assert s.said == ["Slow Morning: ${row_of(s, 1).subtitle}"]
+}
+
+test "after a filter the number of songs is told, once" {
+    let s = record_label(.English)
+    let d = on_songs(mut s, WINDOW)
+    s.said = []
+    d.click(mut s, .Missing)
+    assert s.said == ["1 of 3 songs"]
+    d.turn(mut s)
+    assert s.said == ["1 of 3 songs"]
+}
+
+// The tooltip of the part that is `spot`.
+priv fn tip_at(s: App, spot: Spot) -> str {
+    for part in s.seen { if part.spot == spot { return part.tip.clone() } }
+    ""
+}
+
+test "the buttons of a row have a tooltip with the whole title" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    assert tip_at(s, .Song { ix: 0 }) == "Play: Paper Boats"
+    assert tip_at(s, .Song { ix: 1 }) == "Download: Slow Morning"
+    assert tip_at(s, .SongLink { ix: 0 }) == "Open at Suno"
+    s.by_key = true
+    d.focus_on(mut s, .Song { ix: 0 })
+    assert s.tip is .Some(_)
 }
