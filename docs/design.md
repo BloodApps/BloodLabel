@@ -193,24 +193,29 @@ The button at the start of a row says what can be done with the sound:
 | Sound | Button | Second line |
 |---|---|---|
 | there | play or pause (`accent` while it is the current song). No download icon | band and status |
-| missing, from Suno | download icon | band and status |
+| missing, from Suno | download icon, which opens the choice of WAV or MP3 | band and status |
 | loading | progress ring, not a button | Downloading, {p} % / Wird heruntergeladen, {p} % |
-| download failed | retry icon, edge `bad` | The download did not work. Check your internet. / Download hat nicht geklappt. Prüf dein Internet. (in `bad`; another reason gets its own sentence) |
+| download failed | retry icon, edge `bad`, which opens the choice again | The download did not work. Check your internet. / Download hat nicht geklappt. Prüf dein Internet. (in `bad`; another reason gets its own sentence) |
 | missing, not from Suno | a dash, not a button | {band} · No sound file / {band} · Tondatei fehlt |
 
 - **Format and size** show only when the sound is there. An unknown length or size is a dash.
+- **WAV or MP3:** the download icon opens a menu under it, "Download WAV" / "WAV herunterladen" and "Download MP3" / "MP3 herunterladen". Once a Suno song has its sound, the format in the row is a button with a small arrow down ("Choose the format" / "Format wählen"). Its menu has both formats, with a check at the one in use; the one that is not there yet is offered as "Download {f}".
+  - Choosing a format that is there switches to it at once. Suno is not asked.
+  - While the other format comes, the sound that is there stays usable, and the second line says "Downloading {f}, {p} %" / "{f} wird heruntergeladen, {p} %". If it does not come, the second line says why, in `warn`, and the format can be chosen again.
+  - Both files stay beside the song, and the chosen one is the song's sound, also after a restart. A song that plays stays the current one when its format changes, and the new format is used from the next start.
+  - A song that is not from Suno has no download. If its folder has both files, the menu switches between them.
 - **Link:** only songs from Suno have it, "Open at Suno" / "Bei Suno öffnen". It opens the browser and never downloads.
-- **A download that costs a credit** asks first, in a dialog for questions: "Download for 1 credit?" / "Download für 1 Credit?", "Downloading “{title}” costs 1 of your {n} download credits." / "«{title}» herunterzuladen kostet 1 deiner {n} Download-Credits.", "As" / "Als" with the chips WAV (preselected) and MP3, [Cancel] [Download]. A free download starts at once, as WAV. If the answer to an earlier yes got lost, the question also says that the first credit may already be spent (`docs/suno.md`).
+- **A download that costs a credit** asks first, in a dialog for questions: "Download for 1 credit?" / "Download für 1 Credit?", "Downloading “{title}” costs 1 of your {n} download credits." / "«{title}» herunterzuladen kostet 1 deiner {n} Download-Credits.", "As" / "Als" with the chips WAV and MP3 (the one that was chosen in the menu), [Cancel] [Download]. A song that has one of the two already is asked about without the chips, because only the other one can come; the question then names it, "As MP3" / "Als MP3". A free download starts at once, in the chosen format. If the answer to an earlier yes got lost, the question also says that the first credit may already be spent (`docs/suno.md`).
   - With one credit left it says "costs your last download credit", and if Suno does not say how many are left, "costs 1 download credit". With none left there is no question.
   - The keyboard starts on Cancel. A yes in the first moment (400 ms) does not count, so that a double click cannot spend a credit.
   - While another dialog or a menu is open, the question waits.
   - A yes counts for the version of the song that was asked about. If another version stands for the song by then, the app asks again. After a yes, the other questions that wait are asked again too, so that their number of credits is right.
-  - That a yes may have cost a credit is noted beside the song before it is sent. It is still said after a restart, and the next try asks for the same format.
+  - That a yes may have cost a credit is noted beside the song before it is sent. It is still said after a restart. The next try asks for the format that is chosen then.
   - The dialog is named after all it says, so a screen reader reads the cost and the warning.
 - **A file that came but cannot be saved** is kept beside the song and saved at the next try, without asking Suno again. Until the sound is in the label, a version that was added meanwhile is not switched back.
 - **Other reasons for a failed download** have their own line: not signed in, no credit left, not in the plan, Suno busy, the song is not at Suno, the file cannot be saved, and "Try again" for the rest.
 - **A sound that was deleted by hand** is noticed when All songs is opened, at the next start, or when playing it fails. Then the row offers the download again.
-- **Keyboard:** the list has two Tab stops, the button of the row that has the keyboard and its link. Up and Down stay in the same column. When the row with the keyboard leaves the list, for example with "Sound missing" on and its download done, the keyboard goes to that switch and not to the next song.
+- **Keyboard:** the list has three Tab stops in the row that has the keyboard: its button, its format (if that is a button) and its link. Up and Down stay in the same column, past rows that have nothing there. The menu of formats starts on the format in use, Up and Down move in it, and Escape closes it. When the row with the keyboard leaves the list, for example with "Sound missing" on and its download done, the keyboard goes to that switch and not to the next song.
 
 ### Adding files
 

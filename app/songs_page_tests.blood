@@ -4,7 +4,8 @@ namespace app
 // A song whose sound is on the computer, or with `there` false one without.
 priv fn listed_song(move folder: str, move title: str, source: library.Source, there: bool) -> ListedSong {
     let sound: Option<library.Sound> = if there { .Some(library.Sound { path: "$folder/song.wav", format: .Some(.Wav), bytes: 33_000_000, seconds: .Some(189) }) } else { .None }
-    ListedSong { folder, title, about: library.About { source: .Some(source), page: .None, sound, seconds: .Some(189) } }
+    let formats: Vec<library.SoundFormat> = if there && source == .Suno { [.Wav] } else { [] }
+    ListedSong { folder, title, about: library.About { source: .Some(source), page: .None, sound, formats, seconds: .Some(189) } }
 }
 
 // Two bands with three songs; the second one has no sound.
@@ -34,6 +35,12 @@ priv fn on_songs(mut s: App, size: ui.Size) -> Desk {
 priv fn on_screen(d: Desk, wanted: str) -> bool {
     for (text, _) in texts_of(d.w) { if text == wanted { return true } }
     false
+}
+
+// Presses the download button of the row at `ix` and chooses WAV.
+priv fn Desk.fetch(mut d: Desk, mut s: App, ix: u64) {
+    d.click(mut s, .Song { ix })
+    d.click(mut s, .FormatItem { ix: 0 })
 }
 
 priv fn Desk.focus_on(mut d: Desk, mut s: App, spot: Spot) {
@@ -412,7 +419,7 @@ priv fn row_of(s: App, song: u64) -> controls.MediaRow { s.song_row(Place { band
 // How `Slow Morning` is once its sound is in the label.
 priv fn arrived() -> library.About {
     let sound = library.Sound { path: "$SLOW/song.wav", format: .Some(.Wav), bytes: 33_000_000, seconds: .Some(189) }
-    library.About { source: .Some(.Suno), page: .Some("https://suno.com/song/song-2"), sound: .Some(sound), seconds: .Some(189) }
+    library.About { source: .Some(.Suno), page: .Some("https://suno.com/song/song-2"), sound: .Some(sound), formats: [.Wav], seconds: .Some(189) }
 }
 
 test "a song from Suno without its sound has a download button and the link to its page" {
@@ -441,7 +448,7 @@ test "the link opens the page at Suno and downloads nothing" {
 test "the download button shows how far it is, and goes when the sound is there" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
-    d.click(mut s, .Song { ix: 1 })
+    d.fetch(mut s, 1)
     assert s.suno_jobs == [asked(false, .Wav)]
     s.suno_jobs = []
     d.turn(mut s)
@@ -464,13 +471,13 @@ test "the download button shows how far it is, and goes when the sound is there"
 test "a failed download says why, and the button tries again" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
-    d.click(mut s, .Song { ix: 1 })
+    d.fetch(mut s, 1)
     s.suno_jobs = []
     s.answer(.DownloadFailed { song: SLOW, problem: .Offline })
     d.turn(mut s)
     assert row_of(s, 1).sound == .Failed
     assert on_screen(d, "The download did not work. Check your internet.")
-    d.click(mut s, .Song { ix: 1 })
+    d.fetch(mut s, 1)
     assert s.suno_jobs == [asked(false, .Wav)]
     assert row_of(s, 1).sound == .Loading
     // Every reason has a sentence of its own.
@@ -485,7 +492,7 @@ test "a failed download says why, and the button tries again" {
 test "a download that costs a credit asks first and says how many are left" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
-    d.click(mut s, .Song { ix: 1 })
+    d.fetch(mut s, 1)
     s.suno_jobs = []
     s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
     d.turn(mut s)
@@ -501,6 +508,7 @@ test "a download that costs a credit asks first and says how many are left" {
 
     // Again: Escape spends nothing either.
     d.key(mut s, .Enter)
+    d.key(mut s, .Enter)
     s.suno_jobs = []
     s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
     d.turn(mut s)
@@ -508,6 +516,7 @@ test "a download that costs a credit asks first and says how many are left" {
     assert s.dialog == .None && s.suno_jobs == []
 
     // MP3 instead, and yes.
+    d.key(mut s, .Enter)
     d.key(mut s, .Enter)
     s.suno_jobs = []
     s.answer(.CreditNeeded { song: SLOW, left: .Some(1), again: true, version: "v1", mp3: false })
@@ -525,6 +534,7 @@ test "the question about a credit is used with the keyboard alone, and speaks Ge
     let s = from_suno(.German)
     let d = on_songs(mut s, WINDOW)
     d.focus_on(mut s, .Song { ix: 1 })
+    d.key(mut s, .Enter)
     d.key(mut s, .Enter)
     s.suno_jobs = []
     s.answer(.CreditNeeded { song: SLOW, left: .None, again: false, version: "v1", mp3: false })
@@ -546,7 +556,7 @@ test "the question about a credit is used with the keyboard alone, and speaks Ge
 test "the question waits while another dialog is open" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
-    d.click(mut s, .Song { ix: 1 })
+    d.fetch(mut s, 1)
     d.click(mut s, .AddBand)
     assert s.dialog == .Some(.NewBand)
     s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
@@ -560,7 +570,7 @@ test "the arrows move through the rows, and Tab reaches the link of one" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
     let way = round(mut d, mut s, false)
-    assert way[way.len() - 2] == .Song { ix: 0 } && way[way.len() - 1] == .SongLink { ix: 0 }
+    assert way[way.len() - 3] == .Song { ix: 0 } && way[way.len() - 2] == .SongFormat { ix: 0 } && way[way.len() - 1] == .SongLink { ix: 0 }
     d.focus_on(mut s, .Song { ix: 0 })
     d.key(mut s, .Down)
     assert s.focus == .Song { ix: 1 }
@@ -593,6 +603,7 @@ test "a sound that was deleted by hand brings the download button back" {
     assert s.jobs.len() == 1 && s.jobs[0] is .Read { folder: _ }
     let bands = s.bands.clone()
     bands[0].songs[0].about.sound = .None
+    bands[0].songs[0].about.formats = []
     s.answer(.Bands { bands, unreadable: 0, songs: 0 })
     d.turn(mut s)
     assert row_of(s, 0).sound == .Missing
@@ -611,7 +622,7 @@ test "what came in for another label or a song that is gone changes nothing" {
 test "a click that lands as the question appears spends nothing" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
-    d.click(mut s, .Song { ix: 1 })
+    d.fetch(mut s, 1)
     s.suno_jobs = []
     s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
     d.now += 16_000_000
@@ -628,9 +639,10 @@ test "a click that lands as the question appears spends nothing" {
 test "after a yes, the other questions are asked anew, with the credits of then" {
     let s = from_suno(.English)
     s.bands[0].songs[0].about.sound = .None
+    s.bands[0].songs[0].about.formats = []
     let d = on_songs(mut s, WINDOW)
-    d.click(mut s, .Song { ix: 0 })
-    d.click(mut s, .Song { ix: 1 })
+    d.fetch(mut s, 0)
+    d.fetch(mut s, 1)
     s.answer(.CreditNeeded { song: PAPER, left: .Some(1), again: false, version: "v0", mp3: false })
     s.answer(.CreditNeeded { song: SLOW, left: .Some(1), again: false, version: "v1", mp3: false })
     d.turn(mut s)
@@ -645,7 +657,7 @@ test "after a yes, the other questions are asked anew, with the credits of then"
 test "a question goes away with its label, and nothing is sent for it" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
-    d.click(mut s, .Song { ix: 1 })
+    d.fetch(mut s, 1)
     s.suno_jobs = []
     s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
     d.turn(mut s)
@@ -658,7 +670,7 @@ test "a reading that was on its way does not bring the download button back" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
     let before = s.bands.clone()
-    d.click(mut s, .Song { ix: 1 })
+    d.fetch(mut s, 1)
     // A reading of the label is on its way, begun before the file was there.
     s.jobs = []
     s.read_again()
@@ -697,19 +709,19 @@ test "opening All songs reads the label again, and says nothing twice" {
 test "a second press does nothing while the download runs or its question waits" {
     let s = from_suno(.English)
     let _d = on_songs(mut s, WINDOW)
-    s.press_download(SLOW)
-    s.press_download(SLOW)
+    s.press_download(SLOW, .Wav)
+    s.press_download(SLOW, .Wav)
     assert s.suno_jobs == [asked(false, .Wav)]
     s.suno_jobs = []
     s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
-    s.press_download(SLOW)
+    s.press_download(SLOW, .Wav)
     assert s.suno_jobs == []
 }
 
 test "the question waits for an open menu and for the first start" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
-    d.click(mut s, .Song { ix: 1 })
+    d.fetch(mut s, 1)
     d.click(mut s, .FilterChip { ix: 0 })
     s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
     d.turn(mut s)
@@ -719,7 +731,7 @@ test "the question waits for an open menu and for the first start" {
     assert s.dialog == .Some(.Credit)
     d.key(mut s, .Escape)
 
-    s.press_download(SLOW)
+    s.press_download(SLOW, .Wav)
     s.setup = true
     s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
     assert !s.ask_next()
@@ -730,6 +742,7 @@ test "the question waits for an open menu and for the first start" {
 test "only a song from Suno has a download button" {
     let s = from_suno(.English)
     s.bands[1].songs[0].about.sound = .None
+    s.bands[1].songs[0].about.formats = []
     s.bands[1].songs[0].about.page = .Some("https://example.invalid/x")
     let _d = on_songs(mut s, WINDOW)
     assert row_of(s, 1).sound == .Missing
@@ -739,9 +752,11 @@ test "only a song from Suno has a download button" {
 test "the keyboard does not move to another song when its row leaves the list" {
     let s = from_suno(.English)
     s.bands[0].songs[0].about.sound = .None
+    s.bands[0].songs[0].about.formats = []
     s.filter.missing = true
     let d = on_songs(mut s, WINDOW)
     d.focus_on(mut s, .Song { ix: 0 })
+    d.key(mut s, .Enter)
     d.key(mut s, .Enter)
     s.suno_jobs = []
     let sound = library.Sound { path: "$PAPER/song.wav", format: .Some(.Wav), bytes: 1000, seconds: .Some(1) }
@@ -756,10 +771,12 @@ test "the keyboard does not move to another song when its row leaves the list" {
 test "after the question, the keyboard is back on its song, also when a row above has left" {
     let s = from_suno(.English)
     s.bands[0].songs[0].about.sound = .None
+    s.bands[0].songs[0].about.formats = []
     s.bands[1].songs[0].about = library.About { source: .Some(.Suno), page: .Some("https://suno.com/song/song-3"), sound: .None, seconds: .None }
     s.filter.missing = true
     let d = on_songs(mut s, WINDOW)
     d.focus_on(mut s, .Song { ix: 1 })
+    d.key(mut s, .Enter)
     d.key(mut s, .Enter)
     s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
     d.turn(mut s)
@@ -774,7 +791,7 @@ test "after the question, the keyboard is back on its song, also when a row abov
 test "a screen reader hears the whole question about a credit" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
-    d.click(mut s, .Song { ix: 1 })
+    d.fetch(mut s, 1)
     s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: true, version: "v1", mp3: false })
     d.turn(mut s)
     assert s.credit_words() == "Download for 1 credit? Downloading “Slow Morning” costs 1 of your 7 download credits. An earlier answer got lost. The first credit may already be spent."
@@ -783,9 +800,10 @@ test "a screen reader hears the whole question about a credit" {
 test "an answer that was on its way when a yes was said is asked for again" {
     let s = from_suno(.English)
     s.bands[0].songs[0].about.sound = .None
+    s.bands[0].songs[0].about.formats = []
     let d = on_songs(mut s, WINDOW)
-    d.click(mut s, .Song { ix: 0 })
-    d.click(mut s, .Song { ix: 1 })
+    d.fetch(mut s, 0)
+    d.fetch(mut s, 1)
     s.answer(.CreditNeeded { song: PAPER, left: .Some(1), again: false, version: "v0", mp3: false })
     d.turn(mut s)
     d.click(mut s, .Done)
@@ -804,4 +822,273 @@ test "the first start leaves no reading of the label open" {
     let s = App.new(.English, "/l", "/home/x", false, 0)
     s.start_setup()
     assert s.jobs.is_empty() && s.reads == 0
+}
+
+priv fn picked(format: suno.AudioFormat) -> SunoJob { .Download { job: .Get { label: "/l", song: PAPER, format, yes: false, version: "" } } }
+
+// How `Paper Boats` is once it has both files and uses the one called `name`.
+priv fn with_both(name: str, format: library.SoundFormat) -> library.About {
+    let sound = library.Sound { path: "$PAPER/$name", format: .Some(format), bytes: 4_000_000, seconds: .Some(189) }
+    library.About { source: .Some(.Suno), page: .Some("https://suno.com/song/song-1"), sound: .Some(sound), formats: [.Wav, .Mp3], seconds: .Some(189) }
+}
+
+test "the download button asks for WAV or MP3 before anything is downloaded" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.focus_on(mut s, .Song { ix: 1 })
+    d.key(mut s, .Enter)
+    assert s.suno_jobs == [] && s.focus == .FormatItem { ix: 0 }
+    assert on_screen(d, "Download WAV") && on_screen(d, "Download MP3")
+    d.key(mut s, .Down)
+    assert s.focus == .FormatItem { ix: 1 }
+    d.key(mut s, .Enter)
+    assert s.suno_jobs == [asked(false, .Mp3)]
+    assert s.format_menu is .None && s.focus == .Song { ix: 1 } && !on_screen(d, "Download MP3")
+}
+
+test "Escape closes the choice of a format and downloads nothing" {
+    let s = from_suno(.German)
+    let d = on_songs(mut s, WINDOW)
+    d.focus_on(mut s, .Song { ix: 1 })
+    d.key(mut s, .Enter)
+    assert on_screen(d, "WAV herunterladen") && on_screen(d, "MP3 herunterladen")
+    d.key(mut s, .Escape)
+    assert s.format_menu is .None && s.focus == .Song { ix: 1 } && s.suno_jobs == []
+}
+
+test "a downloaded song gets the other format and switches between the two" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    assert row_of(s, 0).choose_format && !row_of(s, 1).choose_format
+    d.click(mut s, .SongFormat { ix: 0 })
+    assert s.format_menu == .Some(PAPER) && on_screen(d, "Download MP3")
+    let choices = s.format_choices(PAPER)
+    assert choices.len() == 2 && choices[0].on == .Some(true) && choices[0].sign is .None && choices[1].on == .Some(false) && choices[1].sign == .Some(controls.Icon.Download)
+    d.click(mut s, .FormatItem { ix: 1 })
+    assert s.suno_jobs == [picked(.Mp3)] && s.focus == .SongFormat { ix: 0 }
+    // The WAV stays usable while the MP3 comes.
+    s.answer(.Downloading { song: PAPER, percent: 40 })
+    d.turn(mut s)
+    assert row_of(s, 0).sound == .Ready && row_of(s, 0).format == "WAV" && on_screen(d, "Downloading MP3, 40 %")
+    let coming = s.format_choices(PAPER)
+    assert coming[1].label == "Downloading MP3" && coming[1].sign is .None
+
+    s.answer(.Downloaded { song: PAPER, about: with_both("song.mp3", .Mp3) })
+    d.turn(mut s)
+    assert row_of(s, 0).format == "MP3" && row_of(s, 0).subtitle == "Copper Lanterns · Draft"
+    s.suno_jobs = []
+    s.jobs = []
+    d.click(mut s, .SongFormat { ix: 0 })
+    assert s.focus == .FormatItem { ix: 1 }
+    d.click(mut s, .FormatItem { ix: 0 })
+    // Both are here: Suno is not asked.
+    assert s.suno_jobs == [] && s.jobs.len() == 1
+    assert s.jobs[0] is .UseSound { folder, song, format } && folder == "/l" && song == PAPER && format == .Wav
+    // Choosing the one that is in use does nothing.
+    s.jobs = []
+    d.click(mut s, .SongFormat { ix: 0 })
+    d.click(mut s, .FormatItem { ix: 1 })
+    assert s.suno_jobs == [] && s.jobs.is_empty()
+}
+
+test "a second format that fails says why and keeps the sound that is here" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .SongFormat { ix: 0 })
+    d.click(mut s, .FormatItem { ix: 1 })
+    s.answer(.DownloadFailed { song: PAPER, problem: .NeedsPlan })
+    d.turn(mut s)
+    let row = row_of(s, 0)
+    assert row.sound == .Ready && row.warn && row.subtitle == s.say(.DownloadNeedsPlan)
+    // The choice offers it again.
+    s.suno_jobs = []
+    d.click(mut s, .SongFormat { ix: 0 })
+    d.click(mut s, .FormatItem { ix: 1 })
+    assert s.suno_jobs == [picked(.Mp3)] && !row_of(s, 0).warn
+}
+
+test "a question about a second format starts with that format" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .SongFormat { ix: 0 })
+    d.click(mut s, .FormatItem { ix: 1 })
+    s.answer(.CreditNeeded { song: PAPER, left: .Some(3), again: false, version: "v0", mp3: true })
+    d.turn(mut s)
+    assert s.dialog == .Some(.Credit) && s.question is .Some(q) && q.mp3
+    d.key(mut s, .Escape)
+    assert s.dialog == .None && row_of(s, 0).sound == .Ready && !row_of(s, 0).warn
+    assert row_of(s, 0).subtitle == "Copper Lanterns · Draft"
+}
+
+test "a question waits while the choice of a format is open" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.fetch(mut s, 1)
+    d.click(mut s, .SongFormat { ix: 0 })
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
+    d.turn(mut s)
+    assert s.dialog == .None && s.format_menu == .Some(PAPER)
+    d.key(mut s, .Escape)
+    d.turn(mut s)
+    assert s.dialog == .Some(.Credit)
+}
+
+test "the format of a row is a stop of its own, and only where there is something to choose" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    assert s.id_of(.SongFormat { ix: 0 }) is .Some(_) && s.id_of(.SongFormat { ix: 1 }) is .None && s.id_of(.SongFormat { ix: 2 }) is .None
+    d.focus_on(mut s, .SongFormat { ix: 0 })
+    // No other row has one, so the arrows stay.
+    d.key(mut s, .Down)
+    assert s.focus == .SongFormat { ix: 0 }
+    d.key(mut s, .Tab)
+    assert s.focus == .SongLink { ix: 0 }
+    d.shift(mut s, .Tab)
+    d.key(mut s, .Enter)
+    assert s.format_menu == .Some(PAPER)
+}
+
+test "the choice of a format goes away with its song, and a failed switch is said" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .SongFormat { ix: 0 })
+    s.jobs = []
+    s.answer(.SwitchFailed)
+    d.turn(mut s)
+    assert on_screen(d, "The format could not be changed.")
+    assert s.jobs.len() == 1 && s.jobs[0] is .Read { folder: _ }
+    assert s.format_menu == .Some(PAPER)
+    s.answer(.Bands { bands: [], unreadable: 0, songs: 0 })
+    d.turn(mut s)
+    assert s.format_menu is .None
+}
+
+test "the row stays the current song when its format changes while it plays" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    s.deck = Deck { state: .Playing, title: "Paper Boats", path: "$PAPER/song.wav", loaded_ms: 9000 }
+    s.answer(.Downloaded { song: PAPER, about: with_both("song.mp3", .Mp3) })
+    d.turn(mut s)
+    assert row_of(s, 0).sound == .Playing
+    d.click(mut s, .Song { ix: 0 })
+    assert s.orders == [Order.Pause]
+    s.orders = []
+    s.deck.state = .Paused
+    d.turn(mut s)
+    d.click(mut s, .Song { ix: 0 })
+    assert s.orders == [Order.Resume]
+}
+
+test "choosing a format that is here takes the failed one off the row" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .SongFormat { ix: 0 })
+    d.click(mut s, .FormatItem { ix: 1 })
+    s.answer(.DownloadFailed { song: PAPER, problem: .NeedsPlan })
+    d.turn(mut s)
+    assert row_of(s, 0).warn
+    d.click(mut s, .SongFormat { ix: 0 })
+    d.click(mut s, .FormatItem { ix: 0 })
+    d.turn(mut s)
+    assert !row_of(s, 0).warn && row_of(s, 0).subtitle == "Copper Lanterns · Draft"
+}
+
+test "the keyboard is not lost when the choice of a format or its button goes away" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .SongFormat { ix: 0 })
+    s.answer(.Missing)
+    d.turn(mut s)
+    assert s.format_menu is .None && s.focus == .AllSongs
+
+    // The label is read again, and the sound of the song was deleted by hand.
+    let other = from_suno(.English)
+    let again = on_songs(mut other, WINDOW)
+    again.focus_on(mut other, .SongFormat { ix: 0 })
+    let fresh = from_suno(.English)
+    fresh.bands[0].songs[0].about.sound = .None
+    fresh.bands[0].songs[0].about.formats = []
+    let bands = std.mem.replace(mut fresh.bands, [])
+    other.answer(.Bands { bands, unreadable: 0, songs: 0 })
+    again.turn(mut other)
+    assert other.focus == .Song { ix: 0 }
+}
+
+test "the question offers no format whose file is here already" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .SongFormat { ix: 0 })
+    d.click(mut s, .FormatItem { ix: 1 })
+    s.answer(.CreditNeeded { song: PAPER, left: .Some(3), again: false, version: "v0", mp3: true })
+    d.turn(mut s)
+    assert s.dialog == .Some(.Credit)
+    assert s.id_of(.Format { ix: 0 }) is .None && s.id_of(.Format { ix: 1 }) is .None
+    // Without the chips the question still says which file the credit is for.
+    assert said(d, "As MP3") && s.credit_words().ends_with("As MP3")
+    // Tab goes between the two answers only.
+    d.key(mut s, .Tab)
+    assert s.focus == .Done
+    d.key(mut s, .Tab)
+    assert s.focus == .Cancel
+}
+
+test "a saved file shows in its row while the asked format still comes" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .Song { ix: 1 })
+    d.click(mut s, .FormatItem { ix: 1 })
+    s.answer(.Arrived { song: SLOW, about: arrived() })
+    d.turn(mut s)
+    assert row_of(s, 1).sound == .Ready && row_of(s, 1).subtitle == "Downloading MP3, 0 %"
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(3), again: false, version: "v1", mp3: true })
+    d.turn(mut s)
+    assert s.dialog == .Some(.Credit)
+}
+
+test "a question that is asked anew keeps MP3" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .SongFormat { ix: 0 })
+    d.click(mut s, .FormatItem { ix: 1 })
+    d.fetch(mut s, 1)
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(2), again: false, version: "v1", mp3: false })
+    s.answer(.CreditNeeded { song: PAPER, left: .Some(2), again: false, version: "v0", mp3: true })
+    d.turn(mut s)
+    s.suno_jobs = []
+    d.click(mut s, .Done)
+    d.turn(mut s)
+    assert s.suno_jobs == [.Download { job: .Get { label: "/l", song: SLOW, format: .Wav, yes: true, version: "v1" } }, picked(.Mp3)]
+}
+
+test "the keyboard stays in the question when its chips go" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.fetch(mut s, 1)
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(3), again: false, version: "v1", mp3: false })
+    d.turn(mut s)
+    d.focus_on(mut s, .Format { ix: 0 })
+    // The label is read again, and a file of the song has appeared in its folder.
+    let fresh = from_suno(.English)
+    fresh.bands[0].songs[1].about = arrived()
+    let bands = std.mem.replace(mut fresh.bands, [])
+    s.answer(.Bands { bands, unreadable: 0, songs: 0 })
+    d.turn(mut s)
+    assert s.dialog == .Some(.Credit) && s.focus == .Cancel
+}
+
+test "an old answer about MP3 is asked for again as MP3" {
+    let s = from_suno(.English)
+    s.bands[0].songs[0].about.sound = .None
+    s.bands[0].songs[0].about.formats = []
+    let d = on_songs(mut s, WINDOW)
+    d.fetch(mut s, 0)
+    d.click(mut s, .Song { ix: 1 })
+    d.click(mut s, .FormatItem { ix: 1 })
+    s.answer(.CreditNeeded { song: PAPER, left: .Some(2), again: false, version: "v0", mp3: false })
+    d.turn(mut s)
+    d.click(mut s, .Done)
+    s.suno_jobs = []
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(2), again: false, version: "v1", mp3: true })
+    d.turn(mut s)
+    assert s.suno_jobs == [asked(false, .Mp3)]
 }

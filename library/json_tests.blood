@@ -32,6 +32,7 @@ priv const SONG_TEXT: str = r##"{
     "weirdness": 0.4
   },
   "chosen_version": "11111111-2222-4333-8444-555555555555",
+  "sound_format": "wav",
   "credits": [
     {
       "name": "Mira Muster",

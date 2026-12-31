@@ -255,6 +255,12 @@ pub enum Text {
     DownloadGone,
     DownloadDisk,
     DownloadOther,
+    DownloadAs,
+    DownloadingFormat,
+    FormatComing,
+    ChooseFormat,
+    FormatOf,
+    FormatNotChanged,
     BrowserNotOpened,
 }
 
@@ -593,6 +599,12 @@ pub fn Text.both(t: Text) -> (str, str) {
         .DownloadGone => ("Suno does not have this song.", "Suno hat diesen Song nicht."),
         .DownloadDisk => ("The sound could not be saved. Check your disk.", "Tondatei nicht gespeichert. Prüf deine Festplatte."),
         .DownloadOther => ("The download did not work. Try again.", "Download hat nicht geklappt. Versuch es erneut."),
+        .DownloadAs => ("Download {f}", "{f} herunterladen"),
+        .DownloadingFormat => ("Downloading {f}, {p} %", "{f} wird heruntergeladen, {p} %"),
+        .FormatComing => ("Downloading {f}", "{f} wird heruntergeladen"),
+        .ChooseFormat => ("Choose the format", "Format wählen"),
+        .FormatOf => ("Format of “{title}”", "Format von «{title}»"),
+        .FormatNotChanged => ("The format could not be changed.", "Das Format liess sich nicht wechseln."),
         .BrowserNotOpened => ("No browser opened.", "Kein Browser hat sich geöffnet."),
     }
 }

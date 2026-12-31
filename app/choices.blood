@@ -389,8 +389,12 @@ priv fn App.credit_line(s: App, q: Question) -> str {
 pub fn App.credit_words(s: App) -> str {
     let .Some(q) = s.question else { return "" }
     let words = "${s.say(.CreditTitle)} ${s.credit_line(q)}"
-    if q.again { "$words ${s.say(.CreditAgain)}" } else { words }
+    let told = if q.again { "$words ${s.say(.CreditAgain)}" } else { words }
+    if s.asks_format(q.song) { told } else { "$told ${s.format_line(q)}" }
 }
+
+// The file that the credit is for, for a question without chips.
+priv fn App.format_line(s: App, q: Question) -> str { "${s.say(.CreditAs)} ${if q.mp3 { "MP3" } else { "WAV" }}" }
 
 /// The question before a download credit is spent: what it costs, and as which file it comes.
 pub fn credit_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
@@ -403,12 +407,16 @@ pub fn credit_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
             let _ = write_lines(mut v, "text", text, l.font(.Text, text), l.p.bad, wide, 4)
         }
     }
-    v.col("as", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
-        write(mut v, s, "label", s.say(.CreditAs), .Label, l.p.text)
-        v.row("formats", ui.Box { gap: l.d.space.s.to_f32() }) { mut v =>
-            chip(mut v, s, .Format { ix: 0 }, "wav", "WAV", !q.mp3)
-            chip(mut v, s, .Format { ix: 1 }, "mp3", "MP3", q.mp3)
+    if s.asks_format(q.song) {
+        v.col("as", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+            write(mut v, s, "label", s.say(.CreditAs), .Label, l.p.text)
+            v.row("formats", ui.Box { gap: l.d.space.s.to_f32() }) { mut v =>
+                chip(mut v, s, .Format { ix: 0 }, "wav", "WAV", !q.mp3)
+                chip(mut v, s, .Format { ix: 1 }, "mp3", "MP3", q.mp3)
+            }
         }
+    } else {
+        v.col("as", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v => write(mut v, s, "label", s.format_line(q), .Label, l.p.text) }
     }
     dialog_buttons(mut v, s, s.say(.Download), pad)
 }

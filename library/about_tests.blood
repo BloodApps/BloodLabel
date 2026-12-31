@@ -128,7 +128,7 @@ test "a song without anything" {
     provide { std.sys.MemFs } {
         let song = library_with_song()?
         let lib = Library.open("/l")?
-        assert lib.about(song) == About { source: .None, page: .None, sound: .None, seconds: .None }
+        assert lib.about(song) == About { source: .None, page: .None, sound: .None, seconds: .None, formats: [] }
         assert lib.standing_version(song) == .None
     }
 }
@@ -152,6 +152,29 @@ test "a song from Suno, before and after the download" {
         // The file counts more than what was noted.
         assert about.seconds == .Some(169)
         assert about.source == .Some(.Suno) && about.page == page
+    }
+}
+
+test "the formats that are here, and the one that is used" {
+    provide { std.sys.MemFs } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        let _ = lib.create_version(song, Version { suno_id: SUNO })?
+        assert lib.about(song).formats.is_empty()
+
+        // Put there by hand while no version is chosen: it belongs to the one that stands for the song.
+        std.sys.Fs.write("$HOME/song.mp3", bytes("ID3"))?
+        assert lib.about(song).formats == [SoundFormat.Mp3]
+        lib.choose(mut song, SUNO, bytes("RIFF1234WAVE").view_of())?
+        let about = lib.about(song)
+        assert about.formats == [SoundFormat.Wav, .Mp3]
+        assert about.sound is .Some(sound) && sound.path == "$HOME/song.wav"
+
+        song.value.sound_format = .Some(.Mp3)
+        lib.save(mut song)?
+        let switched = lib.about(song)
+        assert switched.formats == [SoundFormat.Wav, .Mp3]
+        assert switched.sound is .Some(other) && other.path == "$HOME/song.mp3" && other.format == .Some(.Mp3)
     }
 }
 
