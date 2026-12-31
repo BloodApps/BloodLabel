@@ -55,10 +55,13 @@ pub struct Library {
 /// Something in the trash, for `Library.undo`. It knows only its place at that time. After the
 /// artist or song around it was renamed, moved or deleted it is out of date; then
 /// `Library.deleted_songs` and `Library.deleted_versions` find the item at its new place.
+@derive(Eq, Show)
 pub struct Deleted {
     /// The name of the folder or file, to show it. `Library.undo` does not use it.
     pub name: str,
     priv path: str,
+    /// Which file or folder it is. A number of the trash is used again once it is empty.
+    priv inode: u64,
 }
 
 /// The folder that holds the file. It changes when the artist or song is renamed.
