@@ -1,4 +1,4 @@
-namespace suno
+namespace web
 
 /// The C side. A negative result is an error, see `check_http`.
 priv shareable extern service Native {
@@ -10,17 +10,25 @@ priv shareable extern service Native {
     fn stop_all() = "bl_http_stop_all"
 }
 
+/// What a request asks the server to do. There is no DELETE, so nothing can be deleted for good.
+@derive(Copy, Eq, Show)
+pub enum Method { Get, Post }
+
 /// One HTTP request. It is never repeated, and a redirect is not followed.
 pub struct Request {
     pub url: str
     /// Allows `http://127.0.0.1` and nothing else. Without it only HTTPS works.
     pub plain: bool = false
-    pub post: bool = false
+    pub method: Method = .Get
     pub headers: Vec<(str, str)> = []
+    /// Sent only with `Post`.
     pub body: Vec<u8> = []
+    /// The time limit for the connection alone, in milliseconds.
     pub connect_ms: u32 = 10000
-    /// 0: no limit, but `idle_s` seconds without a byte end it.
+    /// The time limit for the whole request, in milliseconds. 0: no limit, but `idle_s` seconds without
+    /// a byte end it.
     pub total_ms: u32 = 60000
+    /// Counts only when `total_ms` is 0.
     pub idle_s: u32 = 30
 }
 
@@ -48,7 +56,7 @@ pub enum TransportError {
     Closed,
 }
 
-/// How bytes reach Suno. Calls wait, so make them in a background task.
+/// How bytes reach a server. Calls wait, so make them in a background task.
 pub shareable service Transport {
     /// Prepares a request, at most 32 at a time. `close` must follow.
     fn open(request: Request) -> u64 fails { TransportError }
@@ -74,7 +82,7 @@ pub layer Transport.Curl: Transport needs { Native } {
             lines.push(line)
             lines.push("\n")
         }
-        let flags: u32 = (if request.post { 1 } else { 0 }) + (if request.plain { 2 } else { 0 })
+        let flags: u32 = (if request.method == .Post { 1 } else { 0 }) + (if request.plain { 2 } else { 0 })
         check_http(Native.open(flags, request.url, lines, request.headers.len().to_u32(), request.body, request.connect_ms, request.total_ms, request.idle_s))?
     }
 
@@ -92,7 +100,7 @@ pub layer Transport.Curl: Transport needs { Native } {
     fn stop_all() { Native.stop_all() }
 }
 
-/// What a program provides to reach Suno.
+/// What a program provides to reach servers.
 pub bundle Curl = { Native, Transport.Curl }
 
 priv fn check_http(result: i64) -> u64 fails { TransportError } {
@@ -126,74 +134,33 @@ priv fn parse_head(text: str) -> Head fails { TransportError } {
     Head { status: status.to_u16(), headers }
 }
 
-/// A whole answer in memory.
-priv struct Answer { status: u16, headers: Vec<(str, str)>, body: std.bytes.Bytes }
+/// A whole answer in memory. The names of the headers are in lower case.
+pub struct Answer { pub status: u16, pub headers: Vec<(str, str)>, pub body: std.bytes.Bytes }
 
-/// The first header with this name in lower case.
-priv fn header(headers: Vec<(str, str)>, name: str) -> Option<str> {
+/// The answer is longer than the caller allowed.
+@derive(Copy, Eq, Show)
+pub struct TooLarge { pub max: u64 }
+
+/// The value of the first header called `name`, which must be in lower case.
+pub fn header(headers: Vec<(str, str)>, name: str) -> Option<str> {
     for h in headers {
         if h.0 == name { return .Some(h.1.clone()) }
     }
     .None
 }
 
-priv fn transport_failed(e: TransportError) -> Error {
-    match e {
-        .NoLibrary => .NoLibrary,
-        .BadAddress => .BadAddress,
-        .NotSent => .Offline,
-        .Tls => .Tls,
-        .TimedOut => .TimedOut,
-        .Stopped => .Stopped,
-        .Lost | .Closed => .Lost,
-    }
-}
-
-/// How much of an answer is wanted.
-@derive(Copy)
-priv enum Reading {
-    Whole,
-    /// Only the start of the body, which may never end.
-    Start,
-    /// The answer to this JSON-RPC message. In a stream of events the rest is not waited for.
-    Event { id: u64 },
-}
-
-/// Sends `request` once and reads the whole answer, at most `max` bytes.
-priv fn exchange(request: Request, max: u64) -> Answer needs { Transport } fails { Error } {
-    read_answer(request, max, .Whole)?
-}
-
-priv fn read_answer(request: Request, max: u64, reading: Reading) -> Answer needs { Transport } fails { Error } {
-    let id = Transport.open(request) catch { e => fail transport_failed(e) }
+/// Sends `request` once and waits for the whole answer. `TooLarge` when its body has more than
+/// `max` bytes: the server has done what was asked all the same.
+pub fn exchange(request: Request, max: u64) -> Answer needs { Transport } fails { TransportError, TooLarge } {
+    let id = Transport.open(request)?
     defer Transport.close(id)
-    let head = Transport.head(id) catch { e => fail transport_failed(e) }
+    let head = Transport.head(id)?
     let body = std.bytes.Bytes.new()
     let buffer = Vec.filled<u8>(65536, 0)
-    let is_stream = head.status == 200 && (header(head.headers, "content-type") ?? "").starts_with("text/event-stream")
-    if reading is .Event { id: wanted } && is_stream {
-        let events = new_events()
-        let total: u64 = 0
-        loop {
-            let n = Transport.read(id, mut buffer.items.slice_mut(0, buffer.len())) catch { e => fail transport_failed(e) }
-            if n == 0 { fail .Lost }
-            total += n
-            if total > max { fail .BadAnswer }
-            for data in feed_events(mut events, buffer.view_of()[0..n]) {
-                if answers(data, wanted) {
-                    body.push_str(data)
-                    return Answer { status: head.status, headers: head.headers.clone(), body }
-                }
-            }
-        }
-    }
     loop {
-        let n = Transport.read(id, mut buffer.items.slice_mut(0, buffer.len())) catch { e => fail transport_failed(e) }
+        let n = Transport.read(id, mut buffer.items.slice_mut(0, buffer.len()))?
         if n == 0 { break }
-        if body.len() + n > max {
-            if reading is .Start { break }
-            fail .BadAnswer
-        }
+        if body.len() + n > max { fail TooLarge { max } }
         body.push_bytes(buffer.view_of()[0..n])
     }
     Answer { status: head.status, headers: head.headers, body }

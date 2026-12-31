@@ -5,6 +5,7 @@ Package {
     test_caps: [.Fs, .Env, .Process, .Scheduler]
     deps: [
         Dep { name: "audio", source: .Blood, caps: [] }
+        Dep { name: "flac", source: .Blood, caps: [] }
         Dep { name: "sound", allow_ffi: true, caps: [] }
     ]
     ffi: Ffi {

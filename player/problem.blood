@@ -5,22 +5,23 @@ namespace player
 pub enum Problem {
     /// The file is missing or may not be read. `detail` is the reason the system gave.
     Unreadable { detail: str },
-    /// Neither MP3 nor WAV.
+    /// Not a WAV, MP3, FLAC or AIFF file.
     NotASong,
-    /// A WAV or MP3 that holds not one sample.
+    /// A sound file that holds not one sample.
     NoSound,
     /// An MP3 with the rare "free format", which has no fixed bitrate.
     FreeFormat,
     /// The ID3 tag in front of an MP3 has a size that cannot be true.
     BadTag,
-    /// A WAV file that is damaged, cut off or of a kind that cannot be read. `detail` says what.
-    BadWav { detail: str },
+    /// A WAV, FLAC or AIFF file that is damaged, cut off or of a kind that cannot be read.
+    /// `detail` says what.
+    BadSound { detail: str },
     /// The sample rate or the number of channels changes inside the song. It ends there.
     FormatChange,
-    /// More than 64 MiB of MP3 or 256 MiB of WAV.
+    /// More than 64 MiB of MP3, or 256 MiB of another format.
     TooLarge,
-    /// Longer than 20 minutes, or for a WAV more frames than 20 minutes at 48000 Hz have. An MP3
-    /// plays until there, a WAV does not play.
+    /// Longer than 20 minutes, or for another format than MP3 more frames than 20 minutes at 48000 Hz
+    /// have. An MP3 plays until there, the others do not play.
     TooLong,
     /// The file or stream stops before the song ends. What is there plays.
     CutOff,
@@ -33,11 +34,11 @@ pub enum Problem {
 pub fn Problem.text(p: Problem) -> str {
     match p {
         .Unreadable { detail } => "The file cannot be read: $detail.",
-        .NotASong => "This is neither an MP3 nor a WAV file.",
+        .NotASong => "This is not a sound file the app can play.",
         .NoSound => "There is no sound in this file.",
         .FreeFormat => "This MP3 uses the free format, which is not supported.",
         .BadTag => "The tag at the start of this MP3 is damaged.",
-        .BadWav { detail } => "This WAV file cannot be played: $detail.",
+        .BadSound { detail } => "This sound file cannot be played: $detail.",
         .FormatChange => "This MP3 changes its sample rate or channels in the middle, so it ends there.",
         .TooLarge => "This file is too large for a song.",
         .TooLong => "This song is longer than 20 minutes, which is too long.",

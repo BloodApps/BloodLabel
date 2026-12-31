@@ -1,10 +1,30 @@
-namespace suno
+namespace web
 
 // The browser comes back to `http://127.0.0.1:<port>/callback` with the code. Any program and any
 // website can call that address, too, so only a request with our `state` ends the wait.
 
-/// What a true callback carries. `iss_promised`: the server said that it always names itself.
-priv struct Expected { state: str, issuer: str, iss_promised: bool }
+/// What a true callback carries.
+pub struct Expected {
+    /// The random text that went to the server with the sign-in.
+    pub state: str
+    /// How the server names itself in `iss`.
+    pub issuer: str
+    /// The server said that it always names itself, so a callback without `iss` is refused.
+    pub iss_promised: bool
+}
+
+/// Why the wait for the callback ended without a code.
+@derive(Copy, Eq, Show)
+pub enum CallbackError {
+    /// The listener does not work.
+    NoListener,
+    /// The user said no, the callback has no code, or another server than ours sent it.
+    Refused,
+    /// No callback came in time.
+    TimedOut,
+    /// The caller stopped it.
+    Stopped,
+}
 
 /// A request read strictly. `Strange` gets this status, and the wait goes on.
 priv enum Callback {
@@ -20,10 +40,11 @@ priv const MAX_CALLERS: u64 = 8
 priv const MAX_REQUEST: u64 = 8192
 priv const CALLER_NS: u64 = 5000000000
 
-/// Waits for the callback on `listener` and returns its code. Wrong requests get an answer and
-/// are forgotten.
-priv fn wait_for_code(listener: std.os.Fd, port: u16, expected: Expected, limit_ms: u32, stopped: () -> bool) -> std.Redacted<str> needs { std.sys.Net, std.sys.Clock } fails { Error } {
-    std.sys.Net.set_nonblocking(listener, true) catch { _ => fail .Offline }
+/// Waits for the callback on `listener` and returns its code. `listener` must listen on 127.0.0.1
+/// at `port`, and the caller closes it. Wrong requests get an answer and are forgotten. The wait
+/// ends after `limit_ms`, or soon after `stopped` says true.
+pub fn wait_for_code(listener: std.os.Fd, port: u16, expected: Expected, limit_ms: u32, stopped: () -> bool) -> std.Redacted<str> needs { std.sys.Net, std.sys.Clock } fails { CallbackError } {
+    std.sys.Net.set_nonblocking(listener, true) catch { _ => fail .NoListener }
     let start = std.sys.Clock.now()
     // Browsers open more connections than they use, so one silent caller must not hold up the rest.
     let callers: Vec<Caller> = Vec.new_linear()
@@ -31,7 +52,7 @@ priv fn wait_for_code(listener: std.os.Fd, port: u16, expected: Expected, limit_
     loop {
         if stopped() { fail .Stopped }
         let now = std.sys.Clock.now()
-        if now - start >= limit_ms.to_u64() * 1000000 { fail .SignInTimedOut }
+        if now - start >= limit_ms.to_u64() * 1000000 { fail .TimedOut }
         loop {
             match move (try std.sys.Net.accept_nonblocking(listener)) {
                 .Ok(fd) => {
@@ -48,7 +69,7 @@ priv fn wait_for_code(listener: std.os.Fd, port: u16, expected: Expected, limit_
                     if now - callers[i].since_ns < CALLER_NS { i += 1 } else { drop_caller(mut callers, i) }
                 }
                 .Done => drop_caller(mut callers, i),
-                .Refused => fail .SignInRefused,
+                .Refused => fail .Refused,
                 .Code { code } => return std.Redacted.new(code.clone()),
             }
         }
