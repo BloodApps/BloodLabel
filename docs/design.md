@@ -204,9 +204,13 @@ The button at the start of a row says what can be done with the sound:
   - With one credit left it says "costs your last download credit", and if Suno does not say how many are left, "costs 1 download credit". With none left there is no question.
   - The keyboard starts on Cancel. A yes in the first moment (400 ms) does not count, so that a double click cannot spend a credit.
   - While another dialog or a menu is open, the question waits.
+  - A yes counts for the version of the song that was asked about. If another version stands for the song by then, the app asks again. After a yes, the other questions that wait are asked again too, so that their number of credits is right.
+  - That a yes may have cost a credit is noted beside the song before it is sent. It is still said after a restart, and the next try asks for the same format.
+  - The dialog is named after all it says, so a screen reader reads the cost and the warning.
+- **A file that came but cannot be saved** is kept beside the song and saved at the next try, without asking Suno again. Until the sound is in the label, a version that was added meanwhile is not switched back.
 - **Other reasons for a failed download** have their own line: not signed in, no credit left, not in the plan, Suno busy, the song is not at Suno, the file cannot be saved, and "Try again" for the rest.
-- **A sound that was deleted by hand** is noticed at the next start, or when playing it fails. Then the row offers the download again.
-- **Keyboard:** the list has two Tab stops, the button of the row that has the keyboard and its link. Up and Down stay in the same column.
+- **A sound that was deleted by hand** is noticed when All songs is opened, at the next start, or when playing it fails. Then the row offers the download again.
+- **Keyboard:** the list has two Tab stops, the button of the row that has the keyboard and its link. Up and Down stay in the same column. When the row with the keyboard leaves the list, for example with "Sound missing" on and its download done, the keyboard goes to that switch and not to the next song.
 
 ### Adding files
 

@@ -104,7 +104,7 @@ priv fn get_sound(label: str, song: str, format: suno.AudioFormat, yes: bool, as
     let .Some(id) = version else { return .DownloadFailed { song: song.clone(), problem: .Gone } }
     // A file that came earlier and could not be saved.
     let unsaved = "$song/$UNSAVED-$id"
-    if std.sys.Fs.exists(unsaved) ?? false { return put_sound(label, song, id, unsaved) }
+    if std.sys.Fs.exists(unsaved) ?? false { return put_sound(Version { label: label.clone(), song: song.clone(), id: id.clone() }, unsaved) }
     // A yes counts only for the version that the question was about.
     let agreed = yes && asked == id
     // What a yes may have paid for is asked for again in its own format.
@@ -214,7 +214,7 @@ priv fn keep_sound(label: str, song: str, id: str, link: suno.Link, answers: std
         std.sys.Fs.remove(part) ?? ()
         return .DownloadFailed { song: song.clone(), problem: found }
     }
-    put_sound(label, song, id, part)
+    put_sound(Version { label: label.clone(), song: song.clone(), id: id.clone() }, part)
 }
 
 // What became of a whole file.
@@ -226,13 +226,17 @@ priv enum Put {
     NotSaved,
 }
 
-// Makes the file `file` the sound of the version `id`. A file that cannot be saved now is kept.
-priv fn put_sound(label: str, song: str, id: str, file: str) -> Answer needs { std.sys.Fs } {
-    let unsaved = "$song/$UNSAVED-$id"
-    match move save_sound(label, song, id, file) {
+// The version that a file is the sound of: `id` of the song in the folder `song` of `label`.
+priv struct Version { label: str, song: str, id: str }
+
+// Makes the file `file` the sound of the version. A file that cannot be saved now is kept.
+priv fn put_sound(of: Version, file: str) -> Answer needs { std.sys.Fs } {
+    let song = of.song.clone()
+    let unsaved = "$song/$UNSAVED-${of.id}"
+    match move save_sound(of, file) {
         .Saved { about } => {
             std.sys.Fs.remove(file) ?? ()
-            forget(song, id)
+            forget(song, of.id)
             .Downloaded { song: song.clone(), about }
         }
         .Waits { about } => {
@@ -254,14 +258,14 @@ priv fn keep(file: str, unsaved: str) needs { std.sys.Fs } {
     if file != unsaved { std.sys.Fs.rename(file, unsaved) ?? () }
 }
 
-priv fn save_sound(label: str, song: str, id: str, file: str) -> Put needs { std.sys.Fs } {
+priv fn save_sound(of: Version, file: str) -> Put needs { std.sys.Fs } {
     let .Ok(sound) = try std.sys.Fs.read(file) else { return .NotSaved }
     // Read again: the song can have changed while the file came.
-    let .Some((lib, entry)) = find_song(label, song) else { return .NotSaved }
-    if lib.standing_version(entry) != .Some(id.clone()) { return .Waits { about: lib.about(entry) } }
-    try { lib.choose(mut entry, id, sound.view_of())? } catch {
+    let .Some((lib, entry)) = find_song(of.label, of.song) else { return .NotSaved }
+    if lib.standing_version(entry) != .Some(of.id.clone()) { return .Waits { about: lib.about(entry) } }
+    try { lib.choose(mut entry, of.id, sound.view_of())? } catch {
         library.Error.UnknownSound => return .NoSound,
-        _ => return .NotSaved,
+        e => { let _ = e; return .NotSaved }
     }
     .Saved { about: lib.about(entry) }
 }

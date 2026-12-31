@@ -108,14 +108,47 @@ pub fn App.credit_needed(mut s: App, song: str, version: str, asks: LoadState) {
     }
 }
 
+// The song whose row the keyboard is on at `spot`.
+priv fn App.song_at(s: App, spot: Spot) -> Option<str> {
+    let ix: u64 = match spot {
+        .Song { ix } | .SongLink { ix } => ix,
+        _ => return .None,
+    }
+    let places = s.shown_songs()
+    if ix >= places.len() { return .None }
+    .Some(s.bands[places[ix].band].songs[places[ix].song].folder.clone())
+}
+
+// Where the row of `song` is now, in the column of `spot`. A row that left the list passes the
+// keyboard to the filter that hid it, and never to another song.
+priv fn App.spot_after(s: App, spot: Spot, song: str) -> Spot {
+    let places = s.shown_songs()
+    for ix in 0..places.len() {
+        if s.bands[places[ix].band].songs[places[ix].song].folder == song {
+            return if spot is .SongLink { ix: _ } { .SongLink { ix } } else { .Song { ix } }
+        }
+    }
+    if s.filter.missing { .Missing } else { .Search }
+}
+
 /// The sound of the song is in the label now.
 pub fn App.downloaded(mut s: App, song: str, about: library.About) {
+    // The rows count from the top: the keyboard is put back on the song it was on.
+    let held = s.song_at(s.focus)
+    let back = s.song_at(s.back)
     s.loads.retain(|load| load.song != song)
     for b in 0..s.bands.len() {
         for t in 0..s.bands[b].songs.len() {
             if s.bands[b].songs[t].folder == song { s.bands[b].songs[t].about = about.clone() }
         }
     }
+    if held is .Some(folder) {
+        let spot = s.spot_after(s.focus, folder)
+        if spot != s.focus { s.go_to(spot) }
+    }
+    if back is .Some(folder) { s.back = s.spot_after(s.back, folder) }
+    // A reading that is on its way was begun without this file.
+    if s.reads > 0 { s.read_again() }
 }
 
 pub fn App.download_failed(mut s: App, song: str, problem: DownloadProblem) {
@@ -127,6 +160,11 @@ pub fn App.tidy_loads(mut s: App) {
     let kept: Vec<Load> = []
     for load in s.loads { if s.has_song(load.song) { kept.push(load.clone()) } }
     s.loads = move kept
+    // A question about a song that is gone cannot be answered any more.
+    if s.question is .Some(q) && s.load_of(q.song) is .None {
+        s.question = .None
+        if s.dialog is .Some(.Credit) { s.close_dialog() }
+    }
 }
 
 /// Opens the next question about a credit, once no dialog and no menu is in the way. Says whether
@@ -150,14 +188,24 @@ pub fn App.ask_next(mut s: App) -> bool {
     true
 }
 
+// What the other questions say about the credits is old after a yes: their songs are asked for
+// again, after the one that was agreed to.
+priv fn App.ask_anew(mut s: App) {
+    let waiting: Vec<str> = []
+    for load in s.loads { if load.now is .Asks { left: _, again: _, mp3: _ } { waiting.push(load.song.clone()) } }
+    for song in waiting { s.send_download(song, .Wav, false, "") }
+}
+
 /// Closes the question. With `yes` the download goes on and may spend one credit. A yes to a
 /// question that has just appeared does not count.
 pub fn App.answer_question(mut s: App, yes: bool) {
     if yes && s.question is .Some(shown) && s.movement.now_ns - shown.since_ns < ANSWER_AFTER_NS { return }
     let question = std.mem.replace(mut s.question, .None)
     if question is .Some(q) {
-        if yes { s.send_download(q.song, if q.mp3 { .Mp3 } else { .Wav }, true, q.version.clone()) }
-        else { s.loads.retain(|load| load.song != q.song) }
+        if yes {
+            s.send_download(q.song, if q.mp3 { .Mp3 } else { .Wav }, true, q.version.clone())
+            s.ask_anew()
+        } else { s.loads.retain(|load| load.song != q.song) }
     }
     s.close_dialog()
 }

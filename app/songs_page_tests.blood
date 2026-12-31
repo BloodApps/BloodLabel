@@ -624,3 +624,158 @@ test "a click that lands as the question appears spends nothing" {
     d.click(mut s, .Done)
     assert s.dialog == .None && s.suno_jobs == [asked(true, .Wav)]
 }
+
+test "after a yes, the other questions are asked anew, with the credits of then" {
+    let s = from_suno(.English)
+    s.bands[0].songs[0].about.sound = .None
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .Song { ix: 0 })
+    d.click(mut s, .Song { ix: 1 })
+    s.answer(.CreditNeeded { song: PAPER, left: .Some(1), again: false, version: "v0", mp3: false })
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(1), again: false, version: "v1", mp3: false })
+    d.turn(mut s)
+    s.suno_jobs = []
+    d.click(mut s, .Done)
+    d.turn(mut s)
+    // The old number of the second question is not shown: Suno is asked again, after the first.
+    assert s.dialog == .None && row_of(s, 1).sound == .Loading
+    assert s.suno_jobs == [.Download { job: .Get { label: "/l", song: PAPER, format: .Wav, yes: true, version: "v0" } }, asked(false, .Wav)]
+}
+
+test "a question goes away with its label, and nothing is sent for it" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .Song { ix: 1 })
+    s.suno_jobs = []
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
+    d.turn(mut s)
+    s.answer(.Switched { folder: "/other", made: true, saved: true })
+    d.turn(mut s)
+    assert s.dialog == .None && s.question is .None && s.suno_jobs == []
+}
+
+test "a reading that was on its way does not bring the download button back" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    let before = s.bands.clone()
+    d.click(mut s, .Song { ix: 1 })
+    // A reading of the label is on its way, begun before the file was there.
+    s.jobs = []
+    s.read_again()
+    s.answer(.Downloaded { song: SLOW, about: arrived() })
+    // So the label is read once more, after it.
+    assert s.jobs.len() == 2 && s.jobs[1] is .Read { folder: _ }
+    s.answer(.Bands { bands: before.clone(), unreadable: 0, songs: 0 })
+    let after = before
+    after[0].songs[1].about = arrived()
+    s.answer(.Bands { bands: after, unreadable: 0, songs: 0 })
+    d.turn(mut s)
+    assert row_of(s, 1).sound == .Ready
+    // With no reading on its way, nothing is read.
+    s.jobs = []
+    s.answer(.Downloaded { song: SLOW, about: arrived() })
+    assert s.jobs.is_empty()
+}
+
+test "opening All songs reads the label again, and says nothing twice" {
+    let s = from_suno(.English)
+    s.page = .Roster
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    s.jobs = []
+    let bands = s.bands.clone()
+    s.answer(.Bands { bands: bands.clone(), unreadable: 1, songs: 0 })
+    assert s.notes.len() == 1
+    s.notes = []
+    d.click(mut s, .AllSongs)
+    // A sound that was deleted by hand meanwhile is seen.
+    assert s.jobs.len() == 1 && s.jobs[0] is .Read { folder: _ }
+    s.answer(.Bands { bands, unreadable: 1, songs: 0 })
+    assert s.notes.is_empty()
+}
+
+test "a second press does nothing while the download runs or its question waits" {
+    let s = from_suno(.English)
+    let _d = on_songs(mut s, WINDOW)
+    s.press_download(SLOW)
+    s.press_download(SLOW)
+    assert s.suno_jobs == [asked(false, .Wav)]
+    s.suno_jobs = []
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
+    s.press_download(SLOW)
+    assert s.suno_jobs == []
+}
+
+test "the question waits for an open menu and for the first start" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .Song { ix: 1 })
+    d.click(mut s, .FilterChip { ix: 0 })
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
+    d.turn(mut s)
+    assert s.dialog == .None
+    d.key(mut s, .Escape)
+    d.turn(mut s)
+    assert s.dialog == .Some(.Credit)
+    d.key(mut s, .Escape)
+
+    s.press_download(SLOW)
+    s.setup = true
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
+    assert !s.ask_next()
+    s.setup = false
+    assert s.ask_next()
+}
+
+test "only a song from Suno has a download button" {
+    let s = from_suno(.English)
+    s.bands[1].songs[0].about.sound = .None
+    s.bands[1].songs[0].about.page = .Some("https://example.invalid/x")
+    let _d = on_songs(mut s, WINDOW)
+    assert row_of(s, 1).sound == .Missing
+    assert s.song_row(Place { band: 1, song: 0 }).sound != .Missing && !s.can_use(Place { band: 1, song: 0 })
+}
+
+test "the keyboard does not move to another song when its row leaves the list" {
+    let s = from_suno(.English)
+    s.bands[0].songs[0].about.sound = .None
+    s.filter.missing = true
+    let d = on_songs(mut s, WINDOW)
+    d.focus_on(mut s, .Song { ix: 0 })
+    d.key(mut s, .Enter)
+    s.suno_jobs = []
+    let sound = library.Sound { path: "$PAPER/song.wav", format: .Some(.Wav), bytes: 1000, seconds: .Some(1) }
+    s.answer(.Downloaded { song: PAPER, about: library.About { source: .Some(.Suno), page: .Some("https://suno.com/song/song-1"), sound: .Some(sound), seconds: .Some(1) } })
+    d.turn(mut s)
+    // Its row is gone: the keyboard is on the switch that hid it, not on the next song.
+    assert s.focus == .Missing
+    d.key(mut s, .Enter)
+    assert s.suno_jobs == []
+}
+
+test "after the question, the keyboard is back on its song, also when a row above has left" {
+    let s = from_suno(.English)
+    s.bands[0].songs[0].about.sound = .None
+    s.bands[1].songs[0].about = library.About { source: .Some(.Suno), page: .Some("https://suno.com/song/song-3"), sound: .None, seconds: .None }
+    s.filter.missing = true
+    let d = on_songs(mut s, WINDOW)
+    d.focus_on(mut s, .Song { ix: 1 })
+    d.key(mut s, .Enter)
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
+    d.turn(mut s)
+    let sound = library.Sound { path: "$PAPER/song.wav", format: .Some(.Wav), bytes: 1000, seconds: .Some(1) }
+    s.answer(.Downloaded { song: PAPER, about: library.About { source: .Some(.Suno), page: .None, sound: .Some(sound), seconds: .None } })
+    d.turn(mut s)
+    d.key(mut s, .Escape)
+    d.turn(mut s)
+    assert s.focus == .Song { ix: 0 }
+}
+
+test "a screen reader hears the whole question about a credit" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .Song { ix: 1 })
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: true, version: "v1", mp3: false })
+    d.turn(mut s)
+    assert s.credit_words() == "Download for 1 credit? Downloading “Slow Morning” costs 1 of your 7 download credits. An earlier answer got lost. The first credit may already be spent."
+}

@@ -28,7 +28,7 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
                     .FolderPath => { v.describe_label(s.say(.PathTitle)); path_dialog(mut v, s, wide - pad * 2.0, pad) }
                     .FolderAsk => { v.describe_label(s.say(.FolderAsk)); folder_dialog(mut v, s, .FolderAsk, .FolderAskLine, .ChangeFolder, wide - pad * 2.0, pad) }
                     .FolderCreate => { v.describe_label(s.say(.FolderCreate)); folder_dialog(mut v, s, .FolderCreate, .FolderCreateLine, .CreateLabel, wide - pad * 2.0, pad) }
-                    .Credit => { v.describe_label(s.say(.CreditTitle)); credit_dialog(mut v, s, wide - pad * 2.0, pad) }
+                    .Credit => { v.describe_label(s.credit_words()); credit_dialog(mut v, s, wide - pad * 2.0, pad) }
                 }
             }
         }

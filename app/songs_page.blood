@@ -30,8 +30,7 @@ pub fn App.shown_songs(s: App) -> Vec<Place> {
 /// The name of the row of a song. It stays with the song when the list changes.
 pub fn row_key(folder: str) -> str { "song $folder" }
 
-/// Whether the row of a song has a button: only a song whose sound is on the computer can be used
-/// yet. Downloading comes with #112.
+/// Whether the row of a song has a button: its sound is on the computer, or can be downloaded.
 pub fn App.can_use(s: App, p: Place) -> bool {
     let about = s.bands[p.band].songs[p.song].about
     about.sound.is_some() || can_download(about)

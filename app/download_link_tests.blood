@@ -367,7 +367,7 @@ test "a yes that Suno clearly refused leaves no doubt, but does not take an olde
                 let busy: Answer = .DownloadFailed { song: song.clone(), problem: .Busy }
                 let refusal: suno_fake.Fault = .Status { code: 429, reason: "rate_limited", retry_after_s: .None }
                 suno_fake.Fake.fault("audio-download", .Slow { ms: 0 })
-                suno_fake.Fake.fault("audio-download", refusal.clone())
+                suno_fake.Fake.fault("audio-download", refusal)
                 assert ends(downloaded([get_yes(label, song, .Wav), get(label, song)])) == [busy.clone(), asks(song, "song-1", false)]
 
                 // A yes whose answers are lost, then one that is refused.

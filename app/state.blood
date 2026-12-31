@@ -204,6 +204,12 @@ pub struct App {
     pub loads: Vec<Load> = []
     /// What the question about a download credit is about, while it is open.
     pub question: Option<Question> = .None
+    /// How many readings of the label were asked for and have not answered yet.
+    pub reads: u64 = 0
+    /// What the last message about unreadable entries counted, so that reading the label again
+    /// does not repeat it.
+    pub told_unreadable: u64 = 0
+    pub told_songs: u64 = 0
     /// The place of the band that was opened last.
     pub last_band: u64 = 0
 
@@ -327,6 +333,7 @@ pub fn App.new(language: Language, move folder: str, move home: str, known: bool
         movement: Movement { now_ns, curve: look.d.motion.curve }
         look
         jobs: [Job.Read { folder: folder.clone() }]
+        reads: 1
         folder, home, known
         label: .Reading { since_ns: now_ns }
         draft: Draft { about: Area.new() }
@@ -529,28 +536,41 @@ priv fn App.sign(mut s: App) {
 /// Reads the label again.
 priv fn App.read(mut s: App) {
     s.label = .Reading { since_ns: s.movement.now_ns }
+    s.read_again()
+}
+
+/// Reads the label again while what is known of it stays on screen.
+pub fn App.read_again(mut s: App) {
+    s.reads += 1
     s.jobs.push(.Read { folder: s.folder.clone() })
 }
+
+// One reading of the label has answered.
+priv fn App.was_read(mut s: App) { s.reads -= std.num.min(s.reads, 1) }
 
 /// Takes what came back from the disk.
 pub fn App.answer(mut s: App, move a: Answer) {
     match move a {
         .Bands { bands, unreadable, songs } => {
+            s.was_read()
             s.bands = move bands
             s.forget_gone_band()
             s.tidy_loads()
             s.label = .Ready
             s.known = true
-            if unreadable > 0 { let _ = s.notify(.Warn, s.language.count(.UnreadableOne, .UnreadableMany, unreadable)) }
-            if songs > 0 { let _ = s.notify(.Warn, s.language.count(.UnreadableSongOne, .UnreadableSongMany, songs)) }
+            if unreadable > 0 && unreadable != s.told_unreadable { let _ = s.notify(.Warn, s.language.count(.UnreadableOne, .UnreadableMany, unreadable)) }
+            if songs > 0 && songs != s.told_songs { let _ = s.notify(.Warn, s.language.count(.UnreadableSongOne, .UnreadableSongMany, songs)) }
+            s.told_unreadable = unreadable
+            s.told_songs = songs
         }
         .Missing => {
+            s.was_read()
             s.drop_menu()
             s.bands = []
             s.tidy_loads()
             s.label = if s.known { .Missing } else { .Ready }
         }
-        .Broken => { s.drop_menu(); s.bands = []; s.tidy_loads(); s.label = .Broken }
+        .Broken => { s.was_read(); s.drop_menu(); s.bands = []; s.tidy_loads(); s.label = .Broken }
         .Signed { band } => {
             let text = s.language.fill(.Signed, "band", band.name)
             let folder = band.folder.clone()
@@ -621,6 +641,8 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.known = true
             s.bands = []
             s.tidy_loads()
+            s.told_unreadable = 0
+            s.told_songs = 0
             s.last_band = 0
             // What was searched for belongs to the other label.
             s.drop_menu()
@@ -672,7 +694,7 @@ pub fn App.follow(mut s: App, m: player.Moment, info: Option<player.SongInfo>) -
     s.deck.loaded_ms = loaded
     s.deck.complete = complete
     // The file can have been deleted by hand: the list is read again, and offers the download.
-    if problem != s.deck.problem && problem is .Some(.Unreadable { detail: _ }) && s.label is .Ready { s.jobs.push(.Read { folder: s.folder.clone() }) }
+    if problem != s.deck.problem && problem is .Some(.Unreadable { detail: _ }) && s.label is .Ready { s.read_again() }
     s.deck.problem = move problem
     !same || silent != told
 }
@@ -830,7 +852,11 @@ priv fn App.cancel(mut s: App) {
 priv fn App.act(mut s: App, spot: Spot) {
     match spot {
         .Roster => if !s.setup { s.show(.Roster) },
-        .AllSongs => if !s.setup { s.show(.Songs) },
+        .AllSongs => if !s.setup {
+            // A sound can have been deleted by hand since the label was read.
+            if !(s.page is .Songs) && s.label is .Ready { s.read_again() }
+            s.show(.Songs)
+        },
         .ClearFilters | .ClearFiltersHere => {
             s.filter = Filter {}
             s.turn_to_top()
