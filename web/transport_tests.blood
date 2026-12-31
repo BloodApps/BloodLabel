@@ -1,6 +1,6 @@
-namespace suno
+namespace web
 
-// These tests talk to a listener of a few lines instead of `suno_fake`, so that it can break the rules of HTTP.
+// These tests talk to a listener of a few lines instead of a whole fake server, so that it can break the rules of HTTP.
 
 priv struct Piece { text: str, pause_ms: i64 = 0 }
 
@@ -65,7 +65,7 @@ test "a request arrives with its headers and body, the answer comes back" {
         let port = std.sys.Net.local_port(l)?
         let (got, reply) = all {
             answer(l, [Piece { text: "HTTP/1.1 201 Created\r\nX-Example: a\r\nx-example: b\r\nContent-Length: 2\r\n\r\nok" }])?,
-            exchange(Request { post: true, headers: [("X-Example", "one"), ("Content-Type", "text/plain")], body: std.bytes.of_str("body"), ..local(port) }, 100)?
+            exchange(Request { method: .Post, headers: [("X-Example", "one"), ("Content-Type", "text/plain")], body: std.bytes.of_str("body"), ..local(port) }, 100)?
         }
         assert got.starts_with("POST /x HTTP/1.1\r\n")
         assert got.contains("\r\nX-Example: one\r\n")
@@ -191,9 +191,9 @@ test "an answer larger than allowed is refused" {
         let port = std.sys.Net.local_port(l)?
         let (_, large) = all {
             answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n123456789" }])?,
-            try { let _ = exchange(local(port), 8)?; Option<Error>.None } catch { e => .Some(e) }
+            try { let _ = exchange(local(port), 8)?; false } catch { TooLarge { max } => max == 8, _ => ? }
         }
-        assert large == .Some(.BadAnswer)
+        assert large
     }
 }
 
@@ -233,7 +233,7 @@ test "the 33rd request at once is refused, and closed or unknown ones are harmle
 @target(os: "linux")
 test "a certificate nobody signed is refused" {
     provide { std.sys.Host, std.tasks.PoolTasks, Curl } {
-        let dir = std.r#test.TempDir.with_prefix("suno-tls")?
+        let dir = std.r#test.TempDir.with_prefix("web-tls")?
         defer std.r#test.TempDir.close_quiet(move dir)
         let key = dir.join("key")?
         let cert = dir.join("cert")?

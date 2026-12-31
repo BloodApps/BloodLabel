@@ -59,7 +59,7 @@ priv fn show_state(view: std.sync.Mutex<Option<State>>, state: State) {
 }
 
 /// A token that works for the next minute. `failed` is one that the server refused.
-priv fn working_token(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, failed: Option<str>) -> str needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+priv fn working_token(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, failed: Option<str>) -> str needs { web.Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
     tokens.with { mut h =>
         load(site, mut h)
         let result = try token_or_new(site, mut h, failed)
@@ -73,7 +73,7 @@ priv fn is_usable(t: Tokens, failed: Option<str>, now: u64) -> bool {
     !refused && t.expires_s > now + EARLY_S
 }
 
-priv fn token_or_new(site: Site, mut h: Held, failed: Option<str>) -> str needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+priv fn token_or_new(site: Site, mut h: Held, failed: Option<str>) -> str needs { web.Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
     let now = now_s()
     let .Some(first) = h.tokens.clone() else { fail .SignedOut }
     if is_usable(first, failed, now) { return first.access.clone() }
@@ -128,7 +128,7 @@ priv fn forget(site: Site, mut h: Held) -> Option<secrets.Error> needs { secrets
 }
 
 /// Sends `request` with a token, and once more with a new one if the server refuses the first.
-priv fn authorized(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, request: Request, max: u64, reading: Reading) -> Answer needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+priv fn authorized(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, request: web.Request, max: u64, reading: Reading) -> web.Answer needs { web.Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
     let _ = check_address(site, request.url)?
     let token = working_token(site, tokens, view, .None)?
     let answer = read_answer(with_token(request, token), max, reading)?
@@ -137,7 +137,7 @@ priv fn authorized(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mute
     read_answer(with_token(request, next), max, reading)?
 }
 
-priv fn with_token(request: Request, token: str) -> Request {
+priv fn with_token(request: web.Request, token: str) -> web.Request {
     let r = request.clone()
     r.headers.push(("Authorization", "Bearer $token"))
     r

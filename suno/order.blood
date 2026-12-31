@@ -113,7 +113,7 @@ priv enum Attempt {
 }
 
 /// Sends the order until it is clear what happened, at most three times.
-priv fn send_order(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, dialect: std.sync.Mutex<Dialect>, stops: std.sync.Atomic<u64>, mut order: Order) -> Vec<str> needs { Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
+priv fn send_order(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, dialect: std.sync.Mutex<Dialect>, stops: std.sync.Atomic<u64>, mut order: Order) -> Vec<str> needs { web.Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
     let now = now_s()
     if now > order.created_s + ORDER_LIFE_S || order.created_s > now + 300 { fail .OrderTooOld }
     let before = stops.load(.SeqCst)
@@ -148,7 +148,7 @@ priv fn give_up(order: Order, why: Error) -> Vec<str> fails { Error } {
     fail why.clone()
 }
 
-priv fn try_order(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, dialect: std.sync.Mutex<Dialect>, order: Order) -> Attempt needs { Transport, secrets.Secrets, std.sys.Clock } {
+priv fn try_order(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex<Option<State>>, dialect: std.sync.Mutex<Dialect>, order: Order) -> Attempt needs { web.Transport, secrets.Secrets, std.sys.Clock } {
     match try call_tool(site, tokens, view, dialect, "audio-create", order.arguments, site.create_ms, true) {
         .Ok(v) => {
             let ids = created_ids(v)

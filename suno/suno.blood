@@ -120,7 +120,7 @@ pub shareable service Suno {
 }
 
 /// Talks to the Suno of `site`.
-pub layer Suno.Live(site: Site): Suno needs { Transport, Browser, secrets.Secrets, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs } {
+pub layer Suno.Live(site: Site): Suno needs { web.Transport, web.Browser, secrets.Secrets, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs } {
     let tokens: std.sync.Mutex<Held> = new_held()
     let view: std.sync.Mutex<Option<State>> = new_view()
     let dialect: std.sync.Mutex<Dialect> = new_dialect()
@@ -170,7 +170,7 @@ pub layer Suno.Live(site: Site): Suno needs { Transport, Browser, secrets.Secret
 
     fn stop() {
         let _ = stops.fetch_add(1, .SeqCst)
-        Transport.stop_all()
+        web.Transport.stop_all()
     }
 
     fn stop_sign_in() { let _ = stops.fetch_add(1, .SeqCst) }
@@ -221,9 +221,9 @@ pub layer Suno.Live(site: Site): Suno needs { Transport, Browser, secrets.Secret
 
     fn try_stream(id: str) -> StreamCheck fails { Error } {
         let origin = check_address(site, site.server)?.origin
-        let request = Request { url: "$origin/v0/audio/${checked_id(id)?}/stream", plain: site.local, connect_ms: site.connect_ms, total_ms: site.tool_ms }
+        let request = web.Request { url: "$origin/v0/audio/${checked_id(id)?}/stream", plain: site.local, connect_ms: site.connect_ms, total_ms: site.tool_ms }
         let answer = authorized(site, tokens, view, request, 65536, .Start)?
-        StreamCheck { status: answer.status, content_type: header(answer.headers, "content-type") ?? "" }
+        StreamCheck { status: answer.status, content_type: web.header(answer.headers, "content-type") ?? "" }
     }
 }
 
