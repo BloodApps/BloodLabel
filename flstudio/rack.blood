@@ -341,7 +341,7 @@ priv fn write_parameter(mut s: Session, w: Watch, of: Plugin, index: u32, value:
     let before = next_number(mut a)?
     let last = before
     // The 0 is for no pickup: the value counts at once.
-    change(mut s.link, w, plugin_call_with("setParamValue", [.Num(value), .Int(index.to_i64())], of, [.Int(0)]), s.project)?
+    change(mut s.link, w, plugin_call_with("setParamValue", [.Num(value), .Int(index.to_i64())], of, [.Int(0)]), s.loads)?
     let start = now_ms()
     loop {
         let b = ask_one(mut s, w, reading)?

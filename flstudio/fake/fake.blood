@@ -112,6 +112,8 @@ pub enum Setting {
     NeverStarted,
     /// Whether opened projects have a song title, which the window then shows instead of the file.
     Title { hides_name: bool },
+    /// FL Studio does not tell the script when it loads a project.
+    NoLoadEvents,
     /// How long FL Studio needs from now on until it answers after a start, and to open a project.
     Loading { ms: u64 },
     /// How long it takes to save a project, and to end after the window was asked to close.
@@ -279,7 +281,7 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
     fn set(what: Setting) {
         let now = std.sys.Clock.now()
         state.with { mut s => match what {
-            .Waits { .. } | .Api { .. } | .Track { .. } | .Pattern { .. } | .Channel { .. } | .Plugin { .. } | .Title { .. } | .Loading { .. } | .Slow { .. } | .Window { .. } | .NoWindows | .CountsBeats => {
+            .Waits { .. } | .Api { .. } | .Track { .. } | .Pattern { .. } | .Channel { .. } | .Plugin { .. } | .Title { .. } | .Loading { .. } | .Slow { .. } | .Window { .. } | .NoWindows | .CountsBeats | .NoLoadEvents => {
                 adjust(mut s.fresh, what, now)
                 for i in 0..s.programs.len() { adjust(mut s.programs[i].fl, what, now) }
             }
@@ -538,6 +540,7 @@ priv fn adjust(mut fl: Studio, what: Setting, now: u64) {
         }
         .Window { title } => fl.windows.push(title.clone()),
         .NoWindows => fl.hidden = true,
+        .NoLoadEvents => fl.silent_loads = true,
         .CountsBeats => fl.counts_beats = true,
         _ => {}
     }
@@ -588,6 +591,7 @@ priv fn start_ours(mut s: State, token: Option<str>, file: Option<str>, saved: b
 priv fn user_opens(mut s: State, title: str) {
     for i in 0..s.programs.len() {
         s.programs[i].fl.title = "$title - FL Studio"
+        count_load(mut s.programs[i].fl)
         s.programs[i].fl.changed = false
         s.programs[i].file = .None
         s.programs[i].saved_at = .None
@@ -621,8 +625,11 @@ priv fn take_project(mut fl: Studio, from: Studio) {
     fl.tempo = from.tempo
 }
 
+priv fn count_load(mut fl: Studio) { if !fl.silent_loads { fl.loads += 1 } }
+
 priv fn open_project(mut fl: Studio, name: str, dialog: Option<str>, now: u64) {
     fl.title = if fl.hides_name { "Example title - FL Studio" } else { "$name - FL Studio" }
+    count_load(mut fl)
     fl.changed = false
     fl.loads_until = now + fl.loading_ms * 1_000_000
     if dialog is .Some(title) { shows_dialog(mut fl, title) }
@@ -937,8 +944,8 @@ priv fn numbers_in(json: str) -> (u64, u64) {
     (i, hi)
 }
 
-/// Only a change names its project.
+/// Only a change names the load of its project.
 priv fn is_change(json: str) -> bool {
     let v = std.json.Value.parse(json) ?? std.json.Value.Null
-    v.get_view("p").is_some()
+    v.get_view("l").is_some()
 }

@@ -52,6 +52,7 @@ CHANGES = {
 last = None  # the last number, None after a start
 reply = ""   # its answer, None while it still runs
 waiting = deque(maxlen=8)  # messages that nobody has looked at yet, each with the time it came
+loads = 0    # how often FL Studio has begun to load a project since the script started
 
 
 def dump(value):
@@ -64,12 +65,6 @@ def cut(value, size):
         while len(dump(value)) > size:
             value = value[:-1]
     return value
-
-
-# A part of the title is not enough: the user can have saved the project under a similar name.
-def shows(project):
-    title = ui.getProgTitle()
-    return title == project or title.startswith(project + " - FL Studio")
 
 
 def save():
@@ -92,7 +87,7 @@ def hello(number):
     return dump({
         "i": 0, "hi": number, "last": before, "api": general.getVersion(), "fl": cut(ui.getVersion(), 100),
         "safe": int(general.safeToEdit()), "changed": int(general.getChangedFlag()),
-        "title": cut(ui.getProgTitle(), 900), "form": cut(ui.getFocusedFormCaption(), 700),
+        "loads": loads, "form": cut(ui.getFocusedFormCaption(), 700),
     })
 
 
@@ -104,7 +99,8 @@ def run(number, order):
         return dump({"i": number, "no": "call"})
     if not general.safeToEdit():
         return dump({"i": number, "no": "wait"})
-    if change and (not order.get("p") or not shows(order["p"])):
+    # The app names the load after which its project was open. Since then another one can have come.
+    if change and order.get("l") != loads:
         return dump({"i": number, "no": "project"})
     results = []
     for at, c in enumerate(calls):
@@ -152,6 +148,14 @@ def OnSysEx(event):
             waiting.append((time.monotonic(), message[9:-1]))
     except Exception:
         pass  # An exception that leaves this function can stop the script.
+
+
+# The name of the project does not reach a script: the title that FL Studio gives it has only the name
+# of the program. So the script counts the loads instead.
+def OnProjectLoad(status):
+    global loads
+    if status == midi.PL_Start:
+        loads += 1
 
 
 # FL Studio calls this on its main thread, about 20 times a second. It may stop while a dialog is open.

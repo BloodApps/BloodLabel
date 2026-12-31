@@ -10,7 +10,7 @@ priv fn drop_shown(move shown: std.sync.Mutex<Shown>) { let _ = std.sync.Mutex.i
 priv fn start(w: Watch, limits: Limits) -> Link needs { Midi, std.sys.Clock, std.sys.Random } fails { Error, MidiError } {
     let link = new_link(Midi.open()?, limits)
     let hello = greet(mut link, w)?
-    assert hello.safe && hello.title.contains(P) && hello.api == 46
+    assert hello.safe && hello.loads == 0 && hello.api == 46
     link
 }
 
@@ -32,7 +32,7 @@ test "values are read and set" {
         defer drop_shown(move shown)
         let w = Watch { shown, before: 0, silent_ms: 200 }
         let link = start(w, Limits.short())?
-        change(mut link, w, volume(1, 0.7), P)?
+        change(mut link, w, volume(1, 0.7), 0)?
         let values = read(mut link, w, [Call { name: "mixer.getTrackVolume", args: [.Int(1)] }, name(2)])?
         assert values.len() == 2 && values[0].as_f64() == .Some(0.7) && values[1].as_str() == .Some("Insert 2")
         assert read(mut link, w, [])?.is_empty()
@@ -47,7 +47,7 @@ test "a lost order runs once" {
         let w = Watch { shown, before: 0, silent_ms: 200 }
         let link = start(w, Limits.short())?
         flstudio_fake.Fake.fault(.LoseOrder)
-        change(mut link, w, volume(1, 0.7), P)?
+        change(mut link, w, volume(1, 0.7), 0)?
         assert ran("mixer.setTrackVolume") == 1 && volume_of(1) == 0.7
     }
 }
@@ -60,7 +60,7 @@ test "a lost answer does not run the order twice" {
         let link = start(w, Limits.short())?
         flstudio_fake.Fake.fault(.LoseAnswer)
         let before = flstudio_fake.Fake.world().orders
-        change(mut link, w, volume(1, 0.7), P)?
+        change(mut link, w, volume(1, 0.7), 0)?
         assert ran("mixer.setTrackVolume") == 1
         // It did arrive twice.
         assert flstudio_fake.Fake.world().orders == before + 2
@@ -74,8 +74,8 @@ test "a late copy of an old order is refused" {
         let w = Watch { shown, before: 0, silent_ms: 200 }
         let link = start(w, Limits.short())?
         flstudio_fake.Fake.fault(.LateCopy)
-        change(mut link, w, volume(1, 0.7), P)?
-        change(mut link, w, volume(1, 0.3), P)?
+        change(mut link, w, volume(1, 0.7), 0)?
+        change(mut link, w, volume(1, 0.3), 0)?
         let _ = read(mut link, w, [name(1)])?
         assert flstudio_fake.Fake.world().orders == 4
         assert ran("mixer.setTrackVolume") == 2 && volume_of(1) == 0.3
@@ -90,9 +90,9 @@ test "an order that ran late is not run again" {
         let limits = Limits.short()
         let link = start(w, limits)?
         flstudio_fake.Fake.fault(.Hang { ms: limits.order_ms + 50 })
-        assert (try change(mut link, w, volume(1, 0.7), P)) == .Err(.Unknown)
+        assert (try change(mut link, w, volume(1, 0.7), 0)) == .Err(.Unknown)
         assert ran("mixer.setTrackVolume") == 0
-        change(mut link, w, volume(2, 0.3), P)?
+        change(mut link, w, volume(2, 0.3), 0)?
         assert ran("mixer.setTrackVolume") == 2
         assert volume_of(1) == 0.7 && volume_of(2) == 0.3
         assert std.sys.Clock.now() >= limits.order_ms * 1_000_000
@@ -108,9 +108,9 @@ test "an order that never arrived does not lend its number to the next one" {
         // Every copy of the first order gets lost, but one of them comes back later.
         for _ in 0..3 { flstudio_fake.Fake.fault(.LoseOrder) }
         flstudio_fake.Fake.fault(.LateOrder)
-        assert (try change(mut link, w, volume(1, 0.7), P)) == .Err(.Unknown)
-        change(mut link, w, volume(2, 0.3), P)?
-        change(mut link, w, volume(2, 0.4), P)?
+        assert (try change(mut link, w, volume(1, 0.7), 0)) == .Err(.Unknown)
+        change(mut link, w, volume(2, 0.3), 0)?
+        change(mut link, w, volume(2, 0.4), 0)?
         assert volume_of(1) == 0.8 && volume_of(2) == 0.4
         assert ran("mixer.setTrackVolume") == 2
     }
@@ -126,7 +126,7 @@ test "a hanging FL Studio is reported and comes back" {
         flstudio_fake.Fake.fault(.Hang { ms: 5 * limits.order_ms })
         assert (try read(mut link, w, [name(1)])).err() == .Some(.NotAnswering)
         // The last order is not settled, so the change is not even sent.
-        assert (try change(mut link, w, volume(1, 0.7), P)) == .Err(.NotAnswering)
+        assert (try change(mut link, w, volume(1, 0.7), 0)) == .Err(.NotAnswering)
         std.sys.Clock.sleep(std.time.millis((4 * limits.order_ms).to_i64()))
         assert read(mut link, w, [name(1)])?[0].as_str() == .Some("Insert 1")
         assert ran("mixer.setTrackVolume") == 0
@@ -141,10 +141,10 @@ test "orders are repeated after 250 ms, 1 s and 3 s and given up after 8 s" {
         let link = start(w, Limits {})?
         let start = std.sys.Clock.now()
         for _ in 0..3 { flstudio_fake.Fake.fault(.LoseOrder) }
-        change(mut link, w, volume(1, 0.7), P)?
+        change(mut link, w, volume(1, 0.7), 0)?
         assert (std.sys.Clock.now() - start) / 1_000_000 == 3000
         for _ in 0..4 { flstudio_fake.Fake.fault(.LoseOrder) }
-        assert (try change(mut link, w, volume(1, 0.6), P)) == .Err(.Unknown)
+        assert (try change(mut link, w, volume(1, 0.6), 0)) == .Err(.Unknown)
         assert (std.sys.Clock.now() - start) / 1_000_000 == 11000
         assert ran("mixer.setTrackVolume") == 1
     }
@@ -157,10 +157,10 @@ test "a full queue counts as a lost message" {
         let w = Watch { shown, before: 0, silent_ms: 200 }
         let link = start(w, Limits.short())?
         flstudio_fake.Fake.fault(.QueueFull)
-        change(mut link, w, volume(1, 0.7), P)?
+        change(mut link, w, volume(1, 0.7), 0)?
         for _ in 0..4 { flstudio_fake.Fake.fault(.QueueFull) }
-        assert (try change(mut link, w, volume(1, 0.6), P)) == .Err(.Unknown)
-        change(mut link, w, volume(1, 0.5), P)?
+        assert (try change(mut link, w, volume(1, 0.6), 0)) == .Err(.Unknown)
+        change(mut link, w, volume(1, 0.5), 0)?
         assert ran("mixer.setTrackVolume") == 2 && volume_of(1) == 0.5
     }
 }
@@ -172,10 +172,10 @@ test "a restarted script does not run the open order" {
         let w = Watch { shown, before: 0, silent_ms: 200 }
         let link = start(w, Limits.short())?
         flstudio_fake.Fake.fault(.ScriptRestarts)
-        assert (try change(mut link, w, volume(1, 0.7), P)) == .Err(.Unknown)
+        assert (try change(mut link, w, volume(1, 0.7), 0)) == .Err(.Unknown)
         assert ran("mixer.setTrackVolume") == 1
         // It goes on by itself, and a read that meets a restart is simply repeated.
-        change(mut link, w, volume(1, 0.3), P)?
+        change(mut link, w, volume(1, 0.3), 0)?
         flstudio_fake.Fake.fault(.ScriptRestarts)
         assert read(mut link, w, [name(1)])?.len() == 1
         assert ran("mixer.setTrackVolume") == 2 && volume_of(1) == 0.3
@@ -202,7 +202,7 @@ test "a cut answer counts as lost" {
         let w = Watch { shown, before: 0, silent_ms: 200 }
         let link = start(w, Limits.short())?
         flstudio_fake.Fake.fault(.Cut)
-        change(mut link, w, volume(1, 0.7), P)?
+        change(mut link, w, volume(1, 0.7), 0)?
         assert ran("mixer.setTrackVolume") == 1
     }
 }
@@ -219,9 +219,9 @@ test "foreign and forged messages change nothing" {
         flstudio_fake.Fake.fault(.Foreign { message: frame("{\"i\":${link.number + 1},\"r\":[\"forged\"]}")? })
         assert read(mut link, w, [name(1)])?[0].as_str() == .Some("Insert 1")
         // Before the first hello nobody can know which number it has.
-        flstudio_fake.Fake.fault(.Foreign { message: frame("{\"i\":0,\"hi\":1,\"last\":1,\"api\":46,\"safe\":1,\"title\":\"forged\",\"form\":\"\"}")? })
+        flstudio_fake.Fake.fault(.Foreign { message: frame("{\"i\":0,\"hi\":1,\"last\":1,\"api\":46,\"safe\":1,\"loads\":7,\"form\":\"\"}")? })
         let other = new_link(Midi.open()?, Limits.short())
-        assert greet(mut other, w)?.title.contains(P)
+        assert greet(mut other, w)?.loads == 0
     }
 }
 
@@ -253,10 +253,10 @@ test "the longest answer fits" {
         let longest = std.text.repeat("🎹", 128)
         flstudio_fake.Fake.set(.Track { index: 1, name: "${longest}more", volume: 0.8 })
         for value in read(mut link, w, [name(1), name(1), name(1)])? { assert value.as_str() == .Some(longest.clone()) }
-        // In a window's title, too, and in both at once.
+        // In a window's title, too.
         flstudio_fake.Fake.set(.Waits { ms: 0, window: longest.clone() })
-        flstudio_fake.Fake.user(.OpensProject { title: "$P$longest" })
-        assert greet(mut link, w)?.title.contains(P)
+        let form = greet(mut link, w)?.form
+        assert !form.is_empty() && longest.starts_with(form)
         assert flstudio_fake.Fake.world().longest <= 2048
     }
 }
@@ -268,7 +268,7 @@ test "texts with umlauts, quotes and an emoji survive" {
         let w = Watch { shown, before: 0, silent_ms: 200 }
         let link = start(w, Limits.short())?
         for text in ["Bäßchen \"süß\" 🎹", "back\\slash 'and' $$dollar", "日本", ""] {
-            change(mut link, w, Call { name: "mixer.setTrackName", args: [.Int(1), .Text(text.clone())] }, P)?
+            change(mut link, w, Call { name: "mixer.setTrackName", args: [.Int(1), .Text(text.clone())] }, 0)?
             assert flstudio_fake.Fake.world().tracks[1].name == text
             assert read(mut link, w, [name(1)])?[0].as_str() == .Some(text.clone())
         }
@@ -283,7 +283,7 @@ test "not a number is refused" {
         let w = Watch { shown, before: 0, silent_ms: 200 }
         let link = start(w, Limits.short())?
         for value in [std.f64.NAN, std.f64.INFINITY, std.f64.NEG_INFINITY] {
-            assert (try change(mut link, w, volume(1, value), P)) == .Err(.BadValue { field: "mixer.setTrackVolume" })
+            assert (try change(mut link, w, volume(1, value), 0)) == .Err(.BadValue { field: "mixer.setTrackVolume" })
         }
         assert flstudio_fake.Fake.world().orders == 0
         flstudio_fake.Fake.set(.Track { index: 1, name: "", volume: std.f64.NAN })
@@ -299,8 +299,7 @@ test "a value that does not fit into a message is refused" {
         let w = Watch { shown, before: 0, silent_ms: 200 }
         let link = start(w, Limits.short())?
         let call = Call { name: "mixer.setTrackName", args: [.Int(1), .Text(std.text.repeat("ä", 400))] }
-        assert (try change(mut link, w, call, P)) == .Err(.BadValue { field: "mixer.setTrackName" })
-        assert (try change(mut link, w, volume(1, 0.7), "")) == .Err(.BadValue { field: "project" })
+        assert (try change(mut link, w, call, 0)) == .Err(.BadValue { field: "mixer.setTrackName" })
         assert flstudio_fake.Fake.world().orders == 0
     }
 }
@@ -312,7 +311,7 @@ test "a call outside the list is refused" {
         let w = Watch { shown, before: 0, silent_ms: 200 }
         let link = start(w, Limits.short())?
         for bad in ["os.system", "mixer.soloTrack", "transport.globalTransport", "__import__"] {
-            assert (try change(mut link, w, Call { name: bad.clone(), args: [] }, P)) == .Err(.Refused { what: bad.clone() })
+            assert (try change(mut link, w, Call { name: bad.clone(), args: [] }, 0)) == .Err(.Refused { what: bad.clone() })
         }
         // Reading cannot change anything, not even next to something that may be read.
         assert (try read(mut link, w, [name(1), volume(1, 0.1)])).err() == .Some(.Refused { what: "mixer.getTrackName" })
@@ -328,10 +327,10 @@ test "an error of FL Studio names the function and not its text" {
         let w = Watch { shown, before: 0, silent_ms: 200 }
         let link = start(w, Limits.short())?
         flstudio_fake.Fake.fault(.Raises { call: "mixer.setTrackVolume" })
-        assert (try change(mut link, w, volume(1, 0.7), P)) == .Err(.Refused { what: "mixer.setTrackVolume: TypeError" })
-        assert (try change(mut link, w, volume(9999, 0.7), P)) == .Err(.Refused { what: "mixer.setTrackVolume: TypeError" })
+        assert (try change(mut link, w, volume(1, 0.7), 0)) == .Err(.Refused { what: "mixer.setTrackVolume: TypeError" })
+        assert (try change(mut link, w, volume(9999, 0.7), 0)) == .Err(.Refused { what: "mixer.setTrackVolume: TypeError" })
         // The next order is not held up by it.
-        change(mut link, w, volume(1, 0.7), P)?
+        change(mut link, w, volume(1, 0.7), 0)?
         assert volume_of(1) == 0.7
     }
 }
@@ -343,7 +342,7 @@ test "another project is not changed" {
         let w = Watch { shown, before: 0, silent_ms: 200 }
         let link = start(w, Limits.short())?
         flstudio_fake.Fake.user(.OpensProject { title: "Example project" })
-        assert (try change(mut link, w, volume(1, 0.7), P)) == .Err(.NotOurs { whose: .TakenOver })
+        assert (try change(mut link, w, volume(1, 0.7), 0)) == .Err(.NotOurs { whose: .TakenOver })
         assert ran("mixer.setTrackVolume") == 0
     }
 }
@@ -357,10 +356,10 @@ test "an order waits for a dialog, but not for ever" {
         let link = start(w, limits)?
         flstudio_fake.Fake.set(.IdlesInDialogs)
         flstudio_fake.Fake.set(.Waits { ms: limits.order_ms / 2, window: "Example dialog" })
-        change(mut link, w, volume(1, 0.7), P)?
+        change(mut link, w, volume(1, 0.7), 0)?
         assert ran("mixer.setTrackVolume") == 1
         flstudio_fake.Fake.set(.Waits { ms: 1_000_000, window: "Example dialog" })
-        assert (try change(mut link, w, volume(1, 0.3), P)) == .Err(.Blocked { window: "Example dialog" })
+        assert (try change(mut link, w, volume(1, 0.3), 0)) == .Err(.Blocked { window: "Example dialog" })
         assert (try read(mut link, w, [name(1)])).err() == .Some(.Blocked { window: "Example dialog" })
         assert ran("mixer.setTrackVolume") == 1 && ran("mixer.getTrackName") == 0
     }
@@ -384,7 +383,7 @@ test "closed ports are an error, and nothing is claimed about an order" {
         let w = Watch { shown, before: 0, silent_ms: 200 }
         let link = start(w, Limits.short())?
         Midi.close(link.id)
-        assert (try change(mut link, w, volume(1, 0.7), P)) == .Err(.NoMidi { why: .Closed })
+        assert (try change(mut link, w, volume(1, 0.7), 0)) == .Err(.NoMidi { why: .Closed })
         assert (try read(mut link, w, [name(1)])).err() == .Some(.NoMidi { why: .Closed })
     }
 }
@@ -400,14 +399,14 @@ test "an FL Studio that looks at messages only now and then keeps up" {
         let calls: Vec<Call> = []
         for i in 0..400 { calls.push(name((i % 100).to_i64())) }
         assert read(mut link, w, calls)?.len() == 400
-        for i in 0..10 { change(mut link, w, volume(1, i.to_f64() / 10.0), P)? }
+        for i in 0..10 { change(mut link, w, volume(1, i.to_f64() / 10.0), 0)? }
         assert ran("mixer.setTrackVolume") == 10 && volume_of(1) == 0.9
         // About one look for each message.
         assert (std.sys.Clock.now() - since) / 1_000_000 <= 2000
         // Nothing was sent twice because of the waiting.
         flstudio_fake.Fake.set(.Idle { ms: 700 })
-        change(mut link, w, volume(2, 0.5), P)?
-        change(mut link, w, volume(2, 0.6), P)?
+        change(mut link, w, volume(2, 0.5), 0)?
+        change(mut link, w, volume(2, 0.6), 0)?
         assert ran("mixer.setTrackVolume") == 12 && volume_of(2) == 0.6
     }
 }
@@ -422,10 +421,10 @@ test "an order that was given up does not run once FL Studio has time again" {
         // It looks once, and not again until long after the order was given up.
         flstudio_fake.Fake.set(.Idle { ms: 2 * limits.order_ms })
         let _ = read(mut link, w, [name(1)])?
-        assert (try change(mut link, w, volume(1, 0.7), P)) == .Err(.Unknown)
+        assert (try change(mut link, w, volume(1, 0.7), 0)) == .Err(.Unknown)
         std.sys.Clock.sleep(std.time.millis((2 * limits.order_ms).to_i64()))
         flstudio_fake.Fake.set(.Idle { ms: 0 })
-        change(mut link, w, volume(2, 0.3), P)?
+        change(mut link, w, volume(2, 0.3), 0)?
         assert ran("mixer.setTrackVolume") == 1 && volume_of(1) == 0.8 && volume_of(2) == 0.3
     }
 }
@@ -437,7 +436,7 @@ test "an echo of our own messages is no FL Studio" {
         let w = Watch { shown, before: 0, silent_ms: 200 }
         flstudio_fake.Fake.set(.Echo)
         let link = start(w, Limits.short())?
-        change(mut link, w, volume(1, 0.7), P)?
+        change(mut link, w, volume(1, 0.7), 0)?
         assert read(mut link, w, [name(1)])?[0].as_str() == .Some("Insert 1")
         assert ran("mixer.setTrackVolume") == 1
     }

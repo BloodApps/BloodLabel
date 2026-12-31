@@ -19,7 +19,7 @@ test "the fake knows this version of the script" {
     assert names("READS") == READS.to_vec()
     assert names("CHANGES") == CHANGES.to_vec()
     // Whoever changes the script changes `script.blood` next to this file, too, and then this line.
-    assert flstudio.script_hash() == "28b2ec91a77e2134e6f250afa9fe13076d2e9ae0a3e903739a5cd1f62e79acf4"
+    assert flstudio.script_hash() == "99f73bbb9f75574c05e1760eb468dba174d6991f97beb81255a0eef6f0527222"
 }
 
 /// The answer to one message, as JSON.
@@ -30,7 +30,7 @@ priv fn ask(mut s: Script, mut fl: Studio, json: str) -> str {
     flstudio.unframe(reply) ?? "no frame"
 }
 
-priv fn set_volume(number: u64, value: str) -> str { "{\"i\":$number,\"p\":\"$PROJECT\",\"do\":[[\"mixer.setTrackVolume\",1,$value]]}" }
+priv fn set_volume(number: u64, value: str) -> str { "{\"i\":$number,\"l\":0,\"do\":[[\"mixer.setTrackVolume\",1,$value]]}" }
 
 test "a new script takes orders only after a hello" {
     let s = Script {}
@@ -66,26 +66,23 @@ test "a change is one call" {
     let fl = new_studio()
     let _ = ask(mut s, mut fl, "{\"i\":0,\"hi\":1}")
     let one = "[\"mixer.setTrackVolume\",1,0.1]"
-    assert ask(mut s, mut fl, "{\"i\":2,\"p\":\"$PROJECT\",\"do\":[$one,$one]}") == "{\"i\":2,\"no\":\"call\"}"
-    assert ask(mut s, mut fl, "{\"i\":3,\"p\":\"$PROJECT\",\"do\":[$one,[\"mixer.getTrackCount\"]]}") == "{\"i\":3,\"no\":\"call\"}"
+    assert ask(mut s, mut fl, "{\"i\":2,\"l\":0,\"do\":[$one,$one]}") == "{\"i\":2,\"no\":\"call\"}"
+    assert ask(mut s, mut fl, "{\"i\":3,\"l\":0,\"do\":[$one,[\"mixer.getTrackCount\"]]}") == "{\"i\":3,\"no\":\"call\"}"
     assert fl.calls.is_empty()
 }
 
-test "a change needs our project" {
+test "a change needs the load of our project" {
     let s = Script {}
     let fl = new_studio()
     let _ = ask(mut s, mut fl, "{\"i\":0,\"hi\":1}")
     let change = "\"do\":[[\"mixer.setTrackVolume\",1,0.1]]}"
     assert ask(mut s, mut fl, "{\"i\":2,$change") == "{\"i\":2,\"no\":\"project\"}"
-    assert ask(mut s, mut fl, "{\"i\":3,\"p\":\"\",$change") == "{\"i\":3,\"no\":\"project\"}"
-    assert ask(mut s, mut fl, "{\"i\":4,\"p\":\"another\",$change") == "{\"i\":4,\"no\":\"project\"}"
-    // A name that only contains ours is that of another file.
-    for title in ["My $PROJECT - FL Studio", "BloodLabel-00000001 final.flp - FL Studio", "$PROJECT.flp - FL Studio", "BloodLabel-00000001 - FL Studio"] {
-        fl.title = title.clone()
-        assert ask(mut s, mut fl, "{\"i\":0,\"hi\":4}").contains("title")
-        let number = (s.last ?? 0) + 1
-        assert ask(mut s, mut fl, "{\"i\":$number,\"p\":\"$PROJECT\",$change") == "{\"i\":$number,\"no\":\"project\"}"
-    }
+    assert ask(mut s, mut fl, "{\"i\":3,\"l\":\"0\",$change") == "{\"i\":3,\"no\":\"project\"}"
+    assert ask(mut s, mut fl, "{\"i\":4,\"l\":1,$change") == "{\"i\":4,\"no\":\"project\"}"
+    // Another project is loaded.
+    fl.loads = 1
+    assert ask(mut s, mut fl, "{\"i\":0,\"hi\":4}").contains("\"loads\":1")
+    assert ask(mut s, mut fl, "{\"i\":5,\"l\":0,$change") == "{\"i\":5,\"no\":\"project\"}"
     assert fl.calls.is_empty()
 }
 
@@ -95,7 +92,7 @@ test "a message waits until FL Studio has time, and not for ever" {
     let s = Script {}
     let fl = new_studio()
     let _ = ask(mut s, mut fl, "{\"i\":0,\"hi\":7}")
-    let set = "\"p\":\"$PROJECT\",\"do\":[[\"mixer.setTrackVolume\",1,0.1]]}"
+    let set = "\"l\":0,\"do\":[[\"mixer.setTrackVolume\",1,0.1]]}"
     put(mut s, "{\"i\":8,\"w\":100,$set", 1000)
     put(mut s, "{\"i\":9,\"w\":100,$set", 1050)
     assert fl.calls.is_empty()

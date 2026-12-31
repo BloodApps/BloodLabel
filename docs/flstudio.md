@@ -105,7 +105,10 @@ BloodLabel drives only an FL Studio that it has started itself. `Studio.start` d
 4. It looks again: every FL Studio that runs must have the token of this session in the variable `BLOODLABEL_FL`.
 5. It starts the program once more with the path of the copy. FL Studio hands that to the one that runs. If nothing happens for ten seconds, it does this a second time.
 
-From then on the title of FL Studio's window must begin with the file name of the copy. If another project is opened there, BloodLabel does not touch it any more (`TakenOver`).
+From then on two things must hold, or BloodLabel does not touch that FL Studio any more (`TakenOver`):
+
+- The title of its window begins with the file name of the copy. BloodLabel reads it through X11, because the title that FL Studio gives its script has only the name of the program.
+- FL Studio has not begun to load another project. The script counts that with `OnProjectLoad`, and it refuses a change that was made for an earlier load. If FL Studio does not tell the script about loading the copy, the start fails.
 
 The title does not show the folder, so it looks the same after File > Save As with the same name in another folder. BloodLabel notices that in another way: FL Studio says that all changes are saved, but the copy in `work/` has not changed. That is `TakenOver`, too. It stays until FL Studio is closed, even if the title fits again, so that BloodLabel does not write into a file of the user. A gap is left, see [What is not protected](#what-is-not-protected).
 
@@ -146,7 +149,7 @@ The window is found through X11. That also works on a Wayland desktop, because W
 ## What is not protected
 
 - A program that runs as the same user can change the script, `setup.json` or the settings, and can send messages to the MIDI ports. BloodLabel compares the script only when it checks the setup.
-- Between a look and the change after it lies a short moment. If another project is opened just then, the script refuses the order, because the title is another one. If ours is saved under the same name in another folder just then, one order can still arrive there.
+- Between a look and the change after it lies a short moment. If another project is opened just then, the script refuses the order, because a load has been counted. If ours is saved under the same name in another folder just then, one order can still arrive there.
 - **File > Save As with the same name while FL Studio marks nothing as changed is not noticed.** The title shows no folder, and no mark goes away. BloodLabel then goes on in the user's file. Right after a change, before BloodLabel has looked again, it is the same. Only a `save` finds out, because the copy in `work/` does not change, but by then it has written to that file. So the app should say that a project named `BloodLabel-...` belongs to it, and offer its own way to save a copy.
 - The mark that shows whose FL Studio runs is a variable of the process. It protects against mistakes, not against a program that copies it.
 
@@ -154,7 +157,7 @@ The window is found through X11. That also works on a Wayland desktop, because W
 
 Only the real FL Studio can show these. The tour answers those of the first list by itself:
 
-- Whether the title of the window has the name of the copy, also while it plays and after changes.
+- Whether the title of the window has the name of the copy also while it plays and after changes, and whether File > New counts as a load.
 - Whether all processes of FL Studio show the token, and how long the start takes.
 - Whether the length of a pattern is counted in steps, and whether tempo 120.5 comes back as 120.5.
 - Whether the values of parameters come as texts, and how long many parameters, 500 mixer tracks and saving take.

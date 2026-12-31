@@ -91,7 +91,7 @@ priv fn write_transport(mut s: Session, w: Watch, wish: TransportChange) -> Tran
         let go = fl_call("transport.setSongPos", [.Num(position)])
         if is_playing(mut s, w)? {
             // It moves on at once, so there is nothing to compare.
-            change(mut s.link, w, go, s.project)?
+            change(mut s.link, w, go, s.loads)?
         } else {
             // FL Studio takes the tick before it. The shortest pattern of one bar has 384.
             settle(mut s, w, "position", go, fl_call("transport.getSongPos", []), near(position, 0.003))?
