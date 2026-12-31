@@ -1,0 +1,35 @@
+--- a/native_activity.c	2026-12-31 01:14:36.011985647 +0000
++++ b/native_activity.c	2026-12-31 01:14:36.023814245 +0000
+@@ -350,6 +350,14 @@
+         return 1.0f;
+     }
+     float scale = (float)density / 160.0f;
++    // BloodLabel: its pages are made for a desktop window. On a small screen everything is drawn
++    // smaller, so that a window of at least 1100 by 600 points fits.
++    int32_t wide = AConfiguration_getScreenWidthDp(config);
++    int32_t high = AConfiguration_getScreenHeightDp(config);
++    if (wide > 0 && high > 0) {
++        float fit = fminf((float)wide / 1100.0f, (float)high / 600.0f);
++        if (fit < 1.0f) scale *= fit;
++    }
+     if (scale < BLOOD_ANDROID_MIN_SCALE) return BLOOD_ANDROID_MIN_SCALE;
+     if (scale > BLOOD_ANDROID_MAX_SCALE) return BLOOD_ANDROID_MAX_SCALE;
+     return scale;
+@@ -2537,6 +2545,17 @@
+         AConfiguration_fromAssetManager(host->config, activity->assetManager);
+     }
+ 
++    // BloodLabel: the app finds its folders through HOME and its language through LANG, as on
++    // Linux. HOME is the private folder of this app.
++    if (activity->internalDataPath != NULL) {
++        (void)setenv("HOME", activity->internalDataPath, 1);
++    }
++    if (host->config != NULL) {
++        char language[2] = {0, 0};
++        AConfiguration_getLanguage(host->config, language);
++        if (language[0] == 'd' && language[1] == 'e') (void)setenv("LANG", "de_CH.UTF-8", 1);
++    }
++
+     host->activity = activity;
+     host->ui_thread = pthread_self();
+     host->looper = ALooper_forThread();

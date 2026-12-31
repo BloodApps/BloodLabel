@@ -1,0 +1,162 @@
+/// What Android calls: the pages of the app in Blood's window for Android.
+///
+/// This is a build for trying the look and the handling on a phone. Sound, Suno and the writer
+/// need their own Android code, which does not exist yet: what asks for them says so.
+namespace phone
+
+/// Everything that lives between two calls of Android.
+pub struct Phone {
+    pub app: app.App
+    pub surface: ui.android.Surface<app.Msg>
+    /// The fonts are loaded once, at the first event that has a window.
+    pub fonts: bool = false
+}
+
+/// The slots of the fonts, the same as in `app/look.blood`.
+const FACE_TEXT: u8 = 16
+const FACE_CODE: u8 = 17
+const FACE_HEADING: u8 = 18
+const FACE_SMALL_HEADING: u8 = 19
+const FACE_SPARE: u8 = 20
+
+/// How many rounds of jobs and answers one event may take. An answer can ask for a new job.
+const ROUNDS: u64 = 8
+
+/// Android does not start a program; it calls the functions below. `blood build` wants an entry.
+pub fn main() {}
+
+/// Opens the app. Android's saved state is not used: the label on the disk is read again.
+@export("blood_android_open")
+pub fn open(snapshot: [u8]) -> u64 {
+    let _ = snapshot
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv } {
+        let phone = Phone { app: app.start(app.Options {}), surface: ui.android.Surface.new<app.Msg>(1024, .Dark) }
+        match std.hot.try_box_new(move phone) {
+            .Ok(handle) => handle,
+            .Err(_) => 0u64,
+        }
+    }
+}
+
+@export("blood_android_close")
+pub fn close(handle: u64) -> bool {
+    std.hot.try_box_drop<Phone>(handle)
+}
+
+/// Nothing to save: every change is on the disk already.
+@export("blood_android_snapshot")
+pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
+    let _ = handle
+    let _ = out
+    0u64
+}
+
+/// One event of Android: a picture to draw, or what the user did.
+@export("blood_android_event")
+pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8]) -> u32 {
+    let _ = text
+    let .Some(phone) = std.hot.try_box_take<Phone>(handle) else { return 0u32 }
+    provide { ui.WindowHost, std.sys.FsSys, std.sys.SystemFs } {
+        if !phone.fonts { load_fonts(mut phone, handle) }
+        if reduce_motion { phone.app.less_motion = true }
+        if kind == ui.engine.EV_TICK {
+            tick(mut phone, handle, now_ns)
+        } else {
+            let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
+            ui.android.route_with(mut phone.surface.inner.window, mut phone.app, ev, app.draw, app.on)
+            do_jobs(mut phone.app)
+        }
+        let flags = phone.surface.requests(0, false)
+        // Messages go away by themselves and tooltips come by themselves, so go on drawing then.
+        if phone.app.movement.is_moving() || phone.app.is_flowing() || !phone.app.notes.is_empty() {
+            flags = flags | ui.android.REQ_WANTS_FRAME
+        }
+        let _ = std.hot.try_box_put(handle, move phone)
+        flags
+    }
+}
+
+/// Moves on in time and draws the picture.
+priv fn tick(mut p: Phone, handle: u64, now_ns: u64) needs { ui.WindowHost, std.sys.Fs } {
+    let moving = p.app.tick(now_ns)
+    do_jobs(mut p.app)
+    if p.app.restyle {
+        p.app.restyle = false
+        load_fonts(mut p, handle)
+        p.surface.inner.window.invalidate()
+    }
+    let font = p.app.look.font(.Text, "")
+    app.fit(mut p.app, mut p.surface.inner.window) { text =>
+        ui.WindowHost.measure_text(handle, std.bytes.of_str(text).view_of(), font.size_pt, font.face.to_u64(), [])
+    }
+    if moving { p.surface.inner.window.invalidate() }
+    p.surface.frame_with(p.app, handle, app.draw)
+    if app.settle(mut p.app, mut p.surface.inner.window) {
+        p.surface.inner.window.invalidate()
+    }
+}
+
+priv fn load_fonts(mut p: Phone, handle: u64) needs { ui.WindowHost } {
+    let fonts = p.app.look.d.fonts
+    let ok = load_font(handle, FACE_TEXT, fonts.text)
+    let _ = load_font(handle, FACE_CODE, fonts.code)
+    let _ = load_font(handle, FACE_HEADING, fonts.heading)
+    let _ = load_font(handle, FACE_SMALL_HEADING, fonts.small_heading)
+    if fonts.spare is .Some(spare) { let _ = load_font(handle, FACE_SPARE, spare) }
+    p.fonts = ok
+}
+
+/// The fonts are files inside the APK.
+priv fn load_font(handle: u64, face: u8, font: theme.Font) -> bool needs { ui.WindowHost } {
+    ui.android.font(handle, face, "fonts/${font.file}", 0u16, false)
+}
+
+/// Says that something is not in this build.
+priv fn missing(mut s: app.App, english: str, german: str) {
+    let text = if s.language is .German { german.clone() } else { english.clone() }
+    let _ = s.notify(.Warn, move text)
+}
+
+/// Does what the app wrote down. On the desktop, tasks of their own do this.
+priv fn do_jobs(mut s: app.App) needs { std.sys.Fs } {
+    let rounds: u64 = 0
+    while rounds < ROUNDS && !(s.jobs.is_empty() && s.suno_jobs.is_empty() && s.writer_jobs.is_empty() && s.folder_jobs.is_empty() && s.orders.is_empty()) {
+        rounds += 1
+        for job in move std.mem.replace(mut s.jobs, []) {
+            if !(job is .Quit) { s.answer(app.perform(move job)) }
+        }
+        for job in move std.mem.replace(mut s.suno_jobs, []) {
+            match move job {
+                .SignIn => {
+                    missing(mut s, "Suno is not in the phone test yet.", "Suno geht im Handy-Test noch nicht.")
+                    s.answer(.SignInEnded { state: .SignedOut { keyring: .None }, problem: .None })
+                }
+                .Open { url: _ } => missing(mut s, "Opening pages is not in the phone test yet.", "Seiten öffnen geht im Handy-Test noch nicht."),
+                .Download { job } => if job is .Get { label: _, song, format: _, yes: _, version: _ } {
+                    s.answer(.DownloadFailed { song: song.clone(), problem: .Offline })
+                },
+                _ => (),
+            }
+        }
+        for job in move std.mem.replace(mut s.writer_jobs, []) {
+            match move job {
+                .Check => s.answer(.KeyFound { found: .Missing }),
+                .Keep { key: _ } => {
+                    missing(mut s, "Writing lyrics is not in the phone test yet.", "Texte schreiben geht im Handy-Test noch nicht.")
+                    s.answer(.KeyFound { found: .Missing })
+                }
+                .Forget => s.answer(.KeyForgotten { failed: .None }),
+                .Quit => (),
+            }
+        }
+        for job in move std.mem.replace(mut s.folder_jobs, []) {
+            if job is .Pick { title: _ } { s.answer(.Picked { picked: .Unavailable }) }
+        }
+        for order in move std.mem.replace(mut s.orders, []) {
+            if order is .Play { path: _, title: _, band: _ } {
+                missing(mut s, "Sound is not in the phone test yet.", "Ton geht im Handy-Test noch nicht.")
+            }
+        }
+    }
+    s.clip = .None
+}
