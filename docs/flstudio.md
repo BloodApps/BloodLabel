@@ -2,7 +2,7 @@
 
 BloodLabel starts FL Studio on a copy of a template and drives it through a small script that runs inside FL Studio. The two talk over MIDI ports of their own. BloodLabel never touches an FL Studio that it has not started itself, and never changes a project of the user.
 
-**State:** everything below works against a fake FL Studio. The setup, the start and closing through the window were also tried with the real Wine 9.0 and another program in place of FL Studio, and the MIDI ports with a real ALSA sequencer. Nothing has been tried with the real FL Studio yet. The app does not use it yet. It works only on Linux, with FL Studio under Wine.
+**State:** everything below works against a fake FL Studio. The tour under [Trying it](#trying-it) has also run with the real FL Studio 26.2.3 on Wine 11.23. What that has not shown is under [Not known yet](#not-known-yet). The app does not use it yet. It works only on Linux, with FL Studio under Wine.
 
 | Works against the fake FL Studio | Function of the package `flstudio` |
 |---|---|
@@ -24,7 +24,7 @@ A program provides `{ flstudio.Alsa, flstudio.X11, flstudio.Machine.System }`, a
 - **Call from a background task.** Only `state` and `stop` return at once.
 - **Call `check` about once a second.** Only then does anybody notice that FL Studio has ended or waits for the user.
 - **`Unknown` means that the change may have run.** Read the value before trying again.
-- **`Blocked` means that FL Studio shows a window.** Show its title to the user, but do not store it.
+- **`Blocked` means that FL Studio waits, mostly for a window that it shows.** Show its title to the user, but do not store it.
 - **`NotOurs` means that nothing was touched.** With `User` or `EarlierRun`, the user has to close that FL Studio. With `TakenOver`, another project is open in ours, or ours was saved as another file. That stays until FL Studio is closed, so offer the user a way to save a copy from the app, which copies the file after `save`.
 
 ## Where it looks
@@ -114,7 +114,7 @@ The title does not show the folder, so it looks the same after File > Save As wi
 
 A template whose project info has a title cannot be used, because the window then shows that title and not the name of the file.
 
-FL Studio can report "Problems loading the project" because it cannot open a plugin. That window only informs, and it stops everything else. During a start BloodLabel closes it in its own FL Studio and `Studio.missing_plugin` returns true, so that the app can tell the user. The copy then plays without the plugin, and saving it may leave the plugin out for good. The template is not changed. This is the only window that BloodLabel closes by itself. Tried with the fake only.
+FL Studio can report "Problems loading the project" because it cannot open a plugin. That window only informs, and it stops everything else. During a start BloodLabel closes it in its own FL Studio and `Studio.missing_plugin` returns true, so that the app can tell the user. The copy then plays without the plugin, and saving it may leave the plugin out for good. The template is not changed. This is the only window that BloodLabel closes by itself.
 
 If a start fails after step 3, or if BloodLabel ends, FL Studio stays open. The next session does not touch it (`EarlierRun`), and only the user can close it.
 
@@ -142,7 +142,13 @@ Then two things must happen within 60 seconds: FL Studio says that nothing is le
 2. It looks for the window of our process whose title begins with the name of the copy. If there is none or more than one, it stops there.
 3. It asks that window to close, once, and waits up to 20 seconds until the process has ended.
 
-If FL Studio shows a dialog instead, the state is `Blocked` and the user decides. The script most likely cannot answer then. So if no answer comes, BloodLabel looks at the windows of our FL Studio: one with a title that is not the main window counts as the dialog, at once if it has the focus, and otherwise after five seconds. A mixer or plugin in a window of its own can be taken for a dialog like that, but only while FL Studio does not answer. BloodLabel never ends FL Studio by force. The copy in `work/` stays.
+## While a dialog is open
+
+FL Studio may show a dialog at any time, also when it is asked to close. The state is then `Blocked` and the user decides.
+
+With some dialogs, such as File > Open, the script goes on answering and calls it safe to change something. Such a dialog switches the main window off, as Windows does with every modal dialog, and Wine then takes the close button from the hints that it gives the window manager (`_MOTIF_WM_HINTS`). BloodLabel reads that through X11 before it believes the script, and sends no order while it is so. The mark was tried with the file dialog of Notepad under Wine 9.0.
+
+With other dialogs the script may not answer. So if no answer comes, BloodLabel looks at the windows of our FL Studio: one with a title that is not the main window counts as the dialog, at once if it has the focus, and otherwise after five seconds. A mixer or plugin in a window of its own can be taken for a dialog like that, but only while FL Studio does not answer. BloodLabel never ends FL Studio by force. The copy in `work/` stays.
 
 The window is found through X11. That also works on a Wayland desktop, because Wine uses X11 there unless its Wayland driver was switched on.
 
@@ -155,19 +161,13 @@ The window is found through X11. That also works on a Wayland desktop, because W
 
 ## Not known yet
 
-Only the real FL Studio can show these. The tour answers those of the first list by itself:
+Only the real FL Studio can show these. The tour answers those of the first list:
 
-- Whether the title of the window has the name of the copy also while it plays and after changes, and whether File > New counts as a load.
-- Whether all processes of FL Studio show the token, and how long the start takes.
-- Whether the length of a pattern is counted in steps, and whether tempo 120.5 comes back as 120.5.
-- Whether the values of parameters come as texts, and how long many parameters, 500 mixer tracks and saving take.
-- Whether the script answers while a dialog is open. It answers from `OnIdle`, which others report to stand still then. The windows show the dialog in any case.
-- Whether FL Studio goes on when it gets many large orders while it plays. Others report that it froze when a script answered from `OnSysEx`. Ours only keeps a message there and answers from `OnIdle`, about 50 ms later.
-- Whether a new name of a pattern and another mode are saved, although FL Studio may not mark them as changes.
-- Whether File > Save As is noticed.
+- Whether File > New, or opening another project, counts as a load. The title of the window changes then, so it is noticed either way.
+- Whether File > Open switches the main window off, so that it is noticed.
+- Whether 500 mixer tracks are read fast enough. Only the few of a small project were tried.
 - Whether FL Studio refuses changes now and then. That would be `Refused`.
 - Whether `Enable MIDI output` is needed, if you switch it off when the tour asks.
-- Whether the settings are as before after `remove`.
 
 For these a person has to look, see the list below:
 
@@ -205,7 +205,7 @@ Before `install` or the real tour, start FL Studio once so that it has settings,
 
 Before it:
 
-1. Copy the folder with your projects, and the file `user.reg` in the Wine prefix. The tour does not change your projects, but nothing has been tried with the real FL Studio yet.
+1. Copy the folder with your projects, and the file `user.reg` in the Wine prefix. The tour does not change your projects, but little has been tried with the real FL Studio.
 2. Note how many backups FL Studio has of your projects, if you need them.
 
 The tour asks before it installs, before each start and before it removes. Only `yes` goes on. First it works alone: it sets each kind of value, gives FL Studio many large orders while it plays, saves and closes. Then it starts FL Studio with a copy of what was saved and asks you to do some things in it. Type `skip` to leave one out. At the end it takes the script out and deletes its copies. It ends with 0 if nothing was wrong.

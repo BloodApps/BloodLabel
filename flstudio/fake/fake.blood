@@ -90,6 +90,11 @@ pub enum Setting {
     Idle { ms: u64 },
     /// FL Studio gives the script time also while a dialog is open. At first it does not.
     IdlesInDialogs,
+    /// FL Studio calls it safe to change something also while a dialog is open, as it does with
+    /// File > Open.
+    SafeInDialogs,
+    /// Dialogs leave the main window switched on, as a window of FL Studio's own may.
+    DialogsLeaveMain,
     /// Every message to FL Studio comes back to us, too, as if somebody had connected our two ports.
     Echo,
     /// A pattern that is in use, from 1 to 999. A beat has four steps.
@@ -288,6 +293,8 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
             .Idle { ms } => s.idle_ms = ms,
             .Echo => s.echoes = true,
             .IdlesInDialogs => s.idles_in_dialogs = true,
+            .SafeInDialogs => s.safe_in_dialogs = true,
+            .DialogsLeaveMain => s.dialogs_leave_main = true,
             .Registry { key, name, data } => match data {
                 .Some(d) => set_value(mut s.keys, key, name, d),
                 .None => drop_value(mut s.keys, key, name),
@@ -489,6 +496,8 @@ priv struct State {
     idle_ms: u64 = 0
     echoes: bool = false
     idles_in_dialogs: bool = false
+    safe_in_dialogs: bool = false
+    dialogs_leave_main: bool = false
     orders: u64 = 0
     longest: u64 = 0
     highest_byte: u8 = 0
@@ -649,9 +658,9 @@ priv fn windows_of(s: State, pid: u64, now: u64) -> Vec<flstudio.Window> {
         if s.programs[i].pid != pid || !s.programs[i].on || s.programs[i].fl.hidden { continue }
         let waits = now < s.programs[i].fl.waits_until
         // The other ones come first, so that nobody just takes the first one.
-        for k in 0..s.programs[i].fl.windows.len() { list.push(flstudio.Window { id: 1000 * (i + 1) + k + 1, title: s.programs[i].fl.windows[k].clone(), focused: false }) }
-        if waits { list.push(flstudio.Window { id: 1000 * (i + 1) + 999, title: s.programs[i].fl.form.clone(), focused: true }) }
-        list.push(flstudio.Window { id: 1000 * (i + 1), title: s.programs[i].fl.title.clone(), focused: !waits })
+        for k in 0..s.programs[i].fl.windows.len() { list.push(flstudio.Window { id: 1000 * (i + 1) + k + 1, title: s.programs[i].fl.windows[k].clone(), focused: false, disabled: false }) }
+        if waits { list.push(flstudio.Window { id: 1000 * (i + 1) + 999, title: s.programs[i].fl.form.clone(), focused: true, disabled: false }) }
+        list.push(flstudio.Window { id: 1000 * (i + 1), title: s.programs[i].fl.title.clone(), focused: !waits, disabled: waits && !s.dialogs_leave_main })
     }
     list
 }
@@ -855,7 +864,7 @@ priv fn idle(mut s: State, i: u64, now: u64) -> Option<Vec<u8>> {
     finish_save(mut s, i, now)
     play_until(mut s.programs[i].fl, now)
     s.programs[i].fl.loading = now < s.programs[i].fl.loads_until
-    s.programs[i].fl.safe = now >= s.programs[i].fl.waits_until && !s.programs[i].fl.loading
+    s.programs[i].fl.safe = (now >= s.programs[i].fl.waits_until || s.safe_in_dialogs) && !s.programs[i].fl.loading
     for k in 0..s.faults.len() {
         let taken = true
         match s.faults[k] {

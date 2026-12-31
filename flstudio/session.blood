@@ -170,20 +170,40 @@ priv fn shows(title: str, project: str) -> bool { title == project || title.star
 
 priv fn is_our_project(hello: Hello, s: Session) -> bool { shows(hello.title, s.project) && hello.loads == s.loads }
 
-/// The title of the main window of our FL Studio: the one with the name of our copy, or else one that
-/// names the program. "" while it has no such window. The script cannot say it: the title that
-/// FL Studio gives it has only the name of the program.
-priv fn main_title(s: Session) -> str needs { Machine, Desk } fails { Error } {
+/// What the windows of our FL Studio say. The script cannot say it: the title that FL Studio gives it
+/// has only the name of the program, and with some dialogs it does not know that it waits.
+priv struct OurWindows {
+    /// The title of the main window: the one with the name of our copy, or else one that names the
+    /// program. "" while there is no such window.
+    title: str
+    /// The title of the dialog that FL Studio waits for, if the main window is switched off.
+    dialog: Option<str>
+}
+
+priv fn our_windows(s: Session) -> OurWindows needs { Machine, Desk } fails { Error } {
     let project = ""
     let other = ""
+    let project_off = false
+    let other_off = false
+    let front: Option<str> = .None
+    let behind: Option<str> = .None
     for r in all_running()? {
         if r.token != .Some(s.token.clone()) { continue }
         for x in Desk.windows(r.pid) catch { why => fail desk_trouble(why) } {
-            if shows(x.title, s.project) { project = x.title.clone() }
-            else if x.title.starts_with("FL Studio") || x.title.contains(" - FL Studio") { other = x.title.clone() }
+            if shows(x.title, s.project) {
+                project = x.title.clone()
+                project_off = x.disabled
+            } else if x.title.starts_with("FL Studio") || x.title.contains(" - FL Studio") {
+                other = x.title.clone()
+                other_off = x.disabled
+            } else if !x.title.is_empty() && !x.disabled {
+                if x.focused { front = .Some(x.title.clone()) } else { behind = .Some(x.title.clone()) }
+            }
         }
     }
-    if project.is_empty() { other } else { project }
+    let off = if project.is_empty() { other_off } else { project_off }
+    let dialog: Option<str> = if off { .Some(front ?? (behind ?? "")) } else { .None }
+    OurWindows { title: if project.is_empty() { other } else { project }, dialog }
 }
 
 /// The size of a file and when it was written.
@@ -213,7 +233,14 @@ priv fn hello_within(mut s: Session, limits: Limits, w: Watch, ms: u64) -> Optio
     if answer == .Err(.NotAnswering) { return .None }
     let hello = move answer?
     s.silent_since = .None
-    hello.title = main_title(s)?
+    let windows = our_windows(s)?
+    hello.title = windows.title.clone()
+    // With some of its dialogs, such as File > Open, FL Studio tells the script that all is well.
+    if windows.dialog is .Some(title) {
+        hello.safe = false
+        hello.form = title.clone()
+        hello.modal = true
+    }
     // No window says nothing about the project, so it is no doubt, and nothing can be done either.
     if s.opened && hello.title.is_empty() { fail desk_trouble(.NoWindow) }
     notice(mut s, hello, before)
@@ -319,6 +346,8 @@ priv fn ours(mut l: Line, place: Place, folder: str, limits: Limits, w: Watch) -
     let state = state_of(hello, s)
     show(w, state)
     if state is .NotOurs { whose } { fail .NotOurs { whose } }
+    // The script does not know this window, so it would not refuse.
+    if hello.modal && state is .Blocked { window } { fail .Blocked { window } }
     s
 }
 

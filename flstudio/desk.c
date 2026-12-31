@@ -26,8 +26,8 @@ int64_t bl_desk_close(const uint8_t *display, size_t display_length, uint64_t wi
     return NO_DESKTOP;
 }
 int64_t bl_desk_demo(const uint8_t *display, size_t display_length, const uint8_t *title,
-                     size_t length) {
-    (void)display, (void)display_length, (void)title, (void)length;
+                     size_t length, uint64_t off) {
+    (void)display, (void)display_length, (void)title, (void)length, (void)off;
     return NO_DESKTOP;
 }
 
@@ -222,6 +222,24 @@ static unsigned long number(Display *d, XID window, const char *name) {
 
 #define MAX_TITLE 1000
 
+#define MWM_HINTS_FUNCTIONS 1
+#define MWM_FUNC_ALL 1
+#define MWM_FUNC_CLOSE 32
+
+// Whether the program has switched this window off, as Windows does with the window behind a modal
+// dialog. Wine then takes the close button from the hints for the window manager.
+static int switched_off(Display *d, XID window) {
+    Atom type;
+    unsigned long count;
+    unsigned long *hints =
+        property(d, window, XInternAtom(d, "_MOTIF_WM_HINTS", 0), 32, &type, &count);
+    if (!hints) return 0;
+    int off = count >= 2 && (hints[0] & MWM_HINTS_FUNCTIONS) != 0 &&
+              (hints[1] & (MWM_FUNC_ALL | MWM_FUNC_CLOSE)) == 0;
+    XFree(hints);
+    return off;
+}
+
 // Writes the title as UTF-8 and returns its length.
 static size_t title_of(Display *d, XID window, char *out) {
     Atom type;
@@ -242,7 +260,7 @@ static size_t title_of(Display *d, XID window, char *out) {
     return length;
 }
 
-// Writes `number TAB focused TAB title NUL` for each window of `pid`. Returns the length.
+// Writes `number TAB focused TAB off TAB title NUL` for each window of `pid`. Returns the length.
 static int64_t list_windows(Display *d, uint64_t pid, uint8_t *out, size_t cap) {
     XID root = XDefaultRootWindow(d), parent, focus = 0;
     Atom type;
@@ -267,7 +285,8 @@ static int64_t list_windows(Display *d, uint64_t pid, uint8_t *out, size_t cap) 
         if (!managed && (!XGetWindowAttributes(d, list[i], &about) || about.map_state != VIEWABLE))
             continue;
         char line[MAX_TITLE + 40];
-        int head = snprintf(line, 40, "%lu\t%d\t", list[i], list[i] == focus);
+        int head = snprintf(line, 40, "%lu\t%d\t%d\t", list[i], list[i] == focus,
+                            switched_off(d, list[i]));
         size_t all = (size_t)head + title_of(d, list[i], line + head);
         line[all++] = 0;
         if (length + all > cap) {
@@ -329,7 +348,7 @@ static void *demo_loop(void *data) {
 }
 
 int64_t bl_desk_demo(const uint8_t *display, size_t display_length, const uint8_t *title,
-                     size_t length) {
+                     size_t length, uint64_t off) {
     Display *d = connect_to(display, display_length);
     if (!d) return NO_DESKTOP;
     XID window = XCreateSimpleWindow(d, XDefaultRootWindow(d), 0, 0, 200, 100, 0, 0, 0);
@@ -340,6 +359,12 @@ int64_t bl_desk_demo(const uint8_t *display, size_t display_length, const uint8_
     XChangeProperty(d, window, XInternAtom(d, "_NET_WM_PID", 0), ATOM_CARDINAL, 32, 0,
                     (const unsigned char *)&pid, 1);
     XSetWMProtocols(d, window, &gone, 1);
+    if (off) {
+        // As Wine marks a switched off window: it can only be moved.
+        const unsigned long hints[5] = {MWM_HINTS_FUNCTIONS, 4, 0, 0, 0};
+        Atom motif = XInternAtom(d, "_MOTIF_WM_HINTS", 0);
+        XChangeProperty(d, window, motif, motif, 32, 0, (const unsigned char *)hints, 5);
+    }
     XSelectInput(d, window, STRUCTURE_NOTIFY);
     XMapWindow(d, window);
     XSync(d, 0);

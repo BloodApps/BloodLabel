@@ -127,6 +127,9 @@ priv struct Hello {
     /// The title of the main window, which has the name of the project. The script cannot say it,
     /// so the session fills it in from the windows.
     title: str = ""
+    /// Whether the windows say that a dialog is open although the script does not. The session fills it
+    /// in, too.
+    modal: bool = false
     /// The title of the window in front.
     form: str
 }
