@@ -120,3 +120,19 @@ test "the same file is found again" {
         assert lib.holder_of(put("z.wav", other)?)?.is_none()
     }
 }
+
+test "made-up numbers in a file do not stop the app" {
+    provide { std.sys.MemFs } {
+        // An OGG Vorbis file whose last page says that almost 2^64 samples have gone by.
+        let head = joined([1u8, 'v', 'o', 'r', 'b', 'i', 's', 0, 0, 0, 0, 2], joined(little(44100), zeros(20)))
+        let path = put("huge.ogg", joined(joined(page(0), head), page(0xfffffffffffffffe)))?
+        assert refusal(path)? == .Some(.TooLong)
+    }
+}
+
+test "a folder is no sound" {
+    provide { std.sys.MemFs } {
+        std.sys.Fs.make_dir_all("/in/folder.wav")?
+        assert refusal("/in/folder.wav")? == .Some(.Unknown)
+    }
+}

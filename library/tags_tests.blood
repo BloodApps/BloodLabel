@@ -167,3 +167,13 @@ test "cut off and changed tags never stop the program" {
         }
     }
 }
+
+test "a name made only of continuation bytes is not endless" {
+    provide { std.sys.MemFs } {
+        let title = ascii("TITLE=")
+        for _ in 0..100_000 { title.push(0x80) }
+        let text = std.text.from_utf8_lossy(title.view_of())
+        assert name_from(std.bytes.of_str(text).view_of()).len() <= 3 * 4 * 200
+        assert name_from(title[6..title.len()]).len() <= 3 * 4 * 200
+    }
+}

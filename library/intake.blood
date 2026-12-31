@@ -34,6 +34,8 @@ priv const COMPARED: u64 = 1 << 20
 
 /// Says what the file `path` is. Nothing is written.
 pub fn look_into(path: str) -> Candidate needs { std.sys.Fs } fails { std.sys.IoError, Refusal } {
+    // Anything else, a pipe for example, could keep the reading waiting for ever.
+    if !(std.sys.Fs.stat(path)?.kind is .File) { fail .Unknown }
     let sound = measure(path)?
     let .Some(format) = sound.format else { fail .Unknown }
     if too_large(format, sound.bytes) { fail .TooLarge }
@@ -49,7 +51,7 @@ priv fn too_large(format: SoundFormat, bytes: u64) -> bool {
 }
 
 /// The name of the file without its ending.
-priv fn title_from(path: str) -> str {
+pub fn title_from(path: str) -> str {
     let name = leaf(path)
     let end = name.len()
     for i in 1..name.len() { if name.byte(i) == '.' { end = i } }
