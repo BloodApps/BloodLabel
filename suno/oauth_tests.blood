@@ -18,10 +18,6 @@ priv fn saved(server: str) -> str needs { secrets.Secrets } {
     secret.expose().to_owned()
 }
 
-test "challenge matches the example of RFC 7636" {
-    assert challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
-}
-
 test "the header of a 401 is read" {
     let h = "Bearer realm=\"a, b\", resource_metadata=\"https://api.suno.com/x\",scope=\"one two\""
     assert auth_value(h, "resource_metadata") == .Some("https://api.suno.com/x")

@@ -1,6 +1,6 @@
 Package {
     name: "suno_fake"
-    // `.Fs` and `.Process` are only for `suno`, which this package depends on for `suno.Browser`.
-    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
-    deps: [Dep { name: "suno", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }]
+    // `.Process` is only for `web`, which this package depends on for `web.Browser`.
+    caps: [.Clock, .Net, .Process, .Random, .Scheduler]
+    deps: [Dep { name: "web", allow_ffi: true, caps: [.Clock, .Net, .Process, .Random] }]
 }

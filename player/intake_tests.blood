@@ -104,7 +104,7 @@ test "a stream that breaks off plays what came" {
 }
 
 priv fn is_bad_wav(t: Taken) -> bool {
-    if t.problem is .Some(p) { p.text().starts_with("This WAV file cannot be played: ") } else { false }
+    if t.problem is .Some(p) { p.text().starts_with("This sound file cannot be played: ") } else { false }
 }
 
 test "a damaged or cut-off WAV is refused with a reason" {
