@@ -1,0 +1,51 @@
+/// Files dragged onto the window: what the app does with them, without a window.
+namespace app
+
+test "dropped files open the dialog, as chosen ones do" {
+    let s = two_bands()
+    s.drag_over(true)
+    assert s.files_over
+    s.drop_files(["/in/a.wav", "/in/b.wav"], 0)
+    assert !s.files_over
+    assert s.dialog == .Some(.AddSongs) && s.adding_busy()
+    assert s.jobs == [Job.LookInto { paths: ["/in/a.wav", "/in/b.wav"] }]
+}
+
+test "a drop while a dialog is open changes nothing and says why" {
+    let s = two_bands()
+    press(mut s, .AddFiles)
+    s.folder_jobs = []
+    s.drag_over(true)
+    assert !s.files_over
+    s.drop_files(["/in/a.wav"], 0)
+    assert s.dialog is .None && s.jobs.is_empty() && s.picking
+    assert s.said.len() == 1
+}
+
+test "a drop needs a band first" {
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    s.answer(.Bands { bands: [], unreadable: 0, songs: 0 })
+    s.jobs = []
+    s.drop_files(["/in/a.wav"], 0)
+    assert s.dialog is .None && s.jobs.is_empty()
+}
+
+test "a phone takes no dropped files" {
+    let s = two_bands()
+    s.system = .Android
+    s.drag_over(true)
+    s.drop_files(["/in/a.wav"], 0)
+    assert !s.files_over && s.dialog is .None && s.jobs.is_empty()
+}
+
+test "a drop of addresses the app cannot read opens nothing" {
+    let s = two_bands()
+    s.drop_files([], 2)
+    assert s.dialog is .None && s.jobs.is_empty() && s.said.len() == 1
+}
+
+test "a list of addresses gives the paths of the files" {
+    let (paths, left_out) = dropped_files("# a comment\r\nfile:///in/a%20b.wav\r\nhttps://example.org/c.wav\r\n\r\nfile:///in/d.mp3\r\n")
+    assert paths == ["/in/a b.wav", "/in/d.mp3"]
+    assert left_out == 1
+}

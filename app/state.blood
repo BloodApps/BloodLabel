@@ -264,6 +264,8 @@ pub struct App {
     pub signing: bool = false
     /// The dialog of the system for a folder or for files is open.
     pub picking: bool = false
+    /// Files are held over the window, and can be let go there.
+    pub files_over: bool = false
     /// The files that are being added, while their dialog is open.
     pub adding: Option<Adding> = .None
     /// How many `Job.LookInto` have not answered yet.
@@ -860,7 +862,7 @@ priv fn App.preview(mut s: App, spot: Spot) {
 }
 
 // What the dialog of the system answered. No dialog of the app is open.
-priv fn App.take_picked(mut s: App, move picked: Picked) {
+fn App.take_picked(mut s: App, move picked: Picked) {
     match move picked {
         .Folder { path } => s.take_folder(move path),
         .Files { paths, left_out } => {

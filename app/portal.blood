@@ -9,6 +9,12 @@ pub shareable extern service PortalNative {
     fn pick(files: u8, title: [u8], mut out: [u8]) -> i64 = "bl_portal_pick"
     /// Ends an open dialog, and every later one at once.
     fn stop() = "bl_portal_stop"
+    /// How long the list of dropped addresses is that waits.
+    fn waiting() -> i64 = "bl_drop_waiting"
+    /// The addresses of files dropped onto the window, once. Answers their length, 0 without any.
+    fn dropped(mut out: [u8]) -> i64 = "bl_drop_take"
+    /// Whether files are held over the window.
+    fn dragged_over() -> u8 = "bl_drop_over"
 }
 
 /// How a request for a folder or for files ended.
@@ -33,6 +39,10 @@ pub shareable service Folders {
     fn pick_files(title: str) -> Picked
     /// Ends a dialog that is open, and every later one at once. For closing the app.
     fn stop()
+    /// Files that were dropped onto the window since the last call, as `chosen_files` gives them.
+    fn dropped() -> Option<(Vec<str>, u64)>
+    /// Whether files are held over the window.
+    fn dragged_over() -> bool
 }
 
 /// Uses the desktop portal of Linux.
@@ -55,6 +65,19 @@ pub layer Folders.Portal: Folders needs { PortalNative } {
     }
 
     fn stop() { PortalNative.stop() }
+
+    fn dropped() -> Option<(Vec<str>, u64)> {
+        let waiting = PortalNative.waiting()
+        // Most turns have no drop, and need no room for one.
+        if waiting <= 0 { return .None }
+        let out = Vec.filled<u8>(waiting.to_u64(), 0)
+        let length = PortalNative.dropped(mut out.items.slice_mut(0, out.len()))
+        if length <= 0 || length.to_u64() > out.len() { return .None }
+        let text: Option<str> = try std.text.from_utf8_slice(out.view_of()[0..length.to_u64()])
+        .Some(dropped_files(text ?? ""))
+    }
+
+    fn dragged_over() -> bool { PortalNative.dragged_over() != 0 }
 }
 
 // Room for the addresses of many files.
