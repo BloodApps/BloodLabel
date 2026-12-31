@@ -293,6 +293,26 @@ pub fn settings_page(mut v: ui.View<Msg>, s: App, wide: f32) {
         v.row("version", ui.Box { h: .Fixed(high), align: .Center, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0) }) { mut v =>
             row_words(mut v, s, s.say(.VersionName), value, std.f32.max(inner - l.d.space.m.to_f32() * 2.0, 1.0))
         }
+        if s.can_update() {
+            divider(mut v, "one", l.d.line_width.to_f32(), l.p.line)
+            updates_row(mut v, s, inner)
+        }
+    }
+}
+
+// "Updates" with its button, which on a phone fills the line below the words.
+priv fn updates_row(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let m = s.look.d.space.m.to_f32()
+    let line = s.update_line()
+    if s.is_phone() {
+        let width = std.f32.max(wide - m * 2.0, 1.0)
+        v.col("updates", ui.Box { gap: s.look.d.space.s.to_f32(), pad: ui.Insets.xy(m, m) }) { mut v =>
+            row_words(mut v, s, s.say(.Updates), line, width)
+            update_button(mut v, s, width)
+        }
+    } else {
+        let reach = update_button_wide(mut v, s)
+        row(mut v, s, "updates", s.say(.Updates), line, wide, reach) { mut v => update_button(mut v, s, reach) }
     }
 }
 

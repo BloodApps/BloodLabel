@@ -237,6 +237,11 @@ pub struct App {
     pub home: str = ""
     /// The version of the program. `.None` for a development version.
     pub version: Option<AppVersion> = .None
+    /// What is known about updates, see update.blood.
+    pub updates: Updates = Updates {}
+    pub update_jobs: Vec<UpdateJob> = []
+    /// The window closes because the user wants the new version.
+    pub restarting: bool = false
     /// The folder was there before, so a missing one is a problem and not a new label.
     pub known: bool = false
     pub label: LabelState = .Reading { since_ns: 0 }
@@ -480,6 +485,7 @@ pub fn App.tick(mut s: App, now_ns: u64) -> bool {
     let passed = now_ns - std.num.min(s.movement.now_ns, now_ns)
     let moved = s.movement.is_moving()
     s.movement.tick(now_ns)
+    s.ask_updater(now_ns)
     let before = s.notes.len()
     for i in 0..s.notes.len() {
         // Nor while the keyboard is on its "Undo".
@@ -653,6 +659,8 @@ pub fn App.close_dialog(mut s: App) {
 /// The user closes the window. Answers whether it may close now. If a new band would be lost, the
 /// question comes first, and `App.gone` says when the window may go.
 pub fn App.may_close(mut s: App) -> bool {
+    // Whoever closes the window wants no restart, see `App.restart`.
+    s.restarting = false
     let .Some(dialog) = s.dialog else { return true }
     let form: Dialog = if dialog == .Discard { s.discarding } else { dialog }
     let (saving, untouched) = match form {
@@ -919,6 +927,8 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .KeyKept { kept } => s.key_kept(kept),
         .KeyForgotten { failed } => s.key_forgotten(failed),
         .Saved => (),
+        .Installed { version } => s.take_installed(move version),
+        .Updated { version, at } => s.take_update(move version, move at),
         .SaveFailed => { let _ = s.notify(.Warn, s.say(.SettingsNotSaved)) }
         .MemberSaved { band } => s.member_saved(move band),
         .MemberNotSaved => { s.member_not_saved(); s.read_again() }
@@ -1138,6 +1148,8 @@ priv fn App.cancel(mut s: App) {
 priv fn App.act(mut s: App, spot: Spot) {
     match spot {
         .Roster => if !s.setup { s.show(.Roster) },
+        .SideRestart => if !s.setup && s.dialog is .None { s.restart() },
+        .Update => if !s.setup && s.dialog is .None && s.page is .Settings { s.press_update() },
         // The arrow above the page of a band on a phone. The focus goes to the card of that band.
         .Back => if !s.setup {
             if s.page is .Trash { s.show(.Settings); s.go_to(.Trash) } else { s.go_home() }

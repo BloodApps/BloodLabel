@@ -82,6 +82,11 @@ pub enum Answer {
     BandSaved { was: str, band: Band },
     BandNotSaved,
     /// The settings file was written.
+    /// The version that the updater says is installed, or `.None` when it did not say.
+    Installed { version: Option<AppVersion> },
+    /// A check for updates ended: the installed version, or `.None` when it failed. `at` is the
+    /// time of day as `HH:MM`, or "".
+    Updated { version: Option<AppVersion>, at: str },
     Saved,
     /// It could not be written.
     SaveFailed,

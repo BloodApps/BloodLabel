@@ -240,6 +240,7 @@ pub fn App.side_list_high(s: App) -> f32 {
     let u = s.look.d.space.s.to_f32()
     let around = s.look.d.space.m.to_f32() * 2.0 + s.look.font(.Title, "").line_height + u * 2.0 + u + TWO_LINES * 2.0 + u * 2.0
         + s.look.font(.SmallLabel, "").line_height + u + u + s.look.d.control_height.to_f32() * 3.0 + u * 3.0 + s.look.font(.Small, "").line_height + u + RING_ROOM
+        + if s.new_version() { s.update_card_high() + u } else { 0.0 }
     std.f32.max(std.f32.min(s.side_step() * s.bands.len().to_f32(), s.size.h - s.player_high() - around), s.side_step())
 }
 
@@ -260,6 +261,7 @@ priv fn side_bar(mut v: ui.View<Msg>, s: App) {
             }
             if !s.setup { v.row("new", ui.Box { pad: side }) { mut v => add_item(mut v, s, .Fill, add_text(mut v, s, inner - m * 2.0)) } }
             v.spacer("room", .Fill, .Fill)
+            if s.new_version() && !s.setup { v.row("new version", ui.Box { pad: side }) { mut v => update_card(mut v, s, inner) } }
             v.row("trash", ui.Box { pad: side }) { mut v => trash_item(mut v, s, .Fill) }
             v.row("last", ui.Box { pad: side }) { mut v => settings_item(mut v, s, .Fill) }
             v.row("version", ui.Box { pad: ui.Insets.xy(m + u, 0.0) }) { mut v =>

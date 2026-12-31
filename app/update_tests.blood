@@ -1,0 +1,296 @@
+/// Updating from inside the app, with invented updaters in a folder that is removed again. Every
+/// commit here is invented.
+namespace app
+
+priv const NEW_LINE: str = "1b2c3d4 2026-02-03T04:05"
+
+priv fn close_updaters(move dir: std.r#test.TempDir) needs { std.sys.Fs } { std.r#test.TempDir.close_quiet(move dir) }
+
+// Writes a program that can be run.
+priv fn program(path: str, text: str) needs { std.sys.Fs, std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    std.sys.write_text(path, text)?
+    let chmod = std.sys.command("/bin/chmod")
+    std.sys.arg(mut chmod, "+x")
+    std.sys.arg(mut chmod, path)
+    let _ = std.sys.Process.run(chmod)?
+}
+
+// Waits for a file that a program of its own writes, at most ten seconds.
+priv fn appears(path: str) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let tries = 0u64
+    while tries < 500 {
+        let there: Option<bool> = try std.sys.Fs.exists(path)
+        if there ?? false { return true }
+        std.sys.Clock.sleep(std.time.millis(20))
+        tries += 1
+    }
+    false
+}
+
+priv fn open() -> std.sync.Atomic<bool> { std.sync.Atomic.new(false) }
+
+// An app of version 0a1b2c3 with an updater, and without a question waiting.
+priv fn updating() -> App {
+    let s = label(2)
+    s.version = parse_app_version("0a1b2c3 2026-01-02T03:04")
+    s.updates.program = "/invented/updater"
+    s.updates.ask_at_ns = 1_000_000_000_000_000
+    s
+}
+
+priv fn newer() -> Option<AppVersion> { parse_app_version(NEW_LINE) }
+
+test "only a whole path names an updater" {
+    assert updater_from("/opt/x/updater") == "/opt/x/updater"
+    assert updater_from("") == "" && updater_from("updater") == "" && updater_from("./updater") == "" && updater_from("~/updater") == ""
+}
+
+test "the updater gets one argument, and only the version of its last line is read" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("update")?
+        defer close_updaters(move dir)
+        // A name that a shell would take apart.
+        let path = "${dir.path()}/fake updater; false"
+        program(path, "#!/bin/sh\necho \"$$# $$1\" > \"$${0%/*}/asked\"\necho building\necho 9999999 2026-01-01T00:00\necho '<b>done</b>' >&2\necho $NEW_LINE\necho\n")?
+        assert run_updater(path, "installed", INSTALLED_LIMIT_NS, false, open()) == newer()
+        assert std.sys.Fs.read_text("${dir.path()}/asked")? == "1 installed\n"
+        assert run_updater(path, "update", INSTALLED_LIMIT_NS, true, open()) == newer()
+        assert std.sys.Fs.read_text("${dir.path()}/asked")? == "1 update\n"
+    }
+}
+
+test "much output before the version does no harm" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("update")?
+        defer close_updaters(move dir)
+        let path = "${dir.path()}/updater"
+        program(path, "#!/bin/sh\ni=0\nwhile [ $$i -lt 3000 ]; do echo 'a line of the build that says nothing at all'; i=$$((i+1)); done\necho $NEW_LINE\n")?
+        assert run_updater(path, "update", INSTALLED_LIMIT_NS, true, open()) == newer()
+    }
+}
+
+test "a failed updater, another last line and a missing program give no version" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("update")?
+        defer close_updaters(move dir)
+        let path = "${dir.path()}/updater"
+        for body in ["#!/bin/sh\necho $NEW_LINE\nexit 3\n", "#!/bin/sh\necho $NEW_LINE\necho done\n", "#!/bin/sh\nexit 0\n",
+            // Without an interpreter line only a shell would run this.
+            "echo $NEW_LINE\n"] {
+            program(path, body)?
+            assert run_updater(path, "installed", INSTALLED_LIMIT_NS, false, open()) is .None
+        }
+        assert run_updater("${dir.path()}/missing", "installed", INSTALLED_LIMIT_NS, false, open()) is .None
+    }
+}
+
+test "a stuck updater is ended after its limit, and never holds up closing" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("update")?
+        defer close_updaters(move dir)
+        let path = "${dir.path()}/updater"
+        program(path, "#!/bin/sh\nexec sleep 30\n")?
+        let began = std.sys.Clock.now()
+        assert run_updater(path, "installed", 200_000_000, false, open()) is .None
+        let closing = std.sync.Atomic.new(true)
+        assert run_updater(path, "installed", INSTALLED_LIMIT_NS, false, closing) is .None
+        assert std.sys.Clock.now() - began < 5_000_000_000
+    }
+}
+
+test "an update goes on when the app closes" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("update")?
+        defer close_updaters(move dir)
+        let path = "${dir.path()}/updater"
+        program(path, "#!/bin/sh\nsleep 0.5\n: > \"$${0%/*}/done\"\n")?
+        assert run_updater(path, "update", UPDATE_LIMIT_NS, true, std.sync.Atomic.new(true)) is .None
+        assert !std.sys.Fs.exists("${dir.path()}/done")?
+        assert appears("${dir.path()}/done")
+    }
+}
+
+test "the task answers both questions and ends" {
+    provide { std.sys.Host, std.tasks.PoolTasks } {
+        let dir = std.r#test.TempDir.with_prefix("update")?
+        defer close_updaters(move dir)
+        let path = "${dir.path()}/updater"
+        program(path, "#!/bin/sh\necho $NEW_LINE\n")?
+        let jobs: std.sync.Channel<UpdateJob> = std.sync.Channel.unbounded()
+        let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+        let _ = jobs.try_send(.Installed)
+        let _ = jobs.try_send(.Update)
+        let _ = jobs.try_send(.Quit)
+        update_work(path, jobs, answers, open())
+        let s = updating()
+        while answers.try_recv() is .Ok(answer) { s.answer(move answer) }
+        assert s.new_version()
+        assert s.updates.check is .UpToDate { at } && at.len() == 5
+        std.sync.Channel.release(move jobs)
+        std.sync.Channel.release(move answers)
+    }
+}
+
+test "the installed version is asked at the start and then every few minutes" {
+    let s = updating()
+    s.updates.ask_at_ns = 0
+    let _ = s.tick(1_000)
+    assert s.update_jobs == [UpdateJob.Installed]
+    s.update_jobs = []
+    // Not again while the answer is missing, nor before it is time.
+    let _ = s.tick(1_000 + ASK_EVERY_NS)
+    assert s.update_jobs.is_empty()
+    s.answer(.Installed { version: s.version.clone() })
+    assert !s.new_version()
+    let _ = s.tick(999 + ASK_EVERY_NS)
+    assert s.update_jobs.is_empty()
+    let _ = s.tick(1_000 + ASK_EVERY_NS)
+    assert s.update_jobs == [UpdateJob.Installed]
+    // Without an updater nothing is asked.
+    let none = label(1)
+    let _ = none.tick(1_000)
+    assert none.update_jobs.is_empty()
+}
+
+test "a background update is told, and no answer changes nothing" {
+    let s = updating()
+    s.answer(.Installed { version: newer() })
+    assert s.new_version() && s.said.contains("New version ready. Starts after a restart.")
+    s.answer(.Installed { version: .None })
+    assert s.new_version()
+    // Back to the running version, so there is nothing to restart for.
+    s.focus = .SideRestart
+    s.answer(.Installed { version: s.version.clone() })
+    assert !s.new_version() && s.focus == .Settings
+}
+
+test "a development version is never behind" {
+    let s = updating()
+    s.version = .None
+    s.answer(.Updated { version: newer(), at: "" })
+    assert !s.new_version() && s.update_line() == "Up to date."
+}
+
+test "a check says what came of it" {
+    let s = updating()
+    assert s.update_line() == "Gets the newest version of BloodLabel."
+    s.press_update()
+    s.press_update()
+    assert s.update_jobs == [UpdateJob.Update] && s.updates.check is .Checking
+    assert s.update_line() == "Checking for updates. You can keep working."
+    s.answer(.Updated { version: s.version.clone(), at: "14:05" })
+    assert s.update_line() == "Up to date. Last checked at 14:05."
+    s.answer(.Updated { version: .None, at: "" })
+    assert s.update_line() == "The check failed. The old version stays."
+    s.answer(.Updated { version: newer(), at: "14:06" })
+    assert s.new_version() && s.update_line() == "A new version is ready. It starts after a restart."
+}
+
+test "Restart ends with its own exit code, after the same question as closing" {
+    let s = updating()
+    s.restart()
+    assert !s.gone && s.exit_code(0) == 0
+    s.answer(.Installed { version: newer() })
+    s.restart()
+    assert s.gone && s.exit_code(0) == RESTART_CODE && s.exit_code(1) == 1
+
+    // A half-written band is asked about. Keeping it forgets the restart.
+    let keeps = updating()
+    keeps.answer(.Installed { version: newer() })
+    let d = desk(WINDOW)
+    d.turn(mut keeps)
+    d.ctrl(mut keeps, .Char { ch: 'n' })
+    keeps.draft.name.set("A")
+    keeps.restart()
+    assert !keeps.gone && keeps.dialog == .Some(.Discard)
+    d.turn(mut keeps)
+    d.click(mut keeps, .Discard)
+    assert keeps.gone && keeps.exit_code(0) == RESTART_CODE
+
+    let stays = updating()
+    stays.answer(.Installed { version: newer() })
+    let e = desk(WINDOW)
+    e.turn(mut stays)
+    e.ctrl(mut stays, .Char { ch: 'n' })
+    stays.draft.name.set("A")
+    stays.restart()
+    e.turn(mut stays)
+    e.click(mut stays, .KeepWriting)
+    assert !stays.gone && stays.exit_code(0) == 0
+    // Closing the window later is no restart.
+    assert !stays.may_close()
+    e.turn(mut stays)
+    e.click(mut stays, .Discard)
+    assert stays.gone && stays.exit_code(0) == 0
+}
+
+test "the side bar and Settings work with the keyboard" {
+    let s = updating()
+    s.answer(.Installed { version: newer() })
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    let way = round(mut d, mut s, false)
+    assert way.contains(.SideRestart)
+    s.go_to(.SideRestart)
+    d.turn(mut s)
+    d.key(mut s, .Enter)
+    assert s.gone
+
+    for size in [WINDOW, WINDOW_MIN, PHONE] {
+        let t = updating()
+        t.page = .Settings
+        let e = desk(size)
+        e.turn(mut t)
+        assert round(mut e, mut t, false).contains(.Update)
+        t.go_to(.Update)
+        e.turn(mut t)
+        e.key(mut t, .Enter)
+        assert t.updates.check is .Checking && t.focus == .Update
+        assert t.updates.check is .Checking && t.focus == .Update
+        t.answer(.Updated { version: newer(), at: "14:05" })
+        e.turn(mut t)
+        assert t.focus == .Update
+        e.key(mut t, .Enter)
+        assert t.gone && t.exit_code(0) == RESTART_CODE
+    }
+}
+
+test "without an updater nothing about updates is shown" {
+    for page in [Page.Roster, .Settings] {
+        let s = label(2)
+        s.version = parse_app_version("0a1b2c3 2026-01-02T03:04")
+        s.updates.installed = newer()
+        s.page = page.clone()
+        let d = desk(WINDOW)
+        d.turn(mut s)
+        let way = round(mut d, mut s, false)
+        assert !way.contains(.Update) && !way.contains(.SideRestart)
+        for (text, _) in texts_of(d.w) {
+            assert !text.contains("Restart") && !text.contains("Updates") && !text.contains("New version")
+        }
+    }
+}
+
+test "the notice and the row fit in every size and language" {
+    provide { std.sys.MemFs } {
+        for language in [Language.English, .German] {
+            for size in [PHONE, WINDOW_MIN, ui.Size { w: SIDE_FROM, h: WINDOW_MIN.h }, WINDOW] {
+                for page in [Page.Roster, .Settings] {
+                    for ready in [false, true] {
+                        let s = updating()
+                        s.language = language
+                        s.page = page.clone()
+                        s.size = size
+                        if ready { s.answer(.Installed { version: newer() }) } else { s.answer(.Updated { version: .None, at: "" }) }
+                        let d = desk(size)
+                        d.turn(mut s)
+                        let report = ""
+                        // The top bar of a narrow window has this finding without updates, too.
+                        for f in ui.lint_layout(d.w, ui.LayoutLintConfig {}) { if f.rule.slug() != "pill_pad_asymmetry" { report.push("${size.w} ${f.rule.slug()}: ${f.detail}; ") } }
+                        assert report == ""
+                    }
+                }
+            }
+        }
+    }
+}
