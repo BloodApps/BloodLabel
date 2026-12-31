@@ -311,7 +311,7 @@ priv fn lost_folder(mut v: ui.View<Msg>, s: App, wide: f32) {
     header(mut v, s, wide, "", s.say(if s.label is .Broken { .FolderTitleUnreadable } else { .FolderTitle }), line, .None)
     v.row("buttons", ui.Box { gap: s.look.d.space.m.to_f32() }) { mut v =>
         button(mut v, s, .TryAgain, "again", s.say(.TryAgain), true)
-        button(mut v, s, .ChangeFolder, "change", s.say(.ChangeFolder), false)
+        if s.has(.LabelFolder) { button(mut v, s, .ChangeFolder, "change", s.say(.ChangeFolder), false) }
     }
 }
 

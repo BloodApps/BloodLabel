@@ -80,6 +80,10 @@ pub const BADGE_CARD: f32 = 56.0
 pub const SCRIM: f32 = 0.55
 /// How long a message stays that only says that something worked.
 pub const NOTE_MS: u64 = 4000
+/// How long after the last key the number of songs of a search is told to a screen reader.
+pub const SEARCH_TOLD_MS: u64 = 600
+/// How many texts wait to be told to a screen reader.
+pub const SAID_MOST: u64 = 8
 /// How long the mouse rests on a part before its tooltip comes.
 pub const TIP_AFTER_MS: u64 = 500
 /// Line heights in percent: headings, and the two lines of a navigation item.

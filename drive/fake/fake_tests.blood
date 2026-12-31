@@ -1,0 +1,79 @@
+namespace drive_fake
+
+// These tests use the server's own functions. Over the network, the tests of `drive` use it.
+
+priv const VERIFIER: str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+priv const REDIRECT: str = "http://127.0.0.1:5000/callback"
+
+priv fn world() -> World { World { port: 4000 } }
+
+priv fn page(changed: str, value: str) -> str {
+    let fields: Vec<(str, str)> = [
+        ("client_id", CLIENT_ID.clone()), ("redirect_uri", REDIRECT.clone()), ("response_type", "code"), ("scope", "$PLAIN_SCOPE $DRIVE_SCOPE"),
+        ("code_challenge", web.challenge(VERIFIER)), ("code_challenge_method", "S256"), ("state", std.text.repeat("s", 43)),
+        ("access_type", "offline"), ("prompt", "consent"),
+    ]
+    "http://127.0.0.1:4000/o/oauth2/v2/auth?${web.form(with(fields, changed, value))}"
+}
+
+priv fn with(fields: Vec<(str, str)>, changed: str, value: str) -> Vec<(str, str)> {
+    let all: Vec<(str, str)> = []
+    for f in fields { all.push((f.0.clone(), if f.0 == changed { value.clone() } else { f.1.clone() })) }
+    all
+}
+
+priv fn post(path: str, fields: Vec<(str, str)>) -> Incoming {
+    Incoming { method: "POST", path: path.clone(), query: "", headers: [("host", "127.0.0.1:4000"), ("content-type", "application/x-www-form-urlencoded")], body: web.form(fields) }
+}
+
+priv fn exchange_with(changed: str, value: str) -> Incoming {
+    post("/token", with([
+        ("grant_type", "authorization_code"), ("client_id", CLIENT_ID.clone()), ("client_secret", CLIENT_SECRET.clone()),
+        ("code", "4/fake-code-1"), ("code_verifier", VERIFIER.clone()), ("redirect_uri", REDIRECT.clone()),
+    ], changed, value))
+}
+
+test "the consent page refuses what Google refuses" {
+    let w = world()
+    assert authorize(mut w, page("", ""), .Agree).is_some()
+    for change in [("client_id", "other"), ("redirect_uri", "https://example.invalid/callback"), ("scope", "openid"), ("scope", "https://www.googleapis.com/auth/drive"),
+        ("code_challenge", ""), ("code_challenge_method", "plain"), ("state", "short"), ("access_type", "online"), ("prompt", "none")] {
+        assert authorize(mut w, page(change.0, change.1), .Agree).is_none()
+    }
+}
+
+test "a code works once, and only with its verifier, address, client and secret" {
+    for change in [("code_verifier", "wrong"), ("redirect_uri", "http://127.0.0.1:5001/callback"), ("client_id", "other"), ("client_secret", "wrong"), ("client_secret", ""), ("code", "4/fake-code-2")] {
+        let w = world()
+        let _ = authorize(mut w, page("", ""), .Agree)
+        assert respond(mut w, exchange_with(change.0, change.1)).status >= 400
+    }
+    let w = world()
+    let _ = authorize(mut w, page("", ""), .Agree)
+    assert respond(mut w, exchange_with("", "")).body.contains("fake-refresh-1")
+    assert respond(mut w, exchange_with("", "")).status == 400
+    assert w.counts.sign_ins == 1
+}
+
+test "Drive refuses a token without the scope, and revoking ends every token" {
+    let w = world()
+    let _ = authorize(mut w, page("", ""), .UntickDrive)
+    let _ = respond(mut w, exchange_with("", ""))
+    let ask: fn(str, str) -> Incoming = { path, query => Incoming { method: "GET", path: path.clone(), query: query.clone(), headers: [("host", "127.0.0.1:4000"), ("authorization", "Bearer fake-access-1")], body: "" } }
+    assert respond(mut w, ask("/v1/userinfo", "")).status == 200
+    assert respond(mut w, ask("/drive/v3/about", "fields=kind")).status == 403
+    assert respond(mut w, ask("/drive/v3/about", "")).status == 400
+    assert respond(mut w, post("/revoke", [("token", "fake-access-1")])).status == 200
+    assert respond(mut w, ask("/v1/userinfo", "")).status == 401
+    assert respond(mut w, post("/revoke", [("token", "fake-access-1")])).status == 400
+}
+
+test "what arrived shows no token and no secret" {
+    let w = world()
+    let _ = respond(mut w, exchange_with("", ""))
+    let known = "fake-refresh-1"
+    let _ = respond(mut w, post("/revoke", [("token", known)]))
+    assert w.seen[0].has_secret && !w.seen[0].has_token
+    assert w.seen[1].has_token && !w.seen[1].has_secret
+    for s in w.seen { assert !shows_secret("${s.method} ${s.path} ${s.host}") }
+}

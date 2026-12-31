@@ -1,0 +1,38 @@
+namespace drive
+
+priv fn read(text: str) -> Result<Client, ClientFault> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.write_text("/client.json", text)?
+    read_client(["/client.json"])
+}
+
+test "the client file is read as Google writes it, and faults are told apart" {
+    provide { std.sys.MemFs } {
+        let .Ok(c) = read("{\"installed\":{\"client_id\":\"a.example\",\"client_secret\":\"example\",\"token_uri\":\"https://evil.invalid/\"}}")? else { fail Wrong {} }
+        assert c.id == "a.example"
+        assert c.secret.expose() == "example"
+        let .Ok(bare) = read("{\"installed\":{\"client_id\":\"a.example\"}}")? else { fail Wrong {} }
+        assert bare.secret.expose() == ""
+        for bad in ["", "x", "[]", "{}", "{\"installed\":{}}", "{\"installed\":{\"client_id\":\"\"}}", "{\"installed\":{\"client_id\":\"a b\"}}", "{\"installed\":{\"client_id\":\"a\",\"client_secret\":\"a\\nb\"}}",
+            "{\"installed\":{\"client_id\":\"a\"},\"x\":\"${std.text.repeat("a", 16384)}\"}"] {
+            assert read(bad)?.err() == .Some(.Unreadable)
+        }
+        assert read("{\"web\":{\"client_id\":\"a\"}}")?.err() == .Some(.NotDesktop)
+    }
+}
+
+test "the first client file that exists counts" {
+    provide { std.sys.MemFs } {
+        assert read_client(["/a", "/b"]).err() == .Some(.Missing)
+        assert read_client([]).err() == .Some(.Missing)
+        std.sys.write_text("/b", "{\"installed\":{\"client_id\":\"b\"}}")?
+        assert read_client(["", "/a", "/b"]).is_ok()
+        std.sys.write_text("/a", "x")?
+        assert read_client(["/a", "/b"]).err() == .Some(.Unreadable)
+    }
+}
+
+test "the usual place is beside the settings" {
+    assert client_file("/config", "/root") == "/config/bloodlabel/google-client.json"
+    assert client_file("", "/root") == "/root/.config/bloodlabel/google-client.json"
+    assert client_file("relative", "") == ""
+}
