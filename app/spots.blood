@@ -25,6 +25,10 @@ pub enum Spot {
     // Pages.
     AddFiles,
     SignNew,
+    /// The search field of the roster.
+    RosterSearch,
+    ClearRosterSearch,
+    ClearRosterSearchHere,
     OpenBand { ix: u64 },
     AddCard,
     ConnectSuno,
@@ -77,6 +81,7 @@ pub enum Spot {
     EditMember { ix: u64 },
     AddMember,
     EditBand,
+    CopyBand,
     // The form for a member.
     MemberName,
     Role { ix: u64 },
@@ -214,14 +219,14 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
 pub fn Spot.same_stop(a: Spot, b: Spot) -> bool { a.neighbour(0) == b.neighbour(0) }
 
 /// Whether the part is a field for typing, which always shows its focus.
-pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } }
+pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } }
 
 /// The part that scrolls `spot`, if any.
 pub fn Spot.scroller(spot: Spot) -> Spot {
     match spot {
         .Band { ix: _ } => .SideScroll,
         .MenuBand { ix: _ } => .MenuScroll,
-        .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .ClearFiltersHere | .DropBand | .EditBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
+        .SignNew | .RosterSearch | .ClearRosterSearch | .ClearRosterSearchHere | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .ClearFiltersHere | .DropBand | .EditBand | .CopyBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Update | .Key | .KeyButton | .Address => .PageScroll,
         .Name | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story => .DialogScroll,
@@ -355,15 +360,20 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         .Roster => {
             if s.label is .Ready && !s.bands.is_empty() {
                 out.push(Halt { zone: .Header, spot: .SignNew })
-                for ix in 0..s.bands.len() { out.push(Halt { zone: .Page, spot: .OpenBand { ix } }) }
-                if !s.is_phone() { out.push(Halt { zone: .Page, spot: .AddCard }) }
+                if s.roster_search_on() { out.push(Halt { zone: .Header, spot: .ClearRosterSearch }) }
+                out.push(Halt { zone: .Page, spot: .RosterSearch })
+                let shown = s.shown_bands()
+                for ix in shown { out.push(Halt { zone: .Page, spot: .OpenBand { ix } }) }
+                if shown.is_empty() { out.push(Halt { zone: .Page, spot: .ClearRosterSearchHere }) }
+                else if !s.is_phone() { out.push(Halt { zone: .Page, spot: .AddCard }) }
             } else if s.label is .Ready { out.push(Halt { zone: .Page, spot: .SignNew }) }
         }
         .Band { folder: _ } => {
             if s.is_phone() { out.push(Halt { zone: .Header, spot: .Back }) }
             let empty = if s.open_band() is .Some(ix) { s.bands[ix].songs.is_empty() } else { false }
-            if s.label is .Ready && s.open_band() is .Some(ix) && !s.bands[ix].solo {
+            if s.label is .Ready && s.open_band() is .Some(_) {
                 out.push(Halt { zone: .Header, spot: .EditBand })
+                out.push(Halt { zone: .Header, spot: .CopyBand })
             }
             if s.label is .Ready && s.open_band() is .Some(_) { out.push(Halt { zone: .Header, spot: .DropBand }) }
             if s.label is .Ready && s.open_band() is .Some(ix) && !s.bands[ix].solo {

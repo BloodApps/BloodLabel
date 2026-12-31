@@ -13,6 +13,10 @@ pub struct Band {
     pub solo: bool = false,
     pub genre: str = "",
     pub about: str = "",
+    /// How the voice sounds, from `artist.json`.
+    pub voice: str = "",
+    /// One rule for the lyrics each.
+    pub writing_rules: Vec<str> = [],
     pub colour: Option<u32> = .None,
     pub members: Vec<library.Member> = [],
     pub songs: Vec<ListedSong> = [],
@@ -39,6 +43,9 @@ pub enum Job {
     /// Change the words about the band in the folder `band` of the label in `folder` from `before`
     /// to `after`. With `rename` the folder gets the new name too.
     EditBand { folder: str, band: str, before: BandWords, after: BandWords, rename: bool },
+    /// Copy the band in the folder `band` of the label in `folder` under `name`. Songs stay with
+    /// the original.
+    CopyBand { folder: str, band: str, name: str },
     /// Write the settings file.
     Save { path: str, text: str },
     /// The end of the first start: create the label folder, then write the settings file.
@@ -81,6 +88,9 @@ pub enum Answer {
     /// The band that was in the folder `was`, with its new words.
     BandSaved { was: str, band: Band },
     BandNotSaved,
+    /// The new band that was copied.
+    Copied { band: Band },
+    NotCopied,
     /// The version that the updater says is installed, or `.None` when it did not say.
     Installed { version: Option<AppVersion> },
     /// A check for updates ended: the installed version, or `.None` when it failed. `at` is the
@@ -159,6 +169,7 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Fs } {
         }
         .PutMember { folder, band, before, place, member } => put_member(folder, band, before, place, move member),
         .EditBand { folder, band, before, after, rename } => edit_band(folder, band, before, move after, rename),
+        .CopyBand { folder, band, name } => copy_band(folder, band, name),
         .Save { path, text } => if write_settings(path, text) { .Saved } else { .SaveFailed },
         .SetUp { folder, path, text } => {
             let (made, saved) = open_and_keep(folder, path, text)
@@ -282,6 +293,8 @@ priv fn band_of(lib: library.Library, entry: library.Entry<library.Artist>) -> (
         solo: a.kind is .Solo
         genre: a.style.clone()
         about: a.bio.clone()
+        voice: a.voice.clone()
+        writing_rules: a.writing_rules.clone()
         colour: if a.colours.is_empty() { .None } else { colour(a.colours[0]) }
         members: a.members.clone()
         songs
@@ -316,6 +329,52 @@ fn edit_band(folder: str, band: str, before: BandWords, move after: BandWords, r
         return .BandNotSaved
     }
     .BandNotSaved
+}
+
+// Copies a band under `name`. Songs stay with the original. The picture comes along when it is a
+// file, not a link.
+fn copy_band(folder: str, band: str, name: str) -> Answer needs { std.sys.Fs } {
+    let .Ok(lib) = try library.Library.open(folder) else { return .NotCopied }
+    let .Ok(found) = try lib.artists() else { return .NotCopied }
+    for entry in found.entries {
+        if entry.folder() != band { continue }
+        let a = entry.value
+        let artist = library.Artist {
+            name: name.clone()
+            kind: a.kind
+            bio: a.bio.clone()
+            members: a.members.clone()
+            style: a.style.clone()
+            voice: a.voice.clone()
+            voice_id: a.voice_id.clone()
+            writing_rules: a.writing_rules.clone()
+            colours: a.colours.clone()
+        }
+        let made: Option<library.Entry<library.Artist>> = try lib.create_artist(move artist)
+        let .Some(copy) = move made else { return .NotCopied }
+        // A missing or unreadable picture does not stop the copy of the words.
+        let path = lib.picture(entry) catch { std.sys.IoError { .. } => .None }
+        if path is .Some(file) {
+            let png: Option<Vec<u8>> = try std.sys.Fs.read(file)
+            if png is .Some(bytes) {
+                try { lib.set_picture(copy, bytes.view_of())? } catch { e => { let _ = e } }
+            }
+        }
+        return .Copied { band: band_of(lib, copy).0 }
+    }
+    .NotCopied
+}
+
+/// Whether `band` fits the search `want`, already in lower case. An empty search fits every band.
+pub fn band_fits(band: Band, want: str) -> bool {
+    if want.is_empty() { return true }
+    if std.text.lower(band.name).contains(want) { return true }
+    if std.text.lower(band.genre).contains(want) { return true }
+    if std.text.lower(band.about).contains(want) { return true }
+    if std.text.lower(band.voice).contains(want) { return true }
+    for rule in band.writing_rules { if std.text.lower(rule).contains(want) { return true } }
+    for person in band.members { if std.text.lower(person.name).contains(want) { return true } }
+    false
 }
 
 /// Up to two letters for a badge: the first ones of the first and the last word.

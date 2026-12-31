@@ -86,7 +86,7 @@ priv fn App.uncover(mut s: App, mut w: ui.Scene<Msg>, spot: Spot) -> bool {
         .Band { ix } => (s.side_step() * ix.to_f32(), s.scrolls.side),
         .MenuBand { ix } => (s.look.d.control_height.to_f32() * ix.to_f32(), s.scrolls.menu),
         .OpenBand { ix } => (s.card_top(ix), s.scrolls.page),
-        .AddCard => (s.card_top(s.bands.len()), s.scrolls.page),
+        .AddCard => (s.card_top_end(), s.scrolls.page),
         // A row below the view comes in at its bottom edge, so that no row is passed over on the way
         // there. On the page of a band the rows begin further down, and `reveal` does the rest.
         .Song { ix } | .SongFormat { ix } | .SongLink { ix } => {
