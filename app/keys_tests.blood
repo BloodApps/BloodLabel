@@ -321,8 +321,12 @@ test "Space plays when nothing has the keyboard, and the arrows jump" {
     assert s.orders == [Order.Jump { ms: 8_000 }, .Jump { ms: 0 }, .Jump { ms: 0 }, .Jump { ms: 60_000 }]
     s.orders = []
     d.click(mut s, .Progress)
-    let .Jump { ms } = s.orders.pop()? else { assert false; return }
-    assert ms > 29_000 && ms < 31_000
+    assert !s.orders.is_empty()
+    for order in s.orders {
+        let .Jump { ms } = order else { assert false; continue }
+        assert ms > 29_000 && ms < 31_000
+    }
+    s.orders = []
     // On a button, Space presses that button.
     s.go_to(.Roster)
     d.turn(mut s)

@@ -1,159 +1,61 @@
 /// The player bar at the bottom of the window.
+///
+/// It is BloodTheme's `controls.music_player`. Playing stays in the package `player`.
 namespace app
 
 /// Draws the bar for the state of the player.
 pub fn player_bar(mut v: ui.View<Msg>, s: App) {
-    if s.is_phone() { phone_player(mut v, s); return }
-    let l = s.look
-    v.col("player", ui.Box { h: .Fixed(PLAYER_HIGH), style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
-        divider(mut v, "line", l.d.line_width.to_f32(), l.p.line)
-        v.row("in", ui.Box { h: .Fill, align: .Center, gap: l.d.space.m.to_f32(), pad: ui.Insets.xy(24.0, 0.0) }) { mut v =>
-            if s.deck.state is .Idle { write(mut v, s, "idle", s.say(.PlayerIdle), .Text, l.p.side_quiet) }
-            else { song(mut v, s) }
-        }
-    }
-}
-
-priv fn song(mut v: ui.View<Msg>, s: App) {
-    let l = s.look
     let d = s.deck
-    let high = l.d.control_height.to_f32()
-    if d.can_play() { play_button(mut v, s) }
     let title = if d.title.is_empty() { s.say(.Untitled) } else { d.title.clone() }
-    v.col("song", ui.Box { w: .Fixed(TITLE_WIDE) }) { mut v =>
-        let _ = write_cut(mut v, "title", title, l.tight(.Label, title), l.p.side_text, TITLE_WIDE)
-        let _ = write_cut(mut v, "band", d.band, l.tight(.Small, d.band), l.p.side_quiet, TITLE_WIDE)
+    let problem = s.say(if d.problem is .Some(p) { problem_text(p) } else { .FileUnreadable })
+    let state: controls.Playback = match d.state {
+        .Idle => .Idle,
+        .Playing => .Playing,
+        .Paused => .Paused,
+        .Waiting => .Waiting,
+        .Ended => .Ended,
+        .Failed => .Failed,
     }
-    if d.state is .Failed {
-        let colour = l.on_bar(l.p.bad)
-        icon(mut v, "sign", .Info, 16.0, ink(colour))
-        write(mut v, s, "problem", s.say(if d.problem is .Some(p) { problem_text(p) } else { .FileUnreadable }), .Small, colour)
-        v.describe_live_polite()
-        return
+    let song = controls.MusicPlayer {
+        state
+        title: title.clone()
+        subtitle: d.band.clone()
+        position_ms: d.shown_ms()
+        length_ms: d.loaded_ms
+        problem
+        can_play: d.can_play()
+        can_seek: d.can_jump()
     }
-    if d.state is .Waiting { write(mut v, s, "loading", s.say(.Loading), .Small, l.p.side_quiet); v.describe_live_polite() }
-    let time = l.font(.Time, "")
-    let at = clock_text(d.shown_ms())
-    let end = clock_text(d.loaded_ms)
-    let used = high + TITLE_WIDE + v.measure_text(at, time) + v.measure_text(end, time) + l.d.space.m.to_f32() * 4.0 + 48.0
-        + (if d.state is .Waiting { v.measure_text(s.say(.Loading), l.font(.Small, "")) + l.d.space.m.to_f32() } else { 0.0 })
-    write(mut v, s, "at", at, .Time, l.p.side_text)
-    progress(mut v, s, std.f32.floor(s.size.w - used))
-    write(mut v, s, "end", end, .Time, l.p.side_text)
-}
-
-// Plays, pauses or starts again.
-priv fn play_button(mut v: ui.View<Msg>, s: App) {
-    let l = s.look
-    let high = l.d.control_height.to_f32()
-    let (what, sign): (Text, Icon) = match s.deck.state {
-        .Playing | .Waiting => (.Pause, .Pause),
-        .Ended => (.PlayAgain, .Again),
-        _ => (.Play, .Play),
+    let words = controls.PlayerWords {
+        idle: s.say(.PlayerIdle)
+        play: s.say(.Play)
+        pause: s.say(.Pause)
+        again: s.say(.PlayAgain)
+        position: s.say(.Position)
+        of: s.say(.PlayerOf)
+        loading: s.say(.Loading)
     }
-    let b = Shape { w: .Fixed(high), h: high, fill: .Some(l.p.accent), hover: .Some(l.accent_moved(false)), press: .Some(l.accent_moved(true)), edge: if contrast(l.p.accent, l.p.side) < 3.0 { .Some(l.p.side_text) } else { .None }, edge_wide: l.d.line_width.to_f32(), radius: high / 2.0, ring: l.p.side_text }
-    press_box(mut v, s, .Play, "play", s.say(what), s.say(what), b) { mut v => icon(mut v, "sign", sign, 16.0, ink(l.p.on_accent)) }
-}
-
-// The player of a phone: the song, and below it its progress, a problem or that it is loading.
-priv fn phone_player(mut v: ui.View<Msg>, s: App) {
-    let l = s.look
-    let d = s.deck
-    let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
-    let inner = std.f32.max(s.size.w - m * 2.0, 1.0)
-    v.col("player", ui.Box { h: .Fixed(s.player_high()), style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
-        divider(mut v, "line", l.d.line_width.to_f32(), l.p.line)
-        v.col("in", ui.Box { h: .Fill, justify: .Center, gap: u, pad: ui.Insets.xy(m, 0.0) }) { mut v =>
-            if d.state is .Idle {
-                let text = s.say(.PlayerIdle)
-                let _ = write_cut(mut v, "idle", text, l.font(.Small, text), l.p.side_quiet, inner)
-                return
-            }
-            let high = l.d.control_height.to_f32()
-            let words = std.f32.max(inner - high - 12.0, 1.0)
-            v.row("song", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
-                if d.can_play() { play_button(mut v, s) }
-                let title = if d.title.is_empty() { s.say(.Untitled) } else { d.title.clone() }
-                v.col("words", ui.Box { w: .Fixed(words) }) { mut v =>
-                    let _ = write_cut(mut v, "title", title, l.tight(.Label, title), l.p.side_text, words)
-                    let _ = write_cut(mut v, "band", d.band, l.tight(.Small, d.band), l.p.side_quiet, words)
-                }
-            }
-            if d.state is .Failed {
-                let colour = l.on_bar(l.p.bad)
-                let text = s.say(if d.problem is .Some(p) { problem_text(p) } else { .FileUnreadable })
-                let _ = write_cut(mut v, "problem", text, l.font(.Small, text), colour, inner)
-                v.describe_live_polite()
-                return
-            }
-            if d.state is .Waiting {
-                write(mut v, s, "loading", s.say(.Loading), .Small, l.p.side_quiet)
-                v.describe_live_polite()
-                return
-            }
-            let time = l.font(.Time, "")
-            let at = clock_text(d.shown_ms())
-            let end = clock_text(d.loaded_ms)
-            let used = v.measure_text(at, time) + v.measure_text(end, time) + u * 2.0
-            v.row("progress line", ui.Box { align: .Center, gap: u }) { mut v =>
-                write(mut v, s, "at", at, .Time, l.p.side_text)
-                progress(mut v, s, std.f32.max(std.f32.floor(inner - used), 1.0))
-                write(mut v, s, "end", end, .Time, l.p.side_text)
-            }
+    let look = s.look.controls_for(title, s.less_motion)
+    controls.music_player(mut v, "player", song, words, look, s.size.w) { action =>
+        match action {
+            .Play | .Pause => .Press { spot: .Play },
+            .Seek { ms } => .Seek { ms },
         }
     }
-}
-
-/// The progress of the song. A click or the arrow keys change the position.
-priv fn progress(mut v: ui.View<Msg>, s: App, wide: f32) {
-    let l = s.look
-    let d = s.deck
-    let part = if d.loaded_ms == 0 { 0.0 } else { d.shown_ms().to_f32() / d.loaded_ms.to_f32() }
-    v.stack("progress", ui.Box { w: .Fixed(wide), h: .Fixed(TRACK_HIGH) }) { mut v =>
-        focus_ring(mut v, s, .Progress, TRACK_HIGH / 2.0, l.p.side_text, RING_AWAY)
-        v.stack("track", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.panel)), border: .Some(ink(l.p.side_text)), border_w: l.d.line_width.to_f32(), corners: .Capsule, clip_children: true }) }) { mut v =>
-            v.canvas("liquid", ui.Size { w: wide, h: TRACK_HIGH }) { mut c, _t =>
-                liquid(mut c, s, wide * part, TRACK_HIGH)
-            }
-            v.decorative()
+    let scope = v.scope_id()
+    if d.can_play() {
+        let what: Text = match d.state {
+            .Playing | .Waiting => .Pause,
+            .Ended => .PlayAgain,
+            _ => .Play,
         }
-        // The track is a picture of the value, which the part around it says.
-        v.decorative()
+        mark(mut v, player_play_id(scope), .Play, s.say(what))
     }
-    v.describe_label(s.say(.Position))
-    v.describe_range(d.shown_ms().to_f32() / 1000.0, 0.0, d.loaded_ms.to_f32() / 1000.0, true, true)
-    mark(mut v, v.scope_id().child("progress"), .Progress, "")
-    if !d.can_jump() { return }
-    v.on_input { move e =>
-        let place = std.f32.max(std.f32.min(e.x / std.f32.max(e.rect.w, 1.0), 1.0), 0.0)
-        let ms = (place.to_f64() * d.loaded_ms.to_f64()).to_u64()
-        match move e.kind {
-            .Down { button: .Left, clicks: _ } => .Send(.Seek { ms }),
-            _ => .Pass,
-        }
-    }
+    if d.can_jump() { mark(mut v, player_seek_id(scope), .Progress, "") }
 }
 
-// The liquid: flat, with a wave at its front and a second one behind it. It stands still while
-// nothing plays, and has a straight front with less motion.
-priv fn liquid(mut c: ui.canvas.Ctx, s: App, front: f32, high: f32) {
-    let p = s.look.p
-    if front <= 0.0 { return }
-    let t = (s.deck.position_ms % 1_000_000).to_f32() / 1000.0 * WAVE_SPEED
-    if !s.less_motion { layer(mut c, front + WAVE_HIGH * 0.6, high, t * 0.7 + 2.0, WAVE_HIGH / 2.0, ink(mix(p.accent, p.panel, 0.5))) }
-    layer(mut c, front, high, t, if s.less_motion { 0.0 } else { WAVE_HIGH / 2.0 }, ink(p.accent))
-}
+// The `ui` id of the play button of BloodTheme's bar, under the scope that draws it.
+priv fn player_play_id(scope: ui.Id) -> ui.Id { scope.child("player").child("in").child("play").child("action") }
 
-priv fn layer(mut c: ui.canvas.Ctx, front: f32, high: f32, turn: f32, swing: f32, colour: ui.Color) {
-    let n: u64 = 14
-    let step = high / n.to_f32()
-    for i in 0..n {
-        let (y0, y1) = (step * i.to_f32(), step * (i + 1).to_f32())
-        let (x0, x1) = (crest(front, y0 / high, turn, swing), crest(front, y1 / high, turn, swing))
-        c.tri_solid(ui.canvas.Pt.new(0.0, y0), ui.canvas.Pt.new(x0, y0), ui.canvas.Pt.new(x1, y1), colour, 0u32)
-        c.tri_solid(ui.canvas.Pt.new(0.0, y0), ui.canvas.Pt.new(x1, y1), ui.canvas.Pt.new(0.0, y1), colour, 0u32)
-    }
-}
-
-// How far the front reaches at the height `y` from 0 to 1.
-priv fn crest(front: f32, y: f32, turn: f32, swing: f32) -> f32 { std.f32.max(front + std.f32.sin(y * std.f32.PI * 1.5 + turn) * swing, 0.0) }
+// The `ui` id of the progress of BloodTheme's bar, under the scope that draws it.
+priv fn player_seek_id(scope: ui.Id) -> ui.Id { scope.child("player").child("in").child("progress").child("seek") }
