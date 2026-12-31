@@ -21,6 +21,8 @@ pub struct NewFile {
 pub enum Change {
     Rename { name: str },
     Move { parent: str },
+    /// Another device has replaced the content.
+    Write { text: str },
     Bin,
     /// Takes it back out of the bin.
     Restore,
@@ -84,6 +86,11 @@ priv fn change_stored(mut w: World, id: str, how: Change) {
     match how {
         .Rename { name } => w.files[i].name = name.clone(),
         .Move { parent } => w.files[i].parent = parent.clone(),
+        .Write { text } => {
+            let content = std.bytes.Bytes.from_vec(std.bytes.of_str(text))
+            w.files[i].sha256 = std.enc.hex_str(std.crypto.sha256(content))
+            w.files[i].content = content
+        }
         .Bin => w.files[i].trashed = true,
         .Restore => w.files[i].trashed = false,
         .Destroy => w.files = w.files.filter { f => f.id != id },
@@ -116,7 +123,10 @@ priv fn metadata(w: World, i: u64) -> str {
     ]
     if f.root { fields.push("\"appProperties\":{\"bloodlabel\":\"root\"}") }
     // Google sends numbers of 64 bits as text.
-    if !f.mime.starts_with("application/vnd.google-apps.") { fields.push("\"size\":\"${f.content.len()}\",\"sha256Checksum\":${quoted(f.sha256)}") }
+    if !f.mime.starts_with("application/vnd.google-apps.") {
+        let checksum = if w.no_checksum { "\"kind\":\"drive#file\"" } else if w.only_md5 { "\"md5Checksum\":${quoted(std.enc.hex_str(std.crypto.md5(f.content)))}" } else { "\"sha256Checksum\":${quoted(f.sha256)}" }
+        fields.push("\"size\":\"${f.content.len()}\",$checksum")
+    }
     "{${std.text.join(fields, ",")}}"
 }
 
@@ -143,6 +153,7 @@ priv fn drive_work(mut w: World, r: Incoming) -> Reply {
     if !r.path.starts_with(start) { return api_refused(404, "notFound") }
     let id = r.path[start.len()..r.path.len()].clone()
     let .Some(i) = visible(w, id) else { return api_refused(404, "notFound") }
+    if is_media(r) { return content(w, i, r) }
     if value_of(query, "fields").is_empty() { return api_refused(400, "required") }
     if r.method == "GET" { return json_reply(200, metadata(w, i)) }
     // Nothing else is changed without content. A DELETE is a mistake of the app.
@@ -186,6 +197,11 @@ priv fn make_folder(mut w: World, r: Incoming) -> Reply {
     if refusal is .Some(no) { return no.clone() }
     let mark = if v.get_view("appProperties") is .Some(p) { json_text(p, "bloodlabel") } else { "" }
     let new = NewFile { name: json_text(v, "name"), parent: json_parent(v), folder: true, root: mark == "root" }
+    if w.trim_names { new.name = new.name.trim().clone() }
+    if w.bin_parent {
+        w.bin_parent = false
+        change_stored(mut w, new.parent, .Bin)
+    }
     if w.rival is .Some(older) {
         w.rival = .None
         let other = add_file(mut w, new)

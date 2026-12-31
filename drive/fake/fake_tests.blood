@@ -95,6 +95,46 @@ test "a question to Drive is read as Google reads it" {
     for wrong in ["", "trashed", "name = 'a", "name = 'a' or trashed = false", "name = 'It's'", "name = 'a\\b'", "trashed = false and "] { assert hits(w, wrong) == ["wrong"] }
 }
 
+test "an upload is refused where Google refuses it" {
+    let w = world()
+    let _ = authorize(mut w, page("", ""), .Agree)
+    let _ = respond(mut w, exchange_with("", ""))
+    let start: fn(str, str) -> Incoming = { id, size =>
+        Incoming {
+            method: "POST", path: UPLOADS, query: "uploadType=resumable&fields=id", body: "{\"id\":\"$id\",\"name\":\"a\",\"modifiedTime\":\"2026-01-01T00:00:00Z\"}",
+            headers: [("host", "127.0.0.1:4000"), ("authorization", "Bearer fake-access-1"), ("content-type", "application/json; charset=UTF-8"), ("x-upload-content-type", "application/octet-stream"), ("x-upload-content-length", size.clone())],
+        }
+    }
+    let piece: fn(str, u64) -> Incoming = { range, length =>
+        Incoming {
+            method: "PUT", path: UPLOADS, query: "uploadType=resumable&upload_id=fake-session-1", body: "", raw: Vec.filled<u8>(length, 7),
+            headers: [("host", "127.0.0.1:4000"), ("content-type", "application/octet-stream"), ("content-range", range.clone()), ("content-length", "$length")],
+        }
+    }
+    assert respond(mut w, start("fake-file_1", "300000")).status == 400
+    let id = next_id(mut w)
+    w.ids.push(id.clone())
+    assert respond(mut w, start(id, "")).status == 400
+    assert respond(mut w, piece("bytes */300000", 0)).status == 404
+    let begun = respond(mut w, start(id, "300000"))
+    assert begun.headers.contains("Location: http://127.0.0.1:4000/upload/drive/v3/files?uploadType=resumable&upload_id=fake-session-1") && shows_secret(begun.headers)
+    let with_token = piece("bytes 0-262143/300000", GRAIN)
+    with_token.headers.push(("authorization", "Bearer fake-access-1"))
+    assert respond(mut w, with_token).status == 400
+    // No whole grains, the wrong place, more than there is, another size, a wrong length.
+    for (range, length) in [("bytes 0-99999/300000", 100000u64), ("bytes 262144-299999/300000", 37856), ("bytes 0-524287/300000", 524288), ("bytes 0-262143/300001", GRAIN), ("bytes 0-262143/300000", 10), ("bytes 0-/300000", GRAIN)] {
+        assert respond(mut w, piece(range, length)).status == 400
+    }
+    let nothing = respond(mut w, piece("bytes */300000", 0))
+    assert nothing.status == 308 && nothing.headers.is_empty()
+    assert respond(mut w, piece("bytes 0-262143/300000", GRAIN)).headers == "Range: bytes=0-262143\r\n"
+    assert w.files.is_empty()
+    assert respond(mut w, piece("bytes 262144-299999/300000", 37856)).status == 200
+    assert w.files.len() == 1 && w.files[0].content.len() == 300000 && w.files[0].sha256 == std.enc.hex_str(std.crypto.sha256(Vec.filled<u8>(300000, 7)))
+    assert respond(mut w, piece("bytes */300000", 0)).status == 200
+    assert respond(mut w, start(id, "1")).status == 409
+}
+
 test "Drive refuses unknown ids, ids used twice, unknown folders and DELETE" {
     let w = world()
     let _ = authorize(mut w, page("", ""), .Agree)

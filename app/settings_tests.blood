@@ -50,3 +50,13 @@ test "the portal's address is a path" {
     assert folder_of("file://host/a") is .None && folder_of("https://example.com") is .None
     assert folder_of("file:///a%2") is .None && folder_of("file:///a%00") is .None && folder_of("file:///a%ff") is .None
 }
+
+test "the addresses of the chosen files become paths" {
+    assert chosen_files("file:///in/a.wav\nfile:///in/My%20Song.mp3") == (["/in/a.wav", "/in/My Song.mp3"], 0)
+    assert chosen_files("file:///in/a.wav\nhttps://example.com/b.wav") == (["/in/a.wav"], 1)
+}
+
+test "a chosen file with a name that cannot be read is counted, and the others stay" {
+    let chosen = chosen_files("file:///in/a.wav\nfile:///in/caf%E9.wav\nfile:///in/b.wav")
+    assert chosen == (["/in/a.wav", "/in/b.wav"], 1)
+}

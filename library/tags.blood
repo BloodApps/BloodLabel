@@ -113,7 +113,8 @@ priv fn name_from(bytes: [u8]) -> str {
     let kept: Vec<u8> = []
     let characters: u64 = 0
     for byte in bytes {
-        if byte == 0 { break }
+        // Bytes that only go on a character count as none, so the bytes have their own limit.
+        if byte == 0 || kept.len() == MAX_NAME * 4 { break }
         if byte < 0x20 || byte == 0x7f { continue }
         // A byte that does not go on a character starts one.
         if byte & 0xc0 != 0x80 {
@@ -232,7 +233,9 @@ priv fn read_apic(data: [u8], mut found: Found) {
 /// The chunks of a WAV file, or with `big` of an AIFF file.
 priv fn read_chunks(file: std.os.Fd, size: u64, big: bool, mut found: Found) needs { std.sys.Fs } fails { std.sys.IoError } {
     let at: u64 = 12
-    // A real file has a handful of chunks.
+    // A real file has a handful of chunks, and one ID3 tag. A tag can be large, and more of them
+    // would be read over and over.
+    let tagged = false
     for _ in 0..256 {
         let head = peek(file, at, 8)?
         if head.len() < 8 { break }
@@ -240,7 +243,8 @@ priv fn read_chunks(file: std.os.Fd, size: u64, big: bool, mut found: Found) nee
         let len = if big { number(head[4..8]) } else { little_number(head[4..8]) }
         let take = std.num.min(len, MAX_TAG_BYTES)
         if name == std.bytes.of_str("ID3 ").view_of() || name == std.bytes.of_str("id3 ").view_of() {
-            read_id3(file, at + 8, mut found)?
+            if !tagged { read_id3(file, at + 8, mut found)? }
+            tagged = true
         } else if big && name == std.bytes.of_str("NAME").view_of() {
             take_title(mut found, name_from(peek(file, at + 8, take)?.view_of()))
         } else if big && name == std.bytes.of_str("AUTH").view_of() {

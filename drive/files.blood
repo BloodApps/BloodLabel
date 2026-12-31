@@ -215,12 +215,20 @@ priv fn find_or_make(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mute
     // 409: the id is in use, so a request without an answer had worked.
     if answer.status != 200 && answer.status != 409 { fail drive_refusal(answer) }
     let ours = item_by_id(site, held, view, calls, call, id)?
+    // Somebody has moved the parent into the bin meanwhile.
+    if ours.trashed { fail .NotFound }
+    if !parent.is_empty() && ours.entry.name != name {
+        // Google has changed the name. It would not be found, and every call would make another one.
+        move_to_bin(site, held, view, calls, call, id)?
+        fail .BadAnswer
+    }
     // Another device may have made the same folder at the same time. All of them take the oldest.
     let candidates = matching(site, held, view, calls, call, parent, name)?
     candidates.push(ours)
     let .Some(first) = oldest(candidates) else { fail .BadAnswer }
     if first.entry.id == id { return Folder { id, made: true } }
-    // Ours is empty. If it stays where it is, that does no harm.
+    // Ours is empty. Left behind, a folder does no harm, but a second app folder does: then
+    // `app_folder` and `list` fail with `SeveralAppFolders` until the user moves one into the bin.
     move_to_bin(site, held, view, calls, call, id) catch { why => if why == .Stopped { fail why } }
     Folder { id: first.entry.id.clone(), made: false }
 }
