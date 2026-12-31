@@ -108,7 +108,7 @@ The title does not show the folder, so it looks the same after File > Save As wi
 
 A template whose project info has a title cannot be used, because the window then shows that title and not the name of the file.
 
-BloodLabel never ends FL Studio by force. If a start fails after step 3, or if BloodLabel ends, FL Studio stays open. The next session does not touch it (`EarlierRun`), and only the user can close it.
+If a start fails after step 3, or if BloodLabel ends, FL Studio stays open. The next session does not touch it (`EarlierRun`), and only the user can close it.
 
 Tried with Wine 9.0 and another program in place of FL Studio: starting, the token, and the path of the copy. Not tried with the real FL Studio yet: the title of its window, and handing over the copy with this package.
 
@@ -120,6 +120,27 @@ Tried with Wine 9.0 and another program in place of FL Studio: starting, the tok
 - FL Studio only has toggles for "play" and for pattern or song mode. BloodLabel reads the value first and sends the toggle only if it is needed.
 - The length of a pattern goes to FL Studio in steps, four for a beat. Its manual says beats, but others measured steps with version 26.1.7. Not tried with the real FL Studio here yet.
 - A switch of a plugin goes to one of its steps. So a parameter is no error if it differs from what was asked for: the call returns the value it has.
+
+## How it saves and closes
+
+`Studio.save` saves if FL Studio says that there are changes, or if BloodLabel has changed something since it saved the last time. FL Studio alone is not enough: others report that it does not count a new name of a pattern as a change.
+
+Then two things must happen within 60 seconds: FL Studio says that nothing is left to save, and the size or the time of the copy on the disk changes. Nothing is sent again.
+
+- If FL Studio still has changes, the error is `NotSaved`, and the next try may work.
+- If it says that all is saved and the copy is as before, it may have saved another file. That is `TakenOver`: BloodLabel changes, saves and closes nothing any more until FL Studio is closed.
+
+`Studio.close` works like the X button of the window:
+
+1. It looks whether only our FL Studio runs, whether our copy is open and whether all is saved, also what FL Studio does not count as a change. If not, it asks nobody to close anything.
+2. It looks for the window of our process whose title begins with the name of the copy. If there is none or more than one, it stops there.
+3. It asks that window to close, once, and waits up to 20 seconds until the process has ended.
+
+If FL Studio shows a dialog instead, the state is `Blocked` and the user decides. The script most likely cannot answer then. So if no answer comes, BloodLabel looks at the windows of our FL Studio: one with a title that is not the main window counts as the dialog, at once if it has the focus, and otherwise after five seconds. A mixer or plugin in a window of its own can be taken for a dialog like that, but only while FL Studio does not answer. BloodLabel never ends FL Studio by force. The copy in `work/` stays.
+
+The window is found through X11. That also works on a Wayland desktop, because Wine uses X11 there unless its Wayland driver was switched on.
+
+Tried with Wine 9.0 and another program in place of FL Studio: finding the window, closing it while a second program of the same name stays, and a dialog that keeps it open. Not tried with the real FL Studio yet.
 
 ## Undo it by hand
 

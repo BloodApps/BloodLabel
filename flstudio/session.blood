@@ -58,6 +58,9 @@ priv struct Session {
     dirty: bool = false
     /// Whether the copy has been open. Before that nothing can be said about it.
     opened: bool = false
+    /// `link.changes` when the copy was saved the last time. FL Studio does not mark every change as one:
+    /// not the name of a pattern, and perhaps not the mode.
+    saved_changes: u64 = 0
     /// Another project is open, or it could be. This never ends.
     doubt: bool = false
     /// When the first question was asked that has no answer yet.
@@ -107,7 +110,7 @@ priv fn has_token(running: Vec<Running>, token: str) -> bool {
 priv fn others(running: Vec<Running>, token: str) -> Vec<Running> { running.filter { r => !(r.token is .Some(t) && t == token) } }
 
 /// How things are. Asks our FL Studio only if no other one runs.
-priv fn look_around(mut l: Line, place: Place, folder: str, limits: Limits, w: Watch) -> State needs { Midi, Machine, std.sys.Fs, std.sys.Clock } {
+priv fn look_around(mut l: Line, place: Place, folder: str, limits: Limits, w: Watch) -> State needs { Midi, Machine, Desk, std.sys.Fs, std.sys.Clock } {
     // If nobody knows what runs, it could be one of the user.
     let running = Machine.running() ?? return .NotOurs { whose: .User }
     if l.session is .Some(s) && !has_token(running, s.token) { put_away(mut l) }
@@ -132,14 +135,16 @@ priv fn look_around(mut l: Line, place: Place, folder: str, limits: Limits, w: W
 }
 
 /// Asks ours how it is, for at most `check_ms`.
-priv fn ask_state(mut s: Session, limits: Limits, w: Watch) -> State needs { Midi, std.sys.Fs, std.sys.Clock } {
+priv fn ask_state(mut s: Session, limits: Limits, w: Watch) -> State needs { Midi, Machine, Desk, std.sys.Fs, std.sys.Clock } {
     if s.doubt { return .NotOurs { whose: .TakenOver } }
     let since = s.silent_since ?? now_ms()
     match try quick_hello(mut s, limits, w) {
         .Ok(.Some(hello)) => state_of(hello, s)
         .Ok(.None) => {
             s.silent_since = .Some(since)
-            if now_ms() - since >= limits.silent_ms { .NotAnswering } else { state_in(w.shown) }
+            let silent = now_ms() - since >= limits.silent_ms
+            if dialog_of(s, silent) is .Some(window) { return .Blocked { window } }
+            if silent { .NotAnswering } else { state_in(w.shown) }
         }
         .Err(.Stopped) => state_in(w.shown)
         .Err(_) => .NotAnswering
@@ -149,8 +154,11 @@ priv fn ask_state(mut s: Session, limits: Limits, w: Watch) -> State needs { Mid
 priv fn state_of(hello: Hello, s: Session) -> State {
     if s.doubt || !shows(hello.title, s.project) { return .NotOurs { whose: .TakenOver } }
     if !hello.safe { return .Blocked { window: hello.form.clone() } }
-    .Ready { changed: hello.changed }
+    .Ready { changed: unsaved(hello, s) }
 }
+
+/// Whether FL Studio says that there is something to save, or we have changed something since the last save.
+priv fn unsaved(hello: Hello, s: Session) -> bool { hello.changed || s.link.changes != s.saved_changes }
 
 /// Whether this title of FL Studio's window is that of the file `project`. The script has the same rule.
 priv fn shows(title: str, project: str) -> bool { title == project || title.starts_with("$project - FL Studio") }
@@ -171,9 +179,12 @@ priv fn notice(mut s: Session, hello: Hello, before: Option<(u64, i64)>) needs {
 }
 
 /// `None`: no answer within `check_ms`.
-priv fn quick_hello(mut s: Session, limits: Limits, w: Watch) -> Option<Hello> needs { Midi, std.sys.Fs, std.sys.Clock } fails { Error } {
+priv fn quick_hello(mut s: Session, limits: Limits, w: Watch) -> Option<Hello> needs { Midi, std.sys.Fs, std.sys.Clock } fails { Error } { hello_within(mut s, limits, w, limits.check_ms)? }
+
+/// `None`: no answer within `ms`.
+priv fn hello_within(mut s: Session, limits: Limits, w: Watch, ms: u64) -> Option<Hello> needs { Midi, std.sys.Fs, std.sys.Clock } fails { Error } {
     let before = file_mark(s.copy)
-    s.link.limits.order_ms = std.num.min(limits.check_ms, limits.order_ms)
+    s.link.limits.order_ms = std.num.min(ms, limits.order_ms)
     let answer = try greet(mut s.link, w)
     s.link.limits.order_ms = limits.order_ms
     if answer == .Err(.NotAnswering) { return .None }
@@ -181,6 +192,49 @@ priv fn quick_hello(mut s: Session, limits: Limits, w: Watch) -> Option<Hello> n
     s.silent_since = .None
     notice(mut s, hello, before)
     .Some(move hello)
+}
+
+/// What the script says, within `order_ms`. FL Studio may give it no time while a dialog is open, and then
+/// the windows say so.
+priv fn hear(mut s: Session, limits: Limits, w: Watch) -> Hello needs { Midi, Machine, Desk, std.sys.Fs, std.sys.Clock } fails { Error } {
+    let end = now_ms() + limits.order_ms
+    loop {
+        go_on(w)?
+        only_ours(s.token)?
+        if quick_hello(mut s, limits, w)? is .Some(hello) { return hello.clone() }
+        if dialog_of(s, true) is .Some(window) {
+            show(w, .Blocked { window: window.clone() })
+            if now_ms() >= end { fail .Blocked { window } }
+            nap(limits)
+            continue
+        }
+        // It can also be busy, and then an answer takes longer.
+        only_ours(s.token)?
+        let now = now_ms()
+        if now < end && hello_within(mut s, limits, w, end - now)? is .Some(hello) { return hello.clone() }
+        if dialog_of(s, true) is .Some(window) { fail .Blocked { window } }
+        fail .NotAnswering
+    }
+}
+
+/// The title of the window that our FL Studio most likely waits for. Only for an FL Studio that does not
+/// answer: a mixer in a window of its own looks the same. The dialog has the focus, or `silent` says
+/// that it need not, because the user works somewhere else.
+priv fn dialog_of(s: Session, silent: bool) -> Option<str> needs { Machine, Desk } {
+    let behind: Option<str> = .None
+    for r in Machine.running() ?? [] {
+        if r.token != .Some(s.token.clone()) { continue }
+        let windows = Desk.windows(r.pid) ?? []
+        // Before the project is open, the main window has only the name of the program.
+        let open = windows.any({ x => shows(x.title, s.project) })
+        for x in windows {
+            if x.title.is_empty() || shows(x.title, s.project) { continue }
+            let program = x.title.contains("FL Studio")
+            if x.focused && (open || !program) { return .Some(x.title.clone()) }
+            if !x.focused && !program && silent { behind = .Some(x.title.clone()) }
+        }
+    }
+    behind
 }
 
 /// Whether FL Studio is set up. It asks Wine only if there is a reason: nothing is known, `install`
@@ -197,7 +251,7 @@ priv fn known_setup(mut l: Line, place: Place, folder: str) -> Option<Setup> nee
 
 /// A copy of the session for a call that reads or changes something, once it is sure that no other
 /// FL Studio runs, and that ours answers and has our copy open. Give it back with `keep`.
-priv fn ours(mut l: Line, place: Place, folder: str, limits: Limits, w: Watch) -> Session needs { Midi, Machine, std.sys.Fs, std.sys.Clock } fails { Error } {
+priv fn ours(mut l: Line, place: Place, folder: str, limits: Limits, w: Watch) -> Session needs { Midi, Machine, Desk, std.sys.Fs, std.sys.Clock } fails { Error } {
     let .Some(session) = l.session.clone() else { fail .NotStarted }
     let s = session.clone()
     let running = all_running()?
@@ -212,15 +266,11 @@ priv fn ours(mut l: Line, place: Place, folder: str, limits: Limits, w: Watch) -
         fail why
     }
     if s.doubt { fail .NotOurs { whose: .TakenOver } }
-    let before = file_mark(s.copy)
-    let answer = try greet(mut s.link, w)
+    let answer = try hear(mut s, limits, w)
     // Its numbers are used, whatever came of it.
     l.session = .Some(s.clone())
-    // After `silent_ms` everybody sees that it does not answer.
+    if answer is .Err(why) { let _ = show_error(w, why) }
     let hello = move answer?
-    s.silent_since = .None
-    notice(mut s, hello, before)
-    l.session = .Some(s.clone())
     let state = state_of(hello, s)
     show(w, state)
     if state is .NotOurs { whose } { fail .NotOurs { whose } }
@@ -228,8 +278,15 @@ priv fn ours(mut l: Line, place: Place, folder: str, limits: Limits, w: Watch) -
 }
 
 /// Takes the session back after a call, shows how it ended and returns its result.
-priv fn keep<T>(mut l: Line, limits: Limits, w: Watch, s: Session, move result: Result<T, Error>) -> T needs { Midi, std.sys.Fs, std.sys.Clock } fails { Error } {
+priv fn keep<T>(mut l: Line, limits: Limits, w: Watch, s: Session, move result: Result<T, Error>) -> T needs { Midi, Machine, Desk, std.sys.Fs, std.sys.Clock } fails { Error } {
     let session = s.clone()
+    if result is .Err(why) && (why == .NotAnswering || why == .Unknown) && dialog_of(s, true) is .Some(window) {
+        l.session = .Some(session)
+        show(w, .Blocked { window: window.clone() })
+        // Whether a change has run stays open.
+        if why == .Unknown { fail .Unknown }
+        fail .Blocked { window }
+    }
     if result is .Err(why) && show_error(w, why) {
         if why == (Error.NotOurs { whose: .TakenOver }) { session.doubt = true }
         l.session = .Some(session)
@@ -258,7 +315,7 @@ priv fn show_error(w: Watch, why: Error) -> bool {
 // --- Starting ---
 
 /// Starts ours and opens a copy of `template`. After a failure the caller has to `put_away`.
-priv fn begin(mut l: Line, place: Place, folder: str, limits: Limits, template: str, w: Watch) -> str needs { Midi, Machine, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Error, std.sys.IoError } {
+priv fn begin(mut l: Line, place: Place, folder: str, limits: Limits, template: str, w: Watch) -> str needs { Midi, Machine, Desk, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Error, std.sys.IoError } {
     std.sys.Fs.make_dir_all("$folder/work")?
     take_lock(mut l, "$folder/flstudio.lock")?
     nothing_runs()?
@@ -347,7 +404,7 @@ priv fn only_ours(token: str) needs { Machine } fails { Error } {
 }
 
 /// Waits until the script answers and FL Studio is ready for a file. Returns the title of its window.
-priv fn wait_for_answer(mut s: Session, limits: Limits, w: Watch) -> str needs { Midi, Machine, std.sys.Fs, std.sys.Clock } fails { Error } {
+priv fn wait_for_answer(mut s: Session, limits: Limits, w: Watch) -> str needs { Midi, Machine, Desk, std.sys.Fs, std.sys.Clock } fails { Error } {
     let start = now_ms()
     let seen = false
     let window = ""
@@ -364,6 +421,10 @@ priv fn wait_for_answer(mut s: Session, limits: Limits, w: Watch) -> str needs {
             if hello.safe { return hello.title.clone() }
             window = hello.form.clone()
             show_waiting(w, window)
+        } else if seen && passed >= limits.silent_ms && dialog_of(s, false) is .Some(title) {
+            // Loading is no reason to look, and it takes about this long.
+            window = title
+            show_waiting(w, window)
         }
         if now_ms() - start >= limits.ready_ms {
             if window.is_empty() { fail .NotAnswering }
@@ -374,20 +435,24 @@ priv fn wait_for_answer(mut s: Session, limits: Limits, w: Watch) -> str needs {
 }
 
 /// Waits until the copy is open. `title` is the title before, and `words` hand the copy over again.
-priv fn wait_for_project(mut s: Session, limits: Limits, w: Watch, title: str, words: Vec<str>) -> Hello needs { Midi, Machine, std.sys.Fs, std.sys.Clock } fails { Error } {
+priv fn wait_for_project(mut s: Session, limits: Limits, w: Watch, title: str, words: Vec<str>) -> Hello needs { Midi, Machine, Desk, std.sys.Fs, std.sys.Clock } fails { Error } {
     let start = now_ms()
     let again = false
     let last: Option<Hello> = .None
     loop {
         go_on(w)?
         only_ours(s.token)?
-        if quick_hello(mut s, limits, w)? is .Some(hello) {
+        let answer = quick_hello(mut s, limits, w)?
+        if answer is .Some(hello) {
             if hello.safe && shows(hello.title, s.project) { return hello.clone() }
             if !hello.safe { show_waiting(w, hello.form) }
             last = .Some(hello.clone())
         }
         let passed = now_ms() - start
+        let dialog: Option<str> = if answer.is_none() { dialog_of(s, passed >= limits.silent_ms) } else { .None }
+        if dialog is .Some(window) { show_waiting(w, window) }
         if passed >= limits.open_ms {
+            if dialog is .Some(window) { fail .Blocked { window } }
             let .Some(hello) = last else { fail .NotAnswering }
             if !hello.safe && !hello.form.is_empty() { fail .Blocked { window: hello.form.clone() } }
             // Something was opened, but the name of our file is not in the title.
@@ -395,7 +460,7 @@ priv fn wait_for_project(mut s: Session, limits: Limits, w: Watch, title: str, w
             fail .NotOpened
         }
         // Opening the same copy twice does no harm: nobody has worked in it yet.
-        if !again && passed >= limits.open_ms / 3 && last is .Some(hello) && hello.safe && hello.title == title {
+        if !again && passed >= limits.open_ms / 3 && answer is .Some(hello) && hello.safe && hello.title == title {
             again = true
             only_ours(s.token)?
             launch(words)?

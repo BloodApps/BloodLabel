@@ -1,0 +1,51 @@
+namespace flstudio
+
+// `BL_DESK=1` says that there is an X11 desktop for tests. check.sh makes one that nobody sees.
+
+/// Opens a window of this program, or `None` if there is no desktop for tests.
+priv fn demo(title: str) -> Option<u64> needs { DeskNative, std.sys.Env } {
+    if std.sys.Env.var("BL_DESK") is .None { return .None }
+    let id = DeskNative.demo([], std.bytes.of_str(title).view_of())
+    assert id > 0
+    .Some(id.to_u64())
+}
+
+/// The windows of this program, as soon as `right` says that they are as expected.
+priv fn windows_when(right: Vec<Window> -> bool) -> Vec<Window> needs { Desk, std.sys.Clock, std.sys.Process } fails { DeskError } {
+    let list: Vec<Window> = []
+    for _ in 0..250 {
+        list = Desk.windows(std.sys.Process.pid().to_u64())?
+        if right(list) { break }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+    list
+}
+
+priv fn has(list: Vec<Window>, id: u64) -> bool { list.find_index({ w => w.id == id }).is_some() }
+
+test "desk finds and closes its own window" {
+    provide { std.sys.Host, X11 } {
+        let .Some(first) = demo("BloodLabel-ä \"1\" 🎹") else { return () }
+        let .Some(second) = demo("Example window") else { return () }
+        let list = windows_when({ l => has(l, first) && has(l, second) && l.find_index({ w => w.focused }).is_some() })?
+        assert list.filter({ w => w.id == first }).map({ w => w.title.clone() }) == ["BloodLabel-ä \"1\" 🎹"]
+        // The last one that opened has the keyboard.
+        assert list.filter({ w => w.focused }).map({ w => w.id }) == [second]
+        // Those of another program are not in the list.
+        assert Desk.windows(1)?.is_empty()
+
+        Desk.close(first)?
+        let rest = windows_when({ l => !has(l, first) })?
+        assert !has(rest, first) && has(rest, second)
+        assert (try Desk.close(first)) == .Err(.NoWindow)
+        // Nobody looks after this: an X server for tests starts again once its last window is gone.
+        Desk.close(second)?
+    }
+}
+
+test "desk without a display says so" {
+    provide { DeskNative } {
+        assert (try windows_on(":no-such-display", 1)).err() == .Some(.NoDesktop)
+        assert (try close_on(":no-such-display", 1)) == .Err(.NoDesktop)
+    }
+}

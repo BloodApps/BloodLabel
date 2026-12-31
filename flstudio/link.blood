@@ -49,6 +49,10 @@ pub enum Error {
     BadTemplate { why: TemplateTrouble },
     /// FL Studio runs, but it did not open the copy of the template.
     NotOpened,
+    /// The project has changes that are not saved. Nothing was closed.
+    Unsaved,
+    /// FL Studio still says that something is not saved. The next try may work.
+    NotSaved,
     /// `Studio.stop` ended the call.
     Stopped,
     /// A file or Wine did not do what it should. `what` says it in English, without names of files.
@@ -86,7 +90,9 @@ pub struct Limits {
     pub silent_ms: u64 = 5000
     /// How long `Studio.check` waits for an answer.
     pub check_ms: u64 = 1000
+    /// Until a project is saved.
     pub save_ms: u64 = 60000
+    /// From asking the window to close until FL Studio has ended.
     pub close_ms: u64 = 20000
 }
 
@@ -188,7 +194,7 @@ priv fn change(mut l: Link, w: Watch, call: Call, project: str) needs { Midi, st
         .Err(_) => false
     }
     // Playing and moving leave nothing to save.
-    let edits = !call.name.starts_with("transport.") || call.name == "transport.setLoopMode"
+    let edits = call.name != "save" && (!call.name.starts_with("transport.") || call.name == "transport.setLoopMode")
     if ran && edits { l.changes += 1 }
     let _ = move result?
 }

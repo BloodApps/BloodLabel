@@ -1,0 +1,121 @@
+namespace flstudio
+
+// Saving our copy and closing our FL Studio. `ours` has looked just before that only ours runs and
+// that our copy is open in it.
+
+/// Saves the copy if there is something to save, and looks whether that really happened. Only the file on
+/// the disk proves it.
+priv fn save_copy(mut s: Session, limits: Limits, w: Watch) needs { Midi, Machine, Desk, std.sys.Fs, std.sys.Clock } fails { Error } {
+    let hello = hear(mut s, limits, w)?
+    if s.doubt { fail .NotOurs { whose: .TakenOver } }
+    if !unsaved(hello, s) { return () }
+    let before = file_mark(s.copy)
+    let changes = s.link.changes
+    match try change(mut s.link, w, fl_call("save", []), s.project) {
+        // A large project can take longer than an order may. What counts is what comes of it.
+        .Ok(_) | .Err(.Unknown) | .Err(.Stopped) => {}
+        .Err(e) => fail e.clone()
+    }
+    // However this ends, the next look must see a change of the file, or it is a doubt.
+    s.dirty = true
+    s.mark = before
+    let start = now_ms()
+    loop {
+        go_on(w)?
+        let running = all_running()?
+        if !has_token(running, s.token) { fail .NotStarted }
+        // Until the end a missing change of the file only means that it takes long, so it is no doubt yet.
+        s.dirty = false
+        let alone = others(running, s.token).is_empty()
+        let hello = if alone { look_in(mut s, limits, w) } else { Option<Hello>.None }
+        let dialog: Option<str> = if alone && hello.is_none() { dialog_of(s, now_ms() - start >= limits.silent_ms) } else { .None }
+        if dialog is .Some(window) { show(w, .Blocked { window: window.clone() }) }
+        if hello is .Some(h) {
+            let state = state_of(h, s)
+            if state is .NotOurs { whose } { fail .NotOurs { whose } }
+            show(w, state)
+            // FL Studio could say it without having written anything.
+            if !h.changed && file_mark(s.copy) != before {
+                s.saved_changes = changes
+                show(w, state_of(h, s))
+                return ()
+            }
+        }
+        s.dirty = true
+        s.mark = before
+        if now_ms() - start >= limits.save_ms {
+            if dialog is .Some(window) { fail .Blocked { window } }
+            let .Some(h) = hello else { fail .Unknown }
+            if !h.safe { fail .Blocked { window: h.form.clone() } }
+            if h.changed { fail .NotSaved }
+            // It says that all is saved, but our copy is as before. So it may have saved another file.
+            fail .NotOurs { whose: .TakenOver }
+        }
+        nap(limits)
+    }
+}
+
+/// What the script says, or `None` if it does not answer soon.
+priv fn look_in(mut s: Session, limits: Limits, w: Watch) -> Option<Hello> needs { Midi, std.sys.Fs, std.sys.Clock } { (try quick_hello(mut s, limits, w)).ok() ?? .None }
+
+/// Asks the main window to close, once, and waits for the end of FL Studio.
+priv fn close_window(mut s: Session, limits: Limits, w: Watch) needs { Midi, Machine, Desk, std.sys.Fs, std.sys.Clock } fails { Error } {
+    let end = now_ms() + limits.order_ms
+    loop {
+        // While a dialog is open much can happen, so everything is looked at again each time.
+        let hello = hear(mut s, limits, w)?
+        if state_of(hello, s) is .NotOurs { whose } { fail .NotOurs { whose } }
+        if hello.safe && unsaved(hello, s) { fail .Unsaved }
+        if hello.safe { break }
+        if now_ms() >= end { fail .Blocked { window: hello.form.clone() } }
+        nap(limits)
+    }
+    let window = our_window(s)?
+    Desk.close(window) catch { why => fail desk_trouble(why) }
+    let start = now_ms()
+    loop {
+        go_on(w)?
+        let running = all_running()?
+        if !has_token(running, s.token) { return () }
+        let alone = others(running, s.token).is_empty()
+        let now = if alone { look_in(mut s, limits, w) } else { Option<Hello>.None }
+        if now is .Some(h) && !h.safe && !h.form.is_empty() { show(w, .Blocked { window: h.form.clone() }) }
+        let dialog: Option<str> = if alone && now.is_none() { dialog_of(s, now_ms() - start >= limits.silent_ms) } else { .None }
+        if dialog is .Some(window) { show(w, .Blocked { window: window.clone() }) }
+        if now_ms() - start >= limits.close_ms {
+            if dialog is .Some(window) { fail .Blocked { window } }
+            let .Some(h) = now else { fail .NotAnswering }
+            if !h.safe { fail .Blocked { window: h.form.clone() } }
+            fail .NotDone { what: "close", asked: "closed", found: "open" }
+        }
+        nap(limits)
+    }
+}
+
+/// The one window of our FL Studio that has the name of our copy in its title.
+priv fn our_window(s: Session) -> u64 needs { Machine, Desk } fails { Error } {
+    let found: Vec<u64> = []
+    for r in all_running()? {
+        if r.token != .Some(s.token.clone()) { continue }
+        for window in Desk.windows(r.pid) catch { why => fail desk_trouble(why) } { if shows(window.title, s.project) { found.push(window.id) } }
+    }
+    if found.is_empty() { fail desk_trouble(.NoWindow) }
+    if found.len() > 1 { fail .System { what: "FL Studio has several windows with the name of the project" } }
+    found[0]
+}
+
+priv fn desk_trouble(why: DeskError) -> Error {
+    match why {
+        .NoWindow => .System { what: "the window of FL Studio was not found" }
+        _ => .System { what: "the windows of this desktop cannot be reached" }
+    }
+}
+
+/// `keep` for a call after which FL Studio may have ended.
+priv fn keep_or_end(mut l: Line, place: Place, folder: str, limits: Limits, w: Watch, s: Session, move result: Result<(), Error>) needs { Midi, Machine, Desk, std.sys.Fs, std.sys.Clock } fails { Error } {
+    let running = try Machine.running()
+    let ended = running is .Ok(list) && !has_token(list, s.token)
+    if !ended { return keep(mut l, limits, w, s, move result)? }
+    show(w, look_around(mut l, place, folder, limits, w))
+    move result?
+}
