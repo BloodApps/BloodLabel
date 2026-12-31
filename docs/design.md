@@ -136,6 +136,18 @@ A window narrower than 600 points has its own layout, approved by the owner on 2
 | Who writes the lyrics | You, or Claude with your own key. | Du oder Claude mit deinem eigenen Schlüssel. |
 | Claude key | Kept in the keyring of this phone. Your request goes to Anthropic, which bills it. | Liegt im Schlüsselbund dieses Handys. Deine Anfrage geht an Anthropic und wird dort verrechnet. |
 
+## Systems
+
+What can be done at all is a matter of the system, not of the width of the window (`app/platform.blood`). Songs show on every system, whatever they were made with.
+
+| Part | Computer | Android | iOS |
+|---|---|---|---|
+| Choosing the label folder | yes | no | no |
+| Lyrics from a model on the same machine | yes | no | no |
+| Making songs in FL Studio (#98, not built yet) | yes | no | no |
+
+An Android tablet draws the desktop layout, but offers what a phone offers, and its texts say "this phone". Sound on Android is not built yet (#155). There is no iOS build yet.
+
 ## Keyboard and focus
 
 - Everything works without a mouse. Tab goes through side bar, page header, page and player bar, in the order on the screen. F6 and Shift+F6 jump between these areas.
