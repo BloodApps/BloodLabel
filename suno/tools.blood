@@ -239,7 +239,7 @@ priv const MAX_FILE: u64 = 1073741824
 
 /// Opens the file at `url` and follows up to three redirects by itself, each of them checked.
 /// No token is sent: the address is the permission.
-priv fn open_file(site: Site, url: str) -> u64 needs { Transport } fails { Error } {
+priv fn open_file(site: Site, url: str) -> (u64, Option<u64>) needs { Transport } fails { Error } {
     let place = url.clone()
     for _ in 0..4 {
         let _ = check_file_address(site, place)?
@@ -248,7 +248,11 @@ priv fn open_file(site: Site, url: str) -> u64 needs { Transport } fails { Error
             Transport.close(id)
             fail transport_failed(e)
         } }
-        if head.status == 200 { return id }
+        if head.status == 200 {
+            // A length that is no number is as good as none.
+            let length: Option<u64> = if header(head.headers, "content-length") is .Some(text) { (try std.num.parse_u64(text)).ok() } else { .None }
+            return (id, length)
+        }
         Transport.close(id)
         match head.status {
             301 | 302 | 303 | 307 | 308 => place = header(head.headers, "location") ?? "",
@@ -265,9 +269,9 @@ priv fn open_file(site: Site, url: str) -> u64 needs { Transport } fails { Error
 }
 
 /// Writes the file behind `link` to `path`, which must not exist. A failure leaves nothing.
-priv fn save_file(site: Site, link: Link, path: str) -> u64 needs { Transport, std.sys.Fs } fails { Error } {
+priv fn save_file(site: Site, link: Link, path: str, told: |u32| -> ()) -> u64 needs { Transport, std.sys.Fs } fails { Error } {
     let fd = std.sys.Fs.open(path, .CreateNew) catch { _ => fail .File }
-    let result = try copy_file(site, link, fd)
+    let result = try copy_file(site, link, fd, told)
     let closed = (try std.sys.Fs.close(move fd)).is_ok()
     if result is .Ok(n) && closed { return n }
     std.sys.Fs.remove(path) ?? ()
@@ -275,10 +279,11 @@ priv fn save_file(site: Site, link: Link, path: str) -> u64 needs { Transport, s
     fail .File
 }
 
-priv fn copy_file(site: Site, link: Link, fd: std.os.Fd) -> u64 needs { Transport, std.sys.Fs } fails { Error } {
+priv fn copy_file(site: Site, link: Link, fd: std.os.Fd, told: |u32| -> ()) -> u64 needs { Transport, std.sys.Fs } fails { Error } {
     let url = link.url.expose().to_owned()
-    let id = open_file(site, url)?
+    let (id, length) = open_file(site, url)?
     defer Transport.close(id)
+    let percent: u32 = 0
     let buffer = Vec.filled<u8>(65536, 0)
     let total: u64 = 0
     loop {
@@ -287,6 +292,13 @@ priv fn copy_file(site: Site, link: Link, fd: std.os.Fd) -> u64 needs { Transpor
         total += n
         if total > MAX_FILE { fail .BadAnswer }
         std.sys.Fs.write_all(fd, buffer.view_of()[0..n]) catch { _ => fail .File }
+        if length is .Some(whole) && whole > 0 {
+            let now = std.num.min(total * 100 / whole, 100u64).to_u32()
+            if now > percent {
+                percent = now
+                told(now)
+            }
+        }
     }
     if total == 0 { fail .BadAnswer }
     total

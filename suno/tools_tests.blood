@@ -411,7 +411,7 @@ test "a full disk is an error" {
                 let .Ready { link } = Suno.download("song-1", .Mp3)? else { fail Error.BadAnswer }
                 let full = std.sys.Fs.open("/dev/full", .Append)?
                 defer std.sys.Fs.close_quiet(move full)
-                assert (try copy_file(site, link, full)).err() == .Some(.File)
+                assert (try copy_file(site, link, full, { _ => })).err() == .Some(.File)
             }
         }
     }
@@ -463,4 +463,52 @@ test "control characters in Suno's texts become spaces" {
     assert a.plan == good
     assert a.renews_on == .Some(good.clone())
     assert a.models == [good]
+}
+
+test "saving a file tells how far it is, and WAV and MP3 begin as such files do" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            let dir = std.r#test.TempDir.with_prefix("suno-percent")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let mp3 = dir.join("song.mp3")?
+            let wav = dir.join("song.wav")?
+            let told: std.sync.Channel<u32> = std.sync.Channel.unbounded()
+            defer std.sync.Channel.release(move told)
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                make_songs()?
+                let .Ready { link } = Suno.download("song-1", .Mp3)? else { fail Error.BadAnswer }
+                assert Suno.save_telling(link, mp3, told)? == 4096
+                let last: u32 = 0
+                while told.try_recv() is .Ok(percent) {
+                    assert percent > last && percent <= 100
+                    last = percent
+                }
+                assert last == 100
+                let .Ready { link: other } = Suno.download("song-1", .Wav)? else { fail Error.BadAnswer }
+                assert Suno.save(other, wav)? == 4096
+                assert std.sys.Fs.read(mp3)?.view_of()[0..3] == std.bytes.of_str("ID3").view_of()
+                assert std.sys.Fs.read(wav)?.view_of()[0..4] == std.bytes.of_str("RIFF").view_of()
+                assert std.sys.Fs.read(wav)?.view_of()[8..12] == std.bytes.of_str("WAVE").view_of()
+            }
+        }
+    }
+}
+
+test "the fake can have few download credits left" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                suno_fake.Fake.set(.DownloadsLeft { left: 0 })
+                assert Suno.account()?.downloads == .Some(0)
+            }
+        }
+    }
 }

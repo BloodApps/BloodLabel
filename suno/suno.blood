@@ -110,6 +110,9 @@ pub shareable service Suno {
     fn accept(move offer: Offer) -> Download fails { Error }
     /// Writes a new file and returns its length. An existing file is an error, a failed one is removed.
     fn save(link: Link, path: str) -> u64 fails { Error }
+    /// Like `save`, and says on `told` how many percent are there, each number once and only higher
+    /// ones. It says nothing while the server does not say how long the file is.
+    fn save_telling(link: Link, path: str, told: std.sync.Channel<u32>) -> u64 fails { Error }
     /// Only for the real test: may this sign-in call Suno's stream address?
     fn try_stream(id: str) -> StreamCheck fails { Error }
 }
@@ -196,7 +199,9 @@ pub layer Suno.Live(site: Site): Suno needs { Transport, Browser, secrets.Secret
         first?
     }
 
-    fn save(link: Link, path: str) -> u64 fails { Error } { save_file(site, link, path)? }
+    fn save(link: Link, path: str) -> u64 fails { Error } { save_file(site, link, path, { _ => })? }
+
+    fn save_telling(link: Link, path: str, told: std.sync.Channel<u32>) -> u64 fails { Error } { save_file(site, link, path, { percent => let _ = told.try_send(percent) })? }
 
     fn try_stream(id: str) -> StreamCheck fails { Error } {
         let origin = check_address(site, site.server)?.origin
