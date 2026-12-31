@@ -216,7 +216,7 @@ priv fn add_card(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
 
 /// The dashed edge of an area that something can be added to. One canvas holds only so many strokes,
 /// so the top, the bottom, and the sides with the corners have one each.
-priv fn dashes(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
+fn dashes(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
     let l = s.look
     let w = l.d.line_width.to_f32()
     let r = l.d.corners.medium.to_f32()
@@ -269,17 +269,7 @@ priv fn empty_roster(mut v: ui.View<Msg>, s: App, wide: f32) {
 priv fn band_page(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
     let l = s.look
     header(mut v, s, wide, b.genre, b.name, b.about, .Some((.DropBand, .DropBand)))
-    if !b.solo {
-        write(mut v, s, "line-up", s.say(.LineUp), .Title, l.p.text)
-        v.describe_heading()
-        // #9 adds the button for a new member here, and cards in place of the plain rows.
-        if b.members.is_empty() { write(mut v, s, "nobody", s.say(.NoMembers), .Text, l.p.quiet) }
-        else {
-            v.col("members", ui.Box { gap: l.d.space.s.to_f32() }) { mut v =>
-                for i in 0..b.members.len() { member_row(mut v, s, i, b.members[i], wide) }
-            }
-        }
-    }
+    if !b.solo { lineup(mut v, s, b, wide) }
     write(mut v, s, "songs", s.say(.Songs), .Title, l.p.text)
     v.describe_heading()
     // #10 adds "Create music" here, and a card per song.
@@ -292,18 +282,6 @@ priv fn band_page(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
         }
     } else {
         song_rows(mut v, s, s.shown_songs(), wide, s.scrolls.page - s.rows_top, true)
-    }
-}
-
-priv fn member_row(mut v: ui.View<Msg>, s: App, i: u64, p: library.Member, wide: f32) {
-    let l = s.look
-    let width = wide - BADGE_MEMBER - 12.0
-    v.row_ix(i, ui.Box { align: .Center, gap: 12.0 }) { mut v =>
-        badge(mut v, s, "badge", p.name, .None, BADGE_MEMBER)
-        v.col("name", ui.Box { w: .Fixed(width) }) { mut v =>
-            let _ = write_cut(mut v, "name", p.name, l.font(.Label, p.name), l.p.text, width)
-            if !p.role.is_empty() { let _ = write_cut(mut v, "role", p.role, l.font(.Small, p.role), l.p.quiet, width) }
-        }
     }
 }
 

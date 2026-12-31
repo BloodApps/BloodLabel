@@ -26,6 +26,8 @@ pub enum Page {
 @derive(Copy, Eq, Show)
 pub enum Dialog {
     NewBand,
+    /// A member of a band, a new one or one that is changed, see `App.member`.
+    Member,
     /// Asks before text is lost.
     Discard,
     /// Choosing the theme, which is shown at once.
@@ -140,7 +142,8 @@ pub enum Order {
 @derive(Eq, Show)
 pub enum Clip {
     Copy { text: str },
-    Paste,
+    /// Pastes into a long field.
+    Paste { into: Spot },
     /// Pastes into the field for the key.
     PasteKey,
 }
@@ -161,11 +164,14 @@ pub enum Msg {
     /// Page up and Page down.
     Turn { up: bool },
     Typed { change: ui.FieldChange },
-    Edit { edit: AreaEdit },
+    Edit { field: Spot, edit: AreaEdit },
     /// The mouse puts the caret at a byte of the text, and goes on selecting while it is held.
-    Grab { at: u64, select: bool },
+    Grab { field: Spot, at: u64, select: bool },
     LetGo,
-    Clip { clip: Clip, cut: bool },
+    /// `cut` is the long field that loses what is copied, or `.Nothing`.
+    Clip { clip: Clip, cut: Spot },
+    /// Typing the name of a member.
+    MemberTyped { change: ui.FieldChange },
     /// What is done in the field for the key, and in that for the address of the local model.
     KeyEdit { edit: KeyEdit },
     AddressTyped { change: ui.FieldChange },
@@ -258,6 +264,10 @@ pub struct App {
     /// The menu with the bands is open.
     pub menu: bool = false
     pub draft: Draft
+    /// The form for a member.
+    pub member: MemberDraft
+    /// The form that the question about losing text is about.
+    pub discarding: Dialog = .NewBand
 
     /// The choices of the user.
     pub settings: Settings = Settings {}
@@ -384,6 +394,7 @@ pub fn App.new(language: Language, move folder: str, move home: str, known: bool
         folder, home, known
         label: .Reading { since_ns: now_ns }
         draft: Draft { about: Area.new() }
+        member: MemberDraft.new("")
     }
 }
 
@@ -601,24 +612,41 @@ pub fn App.close_dialog(mut s: App) {
 /// The user closes the window. Answers whether it may close now. If a new band would be lost, the
 /// question comes first, and `App.gone` says when the window may go.
 pub fn App.may_close(mut s: App) -> bool {
-    let writing = s.dialog == .Some(.NewBand)
-    if !writing && s.dialog != .Some(.Discard) { return true }
-    if !s.draft.saving && s.draft.is_empty() { return true }
+    let .Some(dialog) = s.dialog else { return true }
+    let form: Dialog = if dialog == .Discard { s.discarding } else { dialog }
+    let (saving, untouched) = match form {
+        .NewBand => (s.draft.saving, s.draft.is_empty()),
+        .Member => (s.member.saving, s.member.is_untouched()),
+        _ => return true,
+    }
+    if !saving && untouched { return true }
     s.closing = true
-    if writing { s.leave_new_band() }
+    if dialog != .Discard { s.leave_form() }
     false
 }
 
 /// Whether nothing is written that could be lost.
 pub fn Draft.is_empty(d: Draft) -> bool { d.name.value.trim().is_empty() && d.about.text().trim().is_empty() }
 
-/// Cancel and Escape: asks first if text would be lost.
-priv fn App.leave_new_band(mut s: App) {
-    if s.draft.saving { return }
-    if s.draft.is_empty() { s.close_dialog(); return }
+/// Cancel and Escape in the form for a new band or a member: asks first if text would be lost.
+priv fn App.leave_form(mut s: App) {
+    let .Some(form) = s.dialog else { return }
+    let (saving, untouched) = if form == .Member { (s.member.saving, s.member.is_untouched()) } else { (s.draft.saving, s.draft.is_empty()) }
+    if saving { return }
+    if untouched { s.close_dialog(); return }
+    s.discarding = form
     s.inside = s.focus
     s.open_dialog(.Discard)
     s.go_to(.KeepWriting)
+}
+
+/// Changes the long field `field`, unless its form is on its way to the disk.
+pub fn App.edit_long(mut s: App, field: Spot, move edit: AreaEdit) {
+    match field {
+        .Story => if !s.member.saving { let _ = s.member.story.edit(move edit) },
+        .VoiceText => if !s.member.saving { if s.member.voice.edit(move edit) { s.member.voiced = true } },
+        _ => if !s.draft.saving { let _ = s.draft.about.edit(move edit) },
+    }
 }
 
 priv fn App.sign(mut s: App) {
@@ -792,12 +820,14 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .KeyForgotten { failed } => s.key_forgotten(failed),
         .Saved => (),
         .SaveFailed => { let _ = s.notify(.Warn, s.say(.SettingsNotSaved)) }
+        .MemberSaved { band } => s.member_saved(move band),
+        .MemberNotSaved => { s.member_not_saved(); s.read_again() }
         .NotSigned => {
             s.draft.saving = false
             s.draft.failed = true
             s.closing = false
             // The question may have come up meanwhile. The form has the reason.
-            if s.dialog is .Some(.Discard) { s.dialog = .Some(.NewBand); s.go_to(.Sign) }
+            if s.dialog is .Some(.Discard) && s.discarding == .NewBand { s.dialog = .Some(.NewBand); s.go_to(.Sign) }
         }
     }
 }
@@ -985,7 +1015,7 @@ priv fn App.done(mut s: App) {
 
 priv fn App.cancel(mut s: App) {
     match s.dialog {
-        .Some(.NewBand) => s.leave_new_band(),
+        .Some(.NewBand) | .Some(.Member) => s.leave_form(),
         .Some(.Theme) => {
             s.settings.theme = s.old_theme.clone()
             s.settings.mode = s.old_mode.clone()
@@ -1111,7 +1141,11 @@ priv fn App.act(mut s: App, spot: Spot) {
             s.question = .Some(next)
         },
         .Sign => if s.dialog is .Some(.NewBand) { s.sign() },
-        .KeepWriting => if s.dialog is .Some(.Discard) { s.closing = false; s.open_dialog(.NewBand); s.go_to(s.inside) },
+        .AddMember => s.open_member(.None, spot),
+        .EditMember { ix } => if s.open_band() is .Some(b) && ix < s.bands[b].members.len() { s.open_member(.Some(s.bands[b].members[ix].clone()), spot) },
+        .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } => if s.dialog is .Some(.Member) { s.choose_voice(spot) },
+        .SaveMember => if s.dialog is .Some(.Member) { s.save_member() },
+        .KeepWriting => if s.dialog is .Some(.Discard) { s.closing = false; s.open_dialog(s.discarding); s.go_to(s.inside) },
         .Discard => if s.dialog is .Some(.Discard) { s.close_dialog(); if s.closing { s.gone = true } },
         _ => (),
     }
@@ -1128,6 +1162,8 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             let next = s.roved(to)
             // In a row of chips or cards the arrow keys choose, as with radio buttons.
             if next is .Genre { ix } && s.draft.genre != .Some(ix) { s.act(next) }
+            // Arrows choose only what is not on: a second choice would take it off again.
+            if (next is .Role { ix: _ } || next is .Sex { ix: _ } || next is .ToneChip { ix: _ }) && !s.member_chips().contains(next) { s.act(next) }
             if next is .ThemeCard { ix: _ } || next is .Mode { ix: _ } { s.act(next) }
             if next is .Choice { ix } && s.pen.way != ix { s.act(next) }
             if next is .Format { ix: _ } { s.act(next) }
@@ -1160,17 +1196,21 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             let _ = s.draft.name.apply_change(change)
             if !s.draft.name.value.trim().is_empty() { s.draft.name_missing = false }
         },
-        .Edit { edit } => if !s.draft.saving { let _ = s.draft.about.edit(move edit) },
+        .Edit { field, edit } => s.edit_long(field, move edit),
+        .MemberTyped { change } => if !s.member.saving {
+            let _ = s.member.name.apply_change(change)
+            if !s.member.name.value.trim().is_empty() { s.member.name_missing = false }
+        },
         .KeyEdit { edit } => s.edit_key(move edit),
         .AddressTyped { change } => {
             let _ = s.pen.address.apply_change(change)
             s.pen.address_wrong = false
         }
-        .Grab { at, select } => { s.dragging = true; let _ = s.draft.about.edit(.Place { at, select }) }
+        .Grab { field, at, select } => { s.dragging = true; s.edit_long(field, .Place { at, select }) }
         .LetGo => s.dragging = false,
         .Clip { clip, cut } => {
             s.clip = .Some(move clip)
-            if cut && !s.draft.saving { let _ = s.draft.about.edit(.Erase { way: .Left }) }
+            if !(cut is .Nothing) { s.edit_long(cut, .Erase { way: .Left }) }
         }
         .Seek { ms } => s.seek(ms),
         .SeekBy { ms } => {

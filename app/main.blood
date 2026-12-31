@@ -219,7 +219,7 @@ priv fn use_clipboard(mut s: App, sh: ui.Window) -> bool needs { ui.WindowHost }
     let .Some(clip) = std.mem.replace(mut s.clip, .None) else { return false }
     match move clip {
         .Copy { text } => { let _ = sh.clipboard_write(text) }
-        .Paste => if sh.clipboard_read() is .Some(text) { let _ = s.draft.about.edit(.Put { text }) },
+        .Paste { into } => if sh.clipboard_read() is .Some(text) { s.edit_long(into, .Put { text }) },
         .PasteKey => if sh.clipboard_read() is .Some(text) { s.edit_key(.Put { text }) },
     }
     true
@@ -250,7 +250,12 @@ pub fn fit(mut s: App, mut w: ui.Scene<Msg>, measure: |str| -> f32) {
     let window = w.vp()
     let size = ui.Size { w: window.w, h: std.f32.max(window.h - s.top_inset, 0.0) }
     if s.size != size { s.size = size; w.invalidate() }
-    if s.dialog is .Some(.NewBand) && s.draft.about.lay_out(s.about_wide(), measure) { w.invalidate() }
+    let wide = s.about_wide()
+    if s.dialog is .Some(.NewBand) && s.draft.about.lay_out(wide, measure) { w.invalidate() }
+    if s.dialog is .Some(.Member) {
+        if s.member.voice.lay_out(wide, measure) { w.invalidate() }
+        if s.member.story.lay_out(wide, measure) { w.invalidate() }
+    }
 }
 
 priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, suno_jobs: std.sync.Channel<SunoJob>, folder_jobs: std.sync.Channel<FolderJob>, writer_jobs: std.sync.Channel<WriterJob>, p: player.Player, o: Options, fonts: str) -> u8 needs { ui.WindowHost, std.sys.Stdio, Folders } {
@@ -286,7 +291,7 @@ priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, ans
                 return report(work, gaps, o)
             }
         }
-        let busy = moving || app.movement.is_moving() || app.is_flowing() || app.draft.saving || w.wants_frame()
+        let busy = moving || app.movement.is_moving() || app.is_flowing() || app.draft.saving || app.member.saving || w.wants_frame()
         // Between two pictures the loop only waits for input, an answer from a task or a tooltip.
         let wait: u64 = if o.frames > 0 || again { 0 } else if busy { 12 } else { 100 }
         open = {
