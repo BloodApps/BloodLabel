@@ -18,7 +18,8 @@ priv fn line_count(mut v: ui.View<Msg>, text: str, font: ui.Font, width: f32) ->
 /// Draws the first start: three steps, and Skip and Finish below the part that scrolls.
 pub fn first_start(mut v: ui.View<Msg>, s: App, wide: f32) {
     let l = s.look
-    let (m, pad) = (l.d.space.m.to_f32(), l.d.space.xl.to_f32())
+    let (m, pad) = (l.d.space.m.to_f32(), s.page_pad())
+    let phone = s.is_phone()
     let inner = std.f32.max(std.f32.min(wide - pad * 2.0, FORM_WIDE), 1.0)
     let connected = s.suno is .SignedIn { kept: _ }
     v.col("first start", ui.Box { h: .Fill }) { mut v =>
@@ -26,7 +27,8 @@ pub fn first_start(mut v: ui.View<Msg>, s: App, wide: f32) {
             mark(mut v, v.scope_id(), .PageScroll, "")
             v.col("page", ui.Box { pad: ui.Insets { left: pad, top: pad, right: pad, bottom: m }, gap: m }) { mut v =>
                 header(mut v, s, inner, "", s.say(.SetupTitle), s.say(.SetupLine), .None)
-                folder_step(mut v, s, inner)
+                // A phone keeps the label in the folder of the app.
+                if !phone { folder_step(mut v, s, inner) }
                 suno_step(mut v, s, inner)
                 writer_step(mut v, s, inner)
             }
@@ -36,6 +38,20 @@ pub fn first_start(mut v: ui.View<Msg>, s: App, wide: f32) {
         divider(mut v, "above footer", l.d.line_width.to_f32(), l.p.line)
         let skip = s.say(.SkipForNow)
         let finish = s.say(.Finish)
+        if phone {
+            v.col("footer", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, m) }) { mut v =>
+                if !connected {
+                    let line = s.say(.WithoutSuno)
+                    let _ = write_lines(mut v, "line", line, l.font(.Small, line), l.p.quiet, inner, 3)
+                }
+                let first = button_wide(mut v, s, skip)
+                v.row("buttons", ui.Box { gap: l.d.space.s.to_f32() }) { mut v =>
+                    button_sized(mut v, s, .SkipSetup, "skip", skip, false, first)
+                    button_sized(mut v, s, .Finish, "finish", finish, true, std.f32.max(inner - first - l.d.space.s.to_f32(), 1.0))
+                }
+            }
+            return
+        }
         let buttons = button_wide(mut v, s, skip) + button_wide(mut v, s, finish) + m * 2.0
         let text = std.f32.max(std.f32.min(inner - buttons, TEXT_WIDE), 120.0)
         v.row("footer", ui.Box { align: .Center, gap: m, pad: ui.Insets.xy(pad, m) }) { mut v =>
@@ -52,17 +68,35 @@ pub fn first_start(mut v: ui.View<Msg>, s: App, wide: f32) {
     }
 }
 
+// The round number of a step, or a check mark once it is done.
+priv fn step_number(mut v: ui.View<Msg>, s: App, n: u64, done: bool) {
+    let l = s.look
+    v.row("number", ui.Box { w: .Fixed(STEP_NUMBER), h: .Fixed(STEP_NUMBER), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ink(if done { l.p.ok } else { l.p.accent })), corners: .Circle }) }) { mut v =>
+        if done { icon(mut v, "done", .Check, 20.0, ink(l.p.bg)) }
+        else { write(mut v, s, "n", "$n", .Label, l.p.on_accent) }
+    }
+    if done { v.describe_label(s.say(.StepDone)) }
+}
+
 // A card of the first start: the round number, a title, and what `body` puts below it in `width`.
-@inline
 priv fn step(mut v: ui.View<Msg>, s: App, n: u64, done: bool, title: str, wide: f32, width: f32, body: |mut ui.View<Msg>| -> ()) {
     let l = s.look
     let m = l.d.space.m.to_f32()
-    v.row_ix(n, ui.Box { w: .Fixed(wide), gap: m, pad: ui.Insets.all(m + 1.0), style: v.style(card_style(s)) }) { mut v =>
-        v.row("number", ui.Box { w: .Fixed(STEP_NUMBER), h: .Fixed(STEP_NUMBER), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ink(if done { l.p.ok } else { l.p.accent })), corners: .Circle }) }) { mut v =>
-            if done { icon(mut v, "done", .Check, 20.0, ink(l.p.bg)) }
-            else { write(mut v, s, "n", "$n", .Label, l.p.on_accent) }
+    if s.is_phone() {
+        v.col_ix(n, ui.Box { w: .Fixed(wide), gap: l.d.space.s.to_f32(), pad: ui.Insets.all(m + 1.0), style: v.style(card_style(s)) }) { mut v =>
+            v.row("head", ui.Box { gap: 12.0, align: .Center }) { mut v =>
+                step_number(mut v, s, n, done)
+                v.col("title", ui.Box { w: .Fixed(std.f32.max(width - STEP_NUMBER - 12.0, 1.0)) }) { mut v =>
+                    write(mut v, s, "text", title, .SmallTitle, l.p.text)
+                    v.describe_heading()
+                }
+            }
+            body(mut v)
         }
-        if done { v.describe_label(s.say(.StepDone)) }
+        return
+    }
+    v.row_ix(n, ui.Box { w: .Fixed(wide), gap: m, pad: ui.Insets.all(m + 1.0), style: v.style(card_style(s)) }) { mut v =>
+        step_number(mut v, s, n, done)
         v.col("words", ui.Box { w: .Fixed(width), gap: 4.0 }) { mut v =>
             write(mut v, s, "title", title, .SmallTitle, l.p.text)
             v.describe_heading()
@@ -74,6 +108,8 @@ priv fn step(mut v: ui.View<Msg>, s: App, n: u64, done: bool, title: str, wide: 
 // The width left for the text of a step beside a button of `button` points.
 priv fn step_text(s: App, wide: f32, button: f32) -> f32 {
     let m = s.look.d.space.m.to_f32()
+    // On a phone the text is below the number and the button below the text.
+    if s.is_phone() { return std.f32.max(wide - m * 2.0 - 2.0, 1.0) }
     std.f32.max(wide - m * 2.0 - 2.0 - STEP_NUMBER - m - (if button > 0.0 { button + m } else { 0.0 }), 1.0)
 }
 
@@ -124,13 +160,15 @@ priv fn suno_step(mut v: ui.View<Msg>, s: App, wide: f32) {
     let reach = if connected { 0.0 } else { button_wide(mut v, s, text) }
     let width = step_text(s, wide, reach)
     let line = s.say(if connected { .Connected } else if s.signing { .WaitingBrowser } else { .ConnectLine })
+    let phone = s.is_phone()
     v.stack("suno", ui.Box { w: .Fixed(wide) }) { mut v =>
-        step(mut v, s, 2, connected, s.say(.ConnectTitle), wide, width) { mut v =>
+        step(mut v, s, if phone { 1 } else { 2 }, connected, s.say(.ConnectTitle), wide, width) { mut v =>
             let _ = write_lines(mut v, "line", line, l.font(.Small, line), l.p.quiet, width, 4)
             if s.signing { v.describe_live_polite() }
             if s.address() is .Some(url) { address(mut v, s, url, width) }
+            if phone && !connected { button_sized(mut v, s, .Suno, "connect", text, false, width) }
         }
-        if !connected { beside(mut v, s, wide) { mut v => button(mut v, s, .Suno, "connect", text, false) } }
+        if !phone && !connected { beside(mut v, s, wide) { mut v => button(mut v, s, .Suno, "connect", text, false) } }
     }
 }
 
@@ -159,7 +197,7 @@ priv fn writer_text_wide(s: App, width: f32) -> f32 { std.f32.max(width - s.look
 priv fn writers_high(mut v: ui.View<Msg>, s: App, width: f32) -> f32 {
     let inner = writer_text_wide(s, width)
     let high = s.look.d.space.s.to_f32() * 2.0
-    for (title, line) in WRITERS { high += writer_card_high(mut v, s, s.say(title), s.say(line), inner) }
+    for ix in 0..s.ways() { high += writer_card_high(mut v, s, s.say(WRITERS[ix].0), s.say(WRITERS[ix].1), inner) }
     high + writer_fields_high(mut v, s, width)
 }
 
@@ -169,7 +207,7 @@ priv fn writers(mut v: ui.View<Msg>, s: App, width: f32) {
     let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
     let inner = writer_text_wide(s, width)
     v.col("writers", ui.Box { gap: u }) { mut v =>
-        for ix in 0..3u64 {
+        for ix in 0..s.ways() {
             let chosen = ix == s.pen.way
             let title = s.say(WRITERS[ix].0)
             let line = s.say(WRITERS[ix].1)
@@ -201,7 +239,7 @@ priv fn writer_step(mut v: ui.View<Msg>, s: App, wide: f32) {
     let l = s.look
     let width = step_text(s, wide, 0.0)
     let line = s.say(.WriterLine)
-    step(mut v, s, 3, s.chose_writer, s.say(.WriterTitle), wide, width) { mut v =>
+    step(mut v, s, if s.is_phone() { 2 } else { 3 }, s.chose_writer, s.say(.WriterTitle), wide, width) { mut v =>
         let _ = write_lines(mut v, "line", line, l.font(.Small, line), l.p.quiet, width, 3)
         v.rect("gap", ui.Box { h: .Fixed(4.0) })
         writers(mut v, s, width)
@@ -218,7 +256,8 @@ pub fn settings_page(mut v: ui.View<Msg>, s: App, wide: f32) {
         divider(mut v, "one", l.d.line_width.to_f32(), l.p.line)
         let writer = s.say(WRITERS[writer_ix(s.settings.writer)].0)
         let reach = button_wide(mut v, s, writer)
-        row(mut v, s, "writer", s.say(.WriterRow), s.say(.WriterRowLine), wide - 2.0, reach) { mut v => button(mut v, s, .Writer, "button", writer, false) }
+        if s.is_phone() { stacked_row(mut v, s, .Writer, "writer", s.say(.WriterRow), s.say(.WriterRowLine), writer, wide - 2.0) }
+        else { row(mut v, s, "writer", s.say(.WriterRow), s.say(.WriterRowLine), wide - 2.0, reach) { mut v => button(mut v, s, .Writer, "button", writer, false) } }
         divider(mut v, "two", l.d.line_width.to_f32(), l.p.line)
         switch_row(mut v, s, .Landr, "landr", s.say(.Landr), s.say(.LandrLine), s.settings.landr, wide - 2.0)
     }
@@ -235,6 +274,8 @@ pub fn settings_page(mut v: ui.View<Msg>, s: App, wide: f32) {
         let menu = button_wide(mut v, s, language) + 24.0
         row(mut v, s, "language", s.say(.LanguageName), s.say(.LanguageLine), wide - 2.0, menu) { mut v => language_button(mut v, s, language) }
     }
+    // A phone keeps the label in the folder of the app.
+    if s.is_phone() { return }
     v.col("folder card", ui.Box { w: .Fixed(wide), pad: ui.Insets.all(1.0), style: v.style(card_style(s)) }) { mut v =>
         let change = s.say(.ChangeFolder)
         let reach = button_wide(mut v, s, change)
@@ -276,6 +317,16 @@ priv fn row(mut v: ui.View<Msg>, s: App, key: str, name: str, line: str, wide: f
     }
 }
 
+// A row of a phone: the words, and below them a button that fills the line.
+priv fn stacked_row(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, name: str, line: str, text: str, wide: f32) {
+    let m = s.look.d.space.m.to_f32()
+    let width = std.f32.max(wide - m * 2.0, 1.0)
+    v.col(key, ui.Box { gap: s.look.d.space.s.to_f32(), pad: ui.Insets.xy(m, m) }) { mut v =>
+        row_words(mut v, s, name, line, width)
+        button_sized(mut v, s, spot, "button", text, false, width)
+    }
+}
+
 priv fn suno_row(mut v: ui.View<Msg>, s: App, wide: f32) {
     let l = s.look
     let m = l.d.space.m.to_f32()
@@ -283,7 +334,8 @@ priv fn suno_row(mut v: ui.View<Msg>, s: App, wide: f32) {
     let text = suno_button(s)
     let line = s.say(if s.signing { .WaitingBrowser } else if connected { .SunoOn } else { .SunoOff })
     let reach = button_wide(mut v, s, text)
-    row(mut v, s, "suno", "Suno", line, wide, reach) { mut v => button(mut v, s, .Suno, "button", text, false) }
+    if s.is_phone() { stacked_row(mut v, s, .Suno, "suno", "Suno", line, text, wide) }
+    else { row(mut v, s, "suno", "Suno", line, wide, reach) { mut v => button(mut v, s, .Suno, "button", text, false) } }
     if s.address() is .Some(url) {
         v.col("open", ui.Box { pad: ui.Insets { left: m, top: 0.0, right: m, bottom: l.d.space.s.to_f32() } }) { mut v => address(mut v, s, url, wide - m * 2.0) }
     }
@@ -334,7 +386,7 @@ pub fn language_menu(mut v: ui.View<Msg>, s: App) {
     let rise = if s.less_motion { 0.0 } else { l.d.motion.open_distance.to_f32() * (1.0 - come) }
     let left = std.f32.max(std.f32.min(s.anchor.x + s.anchor.w - TONGUES_WIDE, s.size.w - TONGUES_WIDE - 8.0), 8.0)
     let below = s.anchor.y + s.anchor.h + 4.0
-    let top = if below + full > s.size.h - PLAYER_HIGH { std.f32.max(s.anchor.y - full - 4.0, 8.0) } else { below }
+    let top = if below + full > s.size.h - s.player_high() { std.f32.max(s.anchor.y - full - 4.0, 8.0) } else { below }
     let shadow = l.shadows.window
     v.stack("tongues", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
         shortcuts(mut v, s)
@@ -443,8 +495,9 @@ pub fn theme_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     let l = s.look
     let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
     let all = theme.all()
-    let rows = (all.len() + 1) / 2
-    let card = std.f32.floor((wide - u) / 2.0)
+    let across: u64 = if s.is_phone() { 1 } else { 2 }
+    let rows = (all.len() + across - 1) / across
+    let card = std.f32.floor((wide - u * (across - 1).to_f32()) / across.to_f32())
     let room: f32 = 5.0
     let full = (THEME_HIGH + u) * rows.to_f32() + l.d.control_height.to_f32() + m - u + room * 2.0
     dialog_head(mut v, s, s.say(.ThemeTitle), s.say(.ThemeLine), wide, pad)
@@ -453,7 +506,7 @@ pub fn theme_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
         v.col("in", ui.Box { gap: u, pad: ui.Insets.xy(pad, room) }) { mut v =>
             for r in 0..rows {
                 v.row_ix(r, ui.Box { gap: u }) { mut v =>
-                    for ix in r * 2..std.num.min(r * 2 + 2, all.len()) { theme_card(mut v, s, ix, all[ix], card) }
+                    for ix in r * across..std.num.min((r + 1) * across, all.len()) { theme_card(mut v, s, ix, all[ix], card) }
                 }
             }
             v.row("modes", ui.Box { gap: u, pad: ui.Insets { left: 0.0, top: m - u, right: 0.0, bottom: 0.0 } }) { mut v =>

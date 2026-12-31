@@ -3,6 +3,7 @@ namespace app
 
 /// Draws the bar for the state of the player.
 pub fn player_bar(mut v: ui.View<Msg>, s: App) {
+    if s.is_phone() { phone_player(mut v, s); return }
     let l = s.look
     v.col("player", ui.Box { h: .Fixed(PLAYER_HIGH), style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
         divider(mut v, "line", l.d.line_width.to_f32(), l.p.line)
@@ -17,15 +18,7 @@ priv fn song(mut v: ui.View<Msg>, s: App) {
     let l = s.look
     let d = s.deck
     let high = l.d.control_height.to_f32()
-    let (what, sign): (Text, Icon) = match d.state {
-        .Playing | .Waiting => (.Pause, .Pause),
-        .Ended => (.PlayAgain, .Again),
-        _ => (.Play, .Play),
-    }
-    if d.can_play() {
-        let b = Shape { w: .Fixed(high), h: high, fill: .Some(l.p.accent), hover: .Some(l.accent_moved(false)), press: .Some(l.accent_moved(true)), edge: if contrast(l.p.accent, l.p.side) < 3.0 { .Some(l.p.side_text) } else { .None }, edge_wide: l.d.line_width.to_f32(), radius: high / 2.0, ring: l.p.side_text }
-        press_box(mut v, s, .Play, "play", s.say(what), s.say(what), b) { mut v => icon(mut v, "sign", sign, 16.0, ink(l.p.on_accent)) }
-    }
+    if d.can_play() { play_button(mut v, s) }
     let title = if d.title.is_empty() { s.say(.Untitled) } else { d.title.clone() }
     v.col("song", ui.Box { w: .Fixed(TITLE_WIDE) }) { mut v =>
         let _ = write_cut(mut v, "title", title, l.tight(.Label, title), l.p.side_text, TITLE_WIDE)
@@ -49,6 +42,68 @@ priv fn song(mut v: ui.View<Msg>, s: App) {
     write(mut v, s, "end", end, .Time, l.p.side_text)
 }
 
+// Plays, pauses or starts again.
+priv fn play_button(mut v: ui.View<Msg>, s: App) {
+    let l = s.look
+    let high = l.d.control_height.to_f32()
+    let (what, sign): (Text, Icon) = match s.deck.state {
+        .Playing | .Waiting => (.Pause, .Pause),
+        .Ended => (.PlayAgain, .Again),
+        _ => (.Play, .Play),
+    }
+    let b = Shape { w: .Fixed(high), h: high, fill: .Some(l.p.accent), hover: .Some(l.accent_moved(false)), press: .Some(l.accent_moved(true)), edge: if contrast(l.p.accent, l.p.side) < 3.0 { .Some(l.p.side_text) } else { .None }, edge_wide: l.d.line_width.to_f32(), radius: high / 2.0, ring: l.p.side_text }
+    press_box(mut v, s, .Play, "play", s.say(what), s.say(what), b) { mut v => icon(mut v, "sign", sign, 16.0, ink(l.p.on_accent)) }
+}
+
+// The player of a phone: the song, and below it its progress, a problem or that it is loading.
+priv fn phone_player(mut v: ui.View<Msg>, s: App) {
+    let l = s.look
+    let d = s.deck
+    let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
+    let inner = std.f32.max(s.size.w - m * 2.0, 1.0)
+    v.col("player", ui.Box { h: .Fixed(s.player_high()), style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
+        divider(mut v, "line", l.d.line_width.to_f32(), l.p.line)
+        v.col("in", ui.Box { h: .Fill, justify: .Center, gap: u, pad: ui.Insets.xy(m, 0.0) }) { mut v =>
+            if d.state is .Idle {
+                let text = s.say(.PlayerIdle)
+                let _ = write_cut(mut v, "idle", text, l.font(.Small, text), l.p.side_quiet, inner)
+                return
+            }
+            let high = l.d.control_height.to_f32()
+            let words = std.f32.max(inner - high - 12.0, 1.0)
+            v.row("song", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
+                if d.can_play() { play_button(mut v, s) }
+                let title = if d.title.is_empty() { s.say(.Untitled) } else { d.title.clone() }
+                v.col("words", ui.Box { w: .Fixed(words) }) { mut v =>
+                    let _ = write_cut(mut v, "title", title, l.tight(.Label, title), l.p.side_text, words)
+                    let _ = write_cut(mut v, "band", d.band, l.tight(.Small, d.band), l.p.side_quiet, words)
+                }
+            }
+            if d.state is .Failed {
+                let colour = l.on_bar(l.p.bad)
+                let text = s.say(if d.problem is .Some(p) { problem_text(p) } else { .FileUnreadable })
+                let _ = write_cut(mut v, "problem", text, l.font(.Small, text), colour, inner)
+                v.describe_live_polite()
+                return
+            }
+            if d.state is .Waiting {
+                write(mut v, s, "loading", s.say(.Loading), .Small, l.p.side_quiet)
+                v.describe_live_polite()
+                return
+            }
+            let time = l.font(.Time, "")
+            let at = clock_text(d.shown_ms())
+            let end = clock_text(d.loaded_ms)
+            let used = v.measure_text(at, time) + v.measure_text(end, time) + u * 2.0
+            v.row("progress line", ui.Box { align: .Center, gap: u }) { mut v =>
+                write(mut v, s, "at", at, .Time, l.p.side_text)
+                progress(mut v, s, std.f32.max(std.f32.floor(inner - used), 1.0))
+                write(mut v, s, "end", end, .Time, l.p.side_text)
+            }
+        }
+    }
+}
+
 /// The progress of the song. A click or the arrow keys change the position.
 priv fn progress(mut v: ui.View<Msg>, s: App, wide: f32) {
     let l = s.look
@@ -62,6 +117,8 @@ priv fn progress(mut v: ui.View<Msg>, s: App, wide: f32) {
             }
             v.decorative()
         }
+        // The track is a picture of the value, which the part around it says.
+        v.decorative()
     }
     v.describe_label(s.say(.Position))
     v.describe_range(d.shown_ms().to_f32() / 1000.0, 0.0, d.loaded_ms.to_f32() / 1000.0, true, true)

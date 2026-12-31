@@ -5,9 +5,9 @@ namespace app
 pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
     if s.setup { first_start(mut v, s, wide); return }
     // The list of all songs keeps its filter bar in view and scrolls only the list.
-    if s.page is .Songs && s.label is .Ready { songs_page(mut v, s, wide); return }
+    if s.page is .Songs && s.label is .Ready && !s.is_phone() { songs_page(mut v, s, wide); return }
     let l = s.look
-    let pad = l.d.space.xl.to_f32()
+    let pad = s.page_pad()
     let inner = std.f32.max(wide - pad * 2.0, 1.0)
     let key = match s.page { .Roster => "roster", .Songs => "songs", .Settings => "settings", .Band { folder } => "band $folder" }
     v.scroll(key, ui.Box { h: .Fill }) { mut v =>
@@ -21,7 +21,7 @@ pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
                     .Missing | .Broken => lost_folder(mut v, s, std.f32.min(inner, FORM_WIDE)),
                     .Ready => match s.open_band() {
                         .Some(ix) => band_page(mut v, s, s.bands[ix], std.f32.min(inner, CARDS_WIDE)),
-                        .None => roster(mut v, s, std.f32.min(inner, CARDS_WIDE)),
+                        .None => if s.page is .Songs { phone_songs(mut v, s, inner) } else { roster(mut v, s, std.f32.min(inner, CARDS_WIDE)) },
                     }
                 }
             }
@@ -30,7 +30,7 @@ pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
 }
 
 /// The header of a page: tag, title, one line, and a button on the right, or below if there is no
-/// room beside the text. Then a line.
+/// room beside the text. Then a line. On a phone the title is smaller and the button fills the line.
 pub fn header(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str, line: str, action: Option<(Spot, Text)>) {
     let l = s.look
     let (u, m, gap) = (l.d.space.s.to_f32(), l.d.space.m.to_f32(), l.d.space.l.to_f32())
@@ -43,16 +43,25 @@ pub fn header(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str, lin
         v.row("row", ui.Box { align: .End, gap }) { mut v =>
             v.col("words", ui.Box { w: .Fixed(text), gap: u }) { mut v =>
                 if !label.is_empty() { tag(mut v, s, "tag", label, text) }
-                let _ = write_lines(mut v, "title", name, l.font(.PageTitle, name), l.p.text, text, 3)
+                let _ = write_lines(mut v, "title", name, s.title_font(name), l.p.text, text, 3)
                 v.describe_heading()
                 if !line.is_empty() { write(mut v, s, "line", line, .Text, l.p.quiet) }
             }
             v.spacer("room", .Fill, .Hug)
             if beside { if action is .Some((spot, t)) { button(mut v, s, spot, "action", s.say(t), !(spot is .ClearFilters)) } }
         }
-        if !beside { if action is .Some((spot, t)) { button(mut v, s, spot, "action", s.say(t), !(spot is .ClearFilters)) } }
+        if !beside {
+            if action is .Some((spot, t)) { button_sized(mut v, s, spot, "action", s.say(t), !(spot is .ClearFilters), if s.is_phone() { wide } else { reach }) }
+        }
         divider(mut v, "divider", l.d.line_width.to_f32(), l.p.text)
     }
+}
+
+/// The font of the title of a page.
+pub fn App.title_font(s: App, text: str) -> ui.Font {
+    let font = s.look.font(.PageTitle, text)
+    if !s.is_phone() { return font }
+    ui.Font { size_pt: PHONE_TITLE, line_height: std.f32.round(font.line_height * PHONE_TITLE / font.size_pt), ..font }
 }
 
 /// How many cards stand beside each other on a page `wide` points wide, and how wide each is.
@@ -64,6 +73,11 @@ pub fn columns(wide: f32) -> (u64, f32) {
 /// How high a card is. The roster needs it to draw only the cards that can be seen.
 pub fn App.card_high(s: App) -> f32 {
     let l = s.look
+    // On a phone the card has no button, and its text two lines.
+    if s.is_phone() {
+        return l.d.space.m.to_f32() * 2.0 + BADGE_CARD + l.font(.Text, "").line_height * 2.0 + l.font(.SmallLabel, "").line_height
+            + l.d.space.s.to_f32() * 2.0 + l.d.line_width.to_f32() * 2.0
+    }
     l.d.space.m.to_f32() * 2.0 + BADGE_CARD + l.font(.Text, "").line_height * 3.0 + l.font(.SmallLabel, "").line_height
         + l.d.control_height.to_f32() + l.d.space.s.to_f32() * 3.0 + l.d.line_width.to_f32() * 2.0
 }
@@ -71,22 +85,26 @@ pub fn App.card_high(s: App) -> f32 {
 priv fn roster(mut v: ui.View<Msg>, s: App, wide: f32) {
     let l = s.look
     let empty = s.bands.is_empty()
-    header(mut v, s, wide, s.say(.LabelRoster), s.say(.RosterTitle), s.say(if empty { .RosterEmptyLine } else { .RosterLine }), if empty { .None } else { .Some((.SignNew, .SignNewBand)) })
+    let phone = s.is_phone()
+    // On a phone only the title is above the numbers, and the button for a new band below them.
+    if phone { header(mut v, s, wide, "", s.say(.RosterTitle), if empty { s.say(.RosterEmptyLine) } else { "" }, .None) }
+    else { header(mut v, s, wide, s.say(.LabelRoster), s.say(.RosterTitle), s.say(if empty { .RosterEmptyLine } else { .RosterLine }), if empty { .None } else { .Some((.SignNew, .SignNewBand)) }) }
     if empty { empty_roster(mut v, s, wide); return }
     let people: u64 = 0
     let songs: u64 = 0
     for b in s.bands { people += if b.solo { 1 } else { b.members.len() }; songs += b.songs.len() }
-    v.row("numbers", ui.Box { gap: 40.0 }) { mut v =>
+    v.row("numbers", ui.Box { gap: if phone { l.d.space.m.to_f32() } else { 40.0 } }) { mut v =>
         number(mut v, s, 0, s.bands.len(), .StatBand, .StatBands)
         number(mut v, s, 1, people, .StatArtist, .StatArtists)
         number(mut v, s, 2, songs, .StatSong, .StatSongs)
     }
+    if phone { button_sized(mut v, s, .SignNew, "sign", s.say(.SignNewBand), true, wide) }
     write(mut v, s, "heading", s.say(.Roster), .Title, l.p.text)
     v.describe_heading()
-    // One more card, which adds a band.
+    // One more card, which adds a band. A phone has its button above.
     let (across, card) = columns(wide)
     let high = s.card_high()
-    let cells = s.bands.len() + 1
+    let cells = if phone { s.bands.len() } else { s.bands.len() + 1 }
     let rows = (cells + across - 1) / across
     let step = high + 16.0
     // The cards begin about 400 points down the page, and `seen_rows` draws that much more.
@@ -99,7 +117,7 @@ priv fn roster(mut v: ui.View<Msg>, s: App, wide: f32) {
                 for column in 0..across {
                     let ix = row * across + column
                     if ix < s.bands.len() { band_card(mut v, s, ix, card, high, sliding) }
-                    else if ix == s.bands.len() { add_card(mut v, s, card, high) }
+                    else if ix == s.bands.len() && !phone { add_card(mut v, s, card, high) }
                 }
             }
         }
@@ -108,6 +126,14 @@ priv fn roster(mut v: ui.View<Msg>, s: App, wide: f32) {
 }
 
 priv fn number(mut v: ui.View<Msg>, s: App, ix: u64, n: u64, one: Text, many: Text) {
+    // On a phone the word stands beside its number, on a desktop below it.
+    if s.is_phone() {
+        v.row_at("number", ix, ui.Box { w: .Hug, gap: 4.0, align: .Center }) { mut v =>
+            write(mut v, s, "number", "$n", .Title, s.look.p.accent_text)
+            write(mut v, s, "label", s.say(if n == 1 { one } else { many }), .Text, s.look.p.text)
+        }
+        return
+    }
     v.col_at("number", ix, ui.Box { w: .Hug }) { mut v =>
         write(mut v, s, "number", "$n", .PageTitle, s.look.p.accent_text)
         write(mut v, s, "label", s.say(if n == 1 { one } else { many }), .Label, s.look.p.text)
@@ -133,23 +159,43 @@ priv fn band_card(mut v: ui.View<Msg>, s: App, ix: u64, wide: f32, high: f32, sl
     let u = l.d.space.s.to_f32()
     let inner = wide - l.d.space.m.to_f32() * 2.0 - 2.0
     let beside = inner - BADGE_CARD - 12.0
+    let pad = ui.Insets.all(l.d.space.m.to_f32() + 1.0)
+    let style = v.style(ui.Style { animate: sliding, transition: if sliding { slide(s) } else { .Inherit }, ..card_style(s) })
+    let long = v.measure_text(b.name, l.font(.SmallTitle, b.name)) > beside
+    let open = s.language.fill(.OpenThisBand, "band", b.name)
     // A card keeps its name when its place changes, so that it can slide there.
-    v.col("card ${b.folder}", ui.Box { w: .Fixed(wide), h: .Fixed(high), gap: u, pad: ui.Insets.all(l.d.space.m.to_f32() + 1.0), style: v.style(ui.Style { animate: sliding, transition: if sliding { slide(s) } else { .Inherit }, ..card_style(s) }) }) { mut v =>
-        v.row("head", ui.Box { h: .Fixed(BADGE_CARD), gap: 12.0, align: .Center }) { mut v =>
-            badge(mut v, s, "badge", b.name, b.colour, BADGE_CARD)
-            v.col("name", ui.Box { w: .Fixed(beside), gap: 4.0 }) { mut v =>
-                let _ = write_cut(mut v, "text", b.name, l.font(.SmallTitle, b.name), l.p.text, beside)
-                v.describe_heading()
-                if !b.genre.is_empty() { tag(mut v, s, "tag", b.genre, beside) }
+    if s.is_phone() {
+        // The whole card opens the band.
+        v.stack("card ${b.folder}", ui.Box { w: .Fixed(wide), h: .Fixed(high), style }) { mut v =>
+            let whole = Shape { w: .Fixed(wide), h: high, hover: .Some(l.p.raised), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad, align: .Start, justify: .Start }
+            press_box(mut v, s, .OpenBand { ix }, "open", open, if long { b.name } else { "" }, whole) { mut v =>
+                v.col("in", ui.Box { w: .Fixed(inner), gap: u }) { mut v => card_body(mut v, s, b, inner, 2) }
             }
         }
-        v.col("about", ui.Box { h: .Fill }) { mut v => if !b.about.is_empty() { let _ = write_lines(mut v, "text", b.about, l.font(.Text, b.about), l.p.quiet, inner, 3) } }
-        let people = if b.solo { s.say(.Solo) } else if b.members.is_empty() { s.say(.MembersNone) } else { b.people() }
-        let _ = write_cut(mut v, "people", people, l.font(.SmallLabel, people), l.p.text, inner)
-        let open = Shape { h: l.d.control_height.to_f32(), fill: .Some(l.p.panel), hover: .Some(l.p.raised), edge: .Some(l.p.quiet), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text }
-        let long = v.measure_text(b.name, l.font(.SmallTitle, b.name)) > beside
-        press_box(mut v, s, .OpenBand { ix }, "open", s.language.fill(.OpenThisBand, "band", b.name), if long { b.name } else { "" }, open) { mut v => write(mut v, s, "text", s.say(.OpenBand), .Label, l.p.text) }
+        return
     }
+    v.col("card ${b.folder}", ui.Box { w: .Fixed(wide), h: .Fixed(high), gap: u, pad, style }) { mut v =>
+        card_body(mut v, s, b, inner, 3)
+        let button = Shape { h: l.d.control_height.to_f32(), fill: .Some(l.p.panel), hover: .Some(l.p.raised), edge: .Some(l.p.quiet), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text }
+        press_box(mut v, s, .OpenBand { ix }, "open", open, if long { b.name } else { "" }, button) { mut v => write(mut v, s, "text", s.say(.OpenBand), .Label, l.p.text) }
+    }
+}
+
+// What a card says about its band: badge, name and genre, at most `lines` lines of text, the people.
+priv fn card_body(mut v: ui.View<Msg>, s: App, b: Band, inner: f32, lines: u64) {
+    let l = s.look
+    let beside = inner - BADGE_CARD - 12.0
+    v.row("head", ui.Box { h: .Fixed(BADGE_CARD), gap: 12.0, align: .Center }) { mut v =>
+        badge(mut v, s, "badge", b.name, b.colour, BADGE_CARD)
+        v.col("name", ui.Box { w: .Fixed(beside), gap: 4.0 }) { mut v =>
+            let _ = write_cut(mut v, "text", b.name, l.font(.SmallTitle, b.name), l.p.text, beside)
+            v.describe_heading()
+            if !b.genre.is_empty() { tag(mut v, s, "tag", b.genre, beside) }
+        }
+    }
+    v.col("about", ui.Box { h: .Fill }) { mut v => if !b.about.is_empty() { let _ = write_lines(mut v, "text", b.about, l.font(.Text, b.about), l.p.quiet, inner, lines) } }
+    let people = if b.solo { s.say(.Solo) } else if b.members.is_empty() { s.say(.MembersNone) } else { b.people() }
+    let _ = write_cut(mut v, "people", people, l.font(.SmallLabel, people), l.p.text, inner)
 }
 
 /// How cards and messages slide to a new place. `ui` moves places only with springs.
@@ -307,7 +353,7 @@ pub fn glass(mut v: ui.View<Msg>, s: App, key: str) {
 
 /// About where the card at `ix` begins on the roster.
 pub fn App.card_top(s: App, ix: u64) -> f32 {
-    let wide = std.f32.min(s.size.w - (if s.is_wide() { SIDE_WIDE } else { 0.0 }) - s.look.d.space.xl.to_f32() * 2.0, CARDS_WIDE)
+    let wide = std.f32.min(s.size.w - (if s.is_wide() { SIDE_WIDE } else { 0.0 }) - s.page_pad() * 2.0, CARDS_WIDE)
     let (across, _) = columns(wide)
     300.0 + (s.card_high() + 16.0) * (ix / across).to_f32()
 }

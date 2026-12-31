@@ -9,6 +9,8 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
     let wide = std.f32.min(match which { .NewBand | .Theme | .Writer | .FolderPath => DIALOG_WIDE, .Discard | .FolderAsk | .FolderCreate | .Credit => QUESTION_WIDE }, s.size.w - DIALOG_ROOM * 2.0)
     let shadow = l.shadows.window
     let pad = l.d.space.l.to_f32()
+    // The form for a new band fills a phone.
+    if s.is_phone() && which == .NewBand { full_dialog(mut v, s); return }
     v.stack("scrim", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, fade_exit: true }) }) { mut v =>
         shortcuts(mut v, s)
         v.rect("dark", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ink(0).with_alpha(SCRIM)), opacity: come }) })
@@ -35,6 +37,29 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
     }
 }
 
+// The form for a new band on a phone: a cross at the top, and the buttons at the bottom.
+priv fn full_dialog(mut v: ui.View<Msg>, s: App) {
+    let l = s.look
+    let m = l.d.space.m.to_f32()
+    let high = l.d.control_height.to_f32()
+    v.stack("scrim", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, fade_exit: true, bg: .Some(ink(l.p.bg)) }) }) { mut v =>
+        shortcuts(mut v, s)
+        v.col("panel", ui.Box { h: .Fill }) { mut v =>
+            v.describe_dialog()
+            v.describe_label(s.say(.NewTitle))
+            v.col("top", ui.Box { h: .Fixed(PHONE_TOP_HIGH), style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
+                v.row("items", ui.Box { h: .Fill, align: .Center, gap: 12.0, pad: ui.Insets.xy(m, 0.0) }) { mut v =>
+                    let b = Shape { w: .Fixed(high), h: high, hover: .Some(l.p.raised), radius: l.d.corners.medium.to_f32(), ring: l.p.side_text }
+                    press_box(mut v, s, .CloseDialog, "close", s.say(.Cancel), "", b) { mut v => icon(mut v, "cross", .Close, 20.0, ink(l.p.side_text)) }
+                    brand(mut v, s, l.font(.Title, title()))
+                }
+                divider(mut v, "line", l.d.line_width.to_f32(), l.p.line)
+            }
+            v.col("form", ui.Box { h: .Fill, gap: m, pad: ui.Insets.xy(0.0, m) }) { mut v => new_band(mut v, s, s.size.w - m * 2.0, m) }
+        }
+    }
+}
+
 priv fn discard(mut v: ui.View<Msg>, s: App, pad: f32) {
     v.row("title", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v => write(mut v, s, "text", s.say(.DiscardTitle), .Title, s.look.p.text); v.describe_heading() }
     v.row("buttons", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
@@ -49,6 +74,7 @@ priv fn App.about_high(s: App) -> f32 { s.look.font(.Text, "").line_height * 3.0
 
 /// How wide the text in the field about the band can be. The loop breaks the lines at this width.
 pub fn App.about_wide(s: App) -> f32 {
+    if s.is_phone() { return s.size.w - s.look.d.space.m.to_f32() * 2.0 - 24.0 }
     std.f32.min(DIALOG_WIDE, s.size.w - DIALOG_ROOM * 2.0) - s.look.d.space.l.to_f32() * 2.0 - 24.0
 }
 
@@ -81,11 +107,11 @@ priv fn new_band(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     let room: f32 = 5.0
     let list = std.f32.max(std.f32.min(fields + room * 2.0, s.size.h - DIALOG_ROOM * 2.0 - around), 80.0)
     v.col("title", ui.Box { pad: side }) { mut v =>
-        write(mut v, s, "title", s.say(.NewTitle), .Title, l.p.text)
+        let _ = write_lines(mut v, "title", s.say(.NewTitle), l.font(.Title, s.say(.NewTitle)), l.p.text, wide, 3)
         v.describe_heading()
         write(mut v, s, "line", s.say(.NewLine), .Text, l.p.quiet)
     }
-    v.scroll("fields", ui.Box { h: .Fixed(list) }) { mut v =>
+    v.scroll("fields", ui.Box { h: if s.is_phone() { .Fill } else { .Fixed(list) } }) { mut v =>
         mark(mut v, v.scope_id(), .DialogScroll, "")
         v.col("in", ui.Box { gap: m, pad: ui.Insets.xy(pad, room) }) { mut v =>
             v.col("name", ui.Box { gap: u }) { mut v =>
@@ -110,9 +136,17 @@ priv fn new_band(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     }
     if d.failed { v.col("failed", ui.Box { pad: side }) { mut v => write(mut v, s, "text", s.say(.NotSigned), .Small, l.p.bad); v.describe_live_polite() } }
     v.row("buttons", ui.Box { pad: side }) { mut v =>
-        button(mut v, s, .Cancel, "cancel", s.say(.Cancel), false)
-        v.spacer("room", .Fill, .Hug)
-        button(mut v, s, .Sign, "sign", s.say(.SignBand), true)
+        if s.is_phone() {
+            let cancel = button_wide(mut v, s, s.say(.Cancel))
+            let gap = l.d.space.s.to_f32()
+            button_sized(mut v, s, .Cancel, "cancel", s.say(.Cancel), false, cancel)
+            v.spacer("room", .Fixed(gap), .Hug)
+            button_sized(mut v, s, .Sign, "sign", s.say(.SignBand), true, std.f32.max(wide - cancel - gap, 1.0))
+        } else {
+            button(mut v, s, .Cancel, "cancel", s.say(.Cancel), false)
+            v.spacer("room", .Fill, .Hug)
+            button(mut v, s, .Sign, "sign", s.say(.SignBand), true)
+        }
     }
 }
 
@@ -288,10 +322,17 @@ priv fn about_key(a: Area, key: ui.KeyIn, select: bool, word: bool) -> ui.Reply<
 pub fn notes(mut v: ui.View<Msg>, s: App, wide: f32) {
     if s.notes.is_empty() { return }
     let gap = s.look.d.space.s.to_f32()
-    let one = std.f32.floor(std.f32.min((wide - NOTE_ROOM * 2.0 - gap * 2.0) / 3.0, NOTE_WIDE))
+    let phone = s.is_phone()
+    let one = if phone { std.f32.floor(wide - NOTE_ROOM * 2.0) } else { std.f32.floor(std.f32.min((wide - NOTE_ROOM * 2.0 - gap * 2.0) / 3.0, NOTE_WIDE)) }
     let sliding = s.movement.now_ns < s.room_until_ns
     // The page ends here, so what it cuts off does not look broken.
     divider(mut v, "above notes", s.look.d.line_width.to_f32(), s.look.p.line)
+    if phone {
+        v.col("notes", ui.Box { pad: ui.Insets.xy(NOTE_ROOM, 0.0) }) { mut v =>
+            for note in s.notes { one_note(mut v, s, note, one, sliding) }
+        }
+        return
+    }
     v.row("notes", ui.Box { justify: .End, align: .End, gap, pad: ui.Insets.xy(NOTE_ROOM, 0.0) }) { mut v =>
         for note in s.notes { one_note(mut v, s, note, one, sliding) }
     }

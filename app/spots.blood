@@ -17,6 +17,9 @@ pub enum Spot {
     Band { ix: u64 },
     AddBand,
     Settings,
+    // On a phone: back from the page of a band, and the cross above a dialog that fills the window.
+    Back,
+    CloseDialog,
     // Pages.
     SignNew,
     OpenBand { ix: u64 },
@@ -193,6 +196,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
     match s.dialog {
         .Some(.NewBand) => {
             let genre = if s.focus is .Genre { ix } { ix } else { s.draft.genre ?? 0 }
+            if s.is_phone() { out.push(Halt { zone: .Above, spot: .CloseDialog }) }
             for spot in [Spot.Name, Spot.Genre { ix: genre }, Spot.About, Spot.Cancel, Spot.Sign] { out.push(Halt { zone: .Above, spot }) }
             return out
         }
@@ -247,7 +251,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         return out
     }
     if s.setup {
-        out.push(Halt { zone: .Page, spot: .ChangeFolder })
+        if !s.is_phone() { out.push(Halt { zone: .Page, spot: .ChangeFolder }) }
         if !(s.suno is .SignedIn { kept: _ }) { out.push(Halt { zone: .Page, spot: .Suno }) }
         if s.address() is .Some(_) { out.push(Halt { zone: .Page, spot: .CopyAddress }) }
         for spot in s.writer_stops() { out.push(Halt { zone: .Page, spot }) }
@@ -257,21 +261,22 @@ pub fn App.stops(s: App) -> Vec<Halt> {
     }
     out.push(Halt { zone: .Side, spot: .Roster })
     out.push(Halt { zone: .Side, spot: .AllSongs })
-    if s.bands.len() > 0 {
+    if !s.is_phone() && s.bands.len() > 0 {
         let ix = if s.focus is .Band { ix } { ix } else { std.num.min(s.open_band() ?? s.last_band, s.bands.len() - 1) }
         out.push(Halt { zone: .Side, spot: if s.is_wide() { .Band { ix } } else { .BandsMenu } })
     }
-    if s.can_sign() { out.push(Halt { zone: .Side, spot: .AddBand }) }
+    if s.can_sign() && !s.is_phone() { out.push(Halt { zone: .Side, spot: .AddBand }) }
     out.push(Halt { zone: .Side, spot: .Settings })
     match s.page {
         .Roster => {
             if s.label is .Ready && !s.bands.is_empty() {
                 out.push(Halt { zone: .Header, spot: .SignNew })
                 for ix in 0..s.bands.len() { out.push(Halt { zone: .Page, spot: .OpenBand { ix } }) }
-                out.push(Halt { zone: .Page, spot: .AddCard })
+                if !s.is_phone() { out.push(Halt { zone: .Page, spot: .AddCard }) }
             } else if s.label is .Ready { out.push(Halt { zone: .Page, spot: .SignNew }) }
         }
         .Band { folder: _ } => {
+            if s.is_phone() { out.push(Halt { zone: .Header, spot: .Back }) }
             let empty = if s.open_band() is .Some(ix) { s.bands[ix].songs.is_empty() } else { false }
             if s.label is .Ready && empty && !(s.suno is .SignedIn { kept: _ }) { out.push(Halt { zone: .Page, spot: .ConnectSuno }) }
             s.row_stop(mut out)
@@ -287,7 +292,8 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         .Settings => {
             out.push(Halt { zone: .Page, spot: .Suno })
             if s.address() is .Some(_) { out.push(Halt { zone: .Page, spot: .CopyAddress }) }
-            for spot in [Spot.Writer, Spot.Landr, Spot.ThemeChange, Spot.LessMotion, Spot.LanguageMenu, Spot.ChangeFolder] { out.push(Halt { zone: .Page, spot }) }
+            for spot in [Spot.Writer, Spot.Landr, Spot.ThemeChange, Spot.LessMotion, Spot.LanguageMenu] { out.push(Halt { zone: .Page, spot }) }
+            if !s.is_phone() { out.push(Halt { zone: .Page, spot: .ChangeFolder }) }
         }
     }
     if s.has_lost_folder() { for spot in [Spot.TryAgain, Spot.ChangeFolder] { out.push(Halt { zone: .Page, spot }) } }
@@ -385,7 +391,7 @@ pub fn App.roved(s: App, to: Rove) -> Spot {
         .LanguageItem { ix: _ } | .Mode { ix: _ } => 2,
         .ThemeCard { ix: _ } => theme.all().len(),
         .FilterItem { ix: _ } => if s.open_filter is .Some(menu) { s.menu_lines(menu) } else { 0 },
-        .Choice { ix: _ } => 3,
+        .Choice { ix: _ } => s.ways(),
         .Format { ix: _ } | .FormatItem { ix: _ } => 2,
         _ => s.bands.len(),
     }

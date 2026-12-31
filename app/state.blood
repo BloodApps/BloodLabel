@@ -377,10 +377,24 @@ pub fn App.theme_place(s: App) -> u64 {
 }
 
 /// The text `t` in the language of the app.
-pub fn App.say(s: App, t: Text) -> str { s.language.say(t) }
+pub fn App.say(s: App, t: Text) -> str { s.language.say(if s.is_phone() { t.on_phone() } else { t }) }
 
 /// Whether the window has a side bar and not a top bar.
 pub fn App.is_wide(s: App) -> bool { s.size.w >= SIDE_FROM }
+
+/// Whether the window is as narrow as a phone held upright, which has a layout of its own.
+pub fn App.is_phone(s: App) -> bool { s.size.w < PHONE_BELOW }
+
+/// How high the player is. The first start on a phone has none.
+pub fn App.player_high(s: App) -> f32 {
+    if !s.is_phone() { PLAYER_HIGH } else if s.setup { 0.0 } else if s.deck.state is .Idle { PHONE_IDLE_HIGH } else { PHONE_PLAYER_HIGH }
+}
+
+/// The room around the content of a page.
+pub fn App.page_pad(s: App) -> f32 { if s.is_phone() { s.look.d.space.m.to_f32() } else { s.look.d.space.xl.to_f32() } }
+
+/// How many ways to write lyrics there are to choose from. A phone has no model of its own.
+pub fn App.ways(s: App) -> u64 { if s.is_phone() { 2 } else { 3 } }
 
 /// The place of the band whose page is open.
 pub fn App.open_band(s: App) -> Option<u64> {
@@ -464,7 +478,7 @@ pub fn App.go_to(mut s: App, spot: Spot) {
 /// Sends the focus to `spot` if it is a stop now, otherwise to the button that adds a band.
 priv fn App.go_back(mut s: App) {
     for stop in s.stops() { if stop.spot.same_stop(s.back) { s.go_to(s.back); return } }
-    s.go_to(if s.setup { .ChangeFolder } else if s.can_sign() { .AddBand } else { .Roster })
+    s.go_to(if s.setup { if s.is_phone() { .Suno } else { .ChangeFolder } } else if s.can_sign() && !s.is_phone() { .AddBand } else { .Roster })
 }
 
 priv fn App.show(mut s: App, move page: Page) {
@@ -473,6 +487,17 @@ priv fn App.show(mut s: App, move page: Page) {
     s.open_filter = .None
     s.page = move page
     if s.open_band() is .Some(ix) { s.last_band = ix }
+}
+
+/// Whether the back key of a phone leads from the open page to the roster. There it leaves the app,
+/// as Android expects.
+pub fn App.can_go_back(s: App) -> bool { s.is_phone() && !s.setup && !(s.page is .Roster) }
+
+// Back to the roster on a phone. From the page of a band, its card gets the focus.
+priv fn App.go_home(mut s: App) {
+    let from = s.open_band()
+    s.show(.Roster)
+    s.go_to(if from is .Some(ix) { .OpenBand { ix } } else { .Roster })
 }
 
 /// Opens the dialog for a new band.
@@ -865,6 +890,10 @@ priv fn App.cancel(mut s: App) {
 priv fn App.act(mut s: App, spot: Spot) {
     match spot {
         .Roster => if !s.setup { s.show(.Roster) },
+        // The arrow above the page of a band on a phone. The focus goes to the card of that band.
+        .Back => if !s.setup { s.go_home() },
+        // The cross above a dialog that fills the phone.
+        .CloseDialog => s.cancel(),
         .AllSongs => if !s.setup {
             // A sound can have been deleted by hand since the label was read.
             if !(s.page is .Songs) && s.label is .Ready { s.read_again() }
@@ -879,7 +908,7 @@ priv fn App.act(mut s: App, spot: Spot) {
         .Band { ix } | .OpenBand { ix } => if ix < s.bands.len() {
             s.show(.Band { folder: s.bands[ix].folder.clone() })
             // The button is gone with the page, so its band in the side bar gets the focus.
-            if spot is .OpenBand { ix: _ } { s.go_to(if s.is_wide() { .Band { ix } } else { .BandsMenu }) }
+            if spot is .OpenBand { ix: _ } { s.go_to(if s.is_phone() { .Back } else if s.is_wide() { .Band { ix } } else { .BandsMenu }) }
         },
         .MenuBand { ix } => if s.menu && ix < s.bands.len() {
             s.show(.Band { folder: s.bands[ix].folder.clone() })
@@ -901,7 +930,7 @@ priv fn App.act(mut s: App, spot: Spot) {
         },
         .SkipSetup => if s.setup && !s.finishing { s.skip_writer(); s.finish_setup() },
         .Finish => if s.setup && !s.finishing && s.take_writer() { s.finish_setup() },
-        .Choice { ix } => if ix < 3 && (s.dialog == .Some(.Writer) || (s.setup && s.dialog is .None)) { s.choose_writer(ix) },
+        .Choice { ix } => if ix < s.ways() && (s.dialog == .Some(.Writer) || (s.setup && s.dialog is .None)) { s.choose_writer(ix) },
         .KeyButton => s.press_key_button(),
         .Writer => if s.dialog is .None { s.open_writer(); s.open_form(.Writer, .Choice { ix: s.pen.way }) },
         .ThemeChange => {
@@ -980,14 +1009,15 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 .Some(_) => s.cancel(),
                 .None => if s.menu { s.menu = false; s.go_to(.BandsMenu) } else if s.tongues { s.tongues = false; s.go_to(.LanguageMenu) }
                     else if s.format_menu is .Some(_) { s.close_formats() }
-                    else if s.open_filter is .Some(_) { s.close_filter() },
+                    else if s.open_filter is .Some(_) { s.close_filter() }
+                    else if s.can_go_back() { s.go_home() },
             }
         }
         .NewBand => { s.by_key = true; s.open_new_band() }
         .OpenSettings => if s.dialog is .None && !s.setup { s.by_key = true; s.show(.Settings); s.go_to(.Settings) },
         .Turn { up } => if !s.turn_songs(up) {
             // Less than what is in view, so that nothing is passed over.
-            let view = if s.page_high > 0.0 { s.page_high } else { s.size.h - PLAYER_HIGH }
+            let view = if s.page_high > 0.0 { s.page_high } else { s.size.h - s.player_high() }
             s.turn_by += view * 0.8 * (if up { -1.0 } else { 1.0 })
         },
         .PathTyped { change } => {
@@ -1058,7 +1088,7 @@ priv fn App.turn_songs(mut s: App, up: bool) -> bool {
     let step = controls.MEDIA_ROW_HEIGHT
     let by = std.num.max((s.page_high / step).to_u64(), 2) - 1
     // The rows that can be read in full.
-    let top = if s.page is .Songs { 0.0 } else { s.rows_top }
+    let top = s.rows_offset()
     let first = (std.f32.max(s.scrolls.page - top, 0.0) / step + 0.99).to_u64()
     let end = (std.f32.max(s.scrolls.page + s.page_high - top, 0.0) / step).to_u64()
     // A row that was scrolled away from is not gone back to: then it counts from what is in view.

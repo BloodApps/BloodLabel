@@ -13,10 +13,11 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
                     v.col("main", ui.Box { h: .Fill }) { mut v => main_part(mut v, s, s.size.w - SIDE_WIDE) }
                 }
             } else {
-                top_bar(mut v, s)
+                if s.is_phone() { phone_top(mut v, s) } else { top_bar(mut v, s) }
                 main_part(mut v, s, s.size.w)
             }
-            player_bar(mut v, s)
+            if s.player_high() > 0.0 { player_bar(mut v, s) }
+            if s.is_phone() && !s.setup { tabs(mut v, s) }
         }
         if s.menu { band_menu(mut v, s) }
         if s.tongues { language_menu(mut v, s) }
@@ -39,7 +40,10 @@ pub fn shortcuts(mut v: ui.View<Msg>, s: App) {
     let shift = ui.Mods { shift: true }
     v.key(.Tab, ui.Mods {}, .Step { back: false })
     v.key(.Tab, shift, .Step { back: true })
-    v.key(.Escape, ui.Mods {}, .Escape)
+    // On the roster of a phone the back key is left to Android, which leaves the app with it.
+    if !s.is_phone() || s.dialog is .Some(_) || s.tongues || s.format_menu is .Some(_) || s.open_filter is .Some(_) || s.can_go_back() {
+        v.key(.Escape, ui.Mods {}, .Escape)
+    }
     let place = s.focus.place()
     if place is .Some(_) {
         v.key(.Up, ui.Mods {}, .Rove { to: .Before })
@@ -117,7 +121,7 @@ priv fn brand_font(mut v: ui.View<Msg>, s: App, room: f32) -> ui.Font {
 priv fn brand_wide(mut v: ui.View<Msg>, font: ui.Font) -> f32 { std.f32.ceil(v.measure_text(title(), font)) + std.f32.ceil(v.measure_text(".", font)) + 1.0 }
 
 /// The name of the app. The dot is in the accent.
-priv fn brand(mut v: ui.View<Msg>, s: App, font: ui.Font) {
+fn brand(mut v: ui.View<Msg>, s: App, font: ui.Font) {
     let l = s.look
     let dot = if contrast(l.p.accent, l.p.side) < 2.0 { l.p.side_text } else { l.p.accent }
     v.row("brand", ui.Box { w: .Fixed(brand_wide(mut v, font)) }) { mut v =>
@@ -195,7 +199,7 @@ pub fn App.side_list_high(s: App) -> f32 {
     let u = s.look.d.space.s.to_f32()
     let around = s.look.d.space.m.to_f32() * 2.0 + s.look.font(.Title, "").line_height + u * 2.0 + u + TWO_LINES * 2.0 + u * 2.0
         + s.look.font(.SmallLabel, "").line_height + u + u + s.look.d.control_height.to_f32() * 2.0 + u * 2.0 + RING_ROOM
-    std.f32.max(std.f32.min(s.side_step() * s.bands.len().to_f32(), s.size.h - PLAYER_HIGH - around), s.side_step())
+    std.f32.max(std.f32.min(s.side_step() * s.bands.len().to_f32(), s.size.h - s.player_high() - around), s.side_step())
 }
 
 priv fn side_bar(mut v: ui.View<Msg>, s: App) {
