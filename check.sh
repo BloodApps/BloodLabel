@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs every check of the code. There is no CI yet, so run it before each pull request.
+# Runs every check of the code. Run it before each pull request; CI runs it, too.
 # Needs Clang with lld: 19 or newer on Linux (or set BLOOD_WINDOW_CC), 16 or newer elsewhere (or set BLOOD_CC).
 set -euo pipefail
 cd "$(dirname "$0")"
