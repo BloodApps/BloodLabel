@@ -1,0 +1,382 @@
+namespace library
+
+// Title, artist and cover as a sound file names them itself: ID3 in MP3, WAV and AIFF, the
+// comments of FLAC, OGG Vorbis and Opus, and the text chunks of WAV and AIFF. The file is from
+// anywhere, so every size in it is checked, and what cannot be read is left out.
+
+/// What a sound file says about its song.
+@derive(Eq, Show)
+pub struct Tags {
+    /// Empty if the file names none.
+    pub title: str = "",
+    /// Empty if the file names none.
+    pub artist: str = "",
+    /// The cover as a PNG file, at most 1200 pixels wide and high.
+    pub cover: Option<Vec<u8>> = .None,
+}
+
+/// The most bytes of one tag, a cover picture included.
+priv const MAX_TAG_BYTES: u64 = 16 << 20
+/// The most characters of a title or a name.
+priv const MAX_NAME: u64 = 200
+priv const MAX_COVER_SIDE: u32 = 1200
+
+/// What the file `path` says about its song. Fails only if the file cannot be read.
+pub fn read_tags(path: str) -> Tags needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move file)
+    let size = std.sys.Fs.stat_fd(file)?.len
+    let start = peek(file, 0, 12)?
+    let found = Found {}
+    if begins(start.view_of(), "RIFF") {
+        read_chunks(file, size, false, mut found)?
+    } else if begins(start.view_of(), "FORM") {
+        read_chunks(file, size, true, mut found)?
+    } else if begins(start.view_of(), "OggS") {
+        read_ogg(file, size, mut found)?
+    } else {
+        let behind = tag_length(file)?
+        if behind > 0 { read_id3(file, 0, mut found)? }
+        if peek(file, behind, 4)?.view_of() == std.bytes.of_str("fLaC").view_of() {
+            read_flac(file, behind + 4, mut found)?
+        }
+    }
+    Tags { title: found.title.clone(), artist: found.artist.clone(), cover: found_cover(found) }
+}
+
+/// What was found so far. The first title, artist and cover count, except that a picture that is
+/// meant to be the front of the cover wins over the others.
+priv struct Found {
+    title: str = ""
+    artist: str = ""
+    picture: Vec<u8> = []
+    front: bool = false
+}
+
+priv fn take_title(mut f: Found, text: str) {
+    if f.title.is_empty() { f.title = text.clone() }
+}
+
+priv fn take_artist(mut f: Found, text: str) {
+    if f.artist.is_empty() { f.artist = text.clone() }
+}
+
+/// `kind` 3 is the front of the cover.
+priv fn take_picture(mut f: Found, kind: u64, data: [u8]) {
+    if data.is_empty() || f.front || (!f.picture.is_empty() && kind != 3) { return }
+    f.picture = data.to_vec()
+    f.front = kind == 3
+}
+
+/// The picture as PNG, scaled down if it is large. `.None` if it cannot be read.
+priv fn found_cover(f: Found) -> Option<Vec<u8>> {
+    if f.picture.is_empty() { return .None }
+    let png: Option<Vec<u8>> = try to_png(f.picture.view_of())
+    png
+}
+
+priv fn to_png(picture: [u8]) -> Vec<u8> fails { image.Error } {
+    let full = image.decode(picture, image.Caps.default())?
+    let longest = std.num.max(full.w, full.h)
+    if longest <= MAX_COVER_SIDE { return image.png_encode(full)? }
+    let w = std.num.max(1u64, full.w.to_u64() * MAX_COVER_SIDE.to_u64() / longest.to_u64()).to_u32()
+    let h = std.num.max(1u64, full.h.to_u64() * MAX_COVER_SIDE.to_u64() / longest.to_u64()).to_u32()
+    image.png_encode(image.resize(full, w, h)?)?
+}
+
+priv fn begins(bytes: [u8], text: str) -> bool {
+    bytes.len() >= text.len() && bytes[0..text.len()] == std.bytes.of_str(text).view_of()
+}
+
+/// Appends the UTF-8 form of the code point `c`.
+priv fn put_utf8(mut out: Vec<u8>, c: u32) {
+    if c < 0x80 {
+        out.push(c.to_u8())
+    } else if c < 0x800 {
+        out.push((0xc0 | c >> 6).to_u8())
+        out.push((0x80 | c & 0x3f).to_u8())
+    } else if c < 0x10000 {
+        out.push((0xe0 | c >> 12).to_u8())
+        out.push((0x80 | (c >> 6) & 0x3f).to_u8())
+        out.push((0x80 | c & 0x3f).to_u8())
+    } else {
+        out.push((0xf0 | c >> 18).to_u8())
+        out.push((0x80 | (c >> 12) & 0x3f).to_u8())
+        out.push((0x80 | (c >> 6) & 0x3f).to_u8())
+        out.push((0x80 | c & 0x3f).to_u8())
+    }
+}
+
+/// A name from UTF-8 bytes: up to the first zero byte, without control characters and outer
+/// spaces, and not endless.
+priv fn name_from(bytes: [u8]) -> str {
+    let kept: Vec<u8> = []
+    let characters: u64 = 0
+    for byte in bytes {
+        if byte == 0 { break }
+        if byte < 0x20 || byte == 0x7f { continue }
+        // A byte that does not go on a character starts one.
+        if byte & 0xc0 != 0x80 {
+            if characters == MAX_NAME { break }
+            characters += 1
+        }
+        kept.push(byte)
+    }
+    std.text.trim(std.text.from_utf8_lossy(kept.view_of()))
+}
+
+/// A name in one of the four encodings of ID3: Latin-1, UTF-16 with a mark, UTF-16BE, UTF-8.
+priv fn id3_text(encoding: u8, bytes: [u8]) -> str {
+    if encoding == 3 { return name_from(bytes) }
+    let out: Vec<u8> = []
+    if encoding == 0 {
+        for byte in bytes { put_utf8(mut out, byte.to_u32()) }
+        return name_from(out.view_of())
+    }
+    let big = encoding == 2 || (bytes.len() >= 2 && bytes[0] == 0xfe)
+    let at: u64 = if encoding == 1 && bytes.len() >= 2 { 2 } else { 0 }
+    let high: u32 = 0
+    // A name is short, whatever the frame holds.
+    while at + 2 <= bytes.len() && out.len() < 4 * MAX_NAME {
+        let first = bytes[at].to_u32()
+        let second = bytes[at + 1].to_u32()
+        let unit = if big { first << 8 | second } else { second << 8 | first }
+        at += 2
+        if unit == 0 { break }
+        if unit >= 0xd800 && unit < 0xdc00 {
+            high = unit
+        } else if unit >= 0xdc00 && unit < 0xe000 {
+            if high != 0 { put_utf8(mut out, 0x10000 + ((high - 0xd800) << 10) + (unit - 0xdc00)) }
+            high = 0
+        } else {
+            put_utf8(mut out, unit)
+            high = 0
+        }
+    }
+    name_from(out.view_of())
+}
+
+/// Seven bits of each byte.
+priv fn syncsafe(bytes: [u8]) -> u64 {
+    let sum: u64 = 0
+    for byte in bytes { sum = sum * 128 + (byte & 0x7f).to_u64() }
+    sum
+}
+
+/// The ID3v2 tag that starts at `from`, versions 2.3 and 2.4.
+priv fn read_id3(file: std.os.Fd, from: u64, mut found: Found) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let head = peek(file, from, 10)?
+    if head.len() < 10 || !begins(head.view_of(), "ID3") { return }
+    let version = head[3]
+    if version != 3 && version != 4 { return }
+    let flags = head[5]
+    let body = peek(file, from + 10, std.num.min(syncsafe(head[6..10]), MAX_TAG_BYTES))?
+    // Since 2.3 a zero may be put behind every 0xff of the whole tag.
+    if version == 3 && flags & 0x80 != 0 { body = without_zeros_behind_ff(body.view_of()) }
+    let at: u64 = 0
+    if flags & 0x40 != 0 && body.len() >= 4 {
+        at = if version == 4 { syncsafe(body[0..4]) } else { number(body[0..4]) + 4 }
+    }
+    while at + 10 <= body.len() {
+        // Behind the last frame there is padding.
+        if body[at] == 0 { break }
+        let size = if version == 4 { syncsafe(body[at + 4..at + 8]) } else { number(body[at + 4..at + 8]) }
+        let frame = at + 10
+        if size > body.len() - frame { break }
+        // Packed or locked frames are left out.
+        if body[at + 9] == 0 && size > 1 {
+            let data = body[frame..frame + size]
+            let id = body[at..at + 4]
+            if id == std.bytes.of_str("TIT2").view_of() {
+                take_title(mut found, id3_text(data[0], data[1..]))
+            } else if id == std.bytes.of_str("TPE1").view_of() {
+                take_artist(mut found, id3_text(data[0], data[1..]))
+            } else if id == std.bytes.of_str("APIC").view_of() {
+                read_apic(data, mut found)
+            }
+        }
+        at = frame + size
+    }
+}
+
+priv fn without_zeros_behind_ff(bytes: [u8]) -> Vec<u8> {
+    let out: Vec<u8> = Vec.with_capacity(bytes.len())
+    let after_ff = false
+    for byte in bytes {
+        if !(after_ff && byte == 0) { out.push(byte) }
+        after_ff = byte == 0xff
+    }
+    out
+}
+
+/// A picture frame: the encoding, the type of the picture as text, what it shows, a description,
+/// and the picture itself.
+priv fn read_apic(data: [u8], mut found: Found) {
+    let wide = data[0] == 1 || data[0] == 2
+    let at: u64 = 1
+    while at < data.len() && data[at] != 0 { at += 1 }
+    if at + 2 > data.len() { return }
+    let kind = data[at + 1].to_u64()
+    at += 2
+    // The description ends with one zero, or two in UTF-16.
+    if wide {
+        while at + 2 <= data.len() && !(data[at] == 0 && data[at + 1] == 0) { at += 2 }
+        at += 2
+    } else {
+        while at < data.len() && data[at] != 0 { at += 1 }
+        at += 1
+    }
+    if at < data.len() { take_picture(mut found, kind, data[at..]) }
+}
+
+/// The chunks of a WAV file, or with `big` of an AIFF file.
+priv fn read_chunks(file: std.os.Fd, size: u64, big: bool, mut found: Found) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at: u64 = 12
+    // A real file has a handful of chunks.
+    for _ in 0..256 {
+        let head = peek(file, at, 8)?
+        if head.len() < 8 { break }
+        let name = head[0..4]
+        let len = if big { number(head[4..8]) } else { little_number(head[4..8]) }
+        let take = std.num.min(len, MAX_TAG_BYTES)
+        if name == std.bytes.of_str("ID3 ").view_of() || name == std.bytes.of_str("id3 ").view_of() {
+            read_id3(file, at + 8, mut found)?
+        } else if big && name == std.bytes.of_str("NAME").view_of() {
+            take_title(mut found, name_from(peek(file, at + 8, take)?.view_of()))
+        } else if big && name == std.bytes.of_str("AUTH").view_of() {
+            take_artist(mut found, name_from(peek(file, at + 8, take)?.view_of()))
+        } else if !big && name == std.bytes.of_str("LIST").view_of() {
+            read_info(peek(file, at + 8, take)?.view_of(), mut found)
+        }
+        at += 8 + len + len % 2
+        if at >= size { break }
+    }
+}
+
+/// The `LIST` chunk of the kind `INFO` of a WAV file.
+priv fn read_info(list: [u8], mut found: Found) {
+    if !begins(list, "INFO") { return }
+    let at: u64 = 4
+    while at + 8 <= list.len() {
+        let len = little_number(list[at + 4..at + 8])
+        let text = list[at + 8..std.num.min(list.len(), at + 8 + len)]
+        if list[at..at + 4] == std.bytes.of_str("INAM").view_of() {
+            take_title(mut found, name_from(text))
+        } else if list[at..at + 4] == std.bytes.of_str("IART").view_of() {
+            take_artist(mut found, name_from(text))
+        }
+        at += 8 + len + len % 2
+    }
+}
+
+/// The blocks of a FLAC file, from behind `fLaC`.
+priv fn read_flac(file: std.os.Fd, from: u64, mut found: Found) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let at = from
+    for _ in 0..128 {
+        let head = peek(file, at, 4)?
+        if head.len() < 4 { break }
+        let kind = head[0] & 0x7f
+        let len = number(head[1..4])
+        if kind == 4 {
+            read_comments(peek(file, at + 4, len)?.view_of(), mut found)
+        } else if kind == 6 {
+            read_picture_block(peek(file, at + 4, len)?.view_of(), mut found)
+        }
+        // The first bit marks the last block.
+        if head[0] & 0x80 != 0 { break }
+        at += 4 + len
+    }
+}
+
+/// A picture as FLAC keeps it: type, kind of file, description, four numbers about the size, and
+/// the picture.
+priv fn read_picture_block(block: [u8], mut found: Found) {
+    if block.len() < 8 { return }
+    let kind = number(block[0..4])
+    let at = 8 + number(block[4..8])
+    if at + 4 > block.len() { return }
+    at += 4 + number(block[at..at + 4]) + 16
+    if at + 4 > block.len() { return }
+    let len = number(block[at..at + 4])
+    at += 4
+    if len > block.len() - at { return }
+    take_picture(mut found, kind, block[at..at + len])
+}
+
+/// Vorbis comments: the name of the encoder, then `KEY=value` entries, each with its length.
+priv fn read_comments(block: [u8], mut found: Found) {
+    if block.len() < 8 { return }
+    let at = 4 + little_number(block[0..4])
+    if at + 4 > block.len() { return }
+    let count = little_number(block[at..at + 4])
+    at += 4
+    for _ in 0..count {
+        if at + 4 > block.len() { return }
+        let len = little_number(block[at..at + 4])
+        at += 4
+        if len > block.len() - at { return }
+        read_comment(block[at..at + len], mut found)
+        at += len
+    }
+}
+
+priv fn read_comment(entry: [u8], mut found: Found) {
+    let equals: u64 = 0
+    while equals < entry.len() && entry[equals] != '=' { equals += 1 }
+    if equals == entry.len() { return }
+    let key: Vec<u8> = []
+    for byte in entry[0..std.num.min(equals, 32)] { key.push(if byte >= 'a' && byte <= 'z' { byte - 32 } else { byte }) }
+    let value = entry[equals + 1..]
+    if key.view_of() == std.bytes.of_str("TITLE").view_of() {
+        take_title(mut found, name_from(value))
+    } else if key.view_of() == std.bytes.of_str("ARTIST").view_of() {
+        take_artist(mut found, name_from(value))
+    } else if key.view_of() == std.bytes.of_str("METADATA_BLOCK_PICTURE").view_of() {
+        let block: Option<Vec<u8>> = try std.enc.base64_decode_vec(value, .Standard)
+        if block is .Some(bytes) { read_picture_block(bytes.view_of(), mut found) }
+    }
+}
+
+/// The second packet of an OGG file holds the comments. A packet is cut into parts of up to 255
+/// bytes, spread over pages, and ends with a shorter part.
+priv fn read_ogg(file: std.os.Fd, size: u64, mut found: Found) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let packet: Vec<u8> = []
+    let done: u64 = 0
+    let at: u64 = 0
+    let serial: Vec<u8> = []
+    for _ in 0..4096 {
+        let head = peek(file, at, 27)?
+        if head.len() < 27 || !begins(head.view_of(), "OggS") { return }
+        let lengths = peek(file, at + 27, head[26].to_u64())?
+        let body: u64 = 0
+        for len in lengths { body += len.to_u64() }
+        let start = at + 27 + head[26].to_u64()
+        at = start + body
+        // Pages of other streams in the same file are passed over.
+        if serial.is_empty() { serial = head[14..18].to_vec() }
+        if head[14..18] != serial.view_of() { continue }
+        let data = peek(file, start, body)?
+        if data.len() < body { return }
+        let from: u64 = 0
+        for len in lengths {
+            let end = from + len.to_u64()
+            if done == 1 {
+                for byte in data[from..end] { packet.push(byte) }
+            }
+            from = end
+            if len < 255 {
+                done += 1
+                if done == 2 {
+                    let rest = packet.view_of()
+                    if begins(rest, "OpusTags") {
+                        read_comments(rest[8..], mut found)
+                    } else if rest.len() > 7 && rest[0] == 3 {
+                        read_comments(rest[7..], mut found)
+                    }
+                    return
+                }
+            }
+        }
+        if packet.len() > MAX_TAG_BYTES || at >= size { return }
+    }
+}

@@ -27,7 +27,7 @@ priv fn run_attempt(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex
     let (client, hint) = held.with { mut h =>
         look(site, mut h)
         catch_up(mut h)
-        show(view, h)
+        show(view, calls, h)
         // A client that Google refused before is tried again: it may be back.
         let .Ok(c) = h.client.clone() else { fail .NotSetUp }
         // The number of the account, not its address: other programs can see the address of the page.
@@ -41,12 +41,12 @@ priv fn run_attempt(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex
             .Ok(new) => {
                 h.refused = .None
                 let kept = try adopt(mut h, new, goal)
-                show(view, h)
+                show(view, calls, h)
                 kept?
             }
             .Err(why) => {
                 if why == .NotSetUp { h.refused = .Some(client.clone()) }
-                show(view, h)
+                show(view, calls, h)
                 fail why
             }
         }
@@ -54,7 +54,7 @@ priv fn run_attempt(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex
 }
 
 /// Everything from the browser to the account with its tokens. Nothing is kept yet.
-priv fn fetch_account(site: Site, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, client: Client, goal: Goal, hint: str) -> Entry needs { web.Transport, web.Browser, std.sys.Net, std.sys.Clock, std.sys.Random } fails { Error } {
+priv fn fetch_account(site: Site, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, client: Client, goal: Goal, hint: str) -> Login needs { web.Transport, web.Browser, std.sys.Net, std.sys.Clock, std.sys.Random } fails { Error } {
     let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { reuse_addr: false }) catch { _ => fail .Offline }
     defer std.sys.Net.close_quiet(move listener)
     let port = std.sys.Net.local_port(listener) catch { _ => fail .Offline }
@@ -89,7 +89,7 @@ priv fn fetch_account(site: Site, view: std.sync.Mutex<State>, calls: std.sync.M
     let v = json_of(person)?
     let sub = text_field(v, "sub")
     if !is_plain(sub) || sub.len() > 255 { fail .BadAnswer }
-    Entry {
+    Login {
         sub, name: shown(text_field(v, "name")), email: shown(text_field(v, "email")), client: client.id.clone(),
         drive: if has_drive(t.scope) { .On } else { .Off }, access: t.access.clone(), refresh: t.refresh.clone(), expires_s: t.expires_s,
     }
@@ -105,7 +105,7 @@ priv fn callback_failed(e: web.CallbackError) -> Error {
 }
 
 /// Keeps the new sign-in as far as it fits to the old one.
-priv fn adopt(mut h: Held, new: Entry, goal: Goal) needs { secrets.Secrets } fails { Error } {
+priv fn adopt(mut h: Held, new: Login, goal: Goal) needs { secrets.Secrets } fails { Error } {
     catch_up(mut h)
     let next = new.clone()
     if h.entry is .Some(old) {
@@ -114,7 +114,7 @@ priv fn adopt(mut h: Held, new: Entry, goal: Goal) needs { secrets.Secrets } fai
             if goal == .ConnectDrive { fail .OtherAccount }
         } else if new.drive == .Off {
             let before = connection_of(h, old)
-            if before == .On { next = Entry { name: new.name.clone(), email: new.email.clone(), ..old.clone() } }
+            if before == .On { next = Login { name: new.name.clone(), email: new.email.clone(), ..old.clone() } }
             if before == .Ended { next.drive = .Ended }
         }
     }

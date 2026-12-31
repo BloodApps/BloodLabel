@@ -12,6 +12,7 @@
 - On a computer with two graphics chips, the window uses the strong one.
 - The package `scene`, which draws lit 3D scenes in the window, and an example with an invented record that is turned with the mouse or the keyboard. Without a usable graphics driver it shows a still picture.
 - The package `writer`, which suggests artists, lyrics and style prompts through the Claude API or a model on this computer. Nothing in the app writes lyrics yet.
-- The package `flstudio`, which starts FL Studio on Linux with a copy of a project, sets tempo, patterns, channels, mixer and plugins in it, and saves and closes it. So far it is only tested against a fake FL Studio, and the app does not use it yet.
+- The package `drive`, which signs in with Google, connects Google Drive and keeps a folder `BloodLabel` there. Nothing in the app uses it yet.
+- The package `flstudio`, which starts FL Studio on Linux with a copy of a project, sets tempo, patterns, channels, mixer and plugins in it, and saves and closes it. It was tried with FL Studio 26.2.3 on Wine 11.23. The app does not use it yet.
 - `check.sh`, which type-checks, lints, tests and opens the window on hidden X11 and Wayland desktops.
 - The page in the browser after the Suno sign-in looks like BloodLabel, dark or light, in German and English.
