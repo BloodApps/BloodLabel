@@ -27,7 +27,8 @@ priv struct Converter {
 /// A song on its way from bytes to pages.
 priv struct Intake {
     mp3: Mp3
-    /// A WAV file is decoded at once: left and right alternating, still at its own rate.
+    /// A WAV, FLAC or AIFF file is decoded at once: left and right alternating, still at its own
+    /// rate.
     wav: Option<Vec<f32>> = .None
     wav_at: u64 = 0
     wav_rate: u32 = 0
@@ -49,28 +50,22 @@ priv fn intake_stream(max_frames: u64) -> Intake {
     Intake { mp3: mp3_new(MAX_MP3_BYTES), page: [], max_frames }
 }
 
-/// `data` is the whole file, WAV or MP3.
+/// `data` is the whole file: WAV, FLAC, AIFF or MP3.
 priv fn intake_file(move data: Vec<u8>, max_frames: u64) -> Intake {
     let i = intake_stream(max_frames)
     i.stream = false
-    if !has(data, 0, b"RIFF") {
-        i.file = .Some(move data)
-        return i
-    }
-    let problem = wav_problem(data, max_frames)
-    if problem is .Some(_) {
-        i.problem = move problem
-        i.done = true
-        return i
-    }
-    match (try audio.decode_wav(data)) {
-        .Ok(clip) => {
-            let audio.Buffer { sample_rate, samples } = move clip
-            i.wav_rate = sample_rate
-            i.wav = .Some(move samples)
+    match (try decode_clip(data.view_of(), max_frames)) {
+        .Ok(found) => {
+            if found is .Some(clip) {
+                let Clip { rate, samples } = move clip
+                i.wav_rate = rate
+                i.wav = .Some(move samples)
+            } else {
+                i.file = .Some(move data)
+            }
         }
-        .Err(e) => {
-            i.problem = .Some(.BadWav { detail: e.detail.clone() })
+        .Err(problem) => {
+            i.problem = .Some(move problem)
             i.done = true
         }
     }
@@ -83,28 +78,6 @@ priv fn intake_failed(move problem: Problem) -> Intake {
     i.problem = .Some(move problem)
     i.done = true
     i
-}
-
-/// Refuses what would take too much memory before `audio.decode_wav` allocates it. All else that
-/// can be wrong is left to `audio.decode_wav`.
-priv fn wav_problem(d: [u8], max_frames: u64) -> Option<Problem> {
-    if d.len() > MAX_WAV_BYTES { return .Some(.TooLarge) }
-    // Like `audio.decode_wav`, the last `fmt ` and the last `data` count, in any order.
-    let frame: u64 = 1
-    let bytes: u64 = 0
-    let at: u64 = 12
-    while at + 8 <= d.len() {
-        let size = std.bytes.load_u32_le(d, at + 4).to_u64()
-        if has(d, at, b"fmt ") && at + 24 <= d.len() {
-            let rate = std.bytes.load_u32_le(d, at + 12)
-            if rate < 8000 || rate > 192000 { return .Some(.BadWav { detail: "a sample rate of $rate" }) }
-            frame = std.num.max(std.bytes.load_u16_le(d, at + 20).to_u64(), 1)
-        } else if has(d, at, b"data") {
-            bytes = std.num.min(size, d.len() - at - 8)
-        }
-        at += 8 + size + (size & 1)
-    }
-    if bytes / frame > max_frames { .Some(.TooLong) } else { .None }
 }
 
 /// Adds bytes of a stream. What comes after the end or after a failure is dropped.

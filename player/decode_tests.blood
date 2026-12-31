@@ -1,0 +1,169 @@
+namespace player
+
+// The test sounds are made here: a tone of 440 Hz on the left and 880 Hz on the right.
+
+priv fn tone(frames: u64, rate: u32, hz: f64, loud: f64) -> Vec<i32> {
+    let out: Vec<i32> = []
+    for i in 0..frames {
+        let x = std.f64.sin(2.0 * std.f64.PI * hz * i.to_f64() / rate.to_f64())
+        out.push(std.f64.round(loud * x).to_i32())
+    }
+    out
+}
+
+/// Appends `value` in `width` bytes.
+priv fn put(mut out: Vec<u8>, value: u64, width: u64, big_endian: bool) {
+    for k in 0..width {
+        let shift = 8 * if big_endian { width - 1 - k } else { k }
+        out.push((value >> shift.to_u32() & 0xff).to_u8())
+    }
+}
+
+/// Interleaved samples of `bits` bits, one channel for each list.
+priv fn pcm(sides: [Vec<i32>], bits: u64, big_endian: bool) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..sides[0].len() {
+        for n in 0..sides.len() {
+            // Raised by a multiple of every width, so that the low bytes of negative numbers stay.
+            put(mut out, (sides[n][i].to_i64() + 0x100000000).to_u64(), (bits + 7) / 8, big_endian)
+        }
+    }
+    out
+}
+
+priv fn flac_of(sides: [Vec<i32>], rate: u32, bits: u8) -> Vec<u8> fails { flac.Error } {
+    let format = flac.Format { sample_rate: rate, channels: sides.len().to_u8(), bits_per_sample: bits }
+    flac.encode(format, pcm(sides, bits.to_u64(), false).view_of())?
+}
+
+priv fn text(mut out: Vec<u8>, t: str) {
+    for b in std.bytes.of_str(t).view_of() { out.push(b) }
+}
+
+/// An AIFF file, or AIFC with `kind` as its compression.
+priv fn aiff_of(sides: [Vec<i32>], rate: u32, bits: u64, kind: Option<str>) -> Vec<u8> {
+    let little = if kind is .Some(k) { k == "sowt" } else { false }
+    let sound = pcm(sides, bits, !little)
+    let common: u64 = if kind is .Some(_) { 22 } else { 18 }
+    let out: Vec<u8> = []
+    text(mut out, "FORM")
+    put(mut out, 4 + 8 + common + 16 + sound.len(), 4, true)
+    text(mut out, if kind is .Some(_) { "AIFC" } else { "AIFF" })
+    text(mut out, "COMM")
+    put(mut out, common, 4, true)
+    put(mut out, sides.len(), 2, true)
+    put(mut out, sides[0].len(), 4, true)
+    put(mut out, bits, 2, true)
+    // The 80-bit form of the rate.
+    let top: u64 = 0
+    while rate.to_u64() >> (top + 1).to_u32() != 0 { top += 1 }
+    put(mut out, 16383 + top, 2, true)
+    put(mut out, rate.to_u64() << (63 - top).to_u32(), 8, true)
+    if kind is .Some(k) { text(mut out, k) }
+    text(mut out, "SSND")
+    put(mut out, 8 + sound.len(), 4, true)
+    put(mut out, 0, 8, true)
+    for b in sound { out.push(b) }
+    out
+}
+
+/// Both sides, at 48000 Hz, so that samples arrive as they are.
+priv fn sides_16() -> [Vec<i32>; 2] {
+    [tone(6000, RATE, 440.0, 16000.0), tone(6000, RATE, 880.0, 8000.0)]
+}
+
+priv fn assert_16(t: Taken) {
+    assert t.problem is .None
+    let want = sides_16()
+    assert t.samples.len() == 2 * 6000
+    for i in 0..6000 {
+        assert t.samples[2 * i].to_i32() == want[0][i]
+        assert t.samples[2 * i + 1].to_i32() == want[1][i]
+    }
+}
+
+priv fn refused(t: Taken) -> bool {
+    t.samples.len() == 0 && if t.problem is .Some(p) { p is .BadSound { detail: _ } } else { false }
+}
+
+test "FLAC arrives sample by sample, with and without a tag in front" {
+    provide { Decoder } {
+        let data = flac_of(sides_16(), RATE, 16)?
+        let tagged: Vec<u8> = []
+        text(mut tagged, "ID3")
+        // Version 4, no flags, 5 bytes of tag.
+        for b in [4u8, 0, 0, 0, 0, 0, 5, 0, 0, 0, 0, 0] { tagged.push(b) }
+        for b in data { tagged.push(b) }
+        assert_16(taken(move data))
+        assert_16(taken(move tagged))
+    }
+}
+
+test "AIFF and uncompressed AIFC arrive sample by sample" {
+    provide { Decoder } {
+        let sides = sides_16()
+        assert_16(taken(aiff_of(sides, RATE, 16, .None)))
+        assert_16(taken(aiff_of(sides, RATE, 16, .Some("NONE"))))
+        assert_16(taken(aiff_of(sides, RATE, 16, .Some("sowt"))))
+    }
+}
+
+test "8 and 24 bits, mono and other rates keep length, loudness and pitch" {
+    provide { Decoder } {
+        let loud = [tone(22050, 44100, 440.0, 4194304.0)]
+        for data in [
+            flac_of(loud, 44100, 24)?,
+            aiff_of(loud, 44100, 24, .None),
+            flac_of([tone(22050, 44100, 440.0, 64.0)], 44100, 8)?,
+            aiff_of([tone(22050, 44100, 440.0, 64.0)], 44100, 8, .None),
+        ] {
+            let t = taken(data.clone())
+            assert t.problem is .None
+            assert t.samples.len() == 2 * 24000
+            assert error_of(as_heard(t), 0, 440.0, 0.5) < 0.01
+            assert error_of(as_heard(t), 1, 440.0, 0.5) < 0.01
+        }
+    }
+}
+
+test "damaged FLAC and AIFF files are refused with a reason" {
+    provide { Decoder } {
+        let sides = sides_16()
+        for data in [flac_of(sides, RATE, 16)?, aiff_of(sides, RATE, 16, .None)] {
+            for keep in [8u64, 30, data.len() / 2, data.len() - 1] {
+                assert refused(taken(data.view_of()[0..keep].to_vec()))
+            }
+        }
+        assert refused(taken(aiff_of(sides, RATE, 16, .Some("ima4"))))
+        assert refused(taken(aiff_of(sides, 4000, 16, .None)))
+        let other = aiff_of(sides, RATE, 16, .None)
+        other.put_u32_le(8, 0x58585858)
+        assert refused(taken(move other))
+    }
+}
+
+test "changed bytes in a FLAC or AIFF file never stop the program" {
+    provide { Decoder } {
+        let sides = [tone(200, RATE, 440.0, 16000.0)]
+        for data in [flac_of(sides, RATE, 16)?, aiff_of(sides, RATE, 16, .None)] {
+            for at in 0..std.num.min(data.len(), 100) {
+                for value in [0u8, 1, 0x7f, 0x80, 0xff] {
+                    let changed = data.clone()
+                    changed[at] = value
+                    let t = taken(move changed)
+                    assert t.samples.len() <= 2 * 48000
+                }
+            }
+        }
+    }
+}
+
+test "FLAC and AIFF longer than the limit do not play" {
+    provide { Decoder } {
+        let sides = sides_16()
+        for data in [flac_of(sides, RATE, 16)?, aiff_of(sides, RATE, 16, .None)] {
+            let i = intake_file(data.clone(), 5000)
+            assert drain(mut i).problem == .Some(.TooLong)
+        }
+    }
+}
