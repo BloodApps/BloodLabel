@@ -1,6 +1,6 @@
 namespace drive_try
 
-// Without arguments: a tour through the sign-in of `drive` against the fake Google. It needs no
+// Without arguments: a tour through `drive` against the fake Google. It needs no
 // account, so check.sh runs it. With `real`: the same against Google, step by step, with the user's
 // own account. See docs/drive.md.
 
@@ -10,8 +10,14 @@ pub fn main() -> u8 {
         let words = std.os.args()
         if words.len() == 1 && words[0] == "real" {
             let path = drive.client_file(std.sys.Env.var("XDG_CONFIG_HOME") ?? "", std.sys.Env.var("HOME") ?? "")
-            provide { secrets.Host, web.Browser.System, drive.Drive.Live(drive.Site.google([path.clone()])), Console.Terminal } { real(path) }
-            return 0
+            return try {
+                let dir = std.r#test.TempDir.with_prefix("drive-try")?
+                defer std.r#test.TempDir.close_quiet(move dir)
+                provide { secrets.Host, web.Browser.System, drive.Drive.Live(drive.Site.google([path.clone()])), Console.Terminal } { real(path, dir.path()) }
+                0
+            } catch {
+                std.sys.IoError { .. } => { std.sys.Stdio.eprintln("drive_try: no temporary folder"); 1 }
+            }
         }
         if words.is_empty() {
             return try {
@@ -23,7 +29,7 @@ pub fn main() -> u8 {
                         defer std.r#test.TempDir.close_quiet(move dir)
                         let path = dir.join("google-client.json")?
                         std.sys.write_text(path, drive_fake.client_file())?
-                        provide { drive.Drive.Live(drive.Site.local(drive_fake.Fake.port(), [path])) } { tour()? }
+                        provide { drive.Drive.Live(drive.Site.local(drive_fake.Fake.port(), [path])) } { tour(dir.path())? }
                     }
                 }
                 0
@@ -56,7 +62,7 @@ priv fn connection() -> Option<drive.Connection> needs { drive.Drive } {
     if drive.Drive.state().access is .SignedIn { drive: now, .. } { .Some(now) } else { .None }
 }
 
-priv fn tour() needs { drive.Drive, drive_fake.Fake, std.sys.Stdio } fails { drive.Error, Wrong } {
+priv fn tour(dir: str) needs { drive.Drive, drive_fake.Fake, std.sys.Stdio, std.sys.Fs } fails { drive.Error, Wrong } {
     drive.Drive.load()
     say("At the start: ${drive.Drive.state().access}")?
     drive.Drive.sign_in()?
@@ -69,6 +75,12 @@ priv fn tour() needs { drive.Drive, drive_fake.Fake, std.sys.Stdio } fails { dri
     drive.Drive.check()?
     expect(drive_fake.Fake.counts().renewals == 1, "the renewal")?
     say("The token had expired and was renewed")?
+    for bytes in [1000000u64, 300000] {
+        drive_fake.Fake.fault("piece", .BreakInside { bytes: 400000 })
+        drive_fake.Fake.fault("content", .BreakInside { bytes })
+    }
+    send_and_fetch(dir, 3000000)?
+    say("A file went up and came back the same, although the connection broke four times. It is in the bin now")?
     drive_fake.Fake.take_back()
     expect((try drive.Drive.check()).err() == .Some(.NotConnected) && connection() == .Some(.Ended), "the end of the access")?
     say("The user took the access back at Google: Drive is ${std.text.show(drive.Connection.Ended)}, the account stays")?
@@ -80,6 +92,26 @@ priv fn tour() needs { drive.Drive, drive_fake.Fake, std.sys.Stdio } fails { dri
     let out = drive.Drive.sign_out(.Everywhere)
     expect(out.revoked && out.keyring.is_none() && drive_fake.Fake.counts().revoked == 1 && connection().is_none(), "the sign-out")?
     say("Signed out everywhere, and the tokens do not work any more")?
+}
+
+/// Sends an invented file, fetches it, compares both and moves it to Drive's bin. The files on the
+/// disk lie in `dir`, which must be empty.
+priv fn send_and_fetch(dir: str, size: u64) needs { drive.Drive, std.sys.Fs } fails { drive.Error, Wrong } {
+    let song = "$dir/drive-try.bin"
+    let copy = "$dir/drive-try-copy.bin"
+    defer for path in [song, copy] { std.sys.Fs.remove(path) ?? () }
+    let content = Vec.with_capacity<u8>(size)
+    for i in 0..size { content.push(((i * 7 + i / 251) & 255).to_u8()) }
+    std.sys.Fs.write(song, content) catch { std.sys.IoError { .. } => fail Wrong { what: "the temporary folder" } }
+    let told = std.sync.Channel.unbounded<u64>()
+    defer std.sync.Channel.release(move told)
+    let root = drive.Drive.app_folder()?
+    let entry = drive.Drive.upload(song, .New { parent: root.id.clone(), name: "drive-try.bin" }, told)?
+    expect(drive.Drive.list()?.contains(entry), "the list")?
+    drive.Drive.download(entry, copy, told)?
+    let same = std.sys.Fs.read(copy) catch { std.sys.IoError { .. } => fail Wrong { what: "the copy" } }
+    drive.Drive.bin(entry.id)?
+    expect(same == content, "the content")?
 }
 
 // --- The real test ---
@@ -105,10 +137,10 @@ priv fn open_input() -> std.sync.Mutex<std.io.StdinLineReader> {
     std.sync.Mutex.new(std.io.StdinLineReader.new(std.io.Options {}))
 }
 
-priv const HELP: str = "  sign-in                      opens your browser\n  connect                      the same, and asks for Drive\n  check                        does Drive answer?\n  state                        how it is now\n  disconnect here|everywhere   everywhere: also on your other devices\n  sign-out here|everywhere\n  quit"
+priv const HELP: str = "  sign-in                      opens your browser\n  connect                      the same, and asks for Drive\n  check                        does Drive answer?\n  files                        sends 20 MB of nonsense, fetches it and puts it into Drive's bin\n  state                        how it is now\n  disconnect here|everywhere   everywhere: also on your other devices\n  sign-out here|everywhere\n  quit"
 
 /// Reads commands until `quit`. All of it is one process, so it also works without a keyring.
-priv fn real(client_file: str) needs { drive.Drive, Console, std.sys.Clock, std.tasks.Tasks } {
+priv fn real(client_file: str, dir: str) needs { drive.Drive, Console, std.sys.Clock, std.sys.Fs, std.tasks.Tasks } {
     Console.print("This is your real Google account.\n$HELP")
     drive.Drive.load()
     show_state(client_file)
@@ -116,11 +148,14 @@ priv fn real(client_file: str) needs { drive.Drive, Console, std.sys.Clock, std.
         let words = line.split(" ").filter { w => !w.is_empty() }
         if words.is_empty() { continue }
         if words.len() == 1 && words[0] == "quit" { return () }
-        try { command(words, client_file)? } catch { e => Console.print("Did not work: $e") }
+        try { command(words, client_file, dir)? } catch {
+            Wrong { what } => Console.print("Something is wrong: $what"),
+            e => Console.print("Did not work: $e"),
+        }
     }
 }
 
-priv fn command(words: Vec<str>, client_file: str) needs { drive.Drive, Console, std.sys.Clock, std.tasks.Tasks } fails { drive.Error } {
+priv fn command(words: Vec<str>, client_file: str, dir: str) needs { drive.Drive, Console, std.sys.Clock, std.sys.Fs, std.tasks.Tasks } fails { drive.Error, Wrong } {
     match std.text.join(words, " ") {
         "sign-in" => {
             follow(.SignIn)?
@@ -133,6 +168,11 @@ priv fn command(words: Vec<str>, client_file: str) needs { drive.Drive, Console,
         "check" => {
             drive.Drive.check()?
             Console.print("Drive answers")
+        }
+        "files" => {
+            let start = std.sys.Clock.now()
+            send_and_fetch(dir, 20000000)?
+            Console.print("20 MB went up and came back the same in ${(std.sys.Clock.now() - start) / 1000000000} seconds. The file is in Drive's bin now")
         }
         "state" => {
             drive.Drive.load()
