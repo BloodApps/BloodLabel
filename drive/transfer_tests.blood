@@ -1,0 +1,1308 @@
+namespace drive
+
+// Upload and download against `drive_fake`. A piece has 512 KiB here. `Desk` and the helpers are in
+// drive_tests.blood and files_tests.blood.
+
+priv const SONG: str = "/song.wav"
+priv const COPY: str = "/copy.wav"
+priv const PART: str = "/copy.wav.part"
+priv const UPLOADS: str = "/upload/drive/v3/files"
+
+/// Invented content that repeats nowhere, so that a piece in the wrong place is noticed.
+priv fn noise(size: u64, seed: u64) -> Vec<u8> {
+    let bytes = Vec.with_capacity<u8>(size + 8)
+    let x = seed * 2 + 88172645463325253
+    while bytes.len() < size {
+        x = x ^ (x << 13)
+        x = x ^ (x >> 7)
+        x = x ^ (x << 17)
+        for i in 0..8 { bytes.push(((x >> (i * 8)) & 255).to_u8()) }
+    }
+    bytes[0..size].to_vec()
+}
+
+priv fn hash(content: Vec<u8>) -> str { std.enc.hex_str(std.crypto.sha256(content)) }
+
+/// Writes a new song and returns its checksum.
+priv fn new_song(size: u64, seed: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let content = noise(size, seed)
+    std.sys.Fs.write(SONG, content)?
+    hash(content)
+}
+
+priv fn upload(to: Place) -> Entry needs { Drive } fails { Error } {
+    let told = std.sync.Channel.unbounded<u64>()
+    defer std.sync.Channel.release(move told)
+    Drive.upload(SONG, to, told)?
+}
+
+priv fn download(file: Entry) needs { Drive } fails { Error } {
+    let told = std.sync.Channel.unbounded<u64>()
+    defer std.sync.Channel.release(move told)
+    Drive.download(file, COPY, told)?
+}
+
+priv fn upload_error(to: Place) -> Option<Error> needs { Drive } { (try upload(to)).err() }
+priv fn download_error(file: Entry) -> Option<Error> needs { Drive } { (try download(file)).err() }
+
+/// What every piece of an upload was, in order, such as `bytes 0-9/10`, and `bytes */10` for a question.
+priv fn pieces() -> Vec<str> needs { drive_fake.Fake } { drive_fake.Fake.seen().filter({ s => s.path == UPLOADS && s.method == "PUT" }).map { s => s.range.clone() } }
+
+/// How often an upload began.
+priv fn starts() -> u64 needs { drive_fake.Fake } { drive_fake.Fake.seen().filter({ s => s.path.starts_with(UPLOADS) && s.method != "PUT" }).len() }
+
+/// Changes a byte of the file in place, or adds one at its end.
+priv fn overwrite(path: str, at: u64) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .ReadWriteCreateNoFollow)?
+    defer std.sys.Fs.close_quiet(move file)
+    let _ = std.sys.Fs.write_at(file, at, noise(1, 7))?
+}
+
+priv fn downloads() -> u64 needs { drive_fake.Fake } { drive_fake.Fake.seen().filter({ s => s.media }).len() }
+
+/// Uploads the song as `name` and says whether Google has it whole.
+priv fn sent(parent: str, name: str, sum: str) -> bool needs { Drive } fails { Error } {
+    upload(.New { parent: parent.clone(), name: name.clone() })?.sha256 == sum
+}
+
+/// Whether the downloaded file is there and whole.
+priv fn is_copy(sum: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { hash(std.sys.Fs.read(COPY)?) == sum }
+
+/// Lets the next upload fail after its first piece.
+priv fn break_second() needs { drive_fake.Fake } {
+    drive_fake.Fake.fault("piece", .Slow { ms: 0 })
+    for _ in 0..6 { drive_fake.Fake.fault("piece", .DropBefore) }
+}
+
+priv fn part(sign_out: bool) needs { Drive } { let _ = if sign_out { Drive.sign_out(.ThisDevice) } else { Drive.disconnect(.ThisDevice) } }
+
+/// The file `name` in the Drive that is not in the bin.
+priv fn standing_file(name: str) -> Option<drive_fake.Stored> needs { drive_fake.Fake } { drive_fake.Fake.files().find { f => f.name == name && !f.trashed } }
+
+test "files of every size go up and come back the same" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                for size in [0u64, 1, 262144, 524287, 524288, 524289, 1300000] {
+                    let sum = new_song(size, size)?
+                    std.sys.Fs.set_times(SONG, .Now, .At { value: std.time.Timestamp { ns: 1767000000123456789 } })?
+                    let told = std.sync.Channel.unbounded<u64>()
+                    defer std.sync.Channel.release(move told)
+                    let entry = Drive.upload(SONG, .New { parent: root.clone(), name: "It's $size" }, told)?
+                    let steps: Vec<u64> = []
+                    let _ = told.drain(mut steps)
+                    assert steps[steps.len() - 1] == size
+                    for i in 1..steps.len() { assert steps[i] > steps[i - 1] }
+                    assert entry.name == "It's $size" && entry.parent == root && entry.size == size && entry.sha256 == sum
+                    assert entry.modified_ms == 1767000000123
+                    assert Drive.list()?.contains(entry)
+                    std.sys.Fs.remove(COPY) ?? ()
+                    download(entry)?
+                    assert is_copy(sum)?
+                }
+                assert pieces().filter({ p => p.ends_with("/1300000") }) == ["bytes 0-524287/1300000", "bytes 524288-1048575/1300000", "bytes 1048576-1299999/1300000"]
+                // The address of an upload is enough, so a token is not sent along.
+                for s in drive_fake.Fake.seen() { if s.method == "PUT" { assert !s.has_token } }
+            }
+        }
+    }
+}
+
+test "an upload goes on where the connection broke" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(1300000, 1)?
+                let count: u64 = 0
+                for fault in [drive_fake.Fault.BreakInside { bytes: 0 }, .BreakInside { bytes: 100 }, .DropBefore, .DropAfter, .Cut, .TakeOnly { bytes: 262144 }, trouble(503, "x"), trouble(429, "x"), trouble(403, "rateLimitExceeded")] {
+                    count += 1
+                    // In the first piece, and twice in a row in the second.
+                    for f in [fault.clone(), .Slow { ms: 0 }, fault.clone(), fault.clone()] { drive_fake.Fake.fault("piece", f) }
+                    let entry = upload(.New { parent: root.clone(), name: "song $count" })?
+                    assert entry.sha256 == sum
+                    assert starts() == count
+                }
+                assert drive_fake.Fake.files().len() == 1 + count
+                // A server that takes nothing is not asked for ever.
+                for _ in 0..6 { drive_fake.Fake.fault("piece", .TakeOnly { bytes: 0 }) }
+                assert upload_error(.New { parent: root.clone(), name: "stuck" }) == .Some(.Lost)
+                // What had arrived before the break is not sent again.
+                let before = pieces().len()
+                drive_fake.Fake.fault("piece", .BreakInside { bytes: 300000 })
+                let _ = upload(.New { parent: root.clone(), name: "last" })?
+                assert pieces()[before..pieces().len()].to_vec() == ["bytes 0-524287/1300000", "bytes */1300000", "bytes 262144-786431/1300000", "bytes 786432-1299999/1300000"]
+            }
+        }
+    }
+}
+
+test "more breaks than tries do no harm when each piece brings something" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(3000000, 20)?
+                for _ in 0..9 { drive_fake.Fake.fault("piece", .BreakInside { bytes: 262144 }) }
+                assert sent(root, "song.wav", sum)?
+                assert starts() == 1
+            }
+        }
+    }
+}
+
+test "silence ends a request, and the next one goes on" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(1000, 21)?
+                // libcurl needs some seconds to notice it when bytes have moved before, so not in the piece itself.
+                drive_fake.Fake.fault("piece", .DropBefore)
+                drive_fake.Fake.fault("asked", .Slow { ms: 3000 })
+                let start = std.sys.Clock.now()
+                let entry = upload(.New { parent: root, name: "song.wav" })?
+                assert pieces() == ["bytes 0-999/1000", "bytes */1000", "bytes */1000", "bytes 0-999/1000"]
+                drive_fake.Fake.fault("content", .Slow { ms: 3000 })
+                download(entry)?
+                assert downloads() == 2 && is_copy(sum)?
+                assert std.sys.Clock.now() - start < 5000000000
+            }
+        }
+    }
+}
+
+test "lost answers make no second file, and a lost session begins again" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(600000, 2)?
+                drive_fake.Fake.fault("start", .DropAfter)
+                assert sent(root, "a", sum)?
+                // The answer to the last piece.
+                drive_fake.Fake.fault("piece", .Slow { ms: 0 })
+                drive_fake.Fake.fault("piece", .DropAfter)
+                assert sent(root, "b", sum)?
+                // The same, and Google has forgotten the session of the finished file.
+                drive_fake.Fake.fault("piece", .Slow { ms: 0 })
+                drive_fake.Fake.fault("piece", .DropAfter)
+                drive_fake.Fake.fault("asked", trouble(404, "notFound"))
+                let before = starts()
+                assert sent(root, "c", sum)?
+                assert starts() == before + 1
+                for code in [404u16, 410, 400] {
+                    drive_fake.Fake.fault("piece", .Slow { ms: 0 })
+                    drive_fake.Fake.fault("piece", trouble(code, "x"))
+                    let count = starts()
+                    assert sent(root, "d $code", sum)?
+                    assert starts() == count + 2
+                }
+                assert drive_fake.Fake.files().len() == 7
+                // Not for ever.
+                for _ in 0..6 { drive_fake.Fake.fault("piece", trouble(400, "x")) }
+                assert upload_error(.New { parent: root.clone(), name: "e" }) == .Some(.BadAnswer)
+            }
+        }
+    }
+}
+
+/// Google has trouble with the request `on` until the call gives up. The first `skip` go well.
+priv fn trouble_after(on: str, skip: u64) needs { drive_fake.Fake } {
+    for _ in 0..skip { drive_fake.Fake.fault(on, .Slow { ms: 0 }) }
+    for _ in 0..6 { drive_fake.Fake.fault(on, trouble(503, "x")) }
+}
+
+/// How many files with this name were ever made.
+priv fn ever(name: str) -> u64 needs { drive_fake.Fake } { drive_fake.Fake.files().filter({ f => f.name == name }).len() }
+
+test "a failure after the last piece makes no second file" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(600000, 23)?
+                // The first look is at the folder, the second at the new file.
+                for disconnect in [false, true] {
+                    let name = "a $disconnect"
+                    trouble_after("file", 1)
+                    assert upload_error(.New { parent: root.clone(), name: name.clone() }) == .Some(.Server { status: 503 })
+                    if disconnect {
+                        let _ = Drive.disconnect(.ThisDevice)
+                        Drive.connect()?
+                    }
+                    assert sent(root, name, sum)?
+                    assert ever(name) == 1
+                }
+                drive_fake.Fake.set(.NoChecksum { on: true })
+                assert upload_error(.New { parent: root.clone(), name: "b" }) == .Some(.BadAnswer)
+                drive_fake.Fake.set(.NoChecksum { on: false })
+                assert sent(root, "b", sum)?
+                assert ever("b") == 1
+                // The session is gone because the file is complete, but Google cannot say so.
+                drive_fake.Fake.fault("piece", .Slow { ms: 0 })
+                drive_fake.Fake.fault("piece", .DropAfter)
+                drive_fake.Fake.fault("asked", trouble(404, "notFound"))
+                trouble_after("file", 1)
+                assert upload_error(.New { parent: root.clone(), name: "c" }) == .Some(.Server { status: 503 })
+                assert sent(root, "c", sum)?
+                assert ever("c") == 1
+            }
+        }
+    }
+}
+
+test "a damaged file does not stay when the bin fails at first" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(600000, 24)?
+                let place = Place.New { parent: root.clone(), name: "a" }
+                drive_fake.Fake.set(.Damage { on: true })
+                trouble_after("change", 0)
+                assert upload_error(place) == .Some(.Server { status: 503 })
+                drive_fake.Fake.set(.Damage { on: false })
+                assert upload_error(place) == .Some(.Damaged)
+                assert standing_file("a").is_none()
+                assert sent(root, "a", sum)?
+            }
+        }
+    }
+}
+
+test "a newer version of another device does not go into the bin" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                // Two pieces, one piece and nothing.
+                for (size, disconnect) in [(600000u64, false), (600000, true), (1000, false), (0, false)] {
+                    let sum = new_song(size, 39)?
+                    let name = "a $size $disconnect"
+                    let place = Place.New { parent: root.clone(), name: name.clone() }
+                    // Google has all of it, but the last look fails.
+                    trouble_after("file", 1)
+                    assert upload_error(place) == .Some(.Server { status: 503 })
+                    if disconnect {
+                        let _ = Drive.disconnect(.ThisDevice)
+                        Drive.connect()?
+                    }
+                    let .Some(mine) = standing_file(name) else { fail Wrong {} }
+                    drive_fake.Fake.change_file(mine.id, .Write { text: "newer" })
+                    assert upload_error(place) == .Some(.Changed)
+                    let .Some(there) = standing_file(name) else { fail Wrong {} }
+                    assert there.id == mine.id && there.size == 5
+                    // That file is not this call's any more.
+                    assert sent(root, name, sum)? && ever(name) == 2
+                }
+            }
+        }
+    }
+}
+
+test "a newer version in the place of a damaged one does not go into the bin" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let _ = new_song(600000, 40)?
+                for md5 in [false, true] {
+                    drive_fake.Fake.set(.OnlyMd5 { on: md5 })
+                    let name = "a $md5"
+                    let place = Place.New { parent: root.clone(), name: name.clone() }
+                    drive_fake.Fake.set(.Damage { on: true })
+                    // The bin fails twice. Until then the content is still the damaged one.
+                    for _ in 0..2 {
+                        trouble_after("change", 0)
+                        assert upload_error(place) == .Some(.Server { status: 503 })
+                    }
+                    drive_fake.Fake.set(.Damage { on: false })
+                    let .Some(mine) = standing_file(name) else { fail Wrong {} }
+                    drive_fake.Fake.change_file(mine.id, .Write { text: "newer" })
+                    assert upload_error(place) == .Some(.Changed)
+                    assert standing_file(name).is_some()
+                }
+            }
+        }
+    }
+}
+
+test "a damaged file goes into the bin although the last answer got lost" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let _ = new_song(600000, 41)?
+                drive_fake.Fake.set(.Damage { on: true })
+                drive_fake.Fake.fault("piece", .Slow { ms: 0 })
+                drive_fake.Fake.fault("piece", .DropAfter)
+                assert upload_error(.New { parent: root, name: "a" }) == .Some(.Damaged)
+                assert standing_file("a").is_none() && ever("a") == 1
+            }
+        }
+    }
+}
+
+test "a failure before the first piece does not forget what is there" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(1300000, 25)?
+                break_second()
+                assert upload_error(.New { parent: root.clone(), name: "a" }) == .Some(.Lost)
+                trouble_after("file", 0)
+                assert upload_error(.New { parent: root.clone(), name: "a" }) == .Some(.Server { status: 503 })
+                assert sent(root, "a", sum)?
+                assert starts() == 1
+            }
+        }
+    }
+}
+
+test "the same call goes on after a failure, but not with another file" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let place = Place.New { parent: root.clone(), name: "song.wav" }
+                let first = new_song(1300000, 3)?
+                break_second()
+                assert upload_error(place) == .Some(.Lost)
+                assert standing_file("song.wav").is_none()
+                let before = pieces().len()
+                assert upload(place)?.sha256 == first
+                assert starts() == 1
+                assert pieces()[before..pieces().len()].to_vec() == ["bytes */1300000", "bytes 524288-1048575/1300000", "bytes 1048576-1299999/1300000"]
+                // Another place, and then another content.
+                break_second()
+                assert upload_error(.New { parent: root.clone(), name: "a" }) == .Some(.Lost)
+                let _ = upload(.New { parent: root.clone(), name: "b" })?
+                assert starts() == 3
+                let second = new_song(1300000, 4)?
+                assert upload(.New { parent: root.clone(), name: "a" })?.sha256 == second
+                assert starts() == 4
+                // Google keeps it for a week only.
+                break_second()
+                assert upload_error(.New { parent: root.clone(), name: "c" }) == .Some(.Lost)
+                drive_fake.Fake.set(.SessionsGone)
+                assert upload(.New { parent: root.clone(), name: "c" })?.sha256 == second
+                assert drive_fake.Fake.files().len() == 5
+            }
+        }
+    }
+}
+
+test "a full Drive is told at once" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let place = Place.New { parent: root.clone(), name: "song.wav" }
+                let sum = new_song(1300000, 5)?
+                drive_fake.Fake.set(.Room { bytes: 1000000 })
+                assert upload_error(place) == .Some(.DriveFull)
+                assert starts() == 1 && pieces().is_empty()
+                // It fills up while the file is on its way.
+                drive_fake.Fake.set(.Room { bytes: 2000000 })
+                drive_fake.Fake.fault("piece", .Slow { ms: 300 })
+                let (error, _) = all {
+                    upload_error(place),
+                    {
+                        while pieces().is_empty() { pause(5) }
+                        drive_fake.Fake.set(.Room { bytes: 1000000 })
+                    }
+                }
+                assert error == .Some(.DriveFull)
+                assert pieces().len() == 2 && starts() == 2
+                assert Drive.list()? == []
+                drive_fake.Fake.set(.Room { bytes: 2000000 })
+                assert upload(place)?.sha256 == sum
+            }
+        }
+    }
+}
+
+test "a file that changes while it is sent is not kept" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                for at in [1300000u64, 1000000] {
+                    let _ = new_song(1300000, 6)?
+                    drive_fake.Fake.fault("piece", .Slow { ms: 300 })
+                    let before = pieces().len()
+                    let (error, _) = all {
+                        upload_error(.New { parent: root.clone(), name: "song.wav" }),
+                        {
+                            while pieces().len() == before { pause(5) }
+                            overwrite(SONG, at)?
+                            // The clock of this file system stands still.
+                            if at == 1000000 { std.sys.Fs.set_times(SONG, .Now, .At { value: std.time.Timestamp { ns: 5 } })? }
+                        }
+                    }
+                    assert error == .Some(.Changed)
+                }
+                assert Drive.list()? == []
+            }
+        }
+    }
+}
+
+test "the same call goes on after the file got only another time" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(1300000, 30)?
+                let place = Place.New { parent: root, name: "song.wav" }
+                drive_fake.Fake.fault("piece", .Slow { ms: 300 })
+                let (error, _) = all {
+                    upload_error(place),
+                    {
+                        while pieces().is_empty() { pause(5) }
+                        std.sys.Fs.set_times(SONG, .Now, .At { value: std.time.Timestamp { ns: 5 } })?
+                    }
+                }
+                assert error == .Some(.Changed)
+                assert upload(place)?.sha256 == sum && starts() == 1
+            }
+        }
+    }
+}
+
+test "a file that changes while Google is asked for the last time replaces nothing" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let first = new_song(600000, 26)?
+                let old = upload(.New { parent: root, name: "song.wav" })?
+                let _ = new_song(500000, 27)?
+                let path = "/drive/v3/files/${old.id}"
+                let before = asked(path)
+                // The first question comes before the upload, the second before the last piece.
+                drive_fake.Fake.fault("file", .Slow { ms: 0 })
+                drive_fake.Fake.fault("file", .Slow { ms: 300 })
+                let place = Place.Replace { id: old.id.clone(), was: first.clone() }
+                let (error, _) = all {
+                    upload_error(place),
+                    {
+                        while asked(path) < before + 2 { pause(5) }
+                        overwrite(SONG, 1000)?
+                        std.sys.Fs.set_times(SONG, .Now, .At { value: std.time.Timestamp { ns: 5 } })?
+                    }
+                }
+                assert error == .Some(.Changed)
+                let .Some(there) = standing_file("song.wav") else { fail Wrong {} }
+                assert there.sha256 == first
+            }
+        }
+    }
+}
+
+test "nothing is replaced when nobody knows what is there" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let first = new_song(600000, 28)?
+                let old = upload(.New { parent: root, name: "song.wav" })?
+                let _ = new_song(500000, 29)?
+                drive_fake.Fake.set(.OnlyMd5 { on: true })
+                let begun = starts()
+                for was in ["", first.clone()] { assert upload_error(.Replace { id: old.id.clone(), was: was.clone() }) == .Some(.Changed) }
+                assert starts() == begun
+                drive_fake.Fake.set(.OnlyMd5 { on: false })
+                // Google forgets the checksum while the content is on its way.
+                drive_fake.Fake.fault("start", .Slow { ms: 300 })
+                let place = Place.Replace { id: old.id.clone(), was: first.clone() }
+                let (error, _) = all {
+                    upload_error(place),
+                    {
+                        while starts() == begun { pause(5) }
+                        drive_fake.Fake.set(.OnlyMd5 { on: true })
+                    }
+                }
+                assert error == .Some(.Changed)
+                let .Some(there) = standing_file("song.wav") else { fail Wrong {} }
+                assert there.sha256 == first
+            }
+        }
+    }
+}
+
+test "replacing keeps the id, and what another device wrote stays" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let first = new_song(600000, 8)?
+                let old = upload(.New { parent: root.clone(), name: "song.wav" })?
+                let second = new_song(700000, 9)?
+                let place = Place.Replace { id: old.id.clone(), was: first }
+                let new = upload(place)?
+                assert new.id == old.id && new.name == "song.wav" && new.sha256 == second && new.size == 700000
+                // An answer that got lost: it is done already.
+                let count = starts()
+                assert upload(place)? == new
+                assert starts() == count
+                // The caller knows an older content.
+                let third = new_song(1300000, 10)?
+                assert upload_error(place) == .Some(.Changed)
+                assert starts() == count
+                // Another device is faster.
+                drive_fake.Fake.fault("piece", .Slow { ms: 300 })
+                let before = pieces().len()
+                let (error, _) = all {
+                    upload_error(.Replace { id: old.id.clone(), was: second.clone() }),
+                    {
+                        while pieces().len() == before { pause(5) }
+                        drive_fake.Fake.change_file(old.id, .Write { text: "theirs" })
+                    }
+                }
+                assert error == .Some(.Changed)
+                let .Some(there) = standing_file("song.wav") else { fail Wrong {} }
+                assert there.size == 6
+                assert upload(.Replace { id: old.id.clone(), was: there.sha256.clone() })?.sha256 == third
+                assert drive_fake.Fake.files().len() == 2
+                drive_fake.Fake.change_file(old.id, .Bin)
+                assert upload_error(.Replace { id: old.id.clone(), was: third.clone() }) == .Some(.NotFound)
+                assert upload_error(.Replace { id: root.clone(), was: "" }) == .Some(.NotFound)
+                assert upload_error(.New { parent: "fake-nothing", name: "a" }) == .Some(.NotFound)
+                assert upload_error(.New { parent: "a/b", name: "a" }) == .Some(.NotFound)
+                // Google would take it, and nobody would find it.
+                let songs = Drive.folder(root, "Songs")?.id
+                Drive.bin(songs)?
+                let begun = starts()
+                assert upload_error(.New { parent: songs.clone(), name: "a" }) == .Some(.NotFound)
+                assert starts() == begun
+                // The folder goes into the bin while the file is on its way.
+                let covers = Drive.folder(root, "Covers")?.id
+                drive_fake.Fake.fault("piece", .Slow { ms: 300 })
+                let sent_before = pieces().len()
+                let (binned, _) = all {
+                    upload_error(.New { parent: covers.clone(), name: "a" }),
+                    {
+                        while pieces().len() == sent_before { pause(5) }
+                        drive_fake.Fake.change_file(covers, .Bin)
+                    }
+                }
+                assert binned == .Some(.NotFound)
+            }
+        }
+    }
+}
+
+test "damage on the way is noticed, also with the older checksum" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(600000, 11)?
+                for md5 in [false, true] {
+                    drive_fake.Fake.set(.OnlyMd5 { on: md5 })
+                    drive_fake.Fake.set(.Damage { on: true })
+                    let place = Place.New { parent: root.clone(), name: "song $md5" }
+                    assert upload_error(place) == .Some(.Damaged)
+                    // The wrong file is in the bin.
+                    assert standing_file("song $md5").is_none()
+                    drive_fake.Fake.set(.Damage { on: false })
+                    let entry = upload(place)?
+                    assert if md5 { entry.sha256.is_empty() } else { entry.sha256 == sum }
+                    drive_fake.Fake.set(.Damage { on: true })
+                    std.sys.Fs.remove(COPY) ?? ()
+                    assert download_error(entry) == .Some(.Damaged)
+                    assert !std.sys.Fs.exists(COPY)? && !std.sys.Fs.exists(PART)?
+                    drive_fake.Fake.set(.Damage { on: false })
+                    download(entry)?
+                    assert is_copy(sum)?
+                }
+            }
+        }
+    }
+}
+
+test "content goes only to Google's own address" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let _ = new_song(10, 12)?
+                let own = "http://127.0.0.1:${drive_fake.Fake.port()}"
+                for server in ["https://evil.invalid", "$own.evil.invalid", "$own@evil.invalid", "$own/elsewhere", "$own/upload/a b"] {
+                    drive_fake.Fake.set(.SessionsAt { server: server.clone() })
+                    assert upload_error(.New { parent: root.clone(), name: "a" }) == .Some(.BadAnswer)
+                }
+                for s in drive_fake.Fake.seen() { assert s.method != "PUT" }
+            }
+        }
+    }
+    let google = Site.google([])
+    assert is_upload_address(google, "https://www.googleapis.com/upload/drive/v3/files?uploadType=resumable&upload_id=x")
+    for other in ["", "http://www.googleapis.com/upload/x", "https://www.googleapis.com.evil.invalid/upload/x", "https://www.googleapis.com@evil.invalid/upload/x", "https://www.googleapis.com/drive/v3/files", "https://www.googleapis.com/upload/x y"] {
+        assert !is_upload_address(google, other)
+    }
+}
+
+test "a download goes on where the connection broke" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(1300000, 13)?
+                let entry = upload(.New { parent: root, name: "song.wav" })?
+                for fault in [drive_fake.Fault.BreakInside { bytes: 0 }, .DropBefore, .Cut, trouble(503, "x"), trouble(429, "x"), trouble(401, "authError")] {
+                    std.sys.Fs.remove(COPY) ?? ()
+                    drive_fake.Fake.fault("content", fault)
+                    download(entry)?
+                    assert is_copy(sum)?
+                }
+                std.sys.Fs.remove(COPY) ?? ()
+                let before = drive_fake.Fake.seen().len()
+                // More breaks than tries, but each brings something.
+                for _ in 0..8 { drive_fake.Fake.fault("content", .BreakInside { bytes: 100000 }) }
+                download(entry)?
+                assert is_copy(sum)?
+                let seen = drive_fake.Fake.seen()
+                let asked_for = seen[before..seen.len()].to_vec().map { s => s.range.clone() }
+                assert asked_for == ["", "bytes=100000-", "bytes=200000-", "bytes=300000-", "bytes=400000-", "bytes=500000-", "bytes=600000-", "bytes=700000-", "bytes=800000-"]
+                assert !std.sys.Fs.exists(PART)?
+            }
+        }
+    }
+}
+
+test "a download uses a part that is there, if it is a part of this file" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(600000, 14)?
+                let content = std.sys.Fs.read(SONG)?
+                let entry = upload(.New { parent: root, name: "song.wav" })?
+                for _ in 0..7 { drive_fake.Fake.fault("content", .DropBefore) }
+                std.sys.Fs.write(PART, content[0..100].to_vec())?
+                assert download_error(entry) == .Some(.Lost)
+                assert std.sys.Fs.read(PART)?.len() == 100 && !std.sys.Fs.exists(COPY)?
+                download(entry)?
+                assert drive_fake.Fake.seen()[drive_fake.Fake.seen().len() - 1].range == "bytes=100-"
+                assert is_copy(sum)?
+                // Too long, so it is something else.
+                std.sys.Fs.write(PART, noise(700000, 15))?
+                download(entry)?
+                assert is_copy(sum)?
+                // The beginning of another file is only noticed at the end. The next try is right.
+                std.sys.Fs.write(PART, noise(100, 15))?
+                assert download_error(entry) == .Some(.Damaged)
+                download(entry)?
+                assert is_copy(sum)?
+                // Google sends everything although it was asked for a part.
+                drive_fake.Fake.set(.NoRanges { on: true })
+                std.sys.Fs.write(PART, content[0..100].to_vec())?
+                download(entry)?
+                assert is_copy(sum)?
+                drive_fake.Fake.set(.NoRanges { on: false })
+                // Another device has replaced the content since the list.
+                for text in ["short", std.text.repeat("long", 200000)] {
+                    drive_fake.Fake.change_file(entry.id, .Write { text: text.clone() })
+                    assert download_error(entry).is_some()
+                    assert is_copy(sum)?
+                }
+                drive_fake.Fake.change_file(entry.id, .Destroy)
+                assert download_error(entry) == .Some(.NotFound)
+            }
+        }
+    }
+}
+
+test "a failed download leaves alone what lies there" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(600000, 31)?
+                let entry = upload(.New { parent: root, name: "song.wav" })?
+                std.sys.Fs.write(COPY, noise(700000, 32))?
+                let old = hash(noise(700000, 32))
+                for _ in 0..6 { drive_fake.Fake.fault("content", .DropBefore) }
+                assert download_error(entry) == .Some(.Lost)
+                assert is_copy(old)?
+                drive_fake.Fake.set(.Damage { on: true })
+                assert download_error(entry) == .Some(.Damaged)
+                assert is_copy(old)? && !std.sys.Fs.exists(PART)?
+                drive_fake.Fake.set(.Damage { on: false })
+                download(entry)?
+                assert is_copy(sum)? && !std.sys.Fs.exists(PART)?
+            }
+        }
+    }
+}
+
+test "two downloads to one place do not mix" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(600000, 33)?
+                let entry = upload(.New { parent: root, name: "song.wav" })?
+                drive_fake.Fake.fault("content", .BreakInside { bytes: 100000 })
+                drive_fake.Fake.fault("content", .Slow { ms: 500 })
+                let (first, second) = all {
+                    download_error(entry),
+                    {
+                        while downloads() < 2 { pause(5) }
+                        download_error(entry)
+                    }
+                }
+                assert first.is_none() && second == .Some(.LocalFile)
+                assert is_copy(sum)? && downloads() == 2
+            }
+        }
+    }
+}
+
+test "a part that somebody changes does not count as whole" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let _ = new_song(600000, 34)?
+                let entry = upload(.New { parent: root, name: "song.wav" })?
+                // A hole, and something behind the end.
+                for at in [50000u64, 600000] {
+                    drive_fake.Fake.fault("content", .BreakInside { bytes: 100000 })
+                    drive_fake.Fake.fault("content", .Slow { ms: 300 })
+                    let before = downloads()
+                    let (error, _) = all {
+                        download_error(entry),
+                        {
+                            while downloads() < before + 2 { pause(5) }
+                            overwrite(PART, at)?
+                        }
+                    }
+                    assert error == .Some(.Damaged)
+                    assert !std.sys.Fs.exists(COPY)? && !std.sys.Fs.exists(PART)?
+                }
+            }
+        }
+    }
+}
+
+test "stop ends an upload, and the next call goes on" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(1300000, 16)?
+                let place = Place.New { parent: root, name: "song.wav" }
+                drive_fake.Fake.fault("piece", .Slow { ms: 0 })
+                drive_fake.Fake.fault("piece", .Slow { ms: 800 })
+                let start = std.sys.Clock.now()
+                let (error, _) = all {
+                    upload_error(place),
+                    {
+                        while pieces().len() < 2 { pause(5) }
+                        Drive.stop()
+                    }
+                }
+                assert error == .Some(.Stopped) && std.sys.Clock.now() - start < 700000000
+                let entry = upload(place)?
+                assert entry.sha256 == sum && starts() == 1
+            }
+        }
+    }
+}
+
+test "stop ends a download, and the next call goes on" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(1300000, 16)?
+                let entry = upload(.New { parent: root, name: "song.wav" })?
+                drive_fake.Fake.fault("content", .BreakInside { bytes: 100000 })
+                drive_fake.Fake.fault("content", .Slow { ms: 800 })
+                let (stopped, _) = all {
+                    download_error(entry),
+                    {
+                        while downloads() < 2 { pause(5) }
+                        Drive.stop()
+                    }
+                }
+                assert stopped == .Some(.Stopped)
+                assert std.sys.Fs.read(PART)?.len() == 100000
+                download(entry)?
+                assert is_copy(sum)?
+            }
+        }
+    }
+}
+
+test "signing out ends a transfer and forgets its address" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                for sign_out in [true, false] {
+                    Drive.connect()?
+                    let root = Drive.app_folder()?.id
+                    let _ = new_song(1300000, 17)?
+                    let place = Place.New { parent: root, name: "song.wav" }
+                    drive_fake.Fake.fault("piece", .Slow { ms: 500 })
+                    let before = pieces().len()
+                    let (error, _) = all {
+                        upload_error(place),
+                        {
+                            while pieces().len() == before { pause(5) }
+                            part(sign_out)
+                        }
+                    }
+                    assert error == .Some(.Stopped)
+                    assert pieces().len() == before + 1
+                    assert upload_error(place) == .Some(if sign_out { .SignedOut } else { .NotConnected })
+                    // An upload that had failed before goes, too.
+                    Drive.connect()?
+                    for _ in 0..6 { drive_fake.Fake.fault("piece", .DropBefore) }
+                    assert upload_error(place) == .Some(.Lost)
+                    part(sign_out)
+                    Drive.connect()?
+                    let count = starts()
+                    let made = upload(place)?
+                    assert starts() == count + 1
+                    Drive.bin(made.id)?
+                    let _ = Drive.disconnect(.ThisDevice)
+                    assert download_error(made) == .Some(.NotConnected)
+                }
+            }
+        }
+    }
+}
+
+test "an upload does not go on when another account is connected" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let _ = new_song(1300000, 22)?
+                let other = Place.New { parent: root.clone(), name: "other.wav" }
+                break_second()
+                assert upload_error(other) == .Some(.Lost)
+                let before = pieces().len()
+                drive_fake.Fake.fault("piece", .Slow { ms: 700 })
+                let (error, _) = all {
+                    upload_error(.New { parent: root.clone(), name: "song.wav" }),
+                    {
+                        while pieces().len() == before { pause(5) }
+                        // A second copy of the app, which has the same keyring.
+                        provide { drive_fake.Visitor(.OtherAccount) } {
+                            provide { Drive.Live(site) } {
+                                Drive.sign_in()?
+                                Drive.connect()?
+                            }
+                        }
+                        Drive.load()
+                    }
+                }
+                assert who() == "Other Example" && connection() == .Some(.On)
+                assert error == .Some(.Stopped)
+                assert pieces().len() == before + 1
+                // An upload that began in the Drive of the first account does not go on, either.
+                let count = starts()
+                let _ = upload(other)?
+                assert starts() == count + 1
+            }
+        }
+    }
+}
+
+test "the address of an upload is kept only while its account is connected" {
+    let view = new_view()
+    defer { let _ = std.sync.Mutex.into_inner(move view) }
+    let sessions = new_sessions()
+    defer { let _ = std.sync.Mutex.into_inner(move sessions) }
+    let session = Session { path: SONG, to: .New { parent: "a", name: "b" }, sha256: "", account: "fake-account-1", id: "c", address: .Some(std.Redacted.new("fake-session-1")), damaged: .None }
+    for (id, drive, address) in [("fake-account-2", Connection.On, false), ("fake-account-1", .Off, false), ("fake-account-1", .On, true)] {
+        view.with { mut v => v.access = .SignedIn { account: Account { id: id.clone(), name: "", email: "" }, drive, kept: .Keyring } }
+        keep_session(view, sessions, session)
+        assert sessions.with({ mut all => all[all.len() - 1].address.is_some() }) == address
+    }
+    for _ in 0..150 { keep_session(view, sessions, session) }
+    assert sessions.with({ mut all => all.len() }) == MAX_SESSIONS
+    sessions.with { mut all => all.clear() }
+    view.with { mut v => v.access = .SignedOut { keyring: .None } }
+    let count = sessions.with { mut all => all.len() }
+    keep_session(view, sessions, session)
+    assert sessions.with({ mut all => all.len() }) == count
+}
+
+test "files that cannot be read or written" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                assert upload_error(.New { parent: root.clone(), name: "a" }) == .Some(.LocalFile)
+                let _ = new_song(10, 18)?
+                let entry = upload(.New { parent: root.clone(), name: "a" })?
+                std.sys.Fs.create_dir(COPY)?
+                assert download_error(entry) == .Some(.LocalFile)
+                assert !std.sys.Fs.exists(PART)?
+                let folder = Entry { folder: true, ..entry.clone() }
+                assert download_error(folder) == .Some(.NotFound)
+                assert download_error(Entry { id: "../about", ..entry.clone() }) == .Some(.NotFound)
+            }
+        }
+    }
+}
+
+test "a part that became the result of another download is not touched" {
+    provide { std.sys.MemFs } {
+        let out = std.sys.Fs.open(PART, .ReadWriteCreateNoFollow)?
+        defer std.sys.Fs.close_quiet(move out)
+        claim(out, PART)?
+        std.sys.Fs.rename(PART, COPY)?
+        assert (try claim(out, PART)).err() == .Some(.LocalFile)
+        std.sys.Fs.write(PART, noise(10, 1))?
+        assert (try claim(out, PART)).err() == .Some(.LocalFile)
+    }
+}
+
+test "another part than the wanted one is not taken" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(600000, 35)?
+                let content = std.sys.Fs.read(SONG)?
+                let entry = upload(.New { parent: root, name: "song.wav" })?
+                std.sys.Fs.write(PART, content[0..100].to_vec())?
+                drive_fake.Fake.set(.WrongPart { on: true })
+                assert download_error(entry) == .Some(.BadAnswer)
+                assert std.sys.Fs.read(PART)?.len() == 100
+                drive_fake.Fake.set(.WrongPart { on: false })
+                download(entry)?
+                assert is_copy(sum)?
+            }
+        }
+    }
+}
+
+test "a file that changes before it is sent begins no upload" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let _ = new_song(600000, 36)?
+                // From here on every call needs a new token, and that takes time.
+                drive_fake.Fake.set(.TokenLife { seconds: 1 })
+                drive_fake.Fake.expire_tokens()
+                Drive.check()?
+                drive_fake.Fake.fault("token", .Slow { ms: 300 })
+                let place = Place.New { parent: root, name: "song.wav" }
+                let before = drive_fake.Fake.seen().filter({ s => s.path == "/token" }).len()
+                let (error, _) = all {
+                    upload_error(place),
+                    {
+                        while drive_fake.Fake.seen().filter({ s => s.path == "/token" }).len() == before { pause(5) }
+                        overwrite(SONG, 1000)?
+                        std.sys.Fs.set_times(SONG, .Now, .At { value: std.time.Timestamp { ns: 5 } })?
+                    }
+                }
+                assert error == .Some(.Changed)
+                assert starts() == 0
+            }
+        }
+    }
+}
+
+test "the same content at another path is another upload" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let _ = new_song(1300000, 37)?
+                let place = Place.New { parent: root, name: "song.wav" }
+                break_second()
+                assert upload_error(place) == .Some(.Lost)
+                std.sys.Fs.write("/other.wav", std.sys.Fs.read(SONG)?)?
+                let told = std.sync.Channel.unbounded<u64>()
+                defer std.sync.Channel.release(move told)
+                let _ = Drive.upload("/other.wav", place, told)?
+                assert starts() == 2
+                let _ = upload(place)?
+                assert starts() == 2
+            }
+        }
+    }
+}
+
+test "stop ends a call that reads a large file" {
+    provide { std.sys.MemFs, web.Curl } {
+        let calls = new_calls()
+        defer { let _ = std.sync.Mutex.into_inner(move calls) }
+        let sum = new_song(3000000, 38)?
+        let file = std.sys.Fs.open(SONG, .ReadNonBlockNoFollow)?
+        defer std.sys.Fs.close_quiet(move file)
+        let call = begin(calls, .Work)
+        assert hash_of(calls, call, file, 3000000)? == sum
+        end_all(calls)
+        assert (try hash_of(calls, call, file, 3000000)).err() == .Some(.Stopped)
+    }
+}
+
+test "only a regular file goes up or is replaced" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.Curl, drive_fake.Fake.Live, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("drive-regular")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let client = dir.join("google-client.json")?
+            let song = dir.join("song.wav")?
+            let link = dir.join("link.wav")?
+            let pipe = dir.join("pipe.wav")?
+            let folder = dir.join("folder")?
+            std.sys.write_text(client, drive_fake.client_file())?
+            std.sys.write_text(song, "content")?
+            std.sys.Fs.symlink(song, link)?
+            std.sys.Fs.create_dir(folder)?
+            let _ = std.sys.Process.run(std.sys.argv_command(["mkfifo", pipe.clone(), "${song}.part"]))?
+            provide { Drive.Live(Site.local(drive_fake.Fake.port(), [client.clone()])) } {
+                Drive.connect()?
+                let place = Place.New { parent: Drive.app_folder()?.id, name: "song.wav" }
+                let told = std.sync.Channel.unbounded<u64>()
+                defer std.sync.Channel.release(move told)
+                let entry = Drive.upload(song, place, told)?
+                for path in [link.clone(), pipe.clone(), folder.clone()] {
+                    assert (try Drive.upload(path, place, told)).err() == .Some(.LocalFile)
+                    assert (try Drive.download(entry, path, told)).err() == .Some(.LocalFile)
+                }
+                // Here the part is a pipe.
+                assert (try Drive.download(entry, song, told)).err() == .Some(.LocalFile)
+                assert starts() == 1 && downloads() == 0
+                assert std.sys.Fs.stat(link)?.kind == .Symlink && std.sys.Fs.read_text(song)? == "content"
+            }
+        }
+    }
+}
+
+test "how much Google has" {
+    let says: fn(str) -> web.Answer = { range => web.Answer { status: 308, headers: [(if range.is_empty() { "other" } else { "range" }, range.clone())], body: std.bytes.Bytes.new() } }
+    assert received(says(""), 100)? == 0
+    assert received(says("bytes=0-0"), 100)? == 1 && received(says("bytes=0-99"), 100)? == 100
+    for wrong in ["bytes=0-100", "bytes=1-5", "bytes=0-", "0-5", "bytes=0--1", "bytes=0-99999999999999999999"] {
+        assert (try received(says(wrong), 100)).err() == .Some(.BadAnswer)
+    }
+}
+
+/// Writes `size` bytes of invented content without having all of it in memory. Returns its checksum.
+priv fn write_large(path: str, size: u64) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .ReadWriteCreateNoFollow)?
+    defer std.sys.Fs.close_quiet(move file)
+    let sum = std.crypto.Sha256.new()
+    let part = noise(1048576, 19)
+    let at: u64 = 0
+    while at < size {
+        // So that no two parts are the same.
+        for i in 0..8 { part[i] = ((at >> (i * 8)) & 255).to_u8() }
+        let n = std.num.min(size - at, part.len())
+        let _ = std.sys.Fs.write_at(file, at, part.view_of()[0..n])?
+        std.crypto.Sha256.update(mut sum, part.view_of()[0..n])
+        at += n
+    }
+    std.enc.hex_str(std.crypto.Sha256.finish(mut sum))
+}
+
+priv fn hash_of_file(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .ReadNonBlock)?
+    defer std.sys.Fs.close_quiet(move file)
+    let sum = std.crypto.Sha256.new()
+    let buffer = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while true {
+        buffer.clear()
+        let n = std.sys.Fs.read_at(file, at, 1048576, mut buffer)?
+        if n == 0 { return std.enc.hex_str(std.crypto.Sha256.finish(mut sum)) }
+        std.crypto.Sha256.update(mut sum, buffer.view_of())
+        at += n
+    }
+    ""
+}
+
+priv const LARGE: u64 = 209715200
+
+test "200 MB go up and down with real files and broken connections, and no secret is written" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.Curl, drive_fake.Fake.Live, Lockable, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("drive-transfer")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let client = dir.join("google-client.json")?
+            let song = dir.join("song.wav")?
+            let copy = dir.join("copy.wav")?
+            std.sys.write_text(client, drive_fake.client_file())?
+            // The size of the pieces as with the real Google.
+            provide { Drive.Live(Site { piece: 8388608, idle_s: 30, ..Site.local(drive_fake.Fake.port(), [client.clone()]) }) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = write_large(song, LARGE)?
+                let place = Place.New { parent: root, name: "song.wav" }
+                let told = std.sync.Channel.unbounded<u64>()
+                defer std.sync.Channel.release(move told)
+                // Three breaks, and then so many that the call fails.
+                for f in [drive_fake.Fault.BreakInside { bytes: 5000000 }, .Slow { ms: 0 }, .DropAfter, .Slow { ms: 0 }, .DropBefore, .Slow { ms: 0 }] { drive_fake.Fake.fault("piece", f) }
+                for _ in 0..6 { drive_fake.Fake.fault("piece", .DropBefore) }
+                let failed = (try Drive.upload(song, place, told)).err()
+                assert failed == .Some(.Lost)
+                let state = Drive.state()
+                assert !drive_fake.shows_secret("$state $failed") && !Ring.text().contains("fake-session")
+                let entry = Drive.upload(song, place, told)?
+                assert entry.size == LARGE && entry.sha256 == sum
+                assert starts() == 1
+                for f in [drive_fake.Fault.BreakInside { bytes: 50000000 }, .DropBefore, .BreakInside { bytes: 70000001 }] { drive_fake.Fake.fault("content", f) }
+                Drive.download(entry, copy, told)?
+                let steps: Vec<u64> = []
+                let _ = told.drain(mut steps)
+                assert steps[steps.len() - 1] == LARGE && steps.contains(120000001)
+                assert std.sys.Fs.stat(copy)?.len == LARGE && hash_of_file(copy)? == sum
+                assert drive_fake.Fake.seen().filter({ s => s.media }).map({ s => s.range.clone() }) == ["", "bytes=50000000-", "bytes=50000000-", "bytes=120000001-"]
+                // There is no other file, and the client file is as before.
+                assert std.sys.Fs.list(dir.path())?.len() == 3
+                assert std.sys.Fs.read_text(client)? == drive_fake.client_file()
+            }
+        }
+    }
+}
