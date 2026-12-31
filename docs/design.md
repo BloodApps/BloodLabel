@@ -246,9 +246,9 @@ The button at the start of a row says what can be done with the sound:
 
 ### What a screen reader is told
 
-Told without moving the keyboard: every message at the bottom of the window, the number of songs after the search or a filter changes it, a download that is done ("“{title}” is downloaded." / "«{title}» ist heruntergeladen.", also shown as a message) and why a download failed. `ui` marks live regions but does not announce them, so these go to the window's own announcement. Other live regions in the app, such as errors in dialogs, are still silent.
+Told without moving the keyboard: every message at the bottom of the window, the number of songs after the search or a filter changes it (for the search once the typing rests), a download that is done ("“{title}” is downloaded." / "«{title}» ist heruntergeladen.", also shown as a message) and why a download failed. `ui` marks live regions but does not announce them, so these go to the window's own announcement. Other live regions in the app, such as errors in dialogs, are still silent.
 
-`ui` has no screen reader support on Linux: its bridge is compiled off. There nothing is read out, by any part of the app.
+`ui` has no screen reader support on Linux, where its bridge is compiled off, and none on Android. There nothing is read out, by any part of the app.
 
 ### Adding files
 

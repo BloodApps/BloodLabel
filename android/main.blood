@@ -76,6 +76,8 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         ui.android.route_with(mut phone.surface.inner.window, mut phone.app, ev, app.draw, app.on)
         if do_jobs(mut phone.app) { phone.surface.inner.window.invalidate() }
         if kind == ui.engine.EV_TICK { tick(mut phone, handle, now_ns) }
+        // `ui` has no screen reader support on Android: nothing would take these.
+        phone.app.said = []
         let keyboard: u32 = if is_field(phone.app.focus) { KEYBOARD_BYTES } else { 0u32 }
         let flags = phone.surface.requests(keyboard, false)
         // Messages go away by themselves and tooltips come by themselves, so go on drawing then.

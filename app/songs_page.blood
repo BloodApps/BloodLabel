@@ -200,7 +200,7 @@ priv fn App.sound_tip(s: App, row: controls.MediaRow) -> str {
         .Paused => .Resume,
         .Missing => .Download,
         .Failed => .DownloadRetry,
-        .Loading => .Downloading,
+        .Loading => if row.percent == 0 { .PreparingDownload } else { .Downloading },
         _ => .Play,
     }
     "${s.say(word)}: ${row.title}"
@@ -350,7 +350,6 @@ pub fn phone_songs(mut v: ui.View<Msg>, s: App, wide: f32) {
 /// How far the rows of the list begin below the top of what scrolls them.
 pub fn App.rows_offset(s: App) -> f32 { if s.page is .Songs && !s.is_phone() { 0.0 } else { s.rows_top } }
 
-// The header of the page and the filter bar. Says whether there are songs to list.
 /// The line under the title of the page: how many songs there are, or how many the filter shows.
 pub fn App.songs_line(s: App) -> str {
     let (all, with_sound) = counted(s.bands)
@@ -359,6 +358,7 @@ pub fn App.songs_line(s: App) -> str {
     s.language.count(if phone { Text.on_phone(.SongsLineOne) } else { .SongsLineOne }, if phone { Text.on_phone(.SongsLine) } else { .SongsLine }, all).replace("{m}", "$with_sound")
 }
 
+// The header of the page and the filter bar. Says whether there are songs to list.
 priv fn songs_top(mut v: ui.View<Msg>, s: App, inner: f32) -> bool {
     let l = s.look
     let (all, _) = counted(s.bands)
