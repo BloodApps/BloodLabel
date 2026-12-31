@@ -11,14 +11,15 @@ The caps of planned packages are a first proposal. The task that creates a packa
 | Package | State | Task | What it is for | `caps` |
 |---|---|---|---|---|
 | `sound` | exists | #2 | Plays and records sound | `[]`, tests also `[.Env, .Process, .Scheduler]` |
-| `suno` | exists | #3 | Talks to Suno's MCP server through libcurl, signs in through the system browser, see [suno.md](suno.md) | `[.Clock, .Fs, .Net, .Process, .Random]`: `.Net` only for the local callback address, `.Fs` only to save a song; tests also `[.Env, .Scheduler]` |
-| `suno_fake` | exists | #3 | A fake Suno on this computer for tests | `[.Clock, .Fs, .Net, .Process, .Random, .Scheduler]`, `.Fs` and `.Process` only because it depends on `suno` |
+| `web` | exists | #136 | HTTPS through libcurl, opening the browser, the callback address of a sign-in and its page. `suno` and `writer` use it | `[.Clock, .Net, .Process, .Random]`: `.Net` only for the local callback address, `.Process` only for the browser; tests also `[.Env, .Fs, .Scheduler]` |
+| `suno` | exists | #3 | Talks to Suno's MCP server and signs in there through `web`, see [suno.md](suno.md) | `[.Clock, .Fs, .Net, .Process, .Random]`: `.Net` only for the local callback address, `.Process` only for `web`, `.Fs` only to save a song; tests also `[.Env, .Scheduler]` |
+| `suno_fake` | exists | #3 | A fake Suno on this computer for tests | `[.Clock, .Net, .Process, .Random, .Scheduler]`, `.Process` only because it depends on `web` |
 | `suno_try` | exists | #3 | A command to try `suno`: a tour against the fake server, or the real Suno | `[.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]` |
 | `secrets` | exists | #3 | Keeps tokens and keys in the system keyring, in memory without one | `[]`, reaches the keyring through C; tests also `[.Env]` |
 | `scene` | exists | #4 | Draws 3D scenes in the window, see [scene.md](scene.md); `scene/example` (`[.Env, .Stdio]`) shows it | `[]`, reaches the graphics device and X11 through C |
 | `library` | exists | #5 | Stores artists, songs and versions in the user's data folder, see [library.md](library.md) | `[.Fs]`, tests also `[.Env]` |
 | `player` | exists | #6 | Plays songs, gives loudness and spectrum, decodes MP3 through C | `[]`, tests also `[.Fs, .Env, .Process, .Scheduler]` |
-| `writer` | exists | #7 | Suggests artists, lyrics and style prompts, through Claude or a local model, see [writer.md](writer.md) | `[.Clock, .Fs, .Net, .Process, .Random]`, only because it sends its requests through `suno.Transport`; tests also `[.Scheduler]` |
+| `writer` | exists | #7 | Suggests artists, lyrics and style prompts, through Claude or a local model, see [writer.md](writer.md) | `[.Clock, .Net, .Process, .Random]`, only because it sends its requests through `web.Transport`; tests also `[.Scheduler]` |
 | `app` | exists | #8 | The app itself: frame, pages, texts, first start and settings, see [design.md](design.md). Connects the other packages | `[.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]`, `.Net`, `.Process` and `.Random` for Suno and the writer; reaches the desktop portal through C |
 | `landr` | only if built | #13 | Mastering through LANDR's API | `[.Net]` |
 
@@ -35,7 +36,7 @@ The other tasks add no package:
 
 ## Rules
 
-- `caps` does not limit C code, or access that a caller passes in. `secrets`, `sound` and `scene` can do more through C than their `caps` say.
+- `caps` does not limit C code, or access that a caller passes in. `secrets`, `sound`, `scene` and `web` can do more through C than their `caps` say.
 - A package without a `caps` line may access everything. `check.sh` fails in that case.
 - A package that uses another one must itself have the caps that the other one passes on.
 - No package uses raw memory (`std.Unsafe`). `check.sh` refuses it.

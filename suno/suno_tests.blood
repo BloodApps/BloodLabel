@@ -151,7 +151,10 @@ test "damaged tokens in the keyring count as signed out" {
     }
 }
 
-priv layer NoBrowser: Browser { fn open(_url: str) -> bool { false } }
+// Lets time pass that no event marks.
+priv fn pause(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+
+priv layer NoBrowser: web.Browser { fn open(_url: str) -> bool { false } }
 
 test "no error, state or value shows a token" {
     provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
@@ -190,27 +193,6 @@ test "signing in writes no file" {
             }
             assert std.sys.Fs.list("/")?.len() == before
         }
-    }
-}
-
-@target(os: "linux")
-test "the system browser gets the address, or says that there is none" {
-    provide { std.sys.Host } {
-        let dir = std.r#test.TempDir.with_prefix("suno-browser")?
-        defer std.r#test.TempDir.close_quiet(move dir)
-        let out = dir.join("out")?
-        let program = dir.join("open")?
-        std.sys.write_text(program, "#!/bin/sh\nprintf '%s' \"$1\" > '$out'\n")?
-        let _ = std.sys.Process.run(std.sys.argv_command(["chmod", "755", program.clone()]))?
-        assert start_browser(program, "https://example.invalid/?a=1&b=2")
-        for _ in 0..100 {
-            if (std.sys.Fs.read_text(out) ?? "") != "" { break }
-            pause(20)
-        }
-        assert std.sys.Fs.read_text(out)? == "https://example.invalid/?a=1&b=2"
-        assert !start_browser("/nonexistent/open", "https://example.invalid/")
-        // `xdg-open` found no browser.
-        assert !start_browser("false", "https://example.invalid/")
     }
 }
 

@@ -1,0 +1,48 @@
+namespace web
+
+/// An address taken apart. `origin` is scheme, host and port as written, `path` starts with `/` or is
+/// empty and has no query.
+@derive(Eq, Show)
+pub struct Address { pub origin: str, pub path: str }
+
+/// The address and its host without the port. With `local` only `http://127.0.0.1:<port>` passes,
+/// otherwise only HTTPS with a host in lower case. Everything else fails with `BadAddress`, also what
+/// programs could read in different ways.
+pub fn parse_address(url: str, local: bool) -> (Address, str) fails { TransportError } {
+    let scheme = if local { "http://" } else { "https://" }
+    if !url.starts_with(scheme) || url.len() > 8192 { fail .BadAddress }
+    for i in 0..url.len() {
+        let b = url.byte(i)
+        // Spaces, control characters, anything but ASCII, and what programs read in different ways.
+        if b <= 32 || b >= 127 || b == '\\' || b == '@' || b == '#' { fail .BadAddress }
+    }
+    let end = url.find_from("/", scheme.len()) ?? url.len()
+    let place = url[scheme.len()..end].clone()
+    let colon = place.find(":") ?? place.len()
+    let host = place[0..colon].clone()
+    if colon < place.len() {
+        let port = place[colon + 1..place.len()].clone()
+        for i in 0..port.len() {
+            if port.byte(i) < '0' || port.byte(i) > '9' { fail .BadAddress }
+        }
+        let number = std.num.parse_u64(port) ?? 0
+        if port.len() > 5 || number == 0 || number > 65535 { fail .BadAddress }
+    } else if local {
+        fail .BadAddress
+    }
+    if local {
+        if host != "127.0.0.1" { fail .BadAddress }
+    } else {
+        for part in host.split(".") {
+            if part.is_empty() { fail .BadAddress }
+            for i in 0..part.len() {
+                let b = part.byte(i)
+                let fits = (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '-'
+                if !fits { fail .BadAddress }
+            }
+        }
+    }
+    let rest = url[end..url.len()].clone()
+    let path = rest[0..rest.find("?") ?? rest.len()].clone()
+    (Address { origin: url[0..end].clone(), path }, host)
+}
