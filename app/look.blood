@@ -44,6 +44,8 @@ pub const QUESTION_WIDE: f32 = 440.0
 pub const DIALOG_ROOM: f32 = 24.0
 /// The widest message. Three stand beside each other, narrower if there is less room.
 pub const NOTE_WIDE: f32 = 340.0
+/// The only message on the screen, if it has Undo beside its text.
+pub const NOTE_UNDO_WIDE: f32 = 460.0
 /// The distance of the messages to the page above, the edge of the window and the player bar.
 pub const NOTE_ROOM: f32 = 16.0
 /// Width of the menu with the bands.

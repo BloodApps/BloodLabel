@@ -55,7 +55,11 @@ priv fn can_choose(about: library.About) -> bool {
 pub fn App.next_in_column(s: App, places: Vec<Place>, from: u64, back: bool, column: Spot) -> Option<u64> {
     let at = from
     loop {
-        let .Some(ix) = s.next_usable(places, at, back) else { return .None }
+        // Every row has a bin, also one whose sound cannot be had.
+        let ix = if column is .SongBin { ix: _ } { at } else {
+            let .Some(found) = s.next_usable(places, at, back) else { return .None }
+            found
+        }
         let there = match column {
             .SongFormat { ix: _ } => s.has_format(places[ix]),
             .SongLink { ix: _ } => s.has_link(places[ix]),
@@ -86,7 +90,7 @@ priv fn source_sign(source: library.Source) -> controls.Icon {
     match source { .Suno => .Generated, .FlStudio => .Sequencer, .File => .File }
 }
 
-priv fn format_name(format: library.SoundFormat) -> str {
+pub fn format_name(format: library.SoundFormat) -> str {
     match format { .Wav => "WAV", .Mp3 => "MP3", .Flac => "FLAC", .Aiff => "AIFF", .Ogg => "OGG", .Opus => "Opus" }
 }
 
@@ -118,6 +122,7 @@ priv fn song_words(s: App) -> controls.RowWords {
         size: s.say(.ColumnSize)
         link: s.say(.ColumnLink)
         choose_format: s.say(.ChooseFormat)
+        delete: .Some(s.say(.Delete))
     }
 }
 
@@ -219,6 +224,7 @@ priv fn song_line(mut v: ui.View<Msg>, s: App, places: Vec<Place>, ix: u64, word
     if s.can_use(p) { mark(mut v, controls.media_sound_id(v.scope_id(), key), .Song { ix }, tip) }
     if s.has_format(p) { mark(mut v, controls.media_format_id(v.scope_id(), key), .SongFormat { ix }, "") }
     if s.has_link(p) { mark(mut v, controls.media_link_id(v.scope_id(), key), .SongLink { ix }, s.say(.OpenAtSuno)) }
+    mark(mut v, controls.media_delete_id(v.scope_id(), key), .SongBin { ix }, s.say(.Delete))
 }
 
 /// One row per song in `places`, below the names of the columns with `head`. Only the rows that can

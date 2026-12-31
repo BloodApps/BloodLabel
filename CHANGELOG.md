@@ -4,6 +4,7 @@
 
 ### Added
 
+- Songs can be deleted with the bin in their row and bands with "Drop band" on their page. Both go to the trash, with Undo right after. The page Trash restores them or deletes them for good, after a question. Nothing is deleted at Suno.
 - Sound files can be dragged onto the window, on Wayland and X11. They open the same dialog as "Add files".
 - "Add files" on the page with all songs takes WAV, MP3, FLAC, AIFF, OGG and Opus files of your own as new songs. Title, band and cover come from the file where it says them, and title, band and whether it is your own file or from FL Studio can be changed before adding. The files are copied, the originals stay as they are. A file that cannot be added is named with the reason.
 - A page with all songs of all bands. Each row shows what the song was made with (Suno, FL Studio or your own file), its format, length and size, and plays it. You can search by title or band and filter by source, format, band, status and missing sound. The page of a band has the same rows.

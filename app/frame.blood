@@ -203,6 +203,27 @@ priv fn settings_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing) {
     if on { v.describe(ui.SELECTED, "") }
 }
 
+priv fn trash_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing) {
+    let off = s.setup
+    let on = !off && s.page is .Trash
+    let l = s.look
+    let b = Shape { w, off, hover: .Some(if off { l.p.side } else { l.p.raised }), pad: ui.Insets.xy(if w is .Fill { l.d.space.s.to_f32() } else { l.d.space.m.to_f32() }, 0.0), ..nav_shape(s, l.d.control_height.to_f32(), on) }
+    press_box(mut v, s, .Trash, "trash", s.say(.TrashTitle), "", b) { mut v => write(mut v, s, "text", s.say(.TrashTitle), .Label, nav_texts(s, .Trash, on, off).0) }
+    if on { v.describe(ui.SELECTED, "") }
+}
+
+// The trash in the top bar, which has room for a sign only.
+priv fn trash_sign(mut v: ui.View<Msg>, s: App) {
+    let off = s.setup
+    let on = !off && s.page is .Trash
+    let l = s.look
+    let high = l.d.control_height.to_f32()
+    let b = Shape { w: .Fixed(high), off, hover: .Some(if off { l.p.side } else { l.p.raised }), pad: ui.Insets.all(0.0), justify: .Center, ..nav_shape(s, high, on) }
+    let colour = nav_texts(s, .Trash, on, off).0
+    press_box(mut v, s, .Trash, "trash", s.say(.TrashTitle), s.say(.TrashTitle), b) { mut v => controls.icon(mut v, "sign", .Bin, 18.0, ink(colour)) }
+    if on { v.describe(ui.SELECTED, "") }
+}
+
 /// How high one band in the side bar is, with the gap below it.
 pub fn App.side_step(s: App) -> f32 { TWO_LINES + s.look.d.space.s.to_f32() }
 
@@ -210,7 +231,7 @@ pub fn App.side_step(s: App) -> f32 { TWO_LINES + s.look.d.space.s.to_f32() }
 pub fn App.side_list_high(s: App) -> f32 {
     let u = s.look.d.space.s.to_f32()
     let around = s.look.d.space.m.to_f32() * 2.0 + s.look.font(.Title, "").line_height + u * 2.0 + u + TWO_LINES * 2.0 + u * 2.0
-        + s.look.font(.SmallLabel, "").line_height + u + u + s.look.d.control_height.to_f32() * 2.0 + u * 2.0 + RING_ROOM
+        + s.look.font(.SmallLabel, "").line_height + u + u + s.look.d.control_height.to_f32() * 3.0 + u * 3.0 + RING_ROOM
     std.f32.max(std.f32.min(s.side_step() * s.bands.len().to_f32(), s.size.h - s.player_high() - around), s.side_step())
 }
 
@@ -231,6 +252,7 @@ priv fn side_bar(mut v: ui.View<Msg>, s: App) {
             }
             if !s.setup { v.row("new", ui.Box { pad: side }) { mut v => add_item(mut v, s, .Fill, add_text(mut v, s, inner - m * 2.0)) } }
             v.spacer("room", .Fill, .Fill)
+            v.row("trash", ui.Box { pad: side }) { mut v => trash_item(mut v, s, .Fill) }
             v.row("last", ui.Box { pad: side }) { mut v => settings_item(mut v, s, .Fill) }
         }
         v.rect("line", ui.Box { w: .Fixed(line), h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.line)) }) })
@@ -294,7 +316,7 @@ priv fn top_fit(mut v: ui.View<Msg>, s: App) -> TopFit {
     let menu = button_wide(mut v, s, s.say(.Bands)) + 24.0
     let settings = button_wide(mut v, s, s.say(.Settings))
     // Everything but the name and the button for a new band.
-    let rest = edge * 2.0 + u * 6.0 + roster + u * 2.0 + songs + u * 3.0 + (if s.bands.is_empty() { 0.0 } else { menu + u }) + settings
+    let rest = edge * 2.0 + u * 6.0 + roster + u * 2.0 + songs + u * 3.0 + (if s.bands.is_empty() { 0.0 } else { menu + u }) + settings + l.d.control_height.to_f32() + u
     let full = brand_wide(mut v, l.font(.Title, title()))
     let add = if s.setup { "" } else { add_text(mut v, s, s.size.w - rest - full - l.d.space.m.to_f32() * 2.0 - 2.0) }
     let new = if s.setup { 0.0 } else { button_wide(mut v, s, add) }
@@ -316,6 +338,7 @@ priv fn top_bar(mut v: ui.View<Msg>, s: App) {
             if !s.bands.is_empty() { menu_button(mut v, s, fit.menu) }
             if !s.setup { add_item(mut v, s, .Fixed(button_wide(mut v, s, fit.add)), fit.add) }
             v.spacer("room", .Fill, .Hug)
+            trash_sign(mut v, s)
             settings_item(mut v, s, .Fixed(fit.settings))
         }
         divider(mut v, "line", line, l.p.line)

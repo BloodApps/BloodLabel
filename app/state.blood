@@ -17,6 +17,8 @@ pub enum Page {
     Band { folder: str },
     /// Every song of the label.
     Songs,
+    /// What was deleted.
+    Trash,
     Settings,
 }
 
@@ -42,6 +44,11 @@ pub enum Dialog {
     AddSongs,
     /// The path of a sound file, where there is no dialog of the system.
     FilePath,
+    /// Asks before the band of the open page goes to the trash.
+    DropBand,
+    /// Asks before `App.doomed` is deleted for good: one thing, or all that the trash shows.
+    Purge,
+    EmptyTrash,
 }
 
 /// Whether the bands were read.
@@ -87,6 +94,8 @@ pub struct Note {
     pub text: str
     /// How long it still stays. It counts only while the mouse is not on it.
     pub left_ns: u64 = 0
+    /// What "Undo" on the message brings back.
+    pub undo: Option<Undo> = .None
 }
 
 /// Whether the message stays until somebody closes it.
@@ -123,6 +132,8 @@ pub enum Order {
     Pause,
     Resume,
     Jump { ms: u64 },
+    /// Ends the song and empties the player bar, for a song that is deleted.
+    Stop,
 }
 
 /// What the clipboard has to do.
@@ -224,6 +235,13 @@ pub struct App {
     /// does not repeat it.
     pub told_unreadable: u64 = 0
     pub told_songs: u64 = 0
+    /// What the trash holds, and whether it was read since its page was opened.
+    pub trash: Vec<TrashItem> = []
+    pub trash_read: bool = false
+    /// What the question about deleting for good is about.
+    pub doomed: Vec<TrashItem> = []
+    /// The folder of what "Undo" brings back, until the keyboard is on it.
+    pub find: Option<str> = .None
     /// The place of the band that was opened last.
     pub last_band: u64 = 0
 
@@ -276,7 +294,7 @@ pub struct App {
     /// when that one closes.
     priv later: Option<Picked> = .None
     /// How many other folders are being opened, and whether a choice waits to be saved until then.
-    priv switching: u64 = 0
+    pub switching: u64 = 0
     priv keep_later: bool = false
     /// The user closed the window while a new band was not saved.
     priv closing: bool = false
@@ -443,7 +461,8 @@ pub fn App.tick(mut s: App, now_ns: u64) -> bool {
     s.movement.tick(now_ns)
     let before = s.notes.len()
     for i in 0..s.notes.len() {
-        if !s.notes[i].stays() && s.on_note != .Some(s.notes[i].id) { s.notes[i].left_ns -= std.num.min(passed, s.notes[i].left_ns) }
+        // Nor while the keyboard is on its "Undo".
+        if !s.notes[i].stays() && s.on_note != .Some(s.notes[i].id) && s.focus != (Spot.Undo { id: s.notes[i].id }) { s.notes[i].left_ns -= std.num.min(passed, s.notes[i].left_ns) }
     }
     s.notes.retain(|n| n.stays() || n.left_ns > 0)
     if s.notes.len() != before { s.make_room() }
@@ -510,11 +529,11 @@ pub fn App.notify(mut s: App, kind: NoteKind, move text: str) -> u64 {
     id
 }
 
-priv fn App.hide_note(mut s: App, id: u64) {
+pub fn App.hide_note(mut s: App, id: u64) {
     let at = s.notes.len()
     for i in 0..s.notes.len() { if s.notes[i].id == id { at = i } }
     if at == s.notes.len() { return }
-    let had = s.focus == Spot.Hide { id }
+    let had = s.focus == (Spot.Hide { id }) || s.focus == (Spot.Undo { id })
     s.notes.retain(|n| n.id != id)
     s.make_room()
     if !had { return }
@@ -537,7 +556,7 @@ priv fn App.go_back(mut s: App) {
     s.go_to(if s.setup { if s.has(.LabelFolder) { .ChangeFolder } else { .Suno } } else if s.can_sign() && !s.is_phone() { .AddBand } else { .Roster })
 }
 
-priv fn App.show(mut s: App, move page: Page) {
+pub fn App.show(mut s: App, move page: Page) {
     s.menu = false
     s.tongues = false
     s.open_filter = .None
@@ -650,6 +669,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
             if songs > 0 && songs != s.told_songs { let _ = s.notify(.Warn, s.language.count(.UnreadableSongOne, .UnreadableSongMany, songs)) }
             s.told_unreadable = unreadable
             s.told_songs = songs
+            s.go_to_found()
         }
         .Missing => {
             s.was_read()
@@ -697,6 +717,18 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.take_suno(move state)
         }
         .LookedInto { files } => s.take_looked(move files),
+        .Deleted { undo } => { s.deleted(undo); s.read_again() }
+        .NotDeleted => {
+            let _ = s.notify(.Warn, s.say(.NotDeleted))
+            // The list shows it again.
+            s.read_again()
+        }
+        .Trash { items } => s.trash_listed(move items),
+        .Restored { ok, name } => s.restored(ok, name),
+        .Purged { failed } => {
+            if failed > 0 { let _ = s.notify(.Warn, s.say(.NotPurged)) }
+            if s.page is .Trash { s.read_trash() }
+        }
         .Added { added, failed } => s.songs_added(added, move failed),
         .Downloading { song, percent } => s.download_moved(song, percent),
         .CreditNeeded { song, left, again, version, mp3 } => s.credit_needed(song, version, .Asks { left, again, mp3 }),
@@ -740,6 +772,13 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.told_unreadable = 0
             s.told_songs = 0
             s.last_band = 0
+            // What "Undo" and the trash held belongs to the other label.
+            s.notes.retain(|n| n.undo.is_none())
+            s.trash = []
+            s.doomed = []
+            s.trash_read = false
+            s.find = .None
+            if s.page is .Trash { s.show(.Roster) }
             // What was searched for belongs to the other label.
             s.drop_menu()
             s.filter = Filter {}
@@ -833,7 +872,7 @@ priv fn App.press_suno(mut s: App) {
     s.suno_jobs.push(.SignIn)
 }
 
-fn App.open_form(mut s: App, dialog: Dialog, first: Spot) {
+pub fn App.open_form(mut s: App, dialog: Dialog, first: Spot) {
     if s.dialog is .Some(_) { return }
     s.back = if s.menu { .BandsMenu } else if s.tongues { .LanguageMenu } else { s.focus }
     s.menu = false
@@ -934,6 +973,8 @@ priv fn App.done(mut s: App) {
         }
         .Some(.Credit) => s.answer_question(true),
         .Some(.AddSongs) => s.write_songs(),
+        .Some(.DropBand) => s.drop_band(),
+        .Some(.Purge) | .Some(.EmptyTrash) => s.purge(),
         .Some(.FilePath) => match typed_folder(s.path.value, s.home) {
             .Some(file) => { s.close_dialog(); s.take_files([file]) }
             .None => { s.path_wrong = true; s.go_to(.Path) }
@@ -955,7 +996,8 @@ priv fn App.cancel(mut s: App) {
         .Some(.FolderPath) | .Some(.FolderAsk) | .Some(.FolderCreate) => s.close_dialog(),
         .Some(.Credit) => s.answer_question(false),
         .Some(.AddSongs) => s.stop_adding(),
-        .Some(.FilePath) => s.close_dialog(),
+        .Some(.FilePath) | .Some(.DropBand) => s.close_dialog(),
+        .Some(.Purge) | .Some(.EmptyTrash) => { s.doomed = []; s.close_dialog() }
         _ => (),
     }
 }
@@ -965,7 +1007,15 @@ priv fn App.act(mut s: App, spot: Spot) {
     match spot {
         .Roster => if !s.setup { s.show(.Roster) },
         // The arrow above the page of a band on a phone. The focus goes to the card of that band.
-        .Back => if !s.setup { s.go_home() },
+        .Back => if !s.setup {
+            if s.page is .Trash { s.show(.Settings); s.go_to(.Trash) } else { s.go_home() }
+        },
+        .Trash => if !s.setup && s.dialog is .None { s.show_trash() },
+        .DropBand => s.ask_drop(),
+        .TrashRestore { ix } => if s.dialog is .None { s.restore(ix) },
+        .TrashPurge { ix } => s.ask_purge(.Some(ix)),
+        .EmptyTrash => s.ask_purge(.None),
+        .Undo { id } => if s.dialog is .None { s.undo_delete(id) },
         // The cross above a dialog that fills the phone.
         .CloseDialog => s.cancel(),
         .AllSongs => if !s.setup {
@@ -1092,7 +1142,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 .None => if s.menu { s.menu = false; s.go_to(.BandsMenu) } else if s.tongues { s.tongues = false; s.go_to(.LanguageMenu) }
                     else if s.format_menu is .Some(_) { s.close_formats() }
                     else if s.open_filter is .Some(_) { s.close_filter() }
-                    else if s.can_go_back() { s.go_home() },
+                    else if s.can_go_back() { s.act(.Back) },
             } }
         }
         .NewBand => { s.by_key = true; s.open_new_band() }
@@ -1155,7 +1205,7 @@ priv fn App.leave_gone_stops(mut s: App) {
 }
 
 // A band that is filtered for and is not there any more would hide every song.
-priv fn App.forget_gone_band(mut s: App) {
+pub fn App.forget_gone_band(mut s: App) {
     let .Some(folder) = s.filter.band.clone() else { return }
     for b in s.bands { if b.folder == folder { return } }
     s.filter.band = .None
@@ -1226,6 +1276,7 @@ priv fn App.turn_to_top(mut s: App) {
 priv fn App.take_row(mut s: App, folder: str, action: controls.RowAction) {
     match action {
         .Download | .Format => s.open_formats(folder),
+        .Delete => s.delete_song(folder),
         .Open => s.open_song_page(folder),
         .Play | .Pause => {
             let found: Option<(str, str, str)> = .None
