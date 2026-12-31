@@ -1,0 +1,27 @@
+/// Reading the version that a build wrote beside the program. Every commit here is invented.
+namespace app
+
+priv fn close_versions(move dir: std.r#test.TempDir) needs { std.sys.Fs } { std.r#test.TempDir.close_quiet(move dir) }
+
+test "a version line names the commit, the day and the time" {
+    let v = parse_app_version("0a1b2c3 2026-01-02T03:04\n")
+    assert(v == .Some(AppVersion { commit: "0a1b2c3", day: "2026-01-02", time: "03:04" }))
+}
+
+test "anything else is no version" {
+    for text in ["", "0a1b2c3", "0a1b2c 2026-01-02T03:04", "0A1B2C3 2026-01-02T03:04", "release 2026-01-02T03:04",
+        "0a1b2c3 2026-01-02", "0a1b2c3 2026-01-02 03:04", "0a1b2c3 2026-1-2T3:4", "0a1b2c3 2026-01-02T03:04 more"] {
+        assert(parse_app_version(text) is .None)
+    }
+}
+
+test "the version file of a folder is read" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("version")?
+        defer close_versions(move dir)
+        assert(version_in(dir.path()) is .None)
+        std.sys.write_text("${dir.path()}/version", "0a1b2c3 2026-01-02T03:04\n")?
+        assert(version_in(dir.path()) is .Some(_))
+        assert(version_in("") is .None)
+    }
+}
