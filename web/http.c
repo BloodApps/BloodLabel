@@ -20,6 +20,8 @@
 // The same numbers as `open` in transport.blood.
 #define FLAG_POST 1
 #define FLAG_PLAIN 2
+#define FLAG_PUT 4
+#define FLAG_PATCH 8
 #define FLAG_OWN_STOP 16
 
 #ifndef __linux__
@@ -88,6 +90,7 @@ typedef struct {
 #define OPT_USERAGENT 10018
 #define OPT_HTTPHEADER 10023
 #define OPT_HEADERDATA 10029
+#define OPT_CUSTOMREQUEST 10036
 #define OPT_COPYPOSTFIELDS 10165
 #define OPT_NOPROXY 10177
 #define OPT_WRITEFUNCTION 20011
@@ -359,10 +362,13 @@ static int64_t prepare(Request *r, uint32_t flags, const char *url, const uint8_
     SET(OPT_HEADERDATA, r)
     SET(OPT_WRITEFUNCTION, on_body)
     SET(OPT_WRITEDATA, r)
-    if (flags & FLAG_POST) {
+    if (flags & (FLAG_POST | FLAG_PUT | FLAG_PATCH)) {
         SET(OPT_POST, 1L)
         SET(OPT_POSTFIELDSIZE_LARGE, (int64_t)body_len)
         SET(OPT_COPYPOSTFIELDS, body_len ? (const char *)body : "")
+        // These two words and no text of a caller, so there is no way to ask for DELETE.
+        if (flags & FLAG_PUT) SET(OPT_CUSTOMREQUEST, "PUT")
+        if (flags & FLAG_PATCH) SET(OPT_CUSTOMREQUEST, "PATCH")
     } else {
         SET(OPT_HTTPGET, 1L)
     }

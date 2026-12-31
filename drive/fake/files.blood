@@ -1,0 +1,300 @@
+namespace drive_fake
+
+// The files of the fake Drive. They lie in memory and end with the server.
+
+/// Something new in the Drive that the app did not make in this test.
+pub struct NewFile {
+    pub name: str
+    /// The id of its folder. "" is the user's Drive itself, whose id is `MY_DRIVE`.
+    pub parent: str = ""
+    pub folder: bool = false
+    /// Has the mark of the app folder.
+    pub root: bool = false
+    /// Another app made it, so BloodLabel may not see it.
+    pub foreign: bool = false
+    /// Another type than a folder or a plain file, for example a document of Google.
+    pub mime: str = ""
+    pub text: str = ""
+}
+
+/// What the user or another device does with a file.
+pub enum Change {
+    Rename { name: str },
+    Move { parent: str },
+    Bin,
+    /// Gone for good, also from the bin.
+    Destroy,
+}
+
+/// A file or folder as it lies in the Drive.
+@derive(Eq, Show)
+pub struct Stored { pub id: str, pub parent: str, pub name: str, pub folder: bool, pub trashed: bool, pub size: u64, pub sha256: str }
+
+/// The id of the folder that holds everything of the user.
+pub const MY_DRIVE: str = "fake-my-drive"
+
+priv const FOLDER_TYPE: str = "application/vnd.google-apps.folder"
+
+priv struct File {
+    id: str
+    parent: str
+    name: str
+    mime: str
+    root: bool
+    foreign: bool
+    trashed: bool
+    created_s: i64
+    modified: str
+    content: std.bytes.Bytes
+    sha256: str
+}
+
+priv fn stored_of(f: File) -> Stored {
+    Stored { id: f.id.clone(), parent: f.parent.clone(), name: f.name.clone(), folder: f.mime == FOLDER_TYPE, trashed: f.trashed, size: f.content.len(), sha256: f.sha256.clone() }
+}
+
+// 2026-01-01, and one second later for each file.
+priv fn time_text(seconds: i64) -> str { std.time.format_rfc3339(std.time.Timestamp { ns: (1767225600 + seconds) * 1000000000 }) }
+
+priv fn next_id(mut w: World) -> str {
+    w.ids_made += 1
+    "fake-file_${w.ids_made}"
+}
+
+priv fn add_file(mut w: World, file: NewFile) -> str {
+    let id = next_id(mut w)
+    w.clock_s += 1
+    let content = std.bytes.Bytes.from_vec(std.bytes.of_str(file.text))
+    let mime = if file.folder { FOLDER_TYPE.clone() } else if file.mime.is_empty() { "application/octet-stream" } else { file.mime.clone() }
+    w.files.push(File {
+        id: id.clone(), parent: if file.parent.is_empty() { MY_DRIVE.clone() } else { file.parent.clone() }, name: file.name.clone(), mime, root: file.root, foreign: file.foreign,
+        trashed: false, created_s: w.clock_s, modified: time_text(w.clock_s), sha256: if file.folder { "" } else { std.enc.hex_str(std.crypto.sha256(content)) }, content,
+    })
+    id
+}
+
+priv fn place_in(w: World, id: str) -> Option<u64> { w.files.find_index { f => f.id == id } }
+
+priv fn change_stored(mut w: World, id: str, how: Change) {
+    let .Some(i) = place_in(w, id) else { return () }
+    match how {
+        .Rename { name } => w.files[i].name = name.clone(),
+        .Move { parent } => w.files[i].parent = parent.clone(),
+        .Bin => w.files[i].trashed = true,
+        .Destroy => w.files = w.files.filter { f => f.id != id },
+    }
+}
+
+/// Whether the file or a folder above it is in the bin.
+priv fn in_bin(w: World, id: str) -> bool {
+    let at = id.clone()
+    // Deeper than any test goes.
+    for _ in 0..100 {
+        let .Some(i) = place_in(w, at) else { return false }
+        if w.files[i].trashed { return true }
+        at = w.files[i].parent.clone()
+    }
+    true
+}
+
+/// The place of a file that the app may see.
+priv fn visible(w: World, id: str) -> Option<u64> {
+    let .Some(i) = place_in(w, id) else { return .None }
+    if w.files[i].foreign { .None } else { .Some(i) }
+}
+
+priv fn metadata(w: World, i: u64) -> str {
+    let f = w.files[i]
+    let fields: Vec<str> = [
+        "\"id\":${quoted(f.id)},\"name\":${quoted(f.name)},\"mimeType\":${quoted(f.mime)},\"parents\":[${quoted(f.parent)}]",
+        "\"createdTime\":${quoted(time_text(f.created_s))},\"modifiedTime\":${quoted(f.modified)},\"trashed\":${in_bin(w, f.id)}",
+    ]
+    if f.root { fields.push("\"appProperties\":{\"bloodlabel\":\"root\"}") }
+    // Google sends numbers of 64 bits as text.
+    if !f.mime.starts_with("application/vnd.google-apps.") { fields.push("\"size\":\"${f.content.len()}\",\"sha256Checksum\":${quoted(f.sha256)}") }
+    "{${std.text.join(fields, ",")}}"
+}
+
+/// Everything below `/drive/v3/`, for a token that may use Drive.
+priv fn drive_work(mut w: World, r: Incoming) -> Reply {
+    let query = values(r.query)
+    if r.path == "/drive/v3/about" {
+        // Google wants to know which fields.
+        if r.method != "GET" || value_of(query, "fields").is_empty() { return api_refused(400, "required") }
+        return json_reply(200, "{\"kind\":\"drive#about\"}")
+    }
+    if r.path == "/drive/v3/files/generateIds" {
+        if r.method != "GET" || value_of(query, "count") != "1" || value_of(query, "space") != "drive" || value_of(query, "type") != "files" { return api_refused(400, "invalid") }
+        let id = next_id(mut w)
+        w.ids.push(id.clone())
+        return json_reply(200, "{\"kind\":\"drive#generatedIds\",\"space\":\"drive\",\"ids\":[${quoted(id)}]}")
+    }
+    if r.path == "/drive/v3/files" {
+        if r.method == "GET" { return list(w, query) }
+        if r.method == "POST" { return make_folder(mut w, r) }
+        return api_refused(405, "method")
+    }
+    let start = "/drive/v3/files/"
+    if !r.path.starts_with(start) { return api_refused(404, "notFound") }
+    let id = r.path[start.len()..r.path.len()].clone()
+    let .Some(i) = visible(w, id) else { return api_refused(404, "notFound") }
+    if value_of(query, "fields").is_empty() { return api_refused(400, "required") }
+    if r.method == "GET" { return json_reply(200, metadata(w, i)) }
+    // Nothing else is changed without content. A DELETE is a mistake of the app.
+    if r.method != "PATCH" || !is_json(r) || r.body != "{\"trashed\":true}" { return api_refused(400, "invalid") }
+    w.files[i].trashed = true
+    json_reply(200, metadata(w, i))
+}
+
+priv fn is_json(r: Incoming) -> bool { header(r, "content-type") == "application/json; charset=UTF-8" }
+
+priv fn list(w: World, query: Map<str, str>) -> Reply {
+    let fields = value_of(query, "fields")
+    // Without these the app would not notice that something is missing.
+    if !fields.contains("nextPageToken") || !fields.contains("incompleteSearch") || value_of(query, "spaces") != "drive" { return api_refused(400, "invalid") }
+    let limit = std.num.parse_u64(value_of(query, "pageSize")) ?? 0
+    if limit < 1 || limit > 1000 { return api_refused(400, "invalid") }
+    let .Some(conditions) = read_question(value_of(query, "q")) else { return api_refused(400, "invalid") }
+    let from: u64 = 0
+    let token = value_of(query, "pageToken")
+    if !token.is_empty() {
+        if !token.starts_with("fake-page-") { return api_refused(400, "invalid") }
+        from = std.num.parse_u64(token[10..token.len()].clone()) ?? 0
+    }
+    let found: Vec<str> = []
+    for i in 0..w.files.len() {
+        if !w.files[i].foreign && fits(w, i, conditions) { found.push(metadata(w, i)) }
+    }
+    let end = std.num.min(from + std.num.min(limit, w.page_size), found.len())
+    let page: Vec<str> = []
+    for i in from..end { page.push(found[i].clone()) }
+    let next = if end < found.len() { "\"nextPageToken\":\"fake-page-$end\"," } else { "" }
+    json_reply(200, "{$next\"incompleteSearch\":${w.incomplete},\"files\":[${std.text.join(page, ",")}]}")
+}
+
+priv fn make_folder(mut w: World, r: Incoming) -> Reply {
+    if !is_json(r) { return api_refused(400, "invalid") }
+    let v = std.json.Value.parse(r.body) ?? { return api_refused(400, "parseError") }
+    if json_text(v, "mimeType") != FOLDER_TYPE { return api_refused(400, "invalid") }
+    let refusal = check_new(w, v)
+    if refusal is .Some(no) { return no.clone() }
+    let mark = if v.get_view("appProperties") is .Some(p) { json_text(p, "bloodlabel") } else { "" }
+    let new = NewFile { name: json_text(v, "name"), parent: json_parent(v), folder: true, root: mark == "root" }
+    if w.rival is .Some(older) {
+        w.rival = .None
+        let other = add_file(mut w, new)
+        if older { return finish_new(mut w, json_text(v, "id"), new) }
+        // Both begin at the same moment, but the other one is a little later.
+        if place_in(w, other) is .Some(i) { w.files[i].created_s += 100 }
+    }
+    finish_new(mut w, json_text(v, "id"), new)
+}
+
+priv fn json_text(v: std.json.Value, name: str) -> str {
+    let .Some(f) = v.get_view(name) else { return "" }
+    f.as_str() ?? ""
+}
+
+/// The folder in the metadata of something new, "" for the user's Drive itself.
+priv fn json_parent(v: std.json.Value) -> str {
+    let .Some(parents) = v.get_view("parents") else { return "" }
+    let .Some(first) = parents.at_view(0) else { return "" }
+    first.as_str() ?? ""
+}
+
+/// Refuses what must not become a new file: an id twice or one that was never given out, and an
+/// unknown folder.
+priv fn check_new(w: World, v: std.json.Value) -> Option<Reply> {
+    let id = json_text(v, "id")
+    if place_in(w, id).is_some() { return .Some(api_refused(409, "fileIdInUse")) }
+    if !w.ids.contains(id) || json_text(v, "name").is_empty() { return .Some(api_refused(400, "invalid")) }
+    let parent = json_parent(v)
+    if parent.is_empty() { return .None }
+    let .Some(i) = visible(w, parent) else { return .Some(api_refused(404, "notFound")) }
+    if w.files[i].mime != FOLDER_TYPE { .Some(api_refused(403, "parentNotAFolder")) } else { .None }
+}
+
+priv fn finish_new(mut w: World, id: str, new: NewFile) -> Reply {
+    let made = add_file(mut w, new)
+    let .Some(i) = place_in(w, made) else { return api_refused(500, "internal") }
+    w.files[i].id = id.clone()
+    w.ids = w.ids.filter { other => other != id }
+    json_reply(200, metadata(w, i))
+}
+
+// --- Questions such as: name = 'It\'s' and 'id' in parents and trashed = false ---
+
+priv enum Condition { Name { is: str }, Mime { is: str }, In { parent: str }, Mark { key: str, value: str }, Trashed { is: bool } }
+
+priv fn fits(w: World, i: u64, conditions: Vec<Condition>) -> bool {
+    for c in conditions {
+        let right = match c {
+            .Name { is } => w.files[i].name == is,
+            .Mime { is } => w.files[i].mime == is,
+            .In { parent } => w.files[i].parent == parent,
+            .Mark { key, value } => w.files[i].root && key == "bloodlabel" && value == "root",
+            .Trashed { is } => in_bin(w, w.files[i].id) == is,
+        }
+        if !right { return false }
+    }
+    true
+}
+
+/// `None` for everything that this server does not know. An empty question is a mistake, too: it
+/// would list the bin.
+priv fn read_question(q: str) -> Option<Vec<Condition>> {
+    let conditions: Vec<Condition> = []
+    let rest = q.clone()
+    while true {
+        if take(mut rest, "trashed = ") {
+            let is = take(mut rest, "true")
+            if !is && !take(mut rest, "false") { return .None }
+            conditions.push(.Trashed { is })
+        } else if take(mut rest, "name = ") {
+            let is = take_quoted(mut rest) ?? { return .None }
+            conditions.push(.Name { is })
+        } else if take(mut rest, "mimeType = ") {
+            let is = take_quoted(mut rest) ?? { return .None }
+            conditions.push(.Mime { is })
+        } else if take(mut rest, "appProperties has { key=") {
+            let key = take_quoted(mut rest) ?? { return .None }
+            if !take(mut rest, " and value=") { return .None }
+            let value = take_quoted(mut rest) ?? { return .None }
+            if !take(mut rest, " }") { return .None }
+            conditions.push(.Mark { key, value })
+        } else {
+            let parent = take_quoted(mut rest) ?? { return .None }
+            if !take(mut rest, " in parents") { return .None }
+            conditions.push(.In { parent })
+        }
+        if rest.is_empty() { return .Some(conditions) }
+        if !take(mut rest, " and ") { return .None }
+    }
+    .None
+}
+
+priv fn take(mut rest: str, start: str) -> bool {
+    if !rest.starts_with(start) { return false }
+    rest = rest[start.len()..rest.len()].clone()
+    true
+}
+
+priv fn take_quoted(mut rest: str) -> Option<str> {
+    if !take(mut rest, "'") { return .None }
+    let bytes = std.bytes.Bytes.new()
+    let i: u64 = 0
+    while i < rest.len() {
+        let c = rest.byte(i)
+        if c == 39 {
+            rest = rest[i + 1..rest.len()].clone()
+            return .Some(std.text.from_utf8_lossy(bytes))
+        }
+        if c == 92 {
+            i += 1
+            if i == rest.len() || (rest.byte(i) != 39 && rest.byte(i) != 92) { return .None }
+        }
+        bytes.push_byte(rest.byte(i))
+        i += 1
+    }
+    .None
+}

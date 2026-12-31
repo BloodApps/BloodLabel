@@ -5,7 +5,7 @@ namespace drive
 // waits for a renewal or for the keyring.
 
 /// A sign-in as it lies in the keyring. `access` and `refresh` may be empty.
-priv struct Entry {
+priv struct Login {
     sub: str
     name: str
     email: str
@@ -23,7 +23,7 @@ priv struct Held {
     client: Result<Client, ClientFault>
     // Google refused this client. It counts as refused until the file has another one.
     refused: Option<Client>
-    entry: Option<Entry>
+    entry: Option<Login>
     // Why the keyring could not be read, or did not remove an entry.
     broken: Option<secrets.Error>
     unwanted: Unwanted
@@ -34,7 +34,7 @@ priv struct Held {
 /// the keyring can be read again.
 priv enum Unwanted {
     Nothing,
-    This { entry: Entry },
+    This { entry: Login },
     /// The keyring has never told what it has.
     Everything,
 }
@@ -55,14 +55,14 @@ priv fn new_view() -> std.sync.Mutex<State> { std.sync.Mutex.new(State { access:
 
 // --- The entry in the keyring ---
 
-priv fn entry_to_json(e: Entry) -> str {
+priv fn entry_to_json(e: Login) -> str {
     let q: fn(str) -> str = { s => std.json.encode(s) }
     let drive = match e.drive { .Off => "off", .On => "on", .Ended => "ended" }
     "{\"v\":1,\"sub\":${q(e.sub)},\"name\":${q(e.name)},\"email\":${q(e.email)},\"client\":${q(e.client)},\"drive\":\"$drive\",\"access\":${q(e.access)},\"refresh\":${q(e.refresh)},\"expires_s\":${e.expires_s}}"
 }
 
 /// `None` for damaged text and for another version.
-priv fn entry_from_json(text: str) -> Option<Entry> {
+priv fn entry_from_json(text: str) -> Option<Login> {
     let v = std.json.Value.parse(text) ?? { return .None }
     let number: fn(std.json.Value, str) -> u64 = { v, name => if v.get_view(name) is .Some(n) { n.as_u64() ?? 0 } else { 0 } }
     let drive = match text_field(v, "drive") {
@@ -71,7 +71,7 @@ priv fn entry_from_json(text: str) -> Option<Entry> {
         "ended" => Connection.Ended,
         _ => return .None,
     }
-    let e = Entry {
+    let e = Login {
         sub: text_field(v, "sub"), name: text_field(v, "name"), email: text_field(v, "email"), client: text_field(v, "client"), drive,
         access: text_field(v, "access"), refresh: text_field(v, "refresh"), expires_s: number(v, "expires_s"),
     }
@@ -80,7 +80,7 @@ priv fn entry_from_json(text: str) -> Option<Entry> {
     .Some(e)
 }
 
-priv fn read_keyring() -> Option<Entry> needs { secrets.Secrets } fails { secrets.Error } {
+priv fn read_keyring() -> Option<Login> needs { secrets.Secrets } fails { secrets.Error } {
     let .Some(secret) = secrets.Secrets.find(ACCOUNT_NAME)? else { return .None }
     let text = secret.expose().to_owned()
     entry_from_json(text)
@@ -98,7 +98,7 @@ priv fn look(site: Site, mut h: Held) needs { secrets.Secrets, std.sys.Fs } {
 }
 
 /// Takes over what the keyring has, but not what the user has signed out of.
-priv fn settle(mut h: Held, found: Option<Entry>) needs { secrets.Secrets } {
+priv fn settle(mut h: Held, found: Option<Login>) needs { secrets.Secrets } {
     let gone = match h.unwanted {
         .Nothing => false,
         .This { entry } => found is .Some(e) && is_same_sign_in(e, entry),
@@ -114,7 +114,7 @@ priv fn settle(mut h: Held, found: Option<Entry>) needs { secrets.Secrets } {
 }
 
 /// A renewal changes only the access token.
-priv fn is_same_sign_in(a: Entry, b: Entry) -> bool { a.sub == b.sub && a.refresh == b.refresh && (!a.refresh.is_empty() || a.access == b.access) }
+priv fn is_same_sign_in(a: Login, b: Login) -> bool { a.sub == b.sub && a.refresh == b.refresh && (!a.refresh.is_empty() || a.access == b.access) }
 
 /// Takes what the keyring has now: the user may have unlocked it, or a second copy of the app has
 /// changed it. Otherwise a renewal here could
@@ -125,7 +125,7 @@ priv fn catch_up(mut h: Held) needs { secrets.Secrets } {
 }
 
 /// Keeps `e` and returns why the keyring refused.
-priv fn keep(mut h: Held, e: Entry) -> Option<secrets.Error> needs { secrets.Secrets } {
+priv fn keep(mut h: Held, e: Login) -> Option<secrets.Error> needs { secrets.Secrets } {
     h.kept = secrets.Secrets.keep(ACCOUNT_NAME, std.Redacted.new(entry_to_json(e)))
     h.entry = .Some(e.clone())
     h.loaded = true
@@ -137,7 +137,7 @@ priv fn keep(mut h: Held, e: Entry) -> Option<secrets.Error> needs { secrets.Sec
 /// Forgets the account here and in the keyring. Returns why the keyring refused.
 priv fn forget(mut h: Held) -> Option<secrets.Error> needs { secrets.Secrets } {
     // An entry that never reached the keyring says nothing about what lies there.
-    let known = if h.kept == .Keyring { h.entry.clone() } else { Option<Entry>.None }
+    let known = if h.kept == .Keyring { h.entry.clone() } else { Option<Login>.None }
     h.entry = .None
     h.loaded = true
     h.kept = .Keyring
@@ -164,7 +164,7 @@ priv fn usable_client(h: Held) -> Result<Client, ClientFault> {
 }
 
 /// Tokens of another client do not work with this one.
-priv fn connection_of(h: Held, e: Entry) -> Connection {
+priv fn connection_of(h: Held, e: Login) -> Connection {
     if e.drive == .On && h.client is .Ok(c) && c.id != e.client { .Ended } else { e.drive }
 }
 
@@ -223,13 +223,13 @@ priv fn drive_token(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex
 }
 
 /// The entry, if Drive is connected.
-priv fn connected(h: Held) -> Entry fails { Error } {
+priv fn connected(h: Held) -> Login fails { Error } {
     let .Some(e) = h.entry else { fail .SignedOut }
     if connection_of(h, e) != .On { fail .NotConnected }
     e.clone()
 }
 
-priv fn is_usable(e: Entry, failed: str, now: u64) -> bool { e.access != failed && !e.access.is_empty() && e.expires_s > now + EARLY_S }
+priv fn is_usable(e: Login, failed: str, now: u64) -> bool { e.access != failed && !e.access.is_empty() && e.expires_s > now + EARLY_S }
 
 priv fn token_or_new(site: Site, mut h: Held, calls: std.sync.Mutex<Calls>, call: Call, failed: str) -> str needs { web.Transport, secrets.Secrets, std.sys.Clock } fails { Error } {
     let .Ok(client) = usable_client(h) else { fail .NotSetUp }
@@ -256,46 +256,40 @@ priv fn token_or_new(site: Site, mut h: Held, calls: std.sync.Mutex<Calls>, call
     let .Some(t) = renewed else { return end_connection(mut h, e)? }
     if !t.scope.is_empty() && !has_drive(t.scope) { return end_connection(mut h, e)? }
     let refresh = if t.refresh.is_empty() { e.refresh.clone() } else { t.refresh.clone() }
-    let _ = keep(mut h, Entry { access: t.access.clone(), refresh, expires_s: t.expires_s, ..e.clone() })
+    let _ = keep(mut h, Login { access: t.access.clone(), refresh, expires_s: t.expires_s, ..e.clone() })
     t.access.clone()
 }
 
 /// Google has taken the access back: the account stays, so that the app can say who has to connect again.
-priv fn end_connection(mut h: Held, e: Entry) -> str needs { secrets.Secrets } fails { Error } {
+priv fn end_connection(mut h: Held, e: Login) -> str needs { secrets.Secrets } fails { Error } {
     let _ = keep(mut h, without_tokens(e, .Ended))
     fail .NotConnected
 }
 
-priv fn without_tokens(e: Entry, drive: Connection) -> Entry { Entry { drive, access: "", refresh: "", expires_s: 0, ..e.clone() } }
+priv fn without_tokens(e: Login, drive: Connection) -> Login { Login { drive, access: "", refresh: "", expires_s: 0, ..e.clone() } }
 
 priv fn has_drive(scope: str) -> bool { scope.split(" ").contains(DRIVE_SCOPE) }
 
 /// Ends all tokens of the user for this app at Google. True when Google has confirmed it.
-priv fn revoke(site: Site, calls: std.sync.Mutex<Calls>, call: Call, e: Entry) -> bool needs { web.Transport } {
+priv fn revoke(site: Site, calls: std.sync.Mutex<Calls>, call: Call, e: Login) -> bool needs { web.Transport } {
     let token = if e.refresh.is_empty() { e.access.clone() } else { e.refresh.clone() }
     if token.is_empty() { return false }
     let answer = try send(calls, call, post_form(site, site.revoke_url, [("token", token)]))
     answer.ok() is .Some(a) && a.status == 200
 }
 
-/// Asks Drive for something small. A refused token is renewed once.
-priv fn ask_drive(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Fs } fails { Error } {
-    let token = drive_token(site, held, view, calls, call, "")?
-    let answer = send(calls, call, get(site, site.about_url, token))?
-    if answer.status == 401 {
-        let next = drive_token(site, held, view, calls, call, token)?
-        answer = send(calls, call, get(site, site.about_url, next))?
-    }
-    if answer.status != 200 { fail drive_refusal(answer) }
-    let _ = json_of(answer)?
-}
-
 /// The error for an answer of Drive that is not a success. Google's words are not kept.
 priv fn drive_refusal(answer: web.Answer) -> Error {
     if general_failure(answer) is .Some(e) { return e }
-    if answer.status != 401 && answer.status != 403 { return .BadAnswer }
-    let reason = short_reason(answer)
-    if reason == "rateLimitExceeded" || reason == "userRateLimitExceeded" { .RateLimited { wait_s: wait_of(answer) } } else { .NotAllowed }
+    if answer.status == 404 { return .NotFound }
+    if answer.status == 401 || answer.status == 403 {
+        return match short_reason(answer) {
+            "rateLimitExceeded" | "userRateLimitExceeded" => Error.RateLimited { wait_s: wait_of(answer) },
+            "storageQuotaExceeded" => Error.DriveFull,
+            _ => Error.NotAllowed,
+        }
+    }
+    if answer.status >= 400 { .Refused { status: answer.status } } else { .BadAnswer }
 }
 
 /// `error.errors[0].reason` of an answer of Drive.

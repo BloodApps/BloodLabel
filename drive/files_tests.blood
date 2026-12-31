@@ -1,0 +1,340 @@
+namespace drive
+
+// Folders, the list and the bin against `drive_fake`. `Desk` and the helpers are in drive_tests.blood.
+
+priv fn add(name: str, parent: str, folder: bool) -> str needs { drive_fake.Fake } { drive_fake.Fake.add(drive_fake.NewFile { name: name.clone(), parent: parent.clone(), folder }) }
+
+priv fn list_error() -> Option<Error> needs { Drive } { (try Drive.list()).err() }
+
+priv fn trouble(code: u16, reason: str) -> drive_fake.Fault { .Status { code, reason: reason.clone(), retry_after_s: .None } }
+
+/// The names in the list, in the order of the alphabet.
+priv fn names() -> Vec<str> needs { Drive } fails { Error } {
+    let found = Drive.list()?.map { e => e.name.clone() }
+    found.sort()
+    found
+}
+
+/// Folders with this name that are not in the bin.
+priv fn standing(name: str) -> u64 needs { drive_fake.Fake } { drive_fake.Fake.files().filter({ f => f.name == name && f.folder && !f.trashed }).len() }
+
+test "the app folder is made once and found again, also renamed and moved" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let first = Drive.app_folder()?
+                assert first.made
+                assert drive_fake.Fake.files().map({ f => f.name.clone() }) == ["BloodLabel"]
+                assert Drive.app_folder()? == Folder { id: first.id.clone(), made: false }
+                let other = add("Music", "", true)
+                drive_fake.Fake.change_file(first.id, .Rename { name: "My songs" })
+                drive_fake.Fake.change_file(first.id, .Move { parent: other })
+                assert Drive.app_folder()? == Folder { id: first.id.clone(), made: false }
+                // In the bin it does not count any more.
+                drive_fake.Fake.change_file(first.id, .Bin)
+                assert list_error() == .Some(.NotFound)
+                let second = Drive.app_folder()?
+                assert second.made && second.id != first.id
+            }
+        }
+    }
+}
+
+test "a folder with the same name but without the mark is not the app folder" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let theirs = add("BloodLabel", "", true)
+                let ours = Drive.app_folder()?
+                assert ours.made && ours.id != theirs
+            }
+        }
+    }
+}
+
+test "folders are found by name and parent, whatever the name is" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                for name in ["Songs", "It's", "a\\b", "' and trashed = true and name = '", "Grün \"x\"\nnew line"] {
+                    let made = Drive.folder(root, name)?
+                    assert made.made
+                    assert Drive.folder(root, name)? == Folder { id: made.id.clone(), made: false }
+                    assert Drive.folder(made.id, name)?.made
+                    assert standing(name) == 2
+                }
+                assert (try Drive.folder("fake-nothing", "Songs")).err() == .Some(.NotFound)
+                let count = drive_fake.Fake.seen().len()
+                for id in ["", "a/b", "a' or 'b", "a?b"] {
+                    assert (try Drive.folder(id, "Songs")).err() == .Some(.NotFound)
+                    assert (try Drive.bin(id)).err() == .Some(.NotFound)
+                }
+                assert drive_fake.Fake.seen().len() == count
+            }
+        }
+    }
+}
+
+test "a folder is made once, also when the answer gets lost" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                drive_fake.Fake.fault("make", .DropAfter)
+                let root = Drive.app_folder()?
+                assert root.made
+                drive_fake.Fake.fault("make", .DropAfter)
+                drive_fake.Fake.fault("make", .DropBefore)
+                assert Drive.folder(root.id, "Songs")?.made
+                drive_fake.Fake.fault("make", .Cut)
+                assert Drive.folder(root.id, "Covers")?.made
+                assert drive_fake.Fake.files().len() == 3
+            }
+        }
+    }
+}
+
+test "two devices that make the same folder agree on the older one" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                drive_fake.Fake.set(.Rival { older: true })
+                let root = Drive.app_folder()?
+                assert !root.made
+                assert standing("BloodLabel") == 1
+                assert Drive.app_folder()? == root
+                drive_fake.Fake.set(.Rival { older: false })
+                let songs = Drive.folder(root.id, "Songs")?
+                // The other device puts its own into the bin.
+                assert songs.made
+                assert Drive.folder(root.id, "Songs")?.id == songs.id
+            }
+        }
+    }
+}
+
+test "the list has everything below the app folder and nothing else" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                assert Drive.list()? == []
+                let songs = add("Songs", root, true)
+                let deep = add("Deep", songs, true)
+                let _ = add("a.wav", deep, false)
+                let outside = add("outside.txt", "", false)
+                let _ = drive_fake.Fake.add(drive_fake.NewFile { name: "foreign.txt", parent: songs.clone(), foreign: true })
+                let _ = drive_fake.Fake.add(drive_fake.NewFile { name: "Notes", parent: songs.clone(), mime: "application/vnd.google-apps.document" })
+                let gone = add("Gone", root, true)
+                let _ = add("b.wav", gone, false)
+                drive_fake.Fake.change_file(gone, .Bin)
+                let song = drive_fake.Fake.add(drive_fake.NewFile { name: "song.wav", parent: songs.clone(), text: "abc" })
+                assert names()? == ["Deep", "Songs", "a.wav", "song.wav"]
+                let .Some(entry) = Drive.list()?.find({ e => e.id == song }) else { fail Wrong {} }
+                assert entry.parent == songs && !entry.folder && entry.size == 3
+                assert entry.sha256 == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                assert entry.modified_ms > 1767225600000 && entry.modified_ms < 1767226600000
+                drive_fake.Fake.change_file(outside, .Move { parent: deep })
+                assert names()?.contains("outside.txt")
+            }
+        }
+    }
+}
+
+test "a long list comes in pages, and a missing one fails the whole" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                for i in 0..25 { let _ = add("file $i", root, false) }
+                drive_fake.Fake.set(.PageSize { files: 10 })
+                let before = asked("/drive/v3/files")
+                assert Drive.list()?.len() == 25
+                assert asked("/drive/v3/files") == before + 3
+                // The second page fails for good.
+                drive_fake.Fake.fault("list", .Slow { ms: 0 })
+                drive_fake.Fake.fault("list", trouble(400, "invalid"))
+                assert list_error() == .Some(.Refused { status: 400 })
+                drive_fake.Fake.set(.Incomplete { on: true })
+                assert list_error() == .Some(.BadAnswer)
+                drive_fake.Fake.set(.Incomplete { on: false })
+                for fault in [drive_fake.Fault.NotJson, .Redirect { to: "https://evil.invalid/" }] {
+                    drive_fake.Fake.fault("list", fault)
+                    assert list_error() == .Some(.BadAnswer)
+                }
+                assert Drive.list()?.len() == 25
+            }
+        }
+    }
+}
+
+test "the bin takes files and folders, twice does no harm" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let songs = Drive.folder(root, "Songs")?.id
+                let song = add("song.wav", songs, false)
+                drive_fake.Fake.fault("change", .DropAfter)
+                Drive.bin(song)?
+                Drive.bin(song)?
+                assert names()? == ["Songs"]
+                let _ = add("other.wav", songs, false)
+                Drive.bin(songs)?
+                assert Drive.list()? == []
+                // It is in the bin, not gone.
+                assert drive_fake.Fake.files().len() == 4
+                drive_fake.Fake.change_file(song, .Destroy)
+                assert (try Drive.bin(song)).err() == .Some(.NotFound)
+                for s in drive_fake.Fake.seen() { assert s.method != "DELETE" }
+            }
+        }
+    }
+}
+
+test "trouble passes after some waiting, but not for ever" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let _ = Drive.app_folder()?
+                for fault in [trouble(500, "x"), trouble(503, "x"), trouble(429, "x"), trouble(403, "rateLimitExceeded"), trouble(403, "userRateLimitExceeded"), .DropBefore, .DropAfter, .Cut] {
+                    for _ in 0..5 { drive_fake.Fake.fault("list", fault) }
+                    assert Drive.list()? == []
+                }
+                let before = asked("/drive/v3/files")
+                for _ in 0..6 { drive_fake.Fake.fault("list", trouble(503, "x")) }
+                assert list_error() == .Some(.Server { status: 503 })
+                assert asked("/drive/v3/files") == before + 6
+                // Refusals that waiting does not change are told at once.
+                for (code, reason, error) in [(403u16, "insufficientFilePermissions", Error.NotAllowed), (403, "storageQuotaExceeded", .DriveFull), (404, "notFound", .NotFound)] {
+                    let count = asked("/drive/v3/files")
+                    drive_fake.Fake.fault("list", trouble(code, reason))
+                    assert list_error() == .Some(error)
+                    assert asked("/drive/v3/files") == count + 1
+                }
+            }
+        }
+    }
+}
+
+test "Google may name the time to wait" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let _ = Drive.app_folder()?
+                drive_fake.Fake.fault("list", .Status { code: 429, reason: "x", retry_after_s: .Some(1) })
+                let start = std.sys.Clock.now()
+                assert Drive.list()? == []
+                assert std.sys.Clock.now() - start >= 1000000000
+                // Nobody waits for an hour.
+                drive_fake.Fake.fault("list", .Status { code: 429, reason: "x", retry_after_s: .Some(3600) })
+                assert list_error() == .Some(.RateLimited { wait_s: 3600 })
+            }
+        }
+    }
+}
+
+test "stop and signing out end the waiting between two tries" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                for sign_out in [false, true] {
+                    Drive.connect()?
+                    let _ = Drive.app_folder()?
+                    drive_fake.Fake.fault("list", .Status { code: 429, reason: "x", retry_after_s: .Some(30) })
+                    let count = asked("/drive/v3/files")
+                    let start = std.sys.Clock.now()
+                    let (error, _) = all {
+                        list_error(),
+                        {
+                            while asked("/drive/v3/files") == count { pause(5) }
+                            pause(50)
+                            if sign_out { let _ = Drive.sign_out(.ThisDevice) } else { Drive.stop() }
+                        }
+                    }
+                    assert error == .Some(.Stopped)
+                    assert std.sys.Clock.now() - start < 5000000000
+                }
+            }
+        }
+    }
+}
+
+test "files need a connection, and an expired token is renewed on the way" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                drive_fake.Fake.expire_tokens()
+                assert Drive.list()? == []
+                assert drive_fake.Fake.counts().renewals == 1
+                drive_fake.Fake.fault("make", trouble(401, "authError"))
+                let _ = Drive.folder(root, "Songs")?
+                assert drive_fake.Fake.counts().renewals == 2
+                drive_fake.Fake.take_back()
+                assert list_error() == .Some(.NotConnected)
+                assert connection() == .Some(.Ended)
+                let _ = Drive.sign_out(.ThisDevice)
+                assert list_error() == .Some(.SignedOut)
+                assert (try Drive.app_folder()).err() == .Some(.SignedOut)
+            }
+        }
+    }
+}
+
+test "an id, a checksum and a time from Google are checked" {
+    assert is_id("aZ0-_") && !is_id("") && !is_id("a.b") && !is_id("a/b") && !is_id(std.text.repeat("a", 201))
+    assert checksum(std.text.repeat("AB", 32), 64) == std.text.repeat("ab", 32)
+    assert checksum("ab", 64) == "" && checksum(std.text.repeat("x", 64), 64) == ""
+    for text in ["{}", "{\"id\":\"a/b\"}", "{\"id\":\"a\",\"name\":\"b\",\"mimeType\":\"text/plain\",\"size\":\"1\",\"modifiedTime\":\"yesterday\",\"createdTime\":\"2026-01-01T00:00:00Z\"}",
+        "{\"id\":\"a\",\"name\":\"b\",\"mimeType\":\"text/plain\",\"size\":\"-1\",\"modifiedTime\":\"2026-01-01T00:00:00Z\",\"createdTime\":\"2026-01-01T00:00:00Z\"}"] {
+        assert (try item_of(std.json.Value.parse(text)?)).err() == .Some(.BadAnswer)
+    }
+}

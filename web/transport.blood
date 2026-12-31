@@ -2,7 +2,7 @@ namespace web
 
 /// The C side. A negative result is an error, see `check_http`.
 priv shareable extern service Native {
-    // `flags`: 1 POST, 2 plain HTTP to 127.0.0.1, 16 `own_stop`. `headers`: one in each line.
+    // `flags`: 1 POST, 2 plain HTTP to 127.0.0.1, 4 PUT, 8 PATCH, 16 `own_stop`. `headers`: one in each line.
     fn open(flags: u32, url: [u8], headers: [u8], header_count: u32, body: [u8], connect_ms: u32, total_ms: u32, idle_s: u32) -> i64 = "bl_http_open"
     fn head(id: u64, mut out: [u8]) -> i64 = "bl_http_head"
     fn read(id: u64, mut out: [u8]) -> i64 = "bl_http_read"
@@ -12,7 +12,7 @@ priv shareable extern service Native {
 
 /// What a request asks the server to do. There is no DELETE, so nothing can be deleted for good.
 @derive(Copy, Eq, Show)
-pub enum Method { Get, Post }
+pub enum Method { Get, Post, Put, Patch }
 
 /// One HTTP request. It is never repeated, and a redirect is not followed.
 pub struct Request {
@@ -21,7 +21,7 @@ pub struct Request {
     pub plain: bool = false
     pub method: Method = .Get
     pub headers: Vec<(str, str)> = []
-    /// Sent only with `Post`.
+    /// Not sent with `Get`.
     pub body: Vec<u8> = []
     /// The time limit for the connection alone, in milliseconds.
     pub connect_ms: u32 = 10000
@@ -85,7 +85,8 @@ pub layer Transport.Curl: Transport needs { Native } {
             lines.push(line)
             lines.push("\n")
         }
-        let flags: u32 = (if request.method == .Post { 1 } else { 0 }) + (if request.plain { 2 } else { 0 }) + (if request.own_stop { 16 } else { 0 })
+        let method: u32 = match request.method { .Get => 0, .Post => 1, .Put => 4, .Patch => 8 }
+        let flags = method + (if request.plain { 2 } else { 0 }) + (if request.own_stop { 16 } else { 0 })
         check_http(Native.open(flags, request.url, lines, request.headers.len().to_u32(), request.body, request.connect_ms, request.total_ms, request.idle_s))?
     }
 

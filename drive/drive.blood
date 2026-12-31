@@ -40,6 +40,12 @@ pub enum Error {
     /// Google refuses this although Drive is connected, for example because the project at Google
     /// has no Drive API.
     NotAllowed,
+    /// The user's Google storage has no room left.
+    DriveFull,
+    /// Drive has no such file or folder, or BloodLabel may not see it.
+    NotFound,
+    /// Google does not take the request, for another reason than those above.
+    Refused { status: u16 },
 }
 
 /// The connection to the user's Drive.
@@ -107,6 +113,31 @@ pub struct Attempt { pub number: u64, pub goal: Goal, pub step: Step }
 @derive(Eq, Show)
 pub struct State { pub access: Access, pub attempt: Option<Attempt> }
 
+/// A file or a folder in Drive. `Show` prints the name, too, which the user has chosen.
+@derive(Eq, Show)
+pub struct Entry {
+    pub id: str
+    /// The id of the folder it lies in.
+    pub parent: str
+    /// As the user sees it in Drive, where it may have any characters and need not be unique. Check
+    /// it before you use it as the name of a local file.
+    pub name: str
+    pub folder: bool
+    pub size: u64
+    /// Milliseconds since 1970.
+    pub modified_ms: i64
+    /// Of the content, 64 small hexadecimal digits. Empty for folders, and if Google has none.
+    pub sha256: str
+}
+
+/// A folder that was found or made.
+@derive(Eq, Show)
+pub struct Folder {
+    pub id: str
+    /// It is new. Then an empty list does not mean that somebody has deleted everything.
+    pub made: bool
+}
+
 /// How far a disconnection reaches.
 @derive(Copy, Eq, Show)
 pub enum Reach {
@@ -144,6 +175,17 @@ pub shareable service Drive {
     /// Asks Drive whether the connection still works. `NotConnected` and `Connection.Ended` say that
     /// Google has taken the access back.
     fn check() fails { Error }
+    /// Finds the folder `BloodLabel`, also when the user has renamed or moved it, or makes it. This
+    /// and the functions below try again for about half a minute when the connection breaks or
+    /// Google has trouble.
+    fn app_folder() -> Folder fails { Error }
+    /// Finds the folder `name` in the folder `parent`, or makes it. Of several it takes the oldest.
+    fn folder(parent: str, name: str) -> Folder fails { Error }
+    /// Everything below the app folder, without the bin and in no special order. The list is whole
+    /// or it fails. `NotFound` means that there is no app folder.
+    fn list() -> Vec<Entry> fails { Error }
+    /// Moves a file, or a folder with everything in it, to Drive's bin. Google keeps it there for 30 days.
+    fn bin(id: str) fails { Error }
     /// Ends the connection to Drive. The account stays signed in, and the files stay in Drive. Every
     /// other call that is waiting ends with `Stopped`, a `sign_in` too; only a revocation goes on.
     fn disconnect(reach: Reach) -> Parted
@@ -173,8 +215,18 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
         // Before the keyring is read, so that a `stop` in that time still counts.
         let call = begin(calls, .Work)
         read_again(site, held, view)
-        ask_drive(site, held, view, calls, call)?
+        let answer = ask_once(site, held, view, calls, call, Ask { url: "${site.api}/drive/v3/about?fields=kind" })?
+        if answer.status != 200 { fail drive_refusal(answer) }
+        let _ = json_of(answer)?
     }
+
+    fn app_folder() -> Folder fails { Error } { find_or_make(site, held, view, calls, begin(calls, .Work), "", APP_FOLDER)? }
+    fn folder(parent: str, name: str) -> Folder fails { Error } {
+        if !is_id(parent) { fail .NotFound }
+        find_or_make(site, held, view, calls, begin(calls, .Work), parent, name)?
+    }
+    fn list() -> Vec<Entry> fails { Error } { list_all(site, held, view, calls, begin(calls, .Work))? }
+    fn bin(id: str) fails { Error } { move_to_bin(site, held, view, calls, begin(calls, .Work), id)? }
 
     fn disconnect(reach: Reach) -> Parted {
         end_for_parting(calls)
