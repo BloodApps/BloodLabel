@@ -1,0 +1,269 @@
+namespace drive
+
+// Folders, the list and the bin of Drive. Everything here may be sent twice without harm: a new
+// folder has an id that was asked for first, and moving something to the bin again changes nothing.
+
+/// The name of the app folder when it is new. Later its mark counts, so the user may rename it.
+priv const APP_FOLDER: str = "BloodLabel"
+priv const FOLDER_TYPE: str = "application/vnd.google-apps.folder"
+priv const FIELDS: str = "id,name,mimeType,parents,size,modifiedTime,createdTime,sha256Checksum,md5Checksum,trashed,appProperties"
+priv const ROOT_QUERY: str = "appProperties has { key='bloodlabel' and value='root' }"
+// A page has up to 1000 files with names of any length.
+priv const MAX_PAGE: u64 = 16777216
+priv const MAX_PAGES: u64 = 1000
+
+/// A request to Drive, still without a token.
+priv struct Ask { url: str, method: web.Method = .Get, body: str = "", headers: Vec<(str, str)> = [] }
+
+/// What Google says about a file, as far as this package needs it.
+priv struct Item { entry: Entry, created_ns: i64, md5: str, root: bool, trashed: bool, usable: bool }
+
+/// Sends `ask` once. A token that Google refuses is renewed once.
+priv fn ask_once(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, ask: Ask) -> web.Answer needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Fs } fails { Error } {
+    let token = drive_token(site, held, view, calls, call, "")?
+    let answer = send(calls, call, request_of(site, ask, token), MAX_PAGE)?
+    if answer.status != 401 { return answer }
+    let next = drive_token(site, held, view, calls, call, token)?
+    send(calls, call, request_of(site, ask, next), MAX_PAGE)?
+}
+
+priv fn request_of(site: Site, ask: Ask, token: str) -> web.Request {
+    let request = get(site, ask.url, token)
+    if ask.method == .Get { return request }
+    request.method = ask.method
+    request.headers.push(("Content-Type", "application/json; charset=UTF-8"))
+    for h in ask.headers { request.headers.push(h.clone()) }
+    request.body = std.bytes.of_str(ask.body)
+    request
+}
+
+/// Sends `ask`, again and again if the connection breaks or Google has trouble. Any other refusal
+/// is an answer for the caller.
+priv fn ask_drive(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, ask: Ask) -> web.Answer needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let repeats: u32 = 0
+    while true {
+        let wished: Option<u32> = .None
+        let why = Error.Lost
+        match move (try ask_once(site, held, view, calls, call, ask)) {
+            .Ok(answer) => {
+                if answer.status < 400 { return answer }
+                why = drive_refusal(answer)
+                if !may_pass(why) { return answer }
+                wished = wished_wait(answer)
+            }
+            .Err(e) => why = e,
+        }
+        wait_after(site, calls, call, repeats, why, wished)?
+        repeats += 1
+    }
+    fail .Lost
+}
+
+/// The same for an answer that must be a success.
+priv fn ask_json(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, ask: Ask) -> std.json.Value needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let answer = ask_drive(site, held, view, calls, call, ask)?
+    if answer.status != 200 { fail drive_refusal(answer) }
+    json_of(answer)?
+}
+
+// --- Reading Google's answers ---
+
+/// Google's ids have only these characters, so an id cannot change an address or a question.
+priv fn is_id(text: str) -> bool {
+    for i in 0..text.len() {
+        let c = text.byte(i)
+        let fits = (c >= 48 && c <= 57) || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c == 45 || c == 95
+        if !fits { return false }
+    }
+    !text.is_empty() && text.len() <= 200
+}
+
+/// A checksum of `digits` digits, or nothing.
+priv fn checksum(text: str, digits: u64) -> str {
+    let small = std.text.ascii_lower_str(text)
+    if small.len() != digits { return "" }
+    for i in 0..small.len() {
+        let c = small.byte(i)
+        if !((c >= 48 && c <= 57) || (c >= 97 && c <= 102)) { return "" }
+    }
+    small
+}
+
+priv fn time_ns(text: str) -> i64 fails { Error } {
+    let time = std.time.parse_rfc3339(text) catch { _ => fail .BadAnswer }
+    time.ns
+}
+
+priv fn is_true(v: std.json.Value, name: str) -> bool {
+    if v.get_view(name) is .Some(b) { b.as_bool() ?? false } else { false }
+}
+
+priv fn item_of(v: std.json.Value) -> Item fails { Error } {
+    let id = text_field(v, "id")
+    if !is_id(id) { fail .BadAnswer }
+    let kind = text_field(v, "mimeType")
+    let folder = kind == FOLDER_TYPE
+    let parent = ""
+    if v.get_view("parents") is .Some(list) && list.at_view(0) is .Some(first) { parent = first.as_str() ?? "" }
+    if !parent.is_empty() && !is_id(parent) { fail .BadAnswer }
+    // Documents of Google itself have no content that could be fetched.
+    let usable = folder || !kind.starts_with("application/vnd.google-apps.")
+    let size: u64 = 0
+    if usable && !folder { size = std.num.parse_u64(text_field(v, "size")) catch { _ => fail .BadAnswer } }
+    let mark = if v.get_view("appProperties") is .Some(p) { text_field(p, "bloodlabel") } else { "" }
+    Item {
+        entry: Entry {
+            id, parent, name: text_field(v, "name"), folder, size, modified_ms: time_ns(text_field(v, "modifiedTime"))? / 1000000,
+            sha256: checksum(text_field(v, "sha256Checksum"), 64),
+        },
+        created_ns: time_ns(text_field(v, "createdTime"))?, md5: checksum(text_field(v, "md5Checksum"), 32),
+        root: folder && mark == "root", trashed: is_true(v, "trashed"), usable,
+    }
+}
+
+/// Text inside the quotation marks of a question to Drive.
+priv fn in_quotes(text: str) -> str { text.replace("\\", "\\\\").replace("'", "\\'") }
+
+/// The oldest one. Every device chooses the same.
+priv fn oldest(items: Vec<Item>) -> Option<Item> {
+    let best: Option<Item> = .None
+    for item in items {
+        let better = match best {
+            .None => true,
+            .Some(b) => item.created_ns < b.created_ns || (item.created_ns == b.created_ns && item.entry.id < b.entry.id),
+        }
+        if better { best = .Some(item.clone()) }
+    }
+    best
+}
+
+// --- Work ---
+
+/// Every file that fits to `query` and is not in the bin. A page that fails, or a list that Google
+/// calls incomplete, fails the whole: the rest would look deleted.
+priv fn search(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, query: str) -> Vec<Item> needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let found: Vec<Item> = []
+    let known: Map<str, bool> = Map.new()
+    let page = ""
+    for _ in 0..MAX_PAGES {
+        let values: Vec<(str, str)> = [
+            ("q", if query.is_empty() { "trashed = false" } else { "$query and trashed = false" }), ("spaces", "drive"), ("pageSize", "1000"),
+            ("fields", "nextPageToken,incompleteSearch,files($FIELDS)"),
+        ]
+        if !page.is_empty() { values.push(("pageToken", page.clone())) }
+        let v = ask_json(site, held, view, calls, call, Ask { url: "${site.api}/drive/v3/files?${web.form(values)}" })?
+        if is_true(v, "incompleteSearch") { fail .BadAnswer }
+        let .Some(files) = v.get_view("files") else { fail .BadAnswer }
+        if !files.is_array() { fail .BadAnswer }
+        let at: u64 = 0
+        while files.at_view(at) is .Some(file) {
+            at += 1
+            let item = item_of(file)?
+            // A file that changes meanwhile may come on two pages.
+            if item.trashed || known.contains(item.entry.id) { continue }
+            known.insert(item.entry.id.clone(), true)
+            found.push(item)
+        }
+        page = text_field(v, "nextPageToken")
+        if page.is_empty() { return found }
+    }
+    fail .BadAnswer
+}
+
+priv fn item_by_id(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, id: str) -> Item needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    if !is_id(id) { fail .NotFound }
+    let item = item_of(ask_json(site, held, view, calls, call, Ask { url: "${site.api}/drive/v3/files/$id?${web.form([("fields", FIELDS.clone())])}" })?)?
+    if item.entry.id != id { fail .BadAnswer }
+    item
+}
+
+/// An id for something new. With it, sending the same request twice makes only one.
+priv fn new_id(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call) -> str needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let v = ask_json(site, held, view, calls, call, Ask { url: "${site.api}/drive/v3/files/generateIds?count=1&space=drive&type=files" })?
+    let .Some(ids) = v.get_view("ids") else { fail .BadAnswer }
+    let .Some(first) = ids.at_view(0) else { fail .BadAnswer }
+    let id = first.as_str() ?? ""
+    if !is_id(id) { fail .BadAnswer }
+    id
+}
+
+/// Google lets an app make something in a folder that lies in the bin, where nobody would find it.
+priv fn check_parent(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, parent: str) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let there = item_by_id(site, held, view, calls, call, parent)?
+    if there.trashed || !there.entry.folder { fail .NotFound }
+}
+
+/// The folders `name` in `parent`, or all app folders when `parent` is empty. Google does not
+/// promise that its question for a name distinguishes `KISS` from `Kiss`, so the answer is checked.
+priv fn matching(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, parent: str, name: str) -> Vec<Item> needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let place = if parent.is_empty() { ROOT_QUERY.clone() } else { "name = '${in_quotes(name)}' and '$parent' in parents" }
+    let found = search(site, held, view, calls, call, "$place and mimeType = '$FOLDER_TYPE'")?
+    found.filter { i => if parent.is_empty() { i.root } else { i.entry.folder && i.entry.name == name && i.entry.parent == parent } }
+}
+
+/// The folder `name` in `parent`, or the app folder when `parent` is empty.
+priv fn find_or_make(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, parent: str, name: str) -> Folder needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let there = matching(site, held, view, calls, call, parent, name)?
+    if parent.is_empty() && there.len() > 1 { fail .SeveralAppFolders }
+    if oldest(there) is .Some(there) { return Folder { id: there.entry.id.clone(), made: false } }
+    let id = new_id(site, held, view, calls, call)?
+    let rest = if parent.is_empty() { "\"appProperties\":{\"bloodlabel\":\"root\"}" } else { "\"parents\":[\"$parent\"]" }
+    let answer = ask_drive(site, held, view, calls, call, Ask {
+        url: "${site.api}/drive/v3/files?fields=id", method: .Post,
+        body: "{\"id\":\"$id\",\"name\":${std.json.encode(name)},\"mimeType\":\"$FOLDER_TYPE\",$rest}",
+    })?
+    // 409: the id is in use, so a request without an answer had worked.
+    if answer.status != 200 && answer.status != 409 { fail drive_refusal(answer) }
+    let ours = item_by_id(site, held, view, calls, call, id)?
+    // Another device may have made the same folder at the same time. All of them take the oldest.
+    let candidates = matching(site, held, view, calls, call, parent, name)?
+    candidates.push(ours)
+    let .Some(first) = oldest(candidates) else { fail .BadAnswer }
+    if first.entry.id == id { return Folder { id, made: true } }
+    // Ours is empty. If it stays where it is, that does no harm.
+    move_to_bin(site, held, view, calls, call, id) catch { why => if why == .Stopped { fail why } }
+    Folder { id: first.entry.id.clone(), made: false }
+}
+
+priv fn list_all(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call) -> Vec<Entry> needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let items = search(site, held, view, calls, call, "")?
+    let roots = items.filter { i => i.root }
+    if roots.is_empty() { fail .NotFound }
+    // With one of them, everything in the other would look deleted.
+    if roots.len() > 1 { fail .SeveralAppFolders }
+    let root = roots[0]
+    // The places in `items` of what lies in each folder.
+    let inside: Map<str, Vec<u64>> = Map.new()
+    for i in 0..items.len() {
+        let places = inside.get(items[i].entry.parent) ?? []
+        places.push(i)
+        inside.insert(items[i].entry.parent.clone(), places)
+    }
+    let result: Vec<Entry> = []
+    let folders: Vec<str> = [root.entry.id.clone()]
+    let at: u64 = 0
+    while at < folders.len() {
+        let places = inside.get(folders[at]) ?? []
+        // Taken out, so that not even a strange answer can make this run in a circle.
+        inside.insert(folders[at].clone(), [])
+        at += 1
+        for i in places {
+            if !items[i].usable || items[i].entry.id == root.entry.id { continue }
+            if items[i].entry.folder { folders.push(items[i].entry.id.clone()) }
+            result.push(items[i].entry.clone())
+        }
+    }
+    result
+}
+
+/// The same for the user of this package, who must not lose the whole label with one call.
+priv fn bin_entry(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, id: str) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    if item_by_id(site, held, view, calls, call, id)?.root { fail .NotAllowed }
+    move_to_bin(site, held, view, calls, call, id)?
+}
+
+priv fn move_to_bin(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, id: str) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    if !is_id(id) { fail .NotFound }
+    let v = ask_json(site, held, view, calls, call, Ask { url: "${site.api}/drive/v3/files/$id?fields=id,trashed", method: .Patch, body: "{\"trashed\":true}" })?
+    if !is_true(v, "trashed") { fail .BadAnswer }
+}

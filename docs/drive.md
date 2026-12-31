@@ -1,8 +1,8 @@
 # Google sign-in and Google Drive
 
-**State:** signing in, connecting and disconnecting exist in the package `drive` (#133). Nothing in `app/` uses it yet (#142). Files in Drive are still a design; those parts are marked **planned**. Each further [pull request](#pull-requests) replaces its part with a description of what exists. "Tried" means tried in a scratch copy with Blood 0.0.26 and the system's libcurl. Google's pages were read on 2026-12-31.
+**State:** signing in, connecting and disconnecting, folders, the list and the bin exist in the package `drive` (#133). Nothing in `app/` uses it yet (#142). Upload and download are still a design; those parts are marked **planned**. Each further [pull request](#pull-requests) replaces its part with a description of what exists. "Tried" means tried in a scratch copy with Blood 0.0.26 and the system's libcurl. Google's pages were read on 2026-12-31.
 
-The user signs in with Google in the system browser and can then connect Google Drive. The app may then see only files it made itself (`drive.file`). Planned: it keeps them in a visible folder `BloodLabel`. The sync (#138) and the screens (#142) use the package `drive` and nothing below it. Phones are a task of their own: Google does not accept a 127.0.0.1 callback for Android clients.
+The user signs in with Google in the system browser and can then connect Google Drive. The app may then see only files it made itself (`drive.file`), in a visible folder `BloodLabel`. The sync (#138) and the screens (#142) use the package `drive` and nothing below it. Phones are a task of their own: Google does not accept a 127.0.0.1 callback for Android clients.
 
 ## Packages
 
@@ -16,7 +16,7 @@ app ──> drive ──> web ──> libcurl          drive_fake   a fake Googl
 | Package | What it is for | `caps` |
 |---|---|---|
 | `web` (exists) | Moved out of `suno`: HTTPS through libcurl, opening the browser, the callback address and its page | `[.Clock, .Net, .Process, .Random]`, tests also `[.Env, .Fs, .Scheduler]` |
-| `drive` (exists) | Sign-in at Google, tokens. Planned: files in Drive | `[.Clock, .Fs, .Net, .Process, .Random]`: `.Fs` for the client file, the rest passed on from `web`; tests also `[.Scheduler]` |
+| `drive` (exists) | Sign-in at Google, tokens, folders and the list of files. Planned: upload and download | `[.Clock, .Fs, .Net, .Process, .Random]`: `.Fs` for the client file, the rest passed on from `web`; tests also `[.Scheduler]` |
 | `drive_fake` (exists, `drive/fake`) | The fake Google | `[.Clock, .Net, .Process, .Random, .Scheduler]` |
 | `drive_try` (exists, `drive/try`) | Tries it by hand | as `drive_fake`, and `[.Env, .Fs, .Stdio]` |
 | `suno` | Lost its C code (`ffi`) | unchanged |
@@ -51,7 +51,7 @@ pub fn Browser.open(url: str) -> bool needs { web.Browser } { web.Browser.open(u
 
 **With #130:** Git carries its change of `suno/http.c` over to `web/http.c` by itself (tried). Its `android/build.sh` lists the packages whose `pthread` it removes: `{app,secrets,sound,suno}` must become `{app,secrets,sound,web}`. Whoever merges second does that. `"build/deps/controls"` must stay the last member in `workspace.blood`, because the script looks for it.
 
-**Planned in `http.c`** (step 3): the methods PUT and PATCH, chosen by a flag and never by text from the caller, through one more allowed option, `CUSTOMREQUEST` (10036). There is no DELETE, so this app cannot delete anything for good. Nothing else is needed: the answer's headers (`Location`, `Range`) already arrive in `Head`, and a large file goes in pieces that fit in memory.
+**PUT and PATCH** are chosen in `http.c` by a flag and never by text from the caller, through the option `CUSTOMREQUEST` (10036). There is no DELETE, so this app cannot delete anything for good. Upload and download need nothing else there: the answer's headers (`Location`, `Range`) already arrive in `Head`, and a large file goes in pieces that fit in memory.
 
 **The page in the browser** is shared as it is. Its headings fit both sign-ins. As it is shown before the tokens arrive, it does not promise success: "Du kannst dieses Fenster schliessen. BloodLabel zeigt dir, ob alles geklappt hat." and "You can close this window. BloodLabel shows you whether everything worked."
 
@@ -68,6 +68,10 @@ A program provides `{ web.Curl, web.Browser.System, secrets.Host, drive.Drive.Li
 | `check()` | Reads the keyring again, asks Drive whether the connection still works, and renews the token if needed |
 | `disconnect(reach)` | Ends the connection to Drive and stays signed in |
 | `sign_out(reach)` | Forgets the account, too |
+| `app_folder()` | Finds the folder `BloodLabel` by its mark, or makes it. `SeveralAppFolders`: there is more than one |
+| `folder(parent, name)` | Finds a folder in another one by its exact name, or makes it. `NotFound`: the other one is missing or in the bin |
+| `list()` | Everything below the app folder, whole or not at all. `NotFound`: there is no app folder. `SeveralAppFolders`: there is more than one |
+| `bin(id)` | Moves a file or a folder to Drive's bin, where Google keeps it for 30 days. Not the app folder: `NotAllowed` |
 | `stop_sign_in()` | Ends a sign-in, whether it waits for the user or for Google |
 | `stop()` | Ends every waiting call of this package, for closing the app |
 
@@ -79,31 +83,26 @@ Everything but `state` and the two `stop` functions waits, so call it in a backg
 | `SignInRefused`, `SignInTimedOut`, `AlreadySigningIn` | As in `suno` |
 | `DriveRefused`, `OtherAccount` | Signed in, but the box for Drive was unticked; `connect` came back with another account, nothing changed |
 | `NoLibrary`, `Offline`, `Tls`, `TimedOut`, `Lost`, `Stopped`, `BadAnswer`, `Server { status }` | As in `suno` |
-| `RateLimited { wait_s }` | Too many calls |
-| `NotAllowed` | Google refuses although Drive is connected, for example because the project has no Drive API |
+| `RateLimited { wait_s }` | Too many calls, also after waiting |
+| `NotAllowed` | Google refuses although Drive is connected, for example because the project has no Drive API. Also when the app folder should go into the bin |
+| `DriveFull` | `storageQuotaExceeded` |
+| `NotFound` | 404: there is no such file, or the app may not see it |
+| `SeveralAppFolders` | More than one folder has the mark. If it does not pass by itself, the user has to move all but one into the bin |
+| `Refused { status }` | Any other refusal, only its number. Google's words are not passed on |
 
 No value contains a token, a code or a session address. `Show` prints neither the account nor `InBrowser.url`. That address contains the client id, `state` and `login_hint`: show it, do not log it.
 
-**Planned** for steps 3 and 4:
+**Planned** for step 4:
 
 ```blood
-pub struct Entry { pub id: str, pub parent: str, pub name: str, pub folder: bool,
-                   pub size: u64, pub modified_ms: i64, pub sha256: str }  // sha256 "" if Google has none
-pub struct Folder { pub id: str, pub made: bool }
 pub enum Place { New { parent: str, name: str }, Replace { id: str, was: str } }  // was: its last known sha256
 
-    fn app_folder() -> Folder fails { Error }      // finds or makes `BloodLabel`
-    fn folder(parent: str, name: str) -> Folder fails { Error }   // finds or makes
-    fn list() -> Vec<Entry> fails { Error }        // everything below the app folder, whole or not at all
     fn upload(path: str, to: Place, told: std.sync.Channel<u64>) -> Entry fails { Error }   // told: bytes so far
     fn download(file: Entry, path: str, told: std.sync.Channel<u64>) fails { Error }        // goes on with a part
-    fn bin(id: str) fails { Error }                // to Drive's bin, where Google keeps it for 30 days
 ```
 
 | Planned `Error` | When |
 |---|---|
-| `DriveFull` | `storageQuotaExceeded` |
-| `NotFound`, `Refused { reason }` | 404; Google's short reason, letters and digits only |
 | `Changed` | `Replace.was` does not match, or the local file changed while it was sent. Nothing was replaced |
 | `Damaged`, `LocalFile` | A download has the wrong checksum, and the part was emptied; the local file cannot be read or written |
 
@@ -148,7 +147,7 @@ Once, by whoever runs the app or passes it on (#134). Google's pages were read, 
 | `disconnect` | Forgets the tokens here and keeps the account. Google is not asked | The same, then revokes |
 | `sign_out` | Forgets tokens and account here | The same, then revokes |
 
-Staying signed in needs no token: only Drive uses one, and `Everywhere` needs one to revoke. The tokens are gone here before Google is asked, so an app that closes during a slow answer is still signed out at its next start. If `Everywhere` cannot reach Google, `revoked` is false: the app then points to the user's Google account. Any answer to the revocation other than 200 also gives `revoked: false`, even "already invalid". Both functions end a waiting sign-in, too, so that it cannot sign in again afterwards, and every other call of this package except another revocation: those fail with `Stopped`, and nobody has to wait for a slow renewal. Files in Drive stay in all cases. A cancelled sign-in and `OtherAccount` do not revoke either, for the same reason.
+Staying signed in needs no token: only Drive uses one, and `Everywhere` needs one to revoke. The tokens are gone here before Google is asked, so an app that closes during a slow answer is still signed out at its next start. If `Everywhere` cannot reach Google, `revoked` is false: the app then points to the user's Google account. Any answer to the revocation other than 200 also gives `revoked: false`, even "already invalid". Both functions end a waiting sign-in, too, so that it cannot sign in again afterwards, and every other call of this package except another revocation: those fail with `Stopped`, and nobody has to wait for a slow renewal. Work for an account also ends when another one signs in, here or in a second copy of the app. Files in Drive stay in all cases. A cancelled sign-in and `OtherAccount` do not revoke either, for the same reason.
 
 ## Token storage
 
@@ -162,15 +161,18 @@ One entry through `secrets`, under the account `https://accounts.google.com`:
 
 If the keyring is locked during `sign_out`, the entry stays there and `Parted.keyring` and `Access.SignedOut` say why. The app remembers that it is unwanted and removes it as soon as the keyring can be read again, unless a newer sign-in is there. Two gaps are open: if somebody signs in while the keyring is still locked, the old entry can stay; and if the keyring was never readable, or the account was only in memory, the app cannot tell a newer entry from the old one and removes it, too. If the app ends before that, the next start finds the old entry. After `disconnect` with a locked keyring, the entry without tokens lies in memory only, and the next start finds the old one, too.
 
-## Files in Drive (planned)
+## Files in Drive
 
-- **Folders:** the app folder carries `appProperties` `bloodlabel=root` and is found by that, so the user may rename or move it. Names are not unique in Drive, so two devices could make it at the same time: after making one the package looks again, uses the oldest and puts its own empty one into the bin. `made: true` tells the sync that the folder is new, so an empty list then does not mean that everything was deleted.
+- **Folders:** the app folder carries `appProperties` `bloodlabel=root` and is found by that, so the user may rename or move it. Names are not unique in Drive, so two devices could make it at the same time: after making one the package looks again, uses the oldest and puts its own empty one into the bin. `folder` does the same with name and parent. Google does not promise that its question for a name distinguishes `KISS` from `Kiss`, so the answers are compared again. Google also makes folders in a folder that is in the bin, so the parent is looked at first.
+- **More than one app folder**, because the user took an older one out of the bin or two devices are making it right now: `app_folder` and `list` fail with `SeveralAppFolders`. With one of the two, everything in the other would look deleted, and a union would have two files for one path. The app asks the user to move one into the bin.
+- **What the sync (#138) must remember:** the id of the app folder that it synced last. Any other id is a new, empty Drive for it: nothing was deleted there, and everything goes up. `made` is only a hint. It is also false when another device made the folder a moment ago, or an earlier call that failed afterwards, and then an empty list does not mean that everything was deleted.
+- **Bin:** a folder takes along everything in it, also what `list` cannot show, for example files that the user put there without the app. The app folder itself is refused.
 - **Making something without doubles:** the id is [asked for first](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/generateIds) and sent along. After a lost answer the same request is sent again, and 409 means that it had worked.
-- **List:** one query over all files the app may see (`trashed = false`, [1000 per page](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/list)), then the tree is built from `parents`. A failed page or `incompleteSearch` fails the whole call, because a partial list would look like deletions.
-- **Upload:** always [resumable](https://developers.google.com/workspace/drive/api/guides/manage-uploads). SHA-256 of the file, POST (new) or PATCH (replace) for a session address, then pieces of 8 MiB (a multiple of 256 KiB) read with `std.sys.Fs.read_at`. After every piece the `Range` of the 308 says where to go on, never our own count. After a broken connection `Content-Range: bytes */<size>` asks how far Google is. At the end Google's checksum must equal ours. `Replace` checks `was` before the first and before the last piece; Drive has no locking, so a small gap stays, and Google keeps the older content as a revision for a while. The file keeps its local `modifiedTime`. Tried with 220 MB and a local server: the content arrived whole, with 34 MB of memory at the peak.
-- **Going on after a failed call:** sessions stay in memory, so calling `upload` again with the same file and place continues. After a restart of the app the upload starts anew, because a session address works without a token and must not lie on the disk. A 404 (Google keeps a session for a week) starts a new one.
-- **Download:** to a path the caller chooses. If a shorter file is there, it goes on with `Range: bytes=N-` and writes with `write_all` in 64 KiB pieces. At the end SHA-256 of the whole file must match (`md5Checksum` if Google has no [SHA-256](https://developers.google.com/workspace/drive/api/reference/rest/v3/files)). The caller moves the finished file into the library under its lock.
-- **Trouble:** (what exists: a renewal is repeated once after a broken connection, and a rate limit fails at once with `RateLimited`.) A broken connection, 429, 5xx and [`rateLimitExceeded`, `userRateLimitExceeded`](https://developers.google.com/workspace/drive/api/guides/handle-errors) are tried again after 1, 2, 4, 8 and 16 seconds plus up to one random second. Progress resets the count. `storageQuotaExceeded` ends at once with `DriveFull`. `stop` closes only this package's requests, not those of `suno` and `writer`.
+- **List:** one query over all files the app may see (`trashed = false`, [1000 per page](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/list)), then the tree is built from `parents`. A failed page or `incompleteSearch` fails the whole call, because a partial list would look like deletions. Documents of Google itself have no content and are left out. A file that the user moved into a folder which the app did not make is missing, too, because the app may not see that folder: the sync (#138) must not simply take a missing file for a deleted one.
+- **Upload (planned):** always [resumable](https://developers.google.com/workspace/drive/api/guides/manage-uploads). SHA-256 of the file, POST (new) or PATCH (replace) for a session address, then pieces of 8 MiB (a multiple of 256 KiB) read with `std.sys.Fs.read_at`. After every piece the `Range` of the 308 says where to go on, never our own count. After a broken connection `Content-Range: bytes */<size>` asks how far Google is. At the end Google's checksum must equal ours. `Replace` checks `was` before the first and before the last piece; Drive has no locking, so a small gap stays, and Google keeps the older content as a revision for a while. The file keeps its local `modifiedTime`. Tried with 220 MB and a local server: the content arrived whole, with 34 MB of memory at the peak.
+- **Going on after a failed call (planned):** sessions stay in memory, so calling `upload` again with the same file and place continues. After a restart of the app the upload starts anew, because a session address works without a token and must not lie on the disk. A 404 (Google keeps a session for a week) starts a new one.
+- **Download (planned):** to a path the caller chooses. If a shorter file is there, it goes on with `Range: bytes=N-` and writes with `write_all` in 64 KiB pieces. At the end SHA-256 of the whole file must match (`md5Checksum` if Google has no [SHA-256](https://developers.google.com/workspace/drive/api/reference/rest/v3/files)). The caller moves the finished file into the library under its lock.
+- **Trouble:** a broken connection, silence, 429, 5xx and [`rateLimitExceeded`, `userRateLimitExceeded`](https://developers.google.com/workspace/drive/api/guides/handle-errors) are tried again after 1, 2, 4, 8 and 16 seconds plus up to one random second, or after the time in `Retry-After`. If that is more than a minute, the call ends at once with `RateLimited`. Everything sent this way can be sent twice without harm. `check` and the sign-in do not wait: a renewal is repeated once after a broken connection. `storageQuotaExceeded` ends at once with `DriveFull`. Planned: progress in a transfer resets the count. `stop` closes only this package's requests, not those of `suno` and `writer`.
 
 ## The fake Google
 
@@ -179,22 +181,24 @@ If the keyring is locked during `sign_out`, the entry stays there and `Parted.ke
 | Answers | Refuses |
 |---|---|
 | Consent page, `token`, `revoke`, `userinfo`, `about` of Drive | Wrong verifier, redirect address, client or secret, a code used twice, a token without the scope |
+| `files`: list with questions and pages, metadata, `generateIds`, make a folder, bin | A question it does not know, a list without `incompleteSearch`, an unknown parent, an id that was never given out (400) or used twice (409), any DELETE |
 
 - **Visits** in the browser: `Agree`, `UntickDrive`, `Deny`, `OtherAccount`, `WrongStateFirst`, `WrongIss`, `NoIss`, `Never`, `NoBrowser`.
 - **Broken connections:** before the work, after the work without an answer, in the middle of an answer, silence.
 - **Refused and expired tokens:** short life, expired at once, `invalid_grant` because everything was revoked, `invalid_client`, no `refresh_token` in the answer. Any status with a reason, for example 401, 429 or 503.
-- **Strange answers:** no JSON, too large, redirect.
+- **Strange answers:** no JSON, too large, redirect, `incompleteSearch`.
+- **Other devices and the user:** `add` and `change_file` put, rename, move and bin files; `Rival` makes the same folder at the same moment. Lists can be late (`HideNew`, `ShowBin`) and pages can overlap. Questions for a name ignore capital letters.
 
 `seen()` lists the requests with `has_token` and `has_secret` only, so that a failing test prints neither. Tests check that no error, state or file outside the keyring contains one.
 
-**Planned** with the files: contents in a temporary folder, and answers to `Expect: 100-continue`, which libcurl sends with each piece.
+**Planned** with upload and download: contents in a temporary folder, and answers to `Expect: 100-continue`, which libcurl sends with each piece.
 
 | Answers | Refuses |
 |---|---|
-| `files`: list with pages, metadata, `generateIds`, make a folder, bin, `alt=media` with `Range` | An unknown or missing parent, an id used twice (409), any DELETE |
+| `alt=media` with `Range` | |
 | `upload`: start, piece, question for the state | A piece that is no multiple of 256 KiB, starts at the wrong byte or is too long |
 
-Also a break in the middle of a sent piece, less kept than was sent (a smaller `Range`), session gone, Drive full from a given size on, both rate limit reasons, session address on another host, damaged content in a download, `incompleteSearch`, two app folders, and one test that sends and fetches 200 MB with several breaks.
+Also a break in the middle of a sent piece, less kept than was sent (a smaller `Range`), session gone, Drive full from a given size on, session address on another host, damaged content in a download, and one test that sends and fetches 200 MB with several breaks.
 
 ## Threats
 
@@ -206,9 +210,9 @@ Also a break in the middle of a sent piece, less kept than was sent (a smaller `
 | A token goes to the wrong server | Fixed addresses. Tokens go only to `www.googleapis.com` and `openidconnect.googleapis.com`; code, secret and refresh token only to `oauth2.googleapis.com`. Planned: a session address must be `https://www.googleapis.com/upload/` |
 | Secrets in logs, errors or files | `std.Redacted`, no `.Stdio` in `drive`, no text from Google in errors, `Account` prints nothing personal, `InBrowser` hides its address. Planned: upload sessions only in memory |
 | Client id or secret in the repository | The file lies outside it. `.gitignore` knows `client_secret*.json` and `google-client*.json`, the pre-push hook the form of the secret, and `check.sh` searches for the form of client ids |
-| Names or ids from Drive lead out of a folder (planned) | Ids may have only letters, digits, `-` and `_`. Names are data: the sync must check them before it uses one as a file name |
+| Names or ids from Drive lead out of a folder | Ids may have only letters, digits, `-` and `_`. Names are data: the sync must check them before it uses one as a file name |
 | The wrong account is connected and mixes two libraries | `login_hint`, comparison of `sub`, `OtherAccount` |
-| A bug deletes the user's files | No DELETE in `http.c`. Planned: bin only; `was`; whole lists only; `made` |
+| A bug deletes the user's files | No DELETE in `http.c`; bin only; whole lists only; `SeveralAppFolders`; the app folder cannot go into the bin; the sync remembers the id of the app folder. Planned: `was` |
 
 **Not protected:** the address that opens the browser, with `state`, the client id and `login_hint`, is in the list of processes, which other users of the computer can read. Whoever reads it during a sign-in can end it, or make it finish with another account, but gets no tokens of the user. `connect` refuses another account when somebody is signed in; otherwise the app must show which account it is. A program of the same user can read an open keyring, the app's memory and the client file. Blood's SHA-256 is not audited: here it is used for PKCE and against damage, not against an attacker. Files in Drive are readable by Google. Someone with the client file can make an app that calls itself BloodLabel, but gets no access without the user's consent.
 
@@ -222,5 +226,5 @@ Each one passes `./check.sh` alone. Only the first touches `suno/` and `writer/`
 
 1. **Done. `refactor`: move HTTPS and the callback into `web`.** No change in behaviour. `suno/`, `writer/`, `workspace.blood`, `check.sh`, `docs/architecture.md`.
 2. **Done. `feat(drive)`: sign in, connect, disconnect, sign out.** Client file, state, tokens, the sign-in half of the fake, `drive_try`, the new line of the page, setup at Google in this document.
-3. **`feat(drive)`: folders, list and bin.** PUT and PATCH in `http.c`, waiting after rate limits, the errors for files, the file half of the fake.
+3. **Done. `feat(drive)`: folders, list and bin.** PUT and PATCH in `http.c`, waiting after rate limits, the errors for files, the file half of the fake.
 4. **`feat(drive)`: upload and download.** Resuming, checksums, full Drive, the 200 MB test, a tour in `drive_try`. After this the owner tries it with a real account.
