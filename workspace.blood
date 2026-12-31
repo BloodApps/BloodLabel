@@ -1,6 +1,6 @@
 Workspace {
     members: ["app", "sound", "scene", "scene/example", "library", "player",
-        "secrets", "suno", "suno/fake", "suno/try", "web", "writer", "flstudio", "flstudio/fake", "flstudio/try",
+        "secrets", "suno", "suno/fake", "suno/try", "web", "writer", "drive", "drive/fake", "drive/try", "flstudio", "flstudio/try", "flstudio/fake",
         // The window library with our patch, and BloodTheme's packages. ui.sh puts them there.
         "build/deps/abi", "build/deps/color", "build/deps/gpu", "build/deps/motion", "build/deps/ui", "build/deps/ui/authority", "build/deps/ui/doc", "build/deps/ui/handoff", "build/deps/ui/render_plan", "build/deps/ui/tokens",
         "build/deps/theme", "build/deps/controls"]
