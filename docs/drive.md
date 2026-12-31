@@ -90,7 +90,7 @@ Everything but `state` and the two `stop` functions waits, so call it in a backg
 | `DriveFull` | `storageQuotaExceeded` |
 | `NotFound` | 404: there is no such file, or the app may not see it. Also when the folder for something new is in the bin |
 | `SeveralAppFolders` | More than one folder has the mark. If it does not pass by itself, the user has to move all but one into the bin |
-| `Changed` | `Replace.was` does not match, or the local file changed while it was sent. Nothing was replaced |
+| `Changed` | `Replace.was` does not match, Google has no SHA-256 to compare it with, or the local file changed while it was sent. Nothing was replaced |
 | `Damaged` | The checksum is wrong. A download is empty now, a new file is in Drive's bin. After `Replace` the file has a wrong content, or another device was faster: list again |
 | `LocalFile` | The local file cannot be read or written, for example because the disk is full |
 | `Refused { status }` | Any other refusal, only its number. Google's words are not passed on |

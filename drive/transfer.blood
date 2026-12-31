@@ -134,7 +134,7 @@ priv fn bring(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State
             if there.trashed || there.entry.folder { fail .NotFound }
             // An earlier call has done it, but its answer got lost.
             if there.entry.sha256 == source.sha256 { return there.entry.clone() }
-            if there.entry.sha256 != was { fail .Changed }
+            if !is_known(there, was) { fail .Changed }
             session.id = id.clone()
         }
     }
@@ -146,6 +146,9 @@ priv fn bring(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State
     if session.to is .New { .. } { move_to_bin(site, held, view, calls, call, session.id)? }
     fail .Damaged
 }
+
+/// Whether the content at Google is the one that the caller knows. Without a SHA-256 nobody can say.
+priv fn is_known(there: Item, was: str) -> bool { !there.entry.sha256.is_empty() && there.entry.sha256 == was }
 
 /// Keeps the address only while the account is connected, and nothing after `sign_out`. `disconnect`
 /// and `sign_out` change `view` first and `sessions` afterwards, so nothing comes in behind them.
@@ -253,7 +256,7 @@ priv fn send_piece(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<
     if at is .Some(start) && start < source.size {
         let length = std.num.min(site.piece, source.size - start)
         // Drive has no locks, so this is as late as possible.
-        if start + length == source.size && to is .Replace { id, was } && item_by_id(site, held, view, calls, call, id)?.entry.sha256 != was { fail .Changed }
+        if start + length == source.size && to is .Replace { id, was } && !is_known(item_by_id(site, held, view, calls, call, id)?, was) { fail .Changed }
         request.body = std.sys.Fs.read_exact_at(file, start, length) catch { std.sys.IoError { .. } => fail .LocalFile }
         // After the question and after reading, because both take time.
         check_source(file, source)?

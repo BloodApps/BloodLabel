@@ -455,6 +455,41 @@ test "a file that changes while Google is asked for the last time replaces nothi
     }
 }
 
+test "nothing is replaced when nobody knows what is there" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let first = new_song(600000, 28)?
+                let old = upload(.New { parent: root, name: "song.wav" })?
+                let _ = new_song(500000, 29)?
+                drive_fake.Fake.set(.OnlyMd5 { on: true })
+                let begun = starts()
+                for was in ["", first.clone()] { assert upload_error(.Replace { id: old.id.clone(), was: was.clone() }) == .Some(.Changed) }
+                assert starts() == begun
+                drive_fake.Fake.set(.OnlyMd5 { on: false })
+                // Google forgets the checksum while the content is on its way.
+                drive_fake.Fake.fault("start", .Slow { ms: 300 })
+                let place = Place.Replace { id: old.id.clone(), was: first.clone() }
+                let (error, _) = all {
+                    upload_error(place),
+                    {
+                        while starts() == begun { pause(5) }
+                        drive_fake.Fake.set(.OnlyMd5 { on: true })
+                    }
+                }
+                assert error == .Some(.Changed)
+                let .Some(there) = standing_file("song.wav") else { fail Wrong {} }
+                assert there.sha256 == first
+            }
+        }
+    }
+}
+
 test "replacing keeps the id, and what another device wrote stays" {
     provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
         scope {

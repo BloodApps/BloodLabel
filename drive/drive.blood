@@ -148,7 +148,7 @@ pub enum Place {
     /// A new file in the folder `parent`. Another one with this name there stays.
     New { parent: str, name: str },
     /// New content for the file `id`. `was` is its `Entry.sha256` as the caller knows it: if Google
-    /// has something else by now, nothing is replaced.
+    /// has something else by now, or no SHA-256 for it, nothing is replaced.
     Replace { id: str, was: str },
 }
 
