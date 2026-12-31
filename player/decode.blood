@@ -1,6 +1,6 @@
 namespace player
 
-// Reads the formats that are decoded at once: WAV, FLAC and AIFF. What kind a file is, is read
+// Reads the formats that are decoded at once: WAV, FLAC, AIFF, OGG Vorbis and Opus. What kind a file is, is read
 // from its first bytes and never from its name. MP3 has a reader of its own, see mp3.blood.
 
 /// The sound of a whole file: left and right alternating, at the file's own rate.
@@ -20,13 +20,14 @@ priv fn check_rate(rate: u64) -> u32 fails { Problem } {
     rate.to_u32()
 }
 
-/// The sound of `data` if it is a WAV, FLAC or AIFF file, `.None` for everything else. Refuses a
+/// The sound of `data` if it is a WAV, FLAC, AIFF, OGG or Opus file, `.None` for everything else. Refuses a
 /// song of more than `max_frames` frames before it takes memory for it.
-priv fn decode_clip(data: [u8], max_frames: u64) -> Option<Clip> fails { Problem } {
+priv fn decode_clip(data: [u8], max_frames: u64) -> Option<Clip> needs { Decoder } fails { Problem } {
     if has(data, 0, b"RIFF") { return .Some(decode_wav(data, max_frames)?) }
     let flac_at = after_tag(data)
     if has(data, flac_at, b"fLaC") { return .Some(decode_flac(data[flac_at..], max_frames)?) }
     if has(data, 0, b"FORM") { return .Some(decode_aiff(data, max_frames)?) }
+    if ogg_kind(data) is .Some(kind) { return .Some(decode_ogg(kind, data, max_frames)?) }
     .None
 }
 

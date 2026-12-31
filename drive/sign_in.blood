@@ -1,0 +1,137 @@
+namespace drive
+
+// Sign-in after OAuth 2.1 with PKCE, in the system browser. Google comes back to 127.0.0.1.
+
+priv const PLAIN_SCOPE: str = "openid email profile"
+
+/// Follows one attempt. `view` shows its steps.
+priv fn attempt(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, busy: std.sync.Atomic<bool>, goal: Goal) needs { web.Transport, web.Browser, secrets.Secrets, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let (_, first) = busy.compare_exchange(false, true, .SeqCst, .SeqCst)
+    if !first { fail .AlreadySigningIn }
+    defer busy.store(false, .SeqCst)
+    view.with { mut v =>
+        let number = if v.attempt is .Some(a) { a.number + 1 } else { 1 }
+        v.attempt = .Some(Attempt { number, goal, step: .Starting })
+    }
+    let result = try run_attempt(site, held, view, calls, goal)
+    show_step(view, if result is .Err(why) { Step.Failed { why: why } } else { .Worked })
+    result?
+}
+
+priv fn show_step(view: std.sync.Mutex<State>, step: Step) {
+    view.with { mut v => if v.attempt is .Some(a) { v.attempt = .Some(Attempt { step: step.clone(), ..a.clone() }) } }
+}
+
+priv fn run_attempt(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, goal: Goal) needs { web.Transport, web.Browser, secrets.Secrets, std.sys.Net, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let call = begin(calls, .SignIn)
+    let (client, hint) = held.with { mut h =>
+        look(site, mut h)
+        catch_up(mut h)
+        show(view, h)
+        // A client that Google refused before is tried again: it may be back.
+        let .Ok(c) = h.client.clone() else { fail .NotSetUp }
+        // The number of the account, not its address: other programs can see the address of the page.
+        (c, if h.entry is .Some(e) { e.sub.clone() } else { "" })
+    }
+    let result = try fetch_account(site, view, calls, call, client, goal, if goal == .ConnectDrive { hint } else { "" })
+    held.with { mut h =>
+        // While this waits for the lock, somebody may have signed out.
+        if result is .Ok(_) && is_ended(calls, call) { fail .Stopped }
+        match result {
+            .Ok(new) => {
+                h.refused = .None
+                let kept = try adopt(mut h, new, goal)
+                show(view, h)
+                kept?
+            }
+            .Err(why) => {
+                if why == .NotSetUp { h.refused = .Some(client.clone()) }
+                show(view, h)
+                fail why
+            }
+        }
+    }
+}
+
+/// Everything from the browser to the account with its tokens. Nothing is kept yet.
+priv fn fetch_account(site: Site, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, client: Client, goal: Goal, hint: str) -> Entry needs { web.Transport, web.Browser, std.sys.Net, std.sys.Clock, std.sys.Random } fails { Error } {
+    let listener = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { reuse_addr: false }) catch { _ => fail .Offline }
+    defer std.sys.Net.close_quiet(move listener)
+    let port = std.sys.Net.local_port(listener) catch { _ => fail .Offline }
+    let callback = "http://127.0.0.1:$port/callback"
+    let state = web.random_text() catch { _ => fail .Offline }
+    let verifier = web.random_text() catch { _ => fail .Offline }
+    // Installed apps cannot add a scope later, so connecting asks for everything again.
+    let (scope, prompt) = if goal == .ConnectDrive { ("$PLAIN_SCOPE $DRIVE_SCOPE", "consent") } else { (PLAIN_SCOPE.clone(), "select_account") }
+    let url = "${site.authorize_url}?${web.form([
+        ("client_id", client.id.clone()), ("redirect_uri", callback.clone()), ("response_type", "code"), ("scope", scope),
+        ("code_challenge", web.challenge(verifier)), ("code_challenge_method", "S256"), ("state", state.clone()),
+        ("access_type", "offline"), ("prompt", prompt), ("login_hint", hint.clone()),
+    ])}"
+    if is_ended(calls, call) { fail .Stopped }
+    let opened = web.Browser.open(url)
+    show_step(view, .InBrowser { url, opened })
+    let code = web.wait_for_code(listener, port, web.Expected { state, issuer: site.issuer.clone(), iss_promised: true }, site.callback_ms, { => is_ended(calls, call) }) catch { e => fail callback_failed(e) }
+    show_step(view, .Finishing)
+
+    let values = client_values(client)
+    values.push(("grant_type", "authorization_code"))
+    values.push(("code", code.expose().to_owned()))
+    values.push(("code_verifier", verifier))
+    values.push(("redirect_uri", callback))
+    // A code works once, so this is never repeated.
+    let answer = send(calls, call, post_form(site, site.token_url, values))?
+    let .Some(t) = read_tokens(answer, now_s())? else { fail .SignInRefused }
+
+    let person = send(calls, call, get(site, site.userinfo_url, t.access))?
+    if general_failure(person) is .Some(e) { fail e }
+    if person.status != 200 { fail .SignInRefused }
+    let v = json_of(person)?
+    let sub = text_field(v, "sub")
+    if !is_plain(sub) || sub.len() > 255 { fail .BadAnswer }
+    Entry {
+        sub, name: shown(text_field(v, "name")), email: shown(text_field(v, "email")), client: client.id.clone(),
+        drive: if has_drive(t.scope) { .On } else { .Off }, access: t.access.clone(), refresh: t.refresh.clone(), expires_s: t.expires_s,
+    }
+}
+
+priv fn callback_failed(e: web.CallbackError) -> Error {
+    match e {
+        .NoListener => .Offline,
+        .Refused => .SignInRefused,
+        .TimedOut => .SignInTimedOut,
+        .Stopped => .Stopped,
+    }
+}
+
+/// Keeps the new sign-in as far as it fits to the old one.
+priv fn adopt(mut h: Held, new: Entry, goal: Goal) needs { secrets.Secrets } fails { Error } {
+    catch_up(mut h)
+    let next = new.clone()
+    if h.entry is .Some(old) {
+        if old.sub != new.sub {
+            // Its tokens are not revoked: that would also end them on the user's other devices.
+            if goal == .ConnectDrive { fail .OtherAccount }
+        } else if new.drive == .Off {
+            let before = connection_of(h, old)
+            if before == .On { next = Entry { name: new.name.clone(), email: new.email.clone(), ..old.clone() } }
+            if before == .Ended { next.drive = .Ended }
+        }
+    }
+    let _ = keep(mut h, next)
+    if goal == .ConnectDrive && new.drive == .Off { fail .DriveRefused }
+}
+
+/// A name from Google, safe to show: one line, at most 200 characters, without characters that
+/// control a terminal or turn the direction of writing.
+priv fn shown(text: str) -> str {
+    let line = ""
+    let count: u64 = 0
+    for c in text.chars() {
+        if count == 200 { break }
+        if c == 0x061c || c == 0x200e || c == 0x200f || (c >= 0x202a && c <= 0x202e) || (c >= 0x2066 && c <= 0x2069) { continue }
+        count += 1
+        if c < 32 || (c >= 127 && c < 160) || c == 0x2028 || c == 0x2029 { line.push(" ") } else { std.text.push_char(mut line, c) }
+    }
+    line
+}
