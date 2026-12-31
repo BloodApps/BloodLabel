@@ -19,6 +19,10 @@ pub struct Site {
     priv callback_ms: u32
     // The first wait before something is tried again.
     priv wait_ms: u64
+    // A file goes to Google in pieces of this size, a multiple of 256 KiB.
+    priv piece: u64
+    // A transfer ends when no byte moves for so long.
+    priv idle_s: u32
 }
 
 /// The real Google. `client_files` are the places of the client file, see `client_file`.
@@ -28,7 +32,7 @@ pub fn Site.google(client_files: Vec<str>) -> Site {
         authorize_url: "https://accounts.google.com/o/oauth2/v2/auth", token_url: "https://oauth2.googleapis.com/token",
         revoke_url: "https://oauth2.googleapis.com/revoke", userinfo_url: "https://openidconnect.googleapis.com/v1/userinfo",
         api: "https://www.googleapis.com",
-        connect_ms: 10000, total_ms: 30000, callback_ms: 300000, wait_ms: 1000,
+        connect_ms: 10000, total_ms: 30000, callback_ms: 300000, wait_ms: 1000, piece: 8388608, idle_s: 60,
     }
 }
 
@@ -39,6 +43,6 @@ pub fn Site.local(port: u16, client_files: Vec<str>) -> Site {
         client_files: client_files.clone(), local: true, issuer: server.clone(),
         authorize_url: "$server/o/oauth2/v2/auth", token_url: "$server/token", revoke_url: "$server/revoke",
         userinfo_url: "$server/v1/userinfo", api: server.clone(),
-        connect_ms: 1000, total_ms: 4000, callback_ms: 5000, wait_ms: 10,
+        connect_ms: 1000, total_ms: 4000, callback_ms: 5000, wait_ms: 10, piece: 524288, idle_s: 1,
     }
 }

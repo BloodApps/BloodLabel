@@ -1,8 +1,8 @@
 namespace drive_fake
 
-// A strict stand-in for Google on 127.0.0.1: sign-in and Drive, whose files are in files.blood. Everything in it is
-// invented. It refuses what Google's pages say that Google refuses, so a mistake in `drive` shows
-// up here and not at Google.
+// A strict stand-in for Google on 127.0.0.1: sign-in and Drive, whose files are in files.blood and
+// transfer.blood. Everything in it is invented. It refuses what Google's pages say that Google
+// refuses, so a mistake in `drive` shows up here and not at Google.
 
 /// The client id that this server knows.
 pub const CLIENT_ID: str = "fake-client.example"
@@ -21,6 +21,10 @@ pub enum Fault {
     DropAfter,
     /// Sends half of the answer.
     Cut,
+    /// The connection breaks after so many bytes of the content, in a `piece` or in a `content`.
+    BreakInside { bytes: u64 },
+    /// Takes only so many bytes of a `piece` and says so.
+    TakeOnly { bytes: u64 },
     /// Refuses with this status and Google's short `reason`, without any work.
     Status { code: u16, reason: str, retry_after_s: Option<u32> },
     NotJson,
@@ -45,6 +49,10 @@ pub enum Setting {
     Incomplete { on: bool },
     /// When the app makes the next folder, another device makes the same one at the same moment.
     Rival { older: bool },
+    /// New folders get their name without spaces at the end, as if Google tidied it up.
+    TrimNames { on: bool },
+    /// When the app makes the next folder, its parent goes into the bin at the same moment.
+    BinParent,
     /// Lists do not have what the app has made, as if Google were slow.
     HideNew { on: bool },
     /// Lists also have what is in the bin, as if Google were slow.
@@ -57,10 +65,27 @@ pub enum Setting {
     LoseDrive { on: bool },
     /// What answers call the type of a token, instead of `Bearer`.
     TokenType { name: str },
+    /// No file may be larger than this, as if the Drive were full.
+    Room { bytes: u64 },
+    /// Every upload that is not finished is forgotten.
+    SessionsGone,
+    /// Uploads are sent to this server instead, for example `https://evil.invalid`.
+    SessionsAt { server: str },
+    /// Content is damaged on its way, up and down.
+    Damage { on: bool },
+    /// Google knows only the older MD5 checksum of every file.
+    OnlyMd5 { on: bool },
+    /// Google does not know any checksum yet.
+    NoChecksum { on: bool },
+    /// Downloads always begin at the first byte.
+    NoRanges { on: bool },
+    /// Answers to `Range` name another part than the one that was asked for, and contain it.
+    WrongPart { on: bool },
 }
 
-/// One request that arrived. Tokens and the client secret show up only as `has_token` and `has_secret`.
-pub struct Seen { pub method: str, pub path: str, pub host: str, pub has_token: bool, pub has_secret: bool }
+/// One request that arrived. Tokens and the client secret show up only as `has_token` and
+/// `has_secret`. `media`: a content was asked for. `range` is the header `Range` or `Content-Range`.
+pub struct Seen { pub method: str, pub path: str, pub host: str, pub has_token: bool, pub has_secret: bool, pub media: bool, pub range: str }
 
 /// What the app asked the user for on the consent page.
 @derive(Eq, Show)
@@ -92,8 +117,9 @@ pub shareable service Fake {
     /// The port on 127.0.0.1, for `drive.Site.local`.
     fn port() -> u16
     /// The next request for `on` meets this fault once. `on` is `token`, `revoke`, `userinfo`,
-    /// `about`, `ids` (new ids), `list`, `make` (a folder), `file` (what is known of one file) or
-    /// `change` (the bin).
+    /// `about`, `ids` (new ids), `list`, `make` (a folder), `file` (what is known of one file),
+    /// `change` (the bin), `start` (of an upload), `piece`, `asked` (how much of an upload is there)
+    /// or `content` (a download).
     fn fault(on: str, what: Fault)
     /// Changes how the server behaves from the next request on.
     fn set(what: Setting)
@@ -124,6 +150,8 @@ pub shareable service Fake {
     fn next_caller() -> std.os.Fd from {} fails { std.sys.IoError }
     /// For `serve`: the next job of `visit`.
     fn next_visit() -> Option<(str, Visit)>
+    /// For `serve`: after how many bytes of the body the connection breaks.
+    fn break_at(request: Incoming) -> Option<u64>
     /// For `serve`: does the work of one request.
     fn handle(request: Incoming) -> Reply
     /// For `serve`: where the consent page leads. `None`: it shows an error.
@@ -154,6 +182,7 @@ pub layer Fake.Live: Fake needs { std.sys.Net } fails { std.sys.IoError } {
     fn is_stopped() -> bool { stopped.load(.SeqCst) }
     fn next_caller() -> std.os.Fd fails { std.sys.IoError } { std.sys.Net.accept_nonblocking(listener)? }
     fn next_visit() -> Option<(str, Visit)> { state.with { mut w => (try w.visits.remove(0)).ok() } }
+    fn break_at(request: Incoming) -> Option<u64> { state.with { mut w => break_at(w, request) } }
     fn handle(request: Incoming) -> Reply { state.with { mut w => respond(mut w, request) } }
     fn authorize(url: str, how: Visit) -> Option<str> { state.with { mut w => authorize(mut w, url, how) } }
 }
@@ -184,9 +213,9 @@ pub fn client_file() -> str {
 }
 
 /// Whether `text` has something that must never reach an error, a state or an open file: a token,
-/// a code or the client secret of this server.
+/// a code, the client secret or the address of an upload.
 pub fn shows_secret(text: str) -> bool {
-    for mark in ["fake-access", "fake-refresh", "fake-code", "fake-secret"] {
+    for mark in ["fake-access", "fake-refresh", "fake-code", "fake-secret", "fake-session"] {
         if text.contains(mark) { return true }
     }
     false
@@ -194,19 +223,21 @@ pub fn shows_secret(text: str) -> bool {
 
 // --- The server's memory ---
 
-/// One request, with the names of the headers in lower case.
-pub struct Incoming { pub method: str, pub path: str, pub query: str, pub headers: Vec<(str, str)>, pub body: str }
+/// One request, with the names of the headers in lower case. The body of a piece of an upload is only in `raw`.
+pub struct Incoming { pub method: str, pub path: str, pub query: str, pub headers: Vec<(str, str)>, pub body: str, pub raw: Vec<u8> = [] }
 
 /// One answer. `headers` has a line for each header.
 pub struct Reply {
     pub status: u16
     pub headers: str = ""
     pub body: str = ""
+    /// Content instead of `body`.
+    pub raw: Vec<u8> = []
     pub delay_ms: u64 = 0
     /// Ends the connection without an answer.
     pub drop: bool = false
-    /// Sends only half of the body.
-    pub cut: bool = false
+    /// Sends only so many bytes of the body.
+    pub cut: Option<u64> = .None
 }
 
 priv struct Code { code: str, redirect: str, challenge: str, account: str, scope: str, refresh: bool }
@@ -241,10 +272,22 @@ priv struct World {
     page_size: u64 = 1000
     incomplete: bool = false
     rival: Option<bool> = .None
+    trim_names: bool = false
+    bin_parent: bool = false
     hide_new: bool = false
     show_bin: bool = false
     overlap: bool = false
     bin_fails: bool = false
+    uploads: Vec<Upload> = []
+    uploads_made: u64 = 0
+    room: u64 = 1099511627776
+    // Where the addresses of uploads lead, "" for this server.
+    sessions_at: str = ""
+    damage: bool = false
+    only_md5: bool = false
+    no_checksum: bool = false
+    no_ranges: bool = false
+    wrong_part: bool = false
 }
 
 priv const FIRST_ACCOUNT: str = "fake-account-1"
@@ -265,10 +308,20 @@ priv fn change(mut w: World, what: Setting) {
         .PageSize { files } => w.page_size = files,
         .Incomplete { on } => w.incomplete = on,
         .Rival { older } => w.rival = .Some(older),
+        .TrimNames { on } => w.trim_names = on,
+        .BinParent => w.bin_parent = true,
         .HideNew { on } => w.hide_new = on,
         .ShowBin { on } => w.show_bin = on,
         .Overlap { on } => w.overlap = on,
         .BinFails { on } => w.bin_fails = on,
+        .Room { bytes } => w.room = bytes,
+        .SessionsGone => w.uploads.clear(),
+        .SessionsAt { server } => w.sessions_at = server.clone(),
+        .Damage { on } => w.damage = on,
+        .OnlyMd5 { on } => w.only_md5 = on,
+        .NoChecksum { on } => w.no_checksum = on,
+        .NoRanges { on } => w.no_ranges = on,
+        .WrongPart { on } => w.wrong_part = on,
     }
 }
 
@@ -295,7 +348,14 @@ priv fn refused(status: u16, error: str) -> Reply {
 priv fn place_of(r: Incoming) -> str {
     if r.path == "/drive/v3/files" { return if r.method == "GET" { "list" } else { "make" } }
     if r.path == "/drive/v3/files/generateIds" { return "ids" }
-    if r.path.starts_with("/drive/v3/files/") { return if r.method == "GET" { "file" } else { "change" } }
+    if r.path.starts_with("/drive/v3/files/") {
+        if r.method == "GET" { return if is_media(r) { "content" } else { "file" } }
+        return "change"
+    }
+    if r.path.starts_with(UPLOADS) {
+        if r.method != "PUT" { return "start" }
+        return if header(r, "content-range").starts_with("bytes */") { "asked" } else { "piece" }
+    }
     r.path[(r.path.rfind("/") ?? 0) + 1..r.path.len()].clone()
 }
 
@@ -334,19 +394,30 @@ priv fn take_fault(mut w: World, on: str) -> Option<Fault> {
 // --- Answers ---
 
 priv fn respond(mut w: World, r: Incoming) -> Reply {
+    let on = place_of(r)
     w.seen.push(Seen {
         method: r.method.clone(), path: r.path.clone(), host: header(r, "host"),
         has_token: !header(r, "authorization").is_empty() || r.body.contains("token=fake-"),
-        has_secret: r.body.contains("client_secret="),
+        has_secret: r.body.contains("client_secret="), media: on == "content",
+        range: "${header(r, "range")}${header(r, "content-range")}",
     })
-    let on = place_of(r)
     match take_fault(mut w, on) {
         .None => work(mut w, r),
         .Some(fault) => match fault {
             .Slow { ms } => { let reply = work(mut w, r); reply.delay_ms = ms; reply }
             .DropBefore => Reply { status: 0, drop: true },
             .DropAfter => { let _ = work(mut w, r); Reply { status: 0, drop: true } }
-            .Cut => { let reply = work(mut w, r); reply.cut = true; reply }
+            .Cut => { let reply = work(mut w, r); reply.cut = .Some(reply.body.len() / 2); reply }
+            .BreakInside { bytes } => {
+                let reply = work(mut w, r)
+                if on == "content" { reply.cut = .Some(bytes) } else { reply.drop = true }
+                reply
+            }
+            .TakeOnly { bytes } => {
+                let less = r.clone()
+                less.raw = r.raw[0..std.num.min(bytes, r.raw.len())].to_vec()
+                work(mut w, less)
+            }
             .Status { code, reason, retry_after_s } => {
                 let reply = if on == "token" || on == "revoke" { refused(code, reason) } else { api_refused(code, reason) }
                 if retry_after_s is .Some(s) { reply.headers.push("Retry-After: $s\r\n") }
@@ -368,6 +439,7 @@ priv fn work(mut w: World, r: Incoming) -> Reply {
         if !token.scope.split(" ").contains(DRIVE_SCOPE) { return api_refused(403, "insufficientPermissions") }
         return drive_work(mut w, r)
     }
+    if r.path.starts_with(UPLOADS) { return upload_work(mut w, r) }
     if r.path != "/token" && r.path != "/revoke" { return refused(404, "not found") }
     if r.method != "POST" { return refused(405, "method") }
     if header(r, "content-type") != "application/x-www-form-urlencoded" { return refused(415, "form expected") }
@@ -461,7 +533,19 @@ priv fn revoke(mut w: World, v: Map<str, str>) -> Reply {
 
 // --- The network side ---
 
-priv linear struct Caller { fd: std.os.Fd, got: std.bytes.Bytes, out: std.bytes.Bytes, sent: u64, answered: bool, ready_ns: u64, closing: bool }
+priv linear struct Caller {
+    fd: std.os.Fd
+    got: std.bytes.Bytes
+    // The request without its body, as soon as it is there. `got` has only the body then.
+    head: Option<Incoming>
+    // How much of the body to wait for.
+    wanted: u64
+    out: std.bytes.Bytes
+    sent: u64
+    answered: bool
+    ready_ns: u64
+    closing: bool
+}
 
 /// Answers until `stop`. Run it in a `fork` beside the test.
 pub fn serve() needs { Fake, std.sys.Net, std.sys.Clock } {
@@ -470,7 +554,7 @@ pub fn serve() needs { Fake, std.sys.Net, std.sys.Clock } {
     while !Fake.is_stopped() {
         loop {
             match move (try Fake.next_caller()) {
-                .Ok(fd) => callers.push_linear(Caller { fd: move fd, got: std.bytes.Bytes.new(), out: std.bytes.Bytes.new(), sent: 0, answered: false, ready_ns: 0, closing: false }),
+                .Ok(fd) => callers.push_linear(Caller { fd: move fd, got: std.bytes.Bytes.new(), head: .None, wanted: 0, out: std.bytes.Bytes.new(), sent: 0, answered: false, ready_ns: 0, closing: false }),
                 .Err(_) => break
             }
         }
@@ -507,21 +591,28 @@ priv fn close_callers(move callers: Vec<Caller>) needs { std.sys.Net } { callers
 /// Reads the request, or sends the next piece of the answer.
 priv fn advance(mut c: Caller) needs { Fake, std.sys.Net, std.sys.Clock } {
     if !c.answered {
-        let n = std.sys.Net.recv_upto(c.fd, mut c.got, 65536) catch {
-            std.sys.IoError { kind, .. } => {
-                if kind != .WouldBlock { c.closing = true }
-                return ()
-            }
+        let whole = receive(mut c) catch {
+            std.sys.IoError { .. } => { c.closing = true; return () }
         }
-        if n == 0 { c.closing = true; return () }
-        let .Some(request) = read_request(c.got) else { return () }
+        if !whole { return () }
+        let .Some(head) = c.head else { return () }
+        let request = head.clone()
+        c.got.truncate(c.wanted)
+        if request.path.starts_with(UPLOADS) && request.method == "PUT" {
+            request.raw = std.bytes.Bytes.into_vec(std.mem.take(mut c.got))
+        } else {
+            request.body = std.text.from_utf8_lossy(c.got)
+        }
         let reply = Fake.handle(request)
         c.answered = true
         c.ready_ns = std.sys.Clock.now() + reply.delay_ms * 1000000
         if reply.drop { c.closing = true; return () }
-        c.out.push_str("HTTP/1.1 ${reply.status} Example\r\n${reply.headers}Content-Length: ${reply.body.len()}\r\nConnection: close\r\n\r\n")
-        let whole = reply.body.len()
-        c.out.push_str(reply.body[0..(if reply.cut { whole / 2 } else { whole })])
+        let size = reply.body.len() + reply.raw.len()
+        c.out.push_str("HTTP/1.1 ${reply.status} Example\r\n${reply.headers}Content-Length: $size\r\nConnection: close\r\n\r\n")
+        let end = c.out.len() + std.num.min(reply.cut ?? size, size)
+        c.out.push_str(reply.body)
+        c.out.push_bytes(reply.raw)
+        c.out.truncate(end)
     }
     if std.sys.Clock.now() < c.ready_ns { return () }
     while c.sent < c.out.len() {
@@ -535,28 +626,44 @@ priv fn advance(mut c: Caller) needs { Fake, std.sys.Net, std.sys.Clock } {
     c.closing = true
 }
 
-/// `None` until the whole request is there.
-priv fn read_request(got: std.bytes.Bytes) -> Option<Incoming> {
-    let text = std.text.from_utf8_lossy(got)
+/// Takes what has arrived. `true`: the request is there, or as much of it as this server wants.
+priv fn receive(mut c: Caller) -> bool needs { Fake, std.sys.Net } fails { std.sys.IoError } {
+    while true {
+        if c.head.is_none() && read_head(mut c.got) is .Some(head) {
+            let length = std.num.parse_u64(header(head, "content-length")) ?? 0
+            c.wanted = std.num.min(Fake.break_at(head) ?? length, length)
+            if header(head, "expect") == "100-continue" { std.sys.Net.send(c.fd, "HTTP/1.1 100 Continue\r\n\r\n")? }
+            c.head = .Some(head)
+        }
+        if c.head.is_some() && c.got.len() >= c.wanted { return true }
+        let n = std.sys.Net.recv_upto(c.fd, mut c.got, 1048576) catch {
+            std.sys.IoError { kind: .WouldBlock, .. } => return false,
+            e => fail e,
+        }
+        if n == 0 { c.closing = true; return false }
+    }
+    false
+}
+
+/// Takes the lines before the body out of `got`. `None` until all of them are there.
+priv fn read_head(mut got: std.bytes.Bytes) -> Option<Incoming> {
+    // Only the head can be long before it ends, and no head is longer than this.
+    let text = std.text.from_utf8_lossy(got.view_of()[0..std.num.min(got.len(), 65536)])
     let end = text.find("\r\n\r\n") ?? { return .None }
     let start = text[0..end].clone()
     let lines = start.split("\r\n")
     let words = lines[0].split(" ")
     if words.len() != 3 { return .None }
     let headers: Vec<(str, str)> = []
-    let length: u64 = 0
     for i in 1..lines.len() {
         let colon = lines[i].find(":") ?? continue()
-        let name = std.text.ascii_lower_str(lines[i][0..colon].clone())
-        let value = lines[i][colon + 1..lines[i].len()].trim().clone()
-        if name == "content-length" { length = std.num.parse_u64(value) ?? 0 }
-        headers.push((name, value))
+        headers.push((std.text.ascii_lower_str(lines[i][0..colon].clone()), lines[i][colon + 1..lines[i].len()].trim().clone()))
     }
-    if text.len() < end + 4 + length { return .None }
+    got.consume(end + 4)
     let target = words[1].clone()
     let question = target.find("?") ?? target.len()
     let query = if question < target.len() { target[question + 1..target.len()].clone() } else { "" }
-    .Some(Incoming { method: words[0].clone(), path: target[0..question].clone(), query, headers, body: text[end + 4..text.len()].clone() })
+    .Some(Incoming { method: words[0].clone(), path: target[0..question].clone(), query, headers, body: "" })
 }
 
 /// What the browser does: opens the page, and follows it back to the app.

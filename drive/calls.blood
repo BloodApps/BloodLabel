@@ -84,23 +84,39 @@ priv fn close_requests(open: Vec<(u64, Kind)>) needs { web.Transport } { for o i
 
 /// Sends `request` once and waits for the whole answer.
 priv fn send(calls: std.sync.Mutex<Calls>, call: Call, request: web.Request, max: u64 = MAX_ANSWER) -> web.Answer needs { web.Transport } fails { Error } {
+    let id = open_request(calls, call, request)?
+    defer close_request(calls, id)
+    answer_of(id, max)?
+}
+
+/// Prepares `request` in such a way that this package can end it. `close_request` must follow.
+priv fn open_request(calls: std.sync.Mutex<Calls>, call: Call, request: web.Request) -> u64 needs { web.Transport } fails { Error } {
     // This package ends its requests itself, and `stop` of another package must not lose a renewal.
     let id = web.Transport.open(web.Request { own_stop: true, ..request.clone() }) catch { e => fail transport_failed(e) }
-    defer web.Transport.close(id)
     let begun = calls.with { mut c =>
         let goes_on = !ended_in(c, call)
         if goes_on { c.open.push((id, call.kind)) }
         goes_on
     }
-    if !begun { fail .Stopped }
-    defer calls.with { mut c => c.open = c.open.filter { other => other.0 != id } }
+    if begun { return id }
+    web.Transport.close(id)
+    fail .Stopped
+}
+
+priv fn close_request(calls: std.sync.Mutex<Calls>, id: u64) needs { web.Transport } {
+    calls.with { mut c => c.open = c.open.filter { other => other.0 != id } }
+    web.Transport.close(id)
+}
+
+priv fn answer_of(id: u64, max: u64) -> web.Answer needs { web.Transport } fails { Error } {
     web.whole_answer(id, max) catch {
         web.TooLarge { .. } => fail .BadAnswer,
-        // Somebody has ended this call.
-        web.TransportError.Closed => fail .Stopped,
-        e => fail transport_failed(e),
+        e => fail open_failed(e),
     }
 }
+
+/// What went wrong with a request that was open. Only somebody who ends the call closes it.
+priv fn open_failed(e: web.TransportError) -> Error { if e == .Closed { .Stopped } else { transport_failed(e) } }
 
 priv fn transport_failed(e: web.TransportError) -> Error {
     match e {

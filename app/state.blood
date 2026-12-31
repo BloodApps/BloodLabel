@@ -38,6 +38,10 @@ pub enum Dialog {
     FolderCreate,
     /// Asks before a download credit is spent, see `App.question`.
     Credit,
+    /// The files of the user that become songs, see `App.adding`.
+    AddSongs,
+    /// The path of a sound file, where there is no dialog of the system.
+    FilePath,
 }
 
 /// Whether the bands were read.
@@ -164,6 +168,9 @@ pub enum Msg {
     Row { folder: str, action: controls.RowAction },
     /// The choice between WAV and MP3 of a song.
     Formats { action: controls.ChoiceAction },
+    /// Typing the title of a file that is added, and the menu of its band.
+    SongTitle { ix: u64, change: ui.FieldChange },
+    BandMenu { action: controls.ChoiceAction },
     /// Never sent. It says which part of the picture is which, see `mark`.
     Here { part: Seen },
 }
@@ -255,8 +262,14 @@ pub struct App {
     pub suno: suno.State = .SignedOut { keyring: .None }
     /// A sign-in was asked for and has not ended.
     pub signing: bool = false
-    /// The dialog of the system for a folder is open.
+    /// The dialog of the system for a folder or for files is open.
     pub picking: bool = false
+    /// Files are held over the window, and can be let go there.
+    pub files_over: bool = false
+    /// The files that are being added, while their dialog is open.
+    pub adding: Option<Adding> = .None
+    /// How many `Job.LookInto` have not answered yet.
+    pub looks: u64 = 0
     /// The folder that the question before opening it is about.
     pub picked: str = ""
     /// What the dialog of the system answered while a dialog of the app was open. Its turn comes
@@ -683,6 +696,8 @@ pub fn App.answer(mut s: App, move a: Answer) {
             if stuck { let _ = s.notify(.Warn, s.say(.KeyringStuck)) }
             s.take_suno(move state)
         }
+        .LookedInto { files } => s.take_looked(move files),
+        .Added { added, failed } => s.songs_added(added, move failed),
         .Downloading { song, percent } => s.download_moved(song, percent),
         .CreditNeeded { song, left, again, version, mp3 } => s.credit_needed(song, version, .Asks { left, again, mp3 }),
         .Downloaded { song, about } => s.downloaded(song, about),
@@ -818,7 +833,7 @@ priv fn App.press_suno(mut s: App) {
     s.suno_jobs.push(.SignIn)
 }
 
-priv fn App.open_form(mut s: App, dialog: Dialog, first: Spot) {
+fn App.open_form(mut s: App, dialog: Dialog, first: Spot) {
     if s.dialog is .Some(_) { return }
     s.back = if s.menu { .BandsMenu } else if s.tongues { .LanguageMenu } else { s.focus }
     s.menu = false
@@ -847,10 +862,19 @@ priv fn App.preview(mut s: App, spot: Spot) {
 }
 
 // What the dialog of the system answered. No dialog of the app is open.
-priv fn App.take_picked(mut s: App, move picked: Picked) {
+fn App.take_picked(mut s: App, move picked: Picked) {
     match move picked {
         .Folder { path } => s.take_folder(move path),
+        .Files { paths, left_out } => {
+            if left_out > 0 { let _ = s.notify(.Warn, s.language.fill(.NamesLeftOut, "n", "$left_out")) }
+            s.take_files(move paths)
+        }
         .Nothing => (),
+        .NoFileDialog => {
+            s.path = ui.TextField {}
+            s.path_wrong = false
+            s.open_form(.FilePath, .Path)
+        }
         .Unavailable => {
             s.path = ui.TextField {}
             // A missing folder is not offered again, because Enter would then create it.
@@ -909,6 +933,11 @@ priv fn App.done(mut s: App) {
             s.open_folder(move folder)
         }
         .Some(.Credit) => s.answer_question(true),
+        .Some(.AddSongs) => s.write_songs(),
+        .Some(.FilePath) => match typed_folder(s.path.value, s.home) {
+            .Some(file) => { s.close_dialog(); s.take_files([file]) }
+            .None => { s.path_wrong = true; s.go_to(.Path) }
+        },
         _ => (),
     }
 }
@@ -925,6 +954,8 @@ priv fn App.cancel(mut s: App) {
         .Some(.Writer) => { s.pen.key = ""; s.close_dialog() }
         .Some(.FolderPath) | .Some(.FolderAsk) | .Some(.FolderCreate) => s.close_dialog(),
         .Some(.Credit) => s.answer_question(false),
+        .Some(.AddSongs) => s.stop_adding(),
+        .Some(.FilePath) => s.close_dialog(),
         _ => (),
     }
 }
@@ -950,6 +981,11 @@ priv fn App.act(mut s: App, spot: Spot) {
             s.go_to(.Search)
         }
         .Settings => if !s.setup { s.show(.Settings) },
+        .AddFiles => s.add_files(),
+        .LeaveOut { ix } => if s.dialog is .Some(.AddSongs) { s.leave_out(ix) },
+        .SongOwn { ix } => if s.dialog is .Some(.AddSongs) { s.set_made_with(ix, false) },
+        .SongFl { ix } => if s.dialog is .Some(.AddSongs) { s.set_made_with(ix, true) },
+        .SongBand { ix } => if s.dialog is .Some(.AddSongs) { s.open_band_menu(ix) },
         .Band { ix } | .OpenBand { ix } => if ix < s.bands.len() {
             s.show(.Band { folder: s.bands[ix].folder.clone() })
             // The button is gone with the page, so its band in the side bar gets the focus.
@@ -1049,14 +1085,15 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Escape => {
             s.by_key = true
-            match s.dialog {
+            if s.adding is .Some(a) && a.band_menu is .Some(_) { s.take_band_menu(.Close) }
+            else { match s.dialog {
                 .Some(.Discard) => s.act(.KeepWriting),
                 .Some(_) => s.cancel(),
                 .None => if s.menu { s.menu = false; s.go_to(.BandsMenu) } else if s.tongues { s.tongues = false; s.go_to(.LanguageMenu) }
                     else if s.format_menu is .Some(_) { s.close_formats() }
                     else if s.open_filter is .Some(_) { s.close_filter() }
                     else if s.can_go_back() { s.go_home() },
-            }
+            } }
         }
         .NewBand => { s.by_key = true; s.open_new_band() }
         .OpenSettings => if s.dialog is .None && !s.setup { s.by_key = true; s.show(.Settings); s.go_to(.Settings) },
@@ -1092,6 +1129,8 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Filter { action } => s.take_filter(action),
         .Formats { action } => s.take_format(action),
+        .SongTitle { ix, change } => s.type_title(ix, move change),
+        .BandMenu { action } => s.take_band_menu(action),
         .Row { folder, action } => s.take_row(folder, action),
         .Here { part: _ } => (),
     }

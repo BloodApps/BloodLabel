@@ -20,10 +20,11 @@ Package {
         Dep { name: "theme" }
         Dep { name: "controls", allow_ffi: true }
     ]
-    // portal.c asks the desktop portal for a folder. It loads libdbus at run time.
+    // portal.c asks the desktop portal for a folder. It loads libdbus at run time. drop.c keeps the
+    // files that were dragged onto the window until the app takes them.
     ffi: Ffi {
-        symbols: ["bl_portal_*"]
-        common: Link { c_sources: ["portal.c"] }
+        symbols: ["bl_portal_*", "bl_drop_*"]
+        common: Link { c_sources: ["drop.c", "portal.c"] }
         linux: Link { libs: ["dl", "pthread"] }
     }
 }

@@ -1,0 +1,71 @@
+/// Files dragged onto the window. `ui` with our patch hands them to drop.c, and the loop asks
+/// `Folders` for them after each wait. A dropped file then goes the same way as a chosen one.
+namespace app
+
+/// Whether files that are dragged over the window can be let go here.
+pub fn App.takes_drop(s: App) -> bool {
+    s.has(.AddFiles) && s.can_sign() && s.dialog is .None && !s.picking && !s.finishing
+}
+
+/// Files are held over the window, or no longer. Says whether the picture changes.
+pub fn App.drag_over(mut s: App, over: bool) -> bool {
+    let now = over && s.takes_drop()
+    if now == s.files_over { return false }
+    s.files_over = now
+    true
+}
+
+/// Files were let go on the window. `left_out` counts those whose names the app cannot read.
+pub fn App.drop_files(mut s: App, move paths: Vec<str>, left_out: u64) {
+    s.files_over = false
+    if !s.has(.AddFiles) || !s.can_sign() { return }
+    if !s.takes_drop() {
+        let _ = s.notify(.Warn, s.say(.CloseFirst))
+        return
+    }
+    if s.bands.is_empty() {
+        let _ = s.notify(.Warn, s.say(.NoBandForSong))
+        return
+    }
+    s.take_picked(.Files { paths, left_out })
+}
+
+/// Takes over what was dragged onto the window since the last turn. Says whether the picture has to
+/// be drawn again.
+pub fn take_drop(mut s: App) -> bool needs { Folders } {
+    let changed = s.drag_over(Folders.dragged_over())
+    let .Some((paths, left_out)) = Folders.dropped() else { return changed }
+    s.drop_files(move paths, left_out)
+    true
+}
+
+/// The paths in a dropped list of addresses (`text/uri-list`: one per line, `#` starts a comment),
+/// and how many of them give no path.
+pub fn dropped_files(text: str) -> (Vec<str>, u64) {
+    let addresses: Vec<str> = []
+    for line in text.split("\n") {
+        let address = "$line".trim().clone()
+        if !address.is_empty() && !address.starts_with("#") { addresses.push(address) }
+    }
+    if addresses.is_empty() { return ([], 0) }
+    chosen_files(std.text.join(addresses, "\n"))
+}
+
+/// What shows while files are held over the window.
+pub fn drop_layer(mut v: ui.View<Msg>, s: App) {
+    let l = s.look
+    let pad = l.d.space.l.to_f32()
+    v.stack("drop", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true }) }) { mut v =>
+        v.rect("dark", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, bg: .Some(ink(l.p.bg).with_alpha(0.92)) }) })
+        v.decorative()
+        v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(pad, pad) }) { mut v =>
+            v.col("area", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: l.d.space.m.to_f32(), pad: ui.Insets.xy(pad, pad), style: v.style(ui.Style {
+                overlay: true, border: .Some(ink(l.p.text)), border_w: l.d.line_width.to_f32() * 2.0, radius: l.d.corners.large.to_f32()
+            }) }) { mut v =>
+                write(mut v, s, "title", s.say(.DropHere), .Title, l.p.text)
+                v.describe_heading()
+                write(mut v, s, "line", s.say(.DropLine), .Text, l.p.text)
+            }
+        }
+    }
+}

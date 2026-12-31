@@ -365,9 +365,9 @@ priv fn songs_top(mut v: ui.View<Msg>, s: App, inner: f32) -> bool {
     let on = s.filter.is_on()
     let phone = s.is_phone()
     let line = s.songs_line()
-    header(mut v, s, inner, if phone { "" } else { s.say(.Songs) }, s.say(.SongsTitle), line, if on { .Some((.ClearFilters, .ClearFilters)) } else { .None })
+    header(mut v, s, inner, if phone { "" } else { s.say(.Songs) }, s.say(.SongsTitle), line, if on { .Some((.ClearFilters, .ClearFilters)) } else if all > 0 && s.has(.AddFiles) { .Some((.AddFiles, .AddFiles)) } else { .None })
     if all == 0 {
-        nothing(mut v, s, inner, .NoSongsTitle, .NoSongsLine, false)
+        nothing(mut v, s, inner, .NoSongsTitle, if s.has(.AddFiles) { .NoSongsDropLine } else { .NoSongsLine }, false)
         return false
     }
     controls.filter_bar(mut v, "filters", s.filters(), filter_words(s), l.controls_for(s.say(.SearchSongs), s.less_motion), inner) { move action => .Filter { action } }
@@ -397,6 +397,7 @@ priv fn nothing(mut v: ui.View<Msg>, s: App, wide: f32, title: Text, line: Text,
             let _ = write_lines(mut v, "line", s.say(line), l.font(.Text, s.say(line)), l.p.quiet, text, 3)
             // The header has the button already. It is here, too, where the eye is.
             if clear { button(mut v, s, .ClearFiltersHere, "clear", s.say(.ClearFilters), true) }
+            else if s.has(.AddFiles) { button(mut v, s, .AddFiles, "add", s.say(.AddFiles), true) }
         }
     }
 }

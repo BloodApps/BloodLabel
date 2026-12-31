@@ -30,14 +30,16 @@ test "every command works, and nothing shows a token or the user" {
             defer drive_fake.finish(move server)
             std.sys.write_text("/client.json", drive_fake.client_file())?
             let site = drive.Site.local(drive_fake.Fake.port(), ["/client.json"])
-            let answers: Vec<str> = ["state", "check", "sign-in", "connect", "check", "disconnect here", "connect", "disconnect everywhere", "yes", "sign-out here", "nonsense", "quit", "sign-in"]
+            std.sys.Fs.create_dir("/files")?
+            let answers: Vec<str> = ["state", "check", "sign-in", "connect", "check", "files", "disconnect here", "connect", "disconnect everywhere", "yes", "sign-out here", "nonsense", "quit", "sign-in"]
             provide { drive.Drive.Live(site), Script(answers) } {
-                real("/client.json")
+                real("/client.json", "/files")
                 let shown = Shown.text()
-                for line in ["Nobody is signed in", "Did not work: Error.SignedOut", "Agree in your browser", "Signed in, Drive is Off", "Signed in, Drive is On", "Drive answers", "Google has ended all access"] {
+                for line in ["Nobody is signed in", "Did not work: Error.SignedOut", "Agree in your browser", "Signed in, Drive is Off", "Signed in, Drive is On", "Drive answers", "20 MB went up and came back the same", "Google has ended all access"] {
                     assert shown.contains(line)
                 }
                 assert !drive_fake.shows_secret(shown)
+                assert std.sys.Fs.list("/files")?.is_empty()
                 assert !shown.contains("Example Person") && !shown.contains("example.com")
                 assert drive_fake.Fake.counts() == drive_fake.Counts { sign_ins: 3, renewals: 0, revoked: 1 }
             }
@@ -54,7 +56,7 @@ test "access everywhere is only ended after the typed yes" {
             let site = drive.Site.local(drive_fake.Fake.port(), ["/client.json"])
             let answers: Vec<str> = ["connect", "disconnect everywhere", "y", "sign-out everywhere", "", "check"]
             provide { drive.Drive.Live(site), Script(answers) } {
-                real("/client.json")
+                real("/client.json", "/files")
                 assert drive_fake.Fake.counts().revoked == 0
                 assert Shown.text().contains("Drive answers")
             }
@@ -66,7 +68,7 @@ test "a missing client file is explained with its place" {
     provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
         let site = drive.Site.local(drive_fake.Fake.port(), ["/client.json"])
         provide { drive.Drive.Live(site), Script(["sign-in"]) } {
-            real("/client.json")
+            real("/client.json", "/files")
             assert Shown.text().contains("The client file is Missing: /client.json")
             assert drive_fake.Fake.seen().is_empty()
         }

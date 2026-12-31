@@ -1,6 +1,6 @@
 # The design of the app
 
-How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Sign a new band", the first start and Settings, with the choice of who writes the lyrics, and [All songs](#all-songs) with the Suno link and the download. Nothing writes lyrics yet. Not built yet: the song page, "Create music", "Add a member", adding files and the trash with Undo.
+How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Sign a new band", the first start and Settings, with the choice of who writes the lyrics, and [All songs](#all-songs) with the Suno link and the download. Nothing writes lyrics yet. Adding files has the button, dropping files onto the window and the dialog. Not built yet: the song page, "Create music", "Add a member" and the trash with Undo.
 
 The owner approved the screens on 2026-12-30: roster, empty roster, new band, band page and song page in the [mockups](https://claude.ai/artifact/MMQU17NHLmFcXBWW6aHCzi), and "Create music", "Add a member", Settings and first start in [BloodLabel app screens](https://canva.link/zgy8wk7fzu3ikwv) (both private). The list of all songs and adding files were approved the same day in [the song list screens](https://claude.ai/artifact/NRKV5MuXrjgdRVncfMZLW3) (private), see [All songs](#all-songs). Where they and this page differ, this page wins, see [Differences](#differences-from-the-approved-pictures). Every band, person and song in the pictures is a placeholder: **the app never shows sample data**.
 
@@ -267,8 +267,11 @@ Told without moving the keyboard: every message at the bottom of the window, the
 Files come in with "Add files" or by dropping them onto the window (#114). Nothing goes to the internet, and the originals stay as they are.
 
 - **While files are dragged over the window:** the page is darkened, with a dashed edge in `text`, "Drop here" / "Hier ablegen" and "BloodLabel copies the files. The originals stay where they are, and nothing goes to the internet." / "BloodLabel kopiert die Dateien. Die Originale bleiben, wo sie sind, und nichts geht ins Internet."
+- **Dropped files** go the same way as chosen ones. While a dialog is open, nothing is darkened, and a drop says to close the dialog first. On Linux only: `ui` has no dropped files, so our patch adds them on Wayland and X11 (`ui-patch/files/linux/br_drop.h`), and `app/drop.c` hands them to the app.
 - **Dialog** (700 wide) "Add songs" / "Songs hinzufügen", "Check the title, the band and what the song was made with." / "Prüf Titel, Band und womit der Song gemacht ist." Per file: a title field (from the file, if it has one), format, length and size below it, menus "Band" and "Made with" / "Gemacht mit" ("Own file" / "Eigene Datei" preselected, or "FL Studio"), and a button that leaves the file out. [Cancel] [Add {n} songs] / [Abbrechen] [{n} Songs hinzufügen].
-- **A file that cannot be added** is named in the dialog with the reason, edge `bad`: "{file} is not added: the app cannot play {format} yet. Use WAV or MP3." / "{file} wird nicht hinzugefügt: {format} kann die App noch nicht abspielen. Nimm WAV oder MP3." WAV and MP3 are what the player reads today; #115 decides about other formats.
+- **A file that cannot be added** is named in the dialog with the reason, edge `bad`, for example "{file} is not added: the app cannot play this kind of file. Use WAV, MP3, FLAC, AIFF, OGG or Opus." The other reasons: damaged, over 256 MB (MP3: 64 MB), over 20 minutes, not readable, not written, and a sound that a song of the label holds already.
+- **No band yet:** a message says to sign one first. **No file dialog** (no portal): a dialog asks for the path of one file.
+- A phone has no "Add files" yet.
 
 ### Empty
 

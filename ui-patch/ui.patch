@@ -425,10 +425,120 @@ index 6c3099f..aff6ca8 100644
  UiText  *ui_gpu_text(UiGpu *g);
  bool     ui_gpu_save_png(UiGpu *g, const char *path);
 diff --git a/linux/wayland_linux.c b/linux/wayland_linux.c
-index 669619c..df88ef6 100644
+index 669619c..230f415 100644
 --- a/linux/wayland_linux.c
 +++ b/linux/wayland_linux.c
-@@ -1076,13 +1076,23 @@ static bool ti_copy_str(UiImeBuf *dst, const char *src) {
+@@ -2,6 +2,7 @@
+ // registry binding, seat/keyboard/pointer listeners, wl_output geometry & buffer_scale,
+ // xdg-shell + xdg-decoration, wlr-layer-shell, and optional zwp_text_input_v3 IME.
+ #include "shell_linux.h"
++#include "br_drop.h"
+ 
+ #if UI_LINUX_HAS_SHELL
+ #ifndef UI_LINUX_SHELL_UNITY
+@@ -73,6 +74,7 @@ typedef struct WlClipOffer {
+     char                  mime[WL_CLIP_MIME_CAP];
+     int                   rank;
+     uint64_t              self_token;
++    bool                  br_files; // offers a list of addresses
+ } WlClipOffer;
+ 
+ typedef struct WlClipState {
+@@ -89,6 +91,7 @@ typedef struct WlClipState {
+     char                           sel_mime[WL_CLIP_MIME_CAP];
+     int                            sel_rank;
+     struct wl_data_offer          *dnd_offer;
++    bool                           br_dnd_files;
+     WlClipOffer                    pending_offers[WL_CLIP_PENDING_CAP];
+     uint32_t                       last_serial;
+     bool                           has_serial;
+@@ -355,9 +358,12 @@ static void wl_clip_offer_ev(void *d, struct wl_data_offer *offer, const char *m
+     for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
+         if (cs->pending_offers[i].offer == offer) {
+             if (tok != 0uLL) cs->pending_offers[i].self_token = tok;
+-            else wl_clip_record_mime(
+-                cs->pending_offers[i].mime, WL_CLIP_MIME_CAP, &cs->pending_offers[i].rank, mime
+-            );
++            else {
++                if (strcmp(mime, BR_DROP_MIME) == 0) cs->pending_offers[i].br_files = true;
++                wl_clip_record_mime(
++                    cs->pending_offers[i].mime, WL_CLIP_MIME_CAP, &cs->pending_offers[i].rank, mime
++                );
++            }
+             return;
+         }
+     }
+@@ -414,9 +420,14 @@ static void wl_clip_dd_enter(void *d, struct wl_data_device *dev, uint32_t ser,
+     if (!cs) { if (id) wl_data_offer_destroy(id); return; }
+     if (cs->dnd_offer && cs->dnd_offer != id) wl_data_offer_destroy(cs->dnd_offer);
+     cs->dnd_offer = id;
++    cs->br_dnd_files = false;
+     if (id) {
++        for (uint32_t i = 0u; i < WL_CLIP_PENDING_CAP; i++) {
++            if (cs->pending_offers[i].offer == id) cs->br_dnd_files = cs->pending_offers[i].br_files && br_drop_wanted();
++        }
+         (void)wl_clip_take_pending(cs, id, NULL, NULL, NULL);
+-        wl_data_offer_accept(id, ser, NULL);
++        wl_data_offer_accept(id, ser, cs->br_dnd_files ? BR_DROP_MIME : NULL);
++        if (cs->br_dnd_files) br_drop_hover(1);
+     }
+ }
+ 
+@@ -424,6 +435,8 @@ static void wl_clip_dd_leave(void *d, struct wl_data_device *dev) {
+     (void)dev;
+     WlClipState *cs = (WlClipState *)d;
+     if (cs && cs->dnd_offer) {
++        if (cs->br_dnd_files) br_drop_hover(0);
++        cs->br_dnd_files = false;
+         wl_data_offer_destroy(cs->dnd_offer);
+         cs->dnd_offer = NULL;
+     }
+@@ -431,7 +444,7 @@ static void wl_clip_dd_leave(void *d, struct wl_data_device *dev) {
+ static void wl_clip_dd_motion(void *d, struct wl_data_device *dev, uint32_t tm, wl_fixed_t x, wl_fixed_t y) {
+     (void)d; (void)dev; (void)tm; (void)x; (void)y;
+ }
+-static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) { (void)d; (void)dev; }
++static void wl_clip_dd_drop(void *d, struct wl_data_device *dev);
+ 
+ static void wl_clip_dd_selection(void *d, struct wl_data_device *dev, struct wl_data_offer *id) {
+     (void)dev;
+@@ -684,6 +697,35 @@ static const struct wl_data_source_listener wl_clip_ds_l = {
+     .action = wl_clip_ds_action,
+ };
+ 
++// Reads the dropped list the way the clipboard is read, so a source that does not write cannot hang
++// the window.
++static void wl_clip_dd_drop(void *d, struct wl_data_device *dev) {
++    (void)dev;
++    WlClipState *cs = (WlClipState *)d;
++    if (!cs || !cs->dnd_offer || !cs->br_dnd_files || !cs->owner) return;
++    br_drop_hover(0);
++    cs->br_dnd_files = false;
++    int fds[2];
++    if (pipe(fds) != 0) return;
++    int rfl = fcntl(fds[0], F_GETFL, 0);
++    if (rfl >= 0) (void)fcntl(fds[0], F_SETFL, rfl | O_NONBLOCK);
++    for (int i = 0; i < 2; i++) {
++        int fdfl = fcntl(fds[i], F_GETFD, 0);
++        if (fdfl >= 0) (void)fcntl(fds[i], F_SETFD, fdfl | FD_CLOEXEC);
++    }
++    wl_data_offer_receive(cs->dnd_offer, BR_DROP_MIME, fds[1]);
++    close(fds[1]);
++    // Closes the pipe itself when it fails.
++    if (!wl_clip_flush_receive(cs->owner, fds[0])) return;
++    size_t len = 0u;
++    uint8_t *list = wl_clip_read_fd(fds[0], &len);
++    close(fds[0]);
++    if (list && len <= BR_DROP_MOST) br_drop_files((const char *)list, len);
++    free(list);
++    wl_data_offer_destroy(cs->dnd_offer);
++    cs->dnd_offer = NULL;
++}
++
+ static void wl_clip_ensure_device(LinuxShell *s) {
+     if (!s || !s->wl_seat) return;
+     WlClipState *cs = wl_clip_find(s);
+@@ -1076,13 +1118,23 @@ static bool ti_copy_str(UiImeBuf *dst, const char *src) {
      return ui_ime_buf_set(dst, (const uint8_t *)src, strlen(src));
  }
  
@@ -453,7 +563,7 @@ index 669619c..df88ef6 100644
      ui_linux_ti_clear_pending_locked(s);
      bool had = s->ime_preedit.len > 0u;
      ui_ime_buf_clear(&s->ime_preedit);
-@@ -1777,11 +1787,14 @@ UI_LINUX_INTERNAL uint64_t fill_wayland_display(const LinuxShell *s, UiDisplayMe
+@@ -1777,11 +1829,14 @@ UI_LINUX_INTERNAL uint64_t fill_wayland_display(const LinuxShell *s, UiDisplayMe
  }
  
  #if UI_LINUX_HAS_TEXT_INPUT
@@ -471,7 +581,7 @@ index 669619c..df88ef6 100644
          float cx = isfinite(next.x) ? fminf(fmaxf(next.x * ui_sc, -1000000.0f), 1000000.0f) : 0.0f;
          float cy = isfinite(next.y) ? fminf(fmaxf(next.y * ui_sc, -1000000.0f), 1000000.0f) : 0.0f;
          float cw_in = (isfinite(next.w) && next.w > 0.0f) ? next.w : 1.0f;
-@@ -1794,9 +1807,17 @@ UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor ne
+@@ -1794,9 +1849,17 @@ UI_LINUX_INTERNAL uint64_t wayland_sync_ime_cursor(LinuxShell *s, UiImeCursor ne
          );
      } else {
          zwp_text_input_v3_disable(s->ti);
@@ -606,19 +716,21 @@ index e131f42..1051e27 100644
      if (cacheable) {
          ui_measure_width_store(
 diff --git a/linux/x11_linux.c b/linux/x11_linux.c
-index bd563c0..81d1cbf 100644
+index bd563c0..a876445 100644
 --- a/linux/x11_linux.c
 +++ b/linux/x11_linux.c
-@@ -10,6 +10,8 @@ UI_LINUX_DEP_LIB("xcb-randr");
+@@ -10,6 +10,10 @@ UI_LINUX_DEP_LIB("xcb-randr");
  #endif
  #endif
  
 +#include "br_xim.h"
++#include "br_drop.h"
++#include "br_xdnd.h"
 +
  // Pure X11 key repeat classification (no xcb types) so the host and the unit test share one rule:
  // X11 reports repeats as a release immediately followed by a press with the same keycode and time.
  static inline bool x11_repeat_consume_press(
-@@ -1382,7 +1384,7 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
+@@ -1382,7 +1386,7 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
          x11_keymap_refresh(s, s->x11_min_kc, (uint8_t)(s->x11_max_kc - s->x11_min_kc + 1u), false);
          x11_keymap_refresh_mods(s);
      }
@@ -627,7 +739,15 @@ index bd563c0..81d1cbf 100644
      if (!s->no_key) ev_mask |= XCB_EVENT_MASK_KEY_PRESS | XCB_EVENT_MASK_KEY_RELEASE | XCB_EVENT_MASK_FOCUS_CHANGE;
      if (!s->ignores_mouse) {
          ev_mask |= XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE
-@@ -1437,6 +1439,7 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
+@@ -1406,6 +1410,7 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
+     s->net_above = intern(s->xcb, "_NET_WM_STATE_ABOVE");
+     s->net_workarea = intern(s->xcb, "_NET_WORKAREA");
+     s->wm_state = intern(s->xcb, "WM_STATE");
++    br_xdnd_open(s->xcb, s->xwin);
+     X11ClipState *cs = x11_clip_acquire(s);
+     if (cs) {
+         xcb_atom_t clip_atom = intern(s->xcb, "CLIPBOARD");
+@@ -1437,6 +1442,7 @@ UI_LINUX_INTERNAL bool open_x11(LinuxShell *s) {
          (void)x11_write_wm_state_prop(s, states);
      }
      x11_set_identity(s);
@@ -635,7 +755,7 @@ index bd563c0..81d1cbf 100644
      if (ui_shell_core_is_visible(&s->core)) {
          xcb_void_cookie_t mc = xcb_map_window(s->xcb, s->xwin);
          s->x11_map_seq = (uint32_t)mc.sequence;
-@@ -1483,13 +1486,53 @@ static inline bool x11_button_code(uint8_t detail, uint32_t *out) {
+@@ -1483,15 +1489,56 @@ static inline bool x11_button_code(uint8_t detail, uint32_t *out) {
      }
  }
  
@@ -689,8 +809,21 @@ index bd563c0..81d1cbf 100644
 +        br_x11_watch(s, ev);
          if (type == XCB_CLIENT_MESSAGE) {
              const xcb_client_message_event_t *cm = (const xcb_client_message_event_t *)ev;
++            br_xdnd_message(s->xcb, cm);
              if (s->wm_protocols != XCB_ATOM_NONE && s->wm_delete != XCB_ATOM_NONE
-@@ -1926,6 +1969,7 @@ UI_LINUX_INTERNAL void teardown_x11(LinuxShell *s) {
+                 && cm->type == s->wm_protocols && cm->data.data32[0] == s->wm_delete) {
+                 ui_linux_push(s, (HostEvent){ .kind = EV_QUIT, .t_ns = mono_ns() });
+@@ -1601,7 +1648,8 @@ UI_LINUX_INTERNAL void pump_x11(LinuxShell *s) {
+             x11_clip_handle_request(s, cs, (const xcb_selection_request_event_t *)ev);
+         } else if (type == XCB_SELECTION_NOTIFY) {
+             const xcb_selection_notify_event_t *sn = (const xcb_selection_notify_event_t *)ev;
+-            if (cs && cs->reading && sn->selection == cs->atom_clipboard && sn->requestor == s->xwin && sn->target == cs->read_target) {
++            if (br_xdnd_selection(s->xcb, sn)) {
++            } else if (cs && cs->reading && sn->selection == cs->atom_clipboard && sn->requestor == s->xwin && sn->target == cs->read_target) {
+                 if (sn->property == XCB_ATOM_NONE) {
+                     cs->read_done = true;
+                     cs->read_ok = false;
+@@ -1926,6 +1974,7 @@ UI_LINUX_INTERNAL void teardown_x11(LinuxShell *s) {
              if (s->x11_cursors[i] != XCB_CURSOR_NONE) xcb_free_cursor(s->xcb, s->x11_cursors[i]);
          }
          if (s->x11_cursor_font != (xcb_font_t)XCB_NONE) xcb_close_font(s->xcb, s->x11_cursor_font);

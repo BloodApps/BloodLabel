@@ -9,7 +9,7 @@ It ships empty: no artists, songs, keys or account data come with it. Your data 
 **State:** early development, no release yet.
 
 - **Works:** the first start and the settings with the sign-in to Suno, signing bands and seeing them in your roster, and a list of songs that plays them and can download the ones from Suno. Downloading has only been tested against a fake Suno.
-- **Not yet:** adding solo artists or band members, making a song, writing lyrics or adding your own sound files in the app. A new label therefore has no songs to list. The rest is planned, see [docs/architecture.md](docs/architecture.md).
+- **Not yet:** adding solo artists or band members, and making a song or writing lyrics in the app. The rest is planned, see [docs/architecture.md](docs/architecture.md).
 
 BloodLabel is written in [Blood](https://blood-lang.org/) ([source](https://github.com/anomalyco/blood)). Another language is also called Blood (`jkindrix/blood`), and its documentation does not apply here. Blood is early pre-alpha, so the version is pinned in `workspace.blood`.
 
@@ -34,7 +34,7 @@ build/bin/app
 
 The first start asks where your label lives. It suggests `BloodLabel` in your music folder. `build/bin/app --folder FOLDER` opens another one. Your choices are kept in `bloodlabel/settings.json` in your config folder (`~/.config`), and no key or token is in that file.
 
-To sign in to Suno, the app also needs `libcurl4t64 libsecret-1-0 xdg-utils` (Arch: `curl libsecret xdg-utils`). OGG and Opus files are played with `libvorbisfile3` and `libopusfile0` (Arch: `libvorbis opusfile`). The dialog for choosing a folder comes from the desktop portal (`xdg-desktop-portal`). Without it, you type the path.
+To sign in to Suno, the app also needs `libcurl4t64 libsecret-1-0 xdg-utils` (Arch: `curl libsecret xdg-utils`). OGG and Opus files are played with `libvorbisfile3` and `libopusfile0` (Arch: `libvorbis opusfile`). The dialogs for choosing a folder or sound files come from the desktop portal (`xdg-desktop-portal`). Without it, you type the path.
 
 ## Android test build
 

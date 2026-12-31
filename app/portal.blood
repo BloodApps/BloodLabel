@@ -1,45 +1,107 @@
-/// Asks the system for a folder. `ui` has no file dialog on Linux, so this goes to the desktop
+/// Asks the system for a folder or for files. `ui` has no file dialog on Linux, so this goes to the desktop
 /// portal; where there is none, the app shows a field for the path instead.
 namespace app
 
 /// The C side, in portal.c. `pick` waits until the dialog is closed.
 pub shareable extern service PortalNative {
-    /// The length of the address written into `out`, -1 when the user chose none, -2 without a portal.
-    fn pick(title: [u8], mut out: [u8]) -> i64 = "bl_portal_pick"
+    /// Asks for one folder, or with `files` for several files. Writes their addresses into `out`,
+    /// one per line, and answers their length, -1 when the user chose none, -2 without a portal.
+    fn pick(files: u8, title: [u8], mut out: [u8]) -> i64 = "bl_portal_pick"
     /// Ends an open dialog, and every later one at once.
     fn stop() = "bl_portal_stop"
+    /// How long the list of dropped addresses is that waits.
+    fn waiting() -> i64 = "bl_drop_waiting"
+    /// The addresses of files dropped onto the window, once. Answers their length, 0 without any.
+    fn dropped(mut out: [u8]) -> i64 = "bl_drop_take"
+    /// Whether files are held over the window.
+    fn dragged_over() -> u8 = "bl_drop_over"
 }
 
-/// How a request for a folder ended.
+/// How a request for a folder or for files ended.
 @derive(Eq, Show)
 pub enum Picked {
     Folder { path: str },
+    /// `left_out` counts the chosen files whose names the app cannot read.
+    Files { paths: Vec<str>, left_out: u64 },
     /// The user closed the dialog.
     Nothing,
-    /// There is no portal.
+    /// There is no portal for a folder.
     Unavailable,
+    /// There is no portal for files.
+    NoFileDialog,
 }
 
-/// The dialog of the system for choosing a folder.
+/// The dialog of the system for choosing a folder or files.
 pub shareable service Folders {
     /// Waits until the user chose, so call it from a task of its own.
     fn pick(title: str) -> Picked
+    /// The same for several files.
+    fn pick_files(title: str) -> Picked
     /// Ends a dialog that is open, and every later one at once. For closing the app.
     fn stop()
+    /// Files that were dropped onto the window since the last call, as `chosen_files` gives them.
+    fn dropped() -> Option<(Vec<str>, u64)>
+    /// Whether files are held over the window.
+    fn dragged_over() -> bool
 }
 
 /// Uses the desktop portal of Linux.
 pub layer Folders.Portal: Folders needs { PortalNative } {
     fn pick(title: str) -> Picked {
-        let out = Vec.filled<u8>(8192, 0)
-        let length = PortalNative.pick(std.bytes.of_str(title).view_of(), mut out.items.slice_mut(0, out.len()))
-        if length == -1 { return .Nothing }
-        if length < 0 || length.to_u64() > out.len() { return .Unavailable }
-        let uri: Option<str> = try std.text.from_utf8_slice(out.view_of()[0..length.to_u64()])
-        if folder_of(uri ?? "") is .Some(path) { .Folder { path } } else { .Unavailable }
+        match portal_addresses(false, title) {
+            .Ok(address) => if folder_of(address) is .Some(path) { .Folder { path } } else { .Unavailable },
+            .Err(code) => if code == -1 { .Nothing } else { .Unavailable },
+        }
+    }
+
+    fn pick_files(title: str) -> Picked {
+        match portal_addresses(true, title) {
+            .Ok(addresses) => {
+                let (paths, left_out) = chosen_files(addresses)
+                .Files { paths, left_out }
+            }
+            .Err(code) => if code == -1 { .Nothing } else { .NoFileDialog },
+        }
     }
 
     fn stop() { PortalNative.stop() }
+
+    fn dropped() -> Option<(Vec<str>, u64)> {
+        let waiting = PortalNative.waiting()
+        // Most turns have no drop, and need no room for one.
+        if waiting <= 0 { return .None }
+        let out = Vec.filled<u8>(waiting.to_u64(), 0)
+        let length = PortalNative.dropped(mut out.items.slice_mut(0, out.len()))
+        if length <= 0 || length.to_u64() > out.len() { return .None }
+        let text: Option<str> = try std.text.from_utf8_slice(out.view_of()[0..length.to_u64()])
+        .Some(dropped_files(text ?? ""))
+    }
+
+    fn dragged_over() -> bool { PortalNative.dragged_over() != 0 }
+}
+
+// Room for the addresses of many files.
+priv const ADDRESSES: u64 = 1 << 20
+
+// The addresses that the portal answered, or the code of `PortalNative.pick`.
+priv fn portal_addresses(files: bool, title: str) -> Result<str, i64> needs { PortalNative } {
+    let out = Vec.filled<u8>(ADDRESSES, 0)
+    let length = PortalNative.pick(if files { 1 } else { 0 }, std.bytes.of_str(title).view_of(), mut out.items.slice_mut(0, out.len()))
+    if length == -1 { return .Err(-1) }
+    if length < 0 || length.to_u64() > out.len() { return .Err(-2) }
+    let text: Option<str> = try std.text.from_utf8_slice(out.view_of()[0..length.to_u64()])
+    .Ok(text ?? "")
+}
+
+/// The paths of the `file://` addresses in `text`, one per line, and how many of the lines give no
+/// path: not on this computer, or a name that is not UTF-8.
+pub fn chosen_files(text: str) -> (Vec<str>, u64) {
+    let paths: Vec<str> = []
+    let left_out: u64 = 0
+    for line in text.split("\n") {
+        if folder_of("$line") is .Some(path) { paths.push(path) } else { left_out += 1 }
+    }
+    (paths, left_out)
 }
 
 /// The path of a `file://` address, or `None` for any other address.
@@ -76,6 +138,7 @@ priv fn hex(b: u8) -> Option<u8> {
 @derive(Eq, Show)
 pub enum FolderJob {
     Pick { title: str },
+    PickFiles { title: str },
     Quit,
 }
 
@@ -85,6 +148,7 @@ pub fn folder_work(jobs: std.sync.Channel<FolderJob>, answers: std.sync.Channel<
         let .Ok(job) = try jobs.recv() else { return }
         match move job {
             .Pick { title } => { let _ = answers.try_send(.Picked { picked: Folders.pick(title) }) }
+            .PickFiles { title } => { let _ = answers.try_send(.Picked { picked: Folders.pick_files(title) }) }
             .Quit => return,
         }
     }
