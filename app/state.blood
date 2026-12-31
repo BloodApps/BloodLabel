@@ -562,6 +562,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.bands = move bands
             s.forget_gone_band()
             s.tidy_loads()
+            s.leave_gone_format()
             s.label = .Ready
             s.known = true
             if unreadable > 0 && unreadable != s.told_unreadable { let _ = s.notify(.Warn, s.language.count(.UnreadableOne, .UnreadableMany, unreadable)) }
@@ -617,6 +618,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .Downloading { song, percent } => s.download_moved(song, percent),
         .CreditNeeded { song, left, again, version, mp3 } => s.credit_needed(song, version, .Asks { left, again, mp3 }),
         .Downloaded { song, about } => s.downloaded(song, about),
+        .Arrived { song, about } => s.sound_arrived(song, about),
         .DownloadFailed { song, problem } => s.download_failed(song, problem),
         .NotOpened => { let _ = s.notify(.Warn, s.say(.BrowserNotOpened)) }
         .SwitchFailed => {
@@ -1028,6 +1030,15 @@ priv fn App.drop_menu(mut s: App) {
     s.go_to(.AllSongs)
 }
 
+// The label can have changed so that a row has no choice of a format any more: the keyboard goes
+// to the button of that row.
+priv fn App.leave_gone_format(mut s: App) {
+    if s.focus is .SongFormat { ix } {
+        let places = s.shown_songs()
+        if !(ix < places.len() && s.has_format(places[ix])) { s.go_to(.Song { ix }) }
+    }
+}
+
 // A band that is filtered for and is not there any more would hide every song.
 priv fn App.forget_gone_band(mut s: App) {
     let .Some(folder) = s.filter.band.clone() else { return }
@@ -1109,7 +1120,7 @@ priv fn App.take_row(mut s: App, folder: str, action: controls.RowAction) {
             // The song or its sound is gone since the picture.
             let .Some((path, title, band)) = found else { return }
             if action is .Pause { s.orders.push(.Pause) }
-            else if s.deck.path == path && s.deck.state is .Paused { s.orders.push(.Resume) }
+            else if (s.deck.path == path || s.on_deck(folder)) && s.deck.state is .Paused { s.orders.push(.Resume) }
             else { s.orders.push(.Play { path, title, band }) }
         }
         // The ring of a download that runs: there is nothing to do.

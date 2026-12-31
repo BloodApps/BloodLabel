@@ -75,6 +75,9 @@ pub enum Answer {
     CreditNeeded { song: str, left: Option<u64>, again: bool, version: str, mp3: bool },
     /// The sound of the song is in the label now, and `about` is how the song is.
     Downloaded { song: str, about: library.About },
+    /// A file that had been kept is in the label now, and `about` is how the song is. The download
+    /// that was asked for goes on.
+    Arrived { song: str, about: library.About },
     DownloadFailed { song: str, problem: DownloadProblem },
     /// No browser started for the page that was to be shown.
     NotOpened,

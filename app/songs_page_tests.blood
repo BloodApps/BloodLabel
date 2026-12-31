@@ -962,3 +962,98 @@ test "the choice of a format goes away with its song, and a failed switch is sai
     d.turn(mut s)
     assert s.format_menu is .None
 }
+
+test "the row stays the current song when its format changes while it plays" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    s.deck = Deck { state: .Playing, title: "Paper Boats", path: "$PAPER/song.wav", loaded_ms: 9000 }
+    s.answer(.Downloaded { song: PAPER, about: with_both("song.mp3", .Mp3) })
+    d.turn(mut s)
+    assert row_of(s, 0).sound == .Playing
+    d.click(mut s, .Song { ix: 0 })
+    assert s.orders == [Order.Pause]
+    s.orders = []
+    s.deck.state = .Paused
+    d.turn(mut s)
+    d.click(mut s, .Song { ix: 0 })
+    assert s.orders == [Order.Resume]
+}
+
+test "choosing a format that is here takes the failed one off the row" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .SongFormat { ix: 0 })
+    d.click(mut s, .FormatItem { ix: 1 })
+    s.answer(.DownloadFailed { song: PAPER, problem: .NeedsPlan })
+    d.turn(mut s)
+    assert row_of(s, 0).warn
+    d.click(mut s, .SongFormat { ix: 0 })
+    d.click(mut s, .FormatItem { ix: 0 })
+    d.turn(mut s)
+    assert !row_of(s, 0).warn && row_of(s, 0).subtitle == "Copper Lanterns · Draft"
+}
+
+test "the keyboard is not lost when the choice of a format or its button goes away" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .SongFormat { ix: 0 })
+    s.answer(.Missing)
+    d.turn(mut s)
+    assert s.format_menu is .None && s.focus == .AllSongs
+
+    // The label is read again, and the sound of the song was deleted by hand.
+    let other = from_suno(.English)
+    let again = on_songs(mut other, WINDOW)
+    again.focus_on(mut other, .SongFormat { ix: 0 })
+    let fresh = from_suno(.English)
+    fresh.bands[0].songs[0].about.sound = .None
+    fresh.bands[0].songs[0].about.formats = []
+    let bands = std.mem.replace(mut fresh.bands, [])
+    other.answer(.Bands { bands, unreadable: 0, songs: 0 })
+    again.turn(mut other)
+    assert other.focus == .Song { ix: 0 }
+}
+
+test "the question offers no format whose file is here already" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .SongFormat { ix: 0 })
+    d.click(mut s, .FormatItem { ix: 1 })
+    s.answer(.CreditNeeded { song: PAPER, left: .Some(3), again: false, version: "v0", mp3: true })
+    d.turn(mut s)
+    assert s.dialog == .Some(.Credit)
+    assert s.id_of(.Format { ix: 0 }) is .None && s.id_of(.Format { ix: 1 }) is .None
+    // Tab goes between the two answers only.
+    d.key(mut s, .Tab)
+    assert s.focus == .Done
+    d.key(mut s, .Tab)
+    assert s.focus == .Cancel
+}
+
+test "a saved file shows in its row while the asked format still comes" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .Song { ix: 1 })
+    d.click(mut s, .FormatItem { ix: 1 })
+    s.answer(.Arrived { song: SLOW, about: arrived() })
+    d.turn(mut s)
+    assert row_of(s, 1).sound == .Ready && row_of(s, 1).subtitle == "Downloading MP3, 0 %"
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(3), again: false, version: "v1", mp3: true })
+    d.turn(mut s)
+    assert s.dialog == .Some(.Credit)
+}
+
+test "a question that is asked anew keeps MP3" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    d.click(mut s, .SongFormat { ix: 0 })
+    d.click(mut s, .FormatItem { ix: 1 })
+    d.fetch(mut s, 1)
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(2), again: false, version: "v1", mp3: false })
+    s.answer(.CreditNeeded { song: PAPER, left: .Some(2), again: false, version: "v0", mp3: true })
+    d.turn(mut s)
+    s.suno_jobs = []
+    d.click(mut s, .Done)
+    d.turn(mut s)
+    assert s.suno_jobs == [.Download { job: .Get { label: "/l", song: SLOW, format: .Wav, yes: true, version: "v1" } }, picked(.Mp3)]
+}

@@ -403,11 +403,13 @@ pub fn credit_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
             let _ = write_lines(mut v, "text", text, l.font(.Text, text), l.p.bad, wide, 4)
         }
     }
-    v.col("as", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
-        write(mut v, s, "label", s.say(.CreditAs), .Label, l.p.text)
-        v.row("formats", ui.Box { gap: l.d.space.s.to_f32() }) { mut v =>
-            chip(mut v, s, .Format { ix: 0 }, "wav", "WAV", !q.mp3)
-            chip(mut v, s, .Format { ix: 1 }, "mp3", "MP3", q.mp3)
+    if s.asks_format(q.song) {
+        v.col("as", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+            write(mut v, s, "label", s.say(.CreditAs), .Label, l.p.text)
+            v.row("formats", ui.Box { gap: l.d.space.s.to_f32() }) { mut v =>
+                chip(mut v, s, .Format { ix: 0 }, "wav", "WAV", !q.mp3)
+                chip(mut v, s, .Format { ix: 1 }, "mp3", "MP3", q.mp3)
+            }
         }
     }
     dialog_buttons(mut v, s, s.say(.Download), pad)

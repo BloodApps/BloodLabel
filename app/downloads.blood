@@ -147,12 +147,25 @@ priv fn App.spot_after(s: App, spot: Spot, song: str) -> Spot {
     if s.filter.missing { .Missing } else { .Search }
 }
 
-/// The sound of the song is in the label now.
+/// The sound of the song is in the label now, and its download is over.
 pub fn App.downloaded(mut s: App, song: str, about: library.About) {
-    // The rows count from the top: the keyboard is put back on the song it was on.
+    // The rows count from the top: the keyboard is put back on the song it was on. Found before the
+    // load goes, because a failed row can be all that kept its song in a filtered list.
     let held = s.song_at(s.focus)
     let back = s.song_at(s.back)
     s.loads.retain(|load| load.song != song)
+    s.take_about(song, about, held, back)
+}
+
+/// A file of the song is in the label now, and the download that was asked for goes on.
+pub fn App.sound_arrived(mut s: App, song: str, about: library.About) {
+    let held = s.song_at(s.focus)
+    let back = s.song_at(s.back)
+    s.take_about(song, about, held, back)
+}
+
+// Takes over how the song is now. `held` and `back` are the songs that the keyboard was on.
+priv fn App.take_about(mut s: App, song: str, about: library.About, held: Option<str>, back: Option<str>) {
     for b in 0..s.bands.len() {
         for t in 0..s.bands[b].songs.len() {
             if s.bands[b].songs[t].folder == song { s.bands[b].songs[t].about = about.clone() }

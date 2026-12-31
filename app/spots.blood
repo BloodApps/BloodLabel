@@ -220,8 +220,8 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             return out
         }
         .Some(.Credit) => {
-            let format: u64 = if s.question is .Some(q) && q.mp3 { 1 } else { 0 }
-            for spot in [Spot.Format { ix: format }, Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
+            if s.question is .Some(q) && s.asks_format(q.song) { out.push(Halt { zone: .Above, spot: .Format { ix: if q.mp3 { 1 } else { 0 } } }) }
+            for spot in [Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
             return out
         }
         .None => (),

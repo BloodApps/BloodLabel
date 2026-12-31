@@ -593,7 +593,9 @@ test "a kept file of the other format is saved, and the asked one comes, too" {
                 suno.Suno.sign_in()?
                 let song = label_with_song(label)?
                 std.sys.Fs.write("$song/.unsaved-song-1", suno_fake.wav_bytes().view_of().to_vec())?
-                assert arrived_as(downloaded([get_mp3(label, song)]), song, "song.mp3")
+                let done = ends(downloaded([get_mp3(label, song)]))
+                assert done.len() == 2 && done[0] is .Arrived { song: _, about: _ }
+                assert done[1] is .Downloaded { song: _, about } && about.sound is .Some(sound) && sound.path == "$song/song.mp3"
                 assert std.sys.Fs.read("$song/song.wav")?.view_of() == suno_fake.wav_bytes().view_of()
                 assert !std.sys.Fs.exists("$song/.unsaved-song-1")?
             }
@@ -618,5 +620,73 @@ test "switching the format of a song that lost a file says that it failed" {
         std.sys.Fs.remove("$folder/song.wav")?
         assert switch_sound(label, folder, .Wav) == .SwitchFailed
         assert switch_sound(label, "$label/nowhere", .Wav) == .SwitchFailed
+    }
+}
+
+test "the note about a credit stays while the file it was for has not come" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                // A yes for the MP3 may have cost a credit, and no MP3 came.
+                std.sys.Fs.write("$song/.credit-song-1", std.bytes.of_str("mp3").view_of().to_vec())?
+                // Neither saving the WAV nor asking for it again says anything about that yes.
+                assert arrived_as(downloaded([get(label, song)]), song, "song.wav")
+                assert std.sys.Fs.exists("$song/.credit-song-1")?
+                assert arrived_as(downloaded([get(label, song)]), song, "song.wav")
+                assert std.sys.Fs.exists("$song/.credit-song-1")?
+                // With the MP3 here the doubt is over.
+                assert arrived_as(downloaded([get_mp3(label, song)]), song, "song.mp3")
+                assert !std.sys.Fs.exists("$song/.credit-song-1")?
+            }
+        }
+    }
+}
+
+test "a kept file is told at once, also when the asked format then needs a credit" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                std.sys.Fs.write("$song/.unsaved-song-1", suno_fake.wav_bytes().view_of().to_vec())?
+                suno_fake.Fake.set(.SongNeedsCredit { on: true })
+                let done = ends(downloaded([get_mp3(label, song)]))
+                assert done.len() == 2 && done[0] is .Arrived { song: of, about } && of == song && about.formats == [.Wav]
+                assert done[1] is .CreditNeeded { song: _, left: _, again: _, version: _, mp3: _ }
+                assert confirmed() == 0
+            }
+        }
+    }
+}
+
+test "the job that switches formats uses the other file" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                assert arrived_as(downloaded([get(label, song)]), song, "song.wav")
+                assert arrived_as(downloaded([get_mp3(label, song)]), song, "song.mp3")
+                let answers: Vec<Answer> = [perform(.UseSound { folder: label.clone(), song: song.clone(), format: .Wav })]
+                assert arrived_as(answers, song, "song.wav")
+            }
+        }
     }
 }
