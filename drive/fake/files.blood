@@ -22,6 +22,8 @@ pub enum Change {
     Rename { name: str },
     Move { parent: str },
     Bin,
+    /// Takes it back out of the bin.
+    Restore,
     /// Gone for good, also from the bin.
     Destroy,
 }
@@ -42,6 +44,8 @@ priv struct File {
     mime: str
     root: bool
     foreign: bool
+    // The app itself has made it.
+    ours: bool = false
     trashed: bool
     created_s: i64
     modified: str
@@ -81,6 +85,7 @@ priv fn change_stored(mut w: World, id: str, how: Change) {
         .Rename { name } => w.files[i].name = name.clone(),
         .Move { parent } => w.files[i].parent = parent.clone(),
         .Bin => w.files[i].trashed = true,
+        .Restore => w.files[i].trashed = false,
         .Destroy => w.files = w.files.filter { f => f.id != id },
     }
 }
@@ -142,7 +147,7 @@ priv fn drive_work(mut w: World, r: Incoming) -> Reply {
     if r.method == "GET" { return json_reply(200, metadata(w, i)) }
     // Nothing else is changed without content. A DELETE is a mistake of the app.
     if r.method != "PATCH" || !is_json(r) || r.body != "{\"trashed\":true}" { return api_refused(400, "invalid") }
-    w.files[i].trashed = true
+    if !w.bin_fails { w.files[i].trashed = true }
     json_reply(200, metadata(w, i))
 }
 
@@ -163,10 +168,11 @@ priv fn list(w: World, query: Map<str, str>) -> Reply {
     }
     let found: Vec<str> = []
     for i in 0..w.files.len() {
-        if !w.files[i].foreign && fits(w, i, conditions) { found.push(metadata(w, i)) }
+        if !w.files[i].foreign && !(w.hide_new && w.files[i].ours) && fits(w, i, conditions) { found.push(metadata(w, i)) }
     }
     let end = std.num.min(from + std.num.min(limit, w.page_size), found.len())
     let page: Vec<str> = []
+    if w.overlap && from > 0 { page.push(found[from - 1].clone()) }
     for i in from..end { page.push(found[i].clone()) }
     let next = if end < found.len() { "\"nextPageToken\":\"fake-page-$end\"," } else { "" }
     json_reply(200, "{$next\"incompleteSearch\":${w.incomplete},\"files\":[${std.text.join(page, ",")}]}")
@@ -218,6 +224,7 @@ priv fn finish_new(mut w: World, id: str, new: NewFile) -> Reply {
     let made = add_file(mut w, new)
     let .Some(i) = place_in(w, made) else { return api_refused(500, "internal") }
     w.files[i].id = id.clone()
+    w.files[i].ours = true
     w.ids = w.ids.filter { other => other != id }
     json_reply(200, metadata(w, i))
 }
@@ -229,11 +236,12 @@ priv enum Condition { Name { is: str }, Mime { is: str }, In { parent: str }, Ma
 priv fn fits(w: World, i: u64, conditions: Vec<Condition>) -> bool {
     for c in conditions {
         let right = match c {
-            .Name { is } => w.files[i].name == is,
+            // Google does not say whether capital letters count. This is the worse case for the app.
+            .Name { is } => std.text.ascii_lower_str(w.files[i].name) == std.text.ascii_lower_str(is),
             .Mime { is } => w.files[i].mime == is,
             .In { parent } => w.files[i].parent == parent,
             .Mark { key, value } => w.files[i].root && key == "bloodlabel" && value == "root",
-            .Trashed { is } => in_bin(w, w.files[i].id) == is,
+            .Trashed { is } => w.show_bin || in_bin(w, w.files[i].id) == is,
         }
         if !right { return false }
     }

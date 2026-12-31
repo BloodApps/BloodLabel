@@ -45,6 +45,14 @@ pub enum Setting {
     Incomplete { on: bool },
     /// When the app makes the next folder, another device makes the same one at the same moment.
     Rival { older: bool },
+    /// Lists do not have what the app has made, as if Google were slow.
+    HideNew { on: bool },
+    /// Lists also have what is in the bin, as if Google were slow.
+    ShowBin { on: bool },
+    /// Every page but the first begins with the last file of the page before.
+    Overlap { on: bool },
+    /// Google says yes to the bin and moves nothing there.
+    BinFails { on: bool },
     /// Renewed tokens do not include Drive any more.
     LoseDrive { on: bool },
     /// What answers call the type of a token, instead of `Bearer`.
@@ -233,6 +241,10 @@ priv struct World {
     page_size: u64 = 1000
     incomplete: bool = false
     rival: Option<bool> = .None
+    hide_new: bool = false
+    show_bin: bool = false
+    overlap: bool = false
+    bin_fails: bool = false
 }
 
 priv const FIRST_ACCOUNT: str = "fake-account-1"
@@ -253,6 +265,10 @@ priv fn change(mut w: World, what: Setting) {
         .PageSize { files } => w.page_size = files,
         .Incomplete { on } => w.incomplete = on,
         .Rival { older } => w.rival = .Some(older),
+        .HideNew { on } => w.hide_new = on,
+        .ShowBin { on } => w.show_bin = on,
+        .Overlap { on } => w.overlap = on,
+        .BinFails { on } => w.bin_fails = on,
     }
 }
 

@@ -147,11 +147,11 @@ priv fn forget(mut h: Held) -> Option<secrets.Error> needs { secrets.Secrets } {
 }
 
 /// Reads the client file and the keyring as they are now.
-priv fn read_again(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>) needs { secrets.Secrets, std.sys.Fs } {
+priv fn read_again(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>) needs { web.Transport, secrets.Secrets, std.sys.Fs } {
     held.with { mut h =>
         look(site, mut h)
         catch_up(mut h)
-        show(view, h)
+        show(view, calls, h)
     }
 }
 
@@ -174,10 +174,20 @@ priv fn access_of(h: Held) -> Access {
     .SignedIn { account: Account { name: e.name.clone(), email: e.email.clone(), id: e.sub.clone() }, drive: connection_of(h, e), kept: h.kept }
 }
 
-priv fn show(view: std.sync.Mutex<State>, h: Held) {
+/// Also ends the work that still runs for another account. Every change of the account comes by here.
+priv fn show(view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, h: Held) needs { web.Transport } {
     let access = access_of(h)
-    view.with { mut v => v.access = access.clone() }
+    let id = account_id(access)
+    let before = view.with { mut v =>
+        let before = account_id(v.access)
+        v.access = access.clone()
+        before
+    }
+    if !before.is_empty() && before != id { end_for_account(calls) }
 }
+
+/// Nothing when nobody is signed in.
+priv fn account_id(access: Access) -> str { if access is .SignedIn { account, .. } { account.id.clone() } else { "" } }
 
 // --- Tokens ---
 
@@ -217,7 +227,7 @@ priv fn drive_token(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex
     held.with { mut h =>
         look(site, mut h)
         let result = try token_or_new(site, mut h, calls, call, failed)
-        show(view, h)
+        show(view, calls, h)
         result?
     }
 }

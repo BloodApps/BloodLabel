@@ -187,11 +187,25 @@ priv fn new_id(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<Stat
     id
 }
 
+/// Google lets an app make something in a folder that lies in the bin, where nobody would find it.
+priv fn check_parent(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, parent: str) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let there = item_by_id(site, held, view, calls, call, parent)?
+    if there.trashed || !there.entry.folder { fail .NotFound }
+}
+
+/// The folders `name` in `parent`, or all app folders when `parent` is empty. Google does not
+/// promise that its question for a name distinguishes `KISS` from `Kiss`, so the answer is checked.
+priv fn matching(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, parent: str, name: str) -> Vec<Item> needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let place = if parent.is_empty() { ROOT_QUERY.clone() } else { "name = '${in_quotes(name)}' and '$parent' in parents" }
+    let found = search(site, held, view, calls, call, "$place and mimeType = '$FOLDER_TYPE'")?
+    found.filter { i => if parent.is_empty() { i.root } else { i.entry.folder && i.entry.name == name && i.entry.parent == parent } }
+}
+
 /// The folder `name` in `parent`, or the app folder when `parent` is empty.
 priv fn find_or_make(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, parent: str, name: str) -> Folder needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
-    let place = if parent.is_empty() { ROOT_QUERY.clone() } else { "name = '${in_quotes(name)}' and '$parent' in parents" }
-    let query = "$place and mimeType = '$FOLDER_TYPE'"
-    if oldest(search(site, held, view, calls, call, query)?) is .Some(there) { return Folder { id: there.entry.id.clone(), made: false } }
+    let there = matching(site, held, view, calls, call, parent, name)?
+    if parent.is_empty() && there.len() > 1 { fail .SeveralAppFolders }
+    if oldest(there) is .Some(there) { return Folder { id: there.entry.id.clone(), made: false } }
     let id = new_id(site, held, view, calls, call)?
     let rest = if parent.is_empty() { "\"appProperties\":{\"bloodlabel\":\"root\"}" } else { "\"parents\":[\"$parent\"]" }
     let answer = ask_drive(site, held, view, calls, call, Ask {
@@ -202,7 +216,7 @@ priv fn find_or_make(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mute
     if answer.status != 200 && answer.status != 409 { fail drive_refusal(answer) }
     let ours = item_by_id(site, held, view, calls, call, id)?
     // Another device may have made the same folder at the same time. All of them take the oldest.
-    let candidates = search(site, held, view, calls, call, query)?
+    let candidates = matching(site, held, view, calls, call, parent, name)?
     candidates.push(ours)
     let .Some(first) = oldest(candidates) else { fail .BadAnswer }
     if first.entry.id == id { return Folder { id, made: true } }
@@ -213,7 +227,11 @@ priv fn find_or_make(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mute
 
 priv fn list_all(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call) -> Vec<Entry> needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
     let items = search(site, held, view, calls, call, "")?
-    let .Some(root) = oldest(items.filter { i => i.root }) else { fail .NotFound }
+    let roots = items.filter { i => i.root }
+    if roots.is_empty() { fail .NotFound }
+    // With one of them, everything in the other would look deleted.
+    if roots.len() > 1 { fail .SeveralAppFolders }
+    let root = roots[0]
     // The places in `items` of what lies in each folder.
     let inside: Map<str, Vec<u64>> = Map.new()
     for i in 0..items.len() {
@@ -236,6 +254,12 @@ priv fn list_all(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<St
         }
     }
     result
+}
+
+/// The same for the user of this package, who must not lose the whole label with one call.
+priv fn bin_entry(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, id: str) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    if item_by_id(site, held, view, calls, call, id)?.root { fail .NotAllowed }
+    move_to_bin(site, held, view, calls, call, id)?
 }
 
 priv fn move_to_bin(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, id: str) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {

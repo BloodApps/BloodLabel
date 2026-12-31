@@ -8,6 +8,8 @@ priv struct Calls {
     stops: u64
     sign_in_stops: u64
     work_stops: u64
+    // Counted up when nobody or somebody else is signed in, which ends the work for the account before.
+    accounts: u64
     // Requests that are open now, with the kind of their call.
     open: Vec<(u64, Kind)>
 }
@@ -25,21 +27,24 @@ priv enum Kind {
 
 /// One call of a function of `Drive`.
 @derive(Copy)
-priv struct Call { kind: Kind, stops: u64, sign_in_stops: u64, work_stops: u64 }
+priv struct Call { kind: Kind, stops: u64, sign_in_stops: u64, work_stops: u64, accounts: u64 }
 
 priv const MAX_ANSWER: u64 = 1048576
 
-priv fn new_calls() -> std.sync.Mutex<Calls> { std.sync.Mutex.new(Calls { stops: 0, sign_in_stops: 0, work_stops: 0, open: [] }) }
+priv fn new_calls() -> std.sync.Mutex<Calls> { std.sync.Mutex.new(Calls { stops: 0, sign_in_stops: 0, work_stops: 0, accounts: 0, open: [] }) }
 
 priv fn begin(calls: std.sync.Mutex<Calls>, kind: Kind) -> Call {
-    calls.with { mut c => Call { kind, stops: c.stops, sign_in_stops: c.sign_in_stops, work_stops: c.work_stops } }
+    calls.with { mut c => Call { kind, stops: c.stops, sign_in_stops: c.sign_in_stops, work_stops: c.work_stops, accounts: c.accounts } }
 }
+
+/// The same call, for the account that is signed in now.
+priv fn for_new_account(calls: std.sync.Mutex<Calls>, call: Call) -> Call { calls.with { mut c => Call { accounts: c.accounts, ..call } } }
 
 /// Whether somebody has ended `call`.
 priv fn is_ended(calls: std.sync.Mutex<Calls>, call: Call) -> bool { calls.with { mut c => ended_in(c, call) } }
 
 priv fn ended_in(c: Calls, call: Call) -> bool {
-    c.stops != call.stops || (call.kind == .SignIn && c.sign_in_stops != call.sign_in_stops) || (call.kind == .Work && c.work_stops != call.work_stops)
+    c.stops != call.stops || (call.kind == .SignIn && c.sign_in_stops != call.sign_in_stops) || (call.kind == .Work && (c.work_stops != call.work_stops || c.accounts != call.accounts))
 }
 
 /// Ends every call.
@@ -64,6 +69,14 @@ priv fn end_for_parting(calls: std.sync.Mutex<Calls>) needs { web.Transport } {
         c.sign_in_stops += 1
         c.work_stops += 1
         c.open.filter { o => o.1 != .Revocation }
+    })
+}
+
+/// Ends the work for an account that is not signed in any more.
+priv fn end_for_account(calls: std.sync.Mutex<Calls>) needs { web.Transport } {
+    close_requests(calls.with { mut c =>
+        c.accounts += 1
+        c.open.filter { o => o.1 == .Work }
     })
 }
 

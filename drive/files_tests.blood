@@ -88,6 +88,123 @@ test "folders are found by name and parent, whatever the name is" {
     }
 }
 
+test "capital letters make another folder" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let kiss = Drive.folder(root, "Kiss")?
+                let band = Drive.folder(root, "KISS")?
+                assert band.made && band.id != kiss.id
+                assert Drive.folder(root, "Kiss")? == Folder { id: kiss.id.clone(), made: false }
+                assert Drive.folder(root, "KISS")? == Folder { id: band.id.clone(), made: false }
+            }
+        }
+    }
+}
+
+test "two app folders are told, and never look like deleted files" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let old = Drive.app_folder()?.id
+                let _ = add("old.wav", old, false)
+                drive_fake.Fake.change_file(old, .Bin)
+                let new = Drive.app_folder()?
+                assert new.made && new.id != old
+                let _ = add("new.wav", new.id, false)
+                assert names()? == ["new.wav"]
+                drive_fake.Fake.change_file(old, .Restore)
+                assert list_error() == .Some(.SeveralAppFolders)
+                assert (try Drive.app_folder()).err() == .Some(.SeveralAppFolders)
+                // One that is a part of another is no exception.
+                drive_fake.Fake.change_file(old, .Move { parent: new.id.clone() })
+                assert list_error() == .Some(.SeveralAppFolders)
+                drive_fake.Fake.change_file(old, .Bin)
+                assert names()? == ["new.wav"]
+                assert Drive.app_folder()? == Folder { id: new.id.clone(), made: false }
+            }
+        }
+    }
+}
+
+test "nothing is made in a folder that is in the bin, or in a file" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let songs = Drive.folder(root, "Songs")?.id
+                let deep = Drive.folder(songs, "Deep")?.id
+                let song = add("song.wav", root, false)
+                Drive.bin(songs)?
+                let count = drive_fake.Fake.files().len()
+                for parent in [songs, deep, song] { assert (try Drive.folder(parent, "a")).err() == .Some(.NotFound) }
+                assert drive_fake.Fake.files().len() == count
+            }
+        }
+    }
+}
+
+test "the app folder does not go into the bin" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                assert (try Drive.bin(root)).err() == .Some(.NotAllowed)
+                assert Drive.list()? == []
+                // Google's answer counts, not that there was one.
+                let song = add("song.wav", root, false)
+                drive_fake.Fake.set(.BinFails { on: true })
+                assert (try Drive.bin(song)).err() == .Some(.BadAnswer)
+                assert names()? == ["song.wav"]
+            }
+        }
+    }
+}
+
+test "a list that Google has not brought up to date" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                // The new folder is not in any list yet.
+                drive_fake.Fake.set(.HideNew { on: true })
+                let root = Drive.app_folder()?
+                assert root.made
+                assert Drive.folder(root.id, "Songs")?.made
+                drive_fake.Fake.set(.HideNew { on: false })
+                let gone = add("gone.wav", root.id, false)
+                let _ = add("song.wav", root.id, false)
+                drive_fake.Fake.change_file(gone, .Bin)
+                drive_fake.Fake.set(.ShowBin { on: true })
+                assert names()? == ["Songs", "song.wav"]
+                drive_fake.Fake.set(.PageSize { files: 1 })
+                drive_fake.Fake.set(.Overlap { on: true })
+                assert names()? == ["Songs", "song.wav"]
+            }
+        }
+    }
+}
+
 test "a folder is made once, also when the answer gets lost" {
     provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
         scope {

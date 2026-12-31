@@ -27,7 +27,7 @@ priv fn run_attempt(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex
     let (client, hint) = held.with { mut h =>
         look(site, mut h)
         catch_up(mut h)
-        show(view, h)
+        show(view, calls, h)
         // A client that Google refused before is tried again: it may be back.
         let .Ok(c) = h.client.clone() else { fail .NotSetUp }
         // The number of the account, not its address: other programs can see the address of the page.
@@ -41,12 +41,12 @@ priv fn run_attempt(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex
             .Ok(new) => {
                 h.refused = .None
                 let kept = try adopt(mut h, new, goal)
-                show(view, h)
+                show(view, calls, h)
                 kept?
             }
             .Err(why) => {
                 if why == .NotSetUp { h.refused = .Some(client.clone()) }
-                show(view, h)
+                show(view, calls, h)
                 fail why
             }
         }

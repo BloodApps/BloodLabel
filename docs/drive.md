@@ -68,10 +68,10 @@ A program provides `{ web.Curl, web.Browser.System, secrets.Host, drive.Drive.Li
 | `check()` | Reads the keyring again, asks Drive whether the connection still works, and renews the token if needed |
 | `disconnect(reach)` | Ends the connection to Drive and stays signed in |
 | `sign_out(reach)` | Forgets the account, too |
-| `app_folder()` | Finds the folder `BloodLabel` by its mark, or makes it |
-| `folder(parent, name)` | Finds a folder in another one, or makes it |
-| `list()` | Everything below the app folder, whole or not at all. `NotFound`: there is no app folder |
-| `bin(id)` | Moves a file or a folder to Drive's bin, where Google keeps it for 30 days |
+| `app_folder()` | Finds the folder `BloodLabel` by its mark, or makes it. `SeveralAppFolders`: there is more than one |
+| `folder(parent, name)` | Finds a folder in another one by its exact name, or makes it. `NotFound`: the other one is missing or in the bin |
+| `list()` | Everything below the app folder, whole or not at all. `NotFound`: there is no app folder. `SeveralAppFolders`: there is more than one |
+| `bin(id)` | Moves a file or a folder to Drive's bin, where Google keeps it for 30 days. Not the app folder: `NotAllowed` |
 | `stop_sign_in()` | Ends a sign-in, whether it waits for the user or for Google |
 | `stop()` | Ends every waiting call of this package, for closing the app |
 
@@ -84,9 +84,10 @@ Everything but `state` and the two `stop` functions waits, so call it in a backg
 | `DriveRefused`, `OtherAccount` | Signed in, but the box for Drive was unticked; `connect` came back with another account, nothing changed |
 | `NoLibrary`, `Offline`, `Tls`, `TimedOut`, `Lost`, `Stopped`, `BadAnswer`, `Server { status }` | As in `suno` |
 | `RateLimited { wait_s }` | Too many calls, also after waiting |
-| `NotAllowed` | Google refuses although Drive is connected, for example because the project has no Drive API |
+| `NotAllowed` | Google refuses although Drive is connected, for example because the project has no Drive API. Also when the app folder should go into the bin |
 | `DriveFull` | `storageQuotaExceeded` |
 | `NotFound` | 404: there is no such file, or the app may not see it |
+| `SeveralAppFolders` | More than one folder has the mark. If it does not pass by itself, the user has to move all but one into the bin |
 | `Refused { status }` | Any other refusal, only its number. Google's words are not passed on |
 
 No value contains a token, a code or a session address. `Show` prints neither the account nor `InBrowser.url`. That address contains the client id, `state` and `login_hint`: show it, do not log it.
@@ -146,7 +147,7 @@ Once, by whoever runs the app or passes it on (#134). Google's pages were read, 
 | `disconnect` | Forgets the tokens here and keeps the account. Google is not asked | The same, then revokes |
 | `sign_out` | Forgets tokens and account here | The same, then revokes |
 
-Staying signed in needs no token: only Drive uses one, and `Everywhere` needs one to revoke. The tokens are gone here before Google is asked, so an app that closes during a slow answer is still signed out at its next start. If `Everywhere` cannot reach Google, `revoked` is false: the app then points to the user's Google account. Any answer to the revocation other than 200 also gives `revoked: false`, even "already invalid". Both functions end a waiting sign-in, too, so that it cannot sign in again afterwards, and every other call of this package except another revocation: those fail with `Stopped`, and nobody has to wait for a slow renewal. Files in Drive stay in all cases. A cancelled sign-in and `OtherAccount` do not revoke either, for the same reason.
+Staying signed in needs no token: only Drive uses one, and `Everywhere` needs one to revoke. The tokens are gone here before Google is asked, so an app that closes during a slow answer is still signed out at its next start. If `Everywhere` cannot reach Google, `revoked` is false: the app then points to the user's Google account. Any answer to the revocation other than 200 also gives `revoked: false`, even "already invalid". Both functions end a waiting sign-in, too, so that it cannot sign in again afterwards, and every other call of this package except another revocation: those fail with `Stopped`, and nobody has to wait for a slow renewal. Work for an account also ends when another one signs in, here or in a second copy of the app. Files in Drive stay in all cases. A cancelled sign-in and `OtherAccount` do not revoke either, for the same reason.
 
 ## Token storage
 
@@ -162,7 +163,10 @@ If the keyring is locked during `sign_out`, the entry stays there and `Parted.ke
 
 ## Files in Drive
 
-- **Folders:** the app folder carries `appProperties` `bloodlabel=root` and is found by that, so the user may rename or move it. Names are not unique in Drive, so two devices could make it at the same time: after making one the package looks again, uses the oldest and puts its own empty one into the bin. `folder` does the same with name and parent. `made: true` tells the sync that the folder is new, so an empty list then does not mean that everything was deleted.
+- **Folders:** the app folder carries `appProperties` `bloodlabel=root` and is found by that, so the user may rename or move it. Names are not unique in Drive, so two devices could make it at the same time: after making one the package looks again, uses the oldest and puts its own empty one into the bin. `folder` does the same with name and parent. Google does not promise that its question for a name distinguishes `KISS` from `Kiss`, so the answers are compared again. Google also makes folders in a folder that is in the bin, so the parent is looked at first.
+- **More than one app folder**, because the user took an older one out of the bin or two devices are making it right now: `app_folder` and `list` fail with `SeveralAppFolders`. With one of the two, everything in the other would look deleted, and a union would have two files for one path. The app asks the user to move one into the bin.
+- **What the sync (#138) must remember:** the id of the app folder that it synced last. Any other id is a new, empty Drive for it: nothing was deleted there, and everything goes up. `made` is only a hint. It is also false when another device made the folder a moment ago, or an earlier call that failed afterwards, and then an empty list does not mean that everything was deleted.
+- **Bin:** a folder takes along everything in it, also what `list` cannot show, for example files that the user put there without the app. The app folder itself is refused.
 - **Making something without doubles:** the id is [asked for first](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/generateIds) and sent along. After a lost answer the same request is sent again, and 409 means that it had worked.
 - **List:** one query over all files the app may see (`trashed = false`, [1000 per page](https://developers.google.com/workspace/drive/api/reference/rest/v3/files/list)), then the tree is built from `parents`. A failed page or `incompleteSearch` fails the whole call, because a partial list would look like deletions. Documents of Google itself have no content and are left out. A file that the user moved into a folder which the app did not make is missing, too, because the app may not see that folder: the sync (#138) must not simply take a missing file for a deleted one.
 - **Upload (planned):** always [resumable](https://developers.google.com/workspace/drive/api/guides/manage-uploads). SHA-256 of the file, POST (new) or PATCH (replace) for a session address, then pieces of 8 MiB (a multiple of 256 KiB) read with `std.sys.Fs.read_at`. After every piece the `Range` of the 308 says where to go on, never our own count. After a broken connection `Content-Range: bytes */<size>` asks how far Google is. At the end Google's checksum must equal ours. `Replace` checks `was` before the first and before the last piece; Drive has no locking, so a small gap stays, and Google keeps the older content as a revision for a while. The file keeps its local `modifiedTime`. Tried with 220 MB and a local server: the content arrived whole, with 34 MB of memory at the peak.
@@ -183,7 +187,7 @@ If the keyring is locked during `sign_out`, the entry stays there and `Parted.ke
 - **Broken connections:** before the work, after the work without an answer, in the middle of an answer, silence.
 - **Refused and expired tokens:** short life, expired at once, `invalid_grant` because everything was revoked, `invalid_client`, no `refresh_token` in the answer. Any status with a reason, for example 401, 429 or 503.
 - **Strange answers:** no JSON, too large, redirect, `incompleteSearch`.
-- **Other devices and the user:** `add` and `change_file` put, rename, move and bin files; `Rival` makes the same folder at the same moment.
+- **Other devices and the user:** `add` and `change_file` put, rename, move and bin files; `Rival` makes the same folder at the same moment. Lists can be late (`HideNew`, `ShowBin`) and pages can overlap. Questions for a name ignore capital letters.
 
 `seen()` lists the requests with `has_token` and `has_secret` only, so that a failing test prints neither. Tests check that no error, state or file outside the keyring contains one.
 
@@ -208,7 +212,7 @@ Also a break in the middle of a sent piece, less kept than was sent (a smaller `
 | Client id or secret in the repository | The file lies outside it. `.gitignore` knows `client_secret*.json` and `google-client*.json`, the pre-push hook the form of the secret, and `check.sh` searches for the form of client ids |
 | Names or ids from Drive lead out of a folder | Ids may have only letters, digits, `-` and `_`. Names are data: the sync must check them before it uses one as a file name |
 | The wrong account is connected and mixes two libraries | `login_hint`, comparison of `sub`, `OtherAccount` |
-| A bug deletes the user's files | No DELETE in `http.c`; bin only; whole lists only; `made`. Planned: `was` |
+| A bug deletes the user's files | No DELETE in `http.c`; bin only; whole lists only; `SeveralAppFolders`; the app folder cannot go into the bin; the sync remembers the id of the app folder. Planned: `was` |
 
 **Not protected:** the address that opens the browser, with `state`, the client id and `login_hint`, is in the list of processes, which other users of the computer can read. Whoever reads it during a sign-in can end it, or make it finish with another account, but gets no tokens of the user. `connect` refuses another account when somebody is signed in; otherwise the app must show which account it is. A program of the same user can read an open keyring, the app's memory and the client file. Blood's SHA-256 is not audited: here it is used for PKCE and against damage, not against an attacker. Files in Drive are readable by Google. Someone with the client file can make an app that calls itself BloodLabel, but gets no access without the user's consent.
 

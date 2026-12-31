@@ -44,6 +44,10 @@ pub enum Error {
     DriveFull,
     /// Drive has no such file or folder, or BloodLabel may not see it.
     NotFound,
+    /// More than one folder has the mark of the app folder, for example because the user took an older
+    /// one back out of Drive's bin, or because two devices make it right now. Nobody can say which one
+    /// counts. If it does not pass by itself, the user has to move all but one into the bin.
+    SeveralAppFolders,
     /// Google does not take the request, for another reason than those above.
     Refused { status: u16 },
 }
@@ -134,7 +138,8 @@ pub struct Entry {
 @derive(Eq, Show)
 pub struct Folder {
     pub id: str
-    /// It is new. Then an empty list does not mean that somebody has deleted everything.
+    /// This call has made it. Only a hint: false does not mean that the folder was in use before.
+    /// Another device may have made it a moment ago, or an earlier call that failed afterwards.
     pub made: bool
 }
 
@@ -177,14 +182,21 @@ pub shareable service Drive {
     fn check() fails { Error }
     /// Finds the folder `BloodLabel`, also when the user has renamed or moved it, or makes it. This
     /// and the functions below try again for about half a minute when the connection breaks or
-    /// Google has trouble.
+    /// Google has trouble. Fails with `SeveralAppFolders` instead of choosing one.
+    ///
+    /// For a sync: remember the id of the folder that was synced last. Another id is a new Drive for
+    /// the sync, where nothing is missing or deleted, whatever `made` says.
     fn app_folder() -> Folder fails { Error }
-    /// Finds the folder `name` in the folder `parent`, or makes it. Of several it takes the oldest.
+    /// Finds the folder with exactly this `name` in the folder `parent`, or makes it. Of several it
+    /// takes the oldest. `NotFound`: there is no `parent`, or it is in the bin.
     fn folder(parent: str, name: str) -> Folder fails { Error }
     /// Everything below the app folder, without the bin and in no special order. The list is whole
-    /// or it fails. `NotFound` means that there is no app folder.
+    /// or it fails. `NotFound` means that there is no app folder, `SeveralAppFolders` that there are
+    /// several.
     fn list() -> Vec<Entry> fails { Error }
-    /// Moves a file, or a folder with everything in it, to Drive's bin. Google keeps it there for 30 days.
+    /// Moves a file or a folder to Drive's bin. Google keeps it there for 30 days. A folder takes
+    /// along everything in it, also what `list` cannot show, such as files that the user has put
+    /// there without the app. The app folder itself is refused with `NotAllowed`.
     fn bin(id: str) fails { Error }
     /// Ends the connection to Drive. The account stays signed in, and the files stay in Drive. Every
     /// other call that is waiting ends with `Stopped`, a `sign_in` too; only a revocation goes on.
@@ -207,26 +219,28 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
 
     fn state() -> State { view.with { mut v => v.clone() } }
 
-    fn load() { read_again(site, held, view) }
+    fn load() { read_again(site, held, view, calls) }
 
     fn sign_in() fails { Error } { attempt(site, held, view, calls, busy, .SignIn)? }
     fn connect() fails { Error } { attempt(site, held, view, calls, busy, .ConnectDrive)? }
     fn check() fails { Error } {
         // Before the keyring is read, so that a `stop` in that time still counts.
         let call = begin(calls, .Work)
-        read_again(site, held, view)
-        let answer = ask_once(site, held, view, calls, call, Ask { url: "${site.api}/drive/v3/about?fields=kind" })?
+        read_again(site, held, view, calls)
+        // Reading may have found another account.
+        let answer = ask_once(site, held, view, calls, for_new_account(calls, call), Ask { url: "${site.api}/drive/v3/about?fields=kind" })?
         if answer.status != 200 { fail drive_refusal(answer) }
         let _ = json_of(answer)?
     }
 
     fn app_folder() -> Folder fails { Error } { find_or_make(site, held, view, calls, begin(calls, .Work), "", APP_FOLDER)? }
     fn folder(parent: str, name: str) -> Folder fails { Error } {
-        if !is_id(parent) { fail .NotFound }
-        find_or_make(site, held, view, calls, begin(calls, .Work), parent, name)?
+        let call = begin(calls, .Work)
+        check_parent(site, held, view, calls, call, parent)?
+        find_or_make(site, held, view, calls, call, parent, name)?
     }
     fn list() -> Vec<Entry> fails { Error } { list_all(site, held, view, calls, begin(calls, .Work))? }
-    fn bin(id: str) fails { Error } { move_to_bin(site, held, view, calls, begin(calls, .Work), id)? }
+    fn bin(id: str) fails { Error } { bin_entry(site, held, view, calls, begin(calls, .Work), id)? }
 
     fn disconnect(reach: Reach) -> Parted {
         end_for_parting(calls)
@@ -236,7 +250,7 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
             catch_up(mut h)
             let old = h.entry.clone()
             let keyring = if old is .Some(e) { keep(mut h, without_tokens(e, .Off)) } else { Option<secrets.Error>.None }
-            show(view, h)
+            show(view, calls, h)
             (old, keyring)
         }
         Parted { revoked: reach == .Everywhere && old is .Some(e) && revoke(site, calls, revocation, e), keyring }
@@ -251,7 +265,7 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
             catch_up(mut h)
             let old = h.entry.clone()
             let keyring = forget(mut h)
-            show(view, h)
+            show(view, calls, h)
             (old, keyring)
         }
         Parted { revoked: reach == .Everywhere && old is .Some(e) && revoke(site, calls, revocation, e), keyring }
