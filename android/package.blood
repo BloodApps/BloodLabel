@@ -1,0 +1,34 @@
+/// The Android build of BloodLabel, for trying its pages on a phone. It is not a member of the
+/// workspace: build.sh puts it into a copy of the workspace that also has `ui.android`.
+Package {
+    name: "phone"
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "app", allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "library", caps: [.Fs] }
+        Dep { name: "secrets", allow_ffi: true, caps: [] }
+        Dep { name: "suno", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }
+        Dep { name: "writer", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }
+        Dep { name: "theme" }
+        Dep { name: "ui", allow_ffi: true }
+        Dep { name: "ui.android", allow_ffi: true }
+        Dep { name: "ui.tokens", caps: [] }
+    ]
+    ffi: Ffi {
+        symbols: ["blood_android_open", "blood_android_close", "blood_android_event", "blood_android_snapshot", "bloodlabel_android_top"]
+        common: Link {
+            // Blood's own Android host. build.sh copies it here and applies host.patch.
+            c_sources: [
+                "android/host/native_activity.c",
+                "android/host/vulkan_android.c",
+                "android/host/vulkan_text_android.c",
+                "android/host/text_android.c",
+                "android/host/text_atlas_android.c",
+                "android/host/bootstrap_android.c",
+            ]
+            include_dirs: ["android"]
+            c_flags: ["-std=c23"]
+            libs: ["android", "log", "m", "dl"]
+        }
+    }
+}

@@ -36,6 +36,10 @@ The first start asks where your label lives. It suggests `BloodLabel` in your mu
 
 To sign in to Suno, the app also needs `libcurl4t64 libsecret-1-0 xdg-utils` (Arch: `curl libsecret xdg-utils`). The dialog for choosing a folder comes from the desktop portal (`xdg-desktop-portal`). Without it, you type the path.
 
+## Android test build
+
+`android/` builds an APK for trying the pages on a phone (64-bit ARM, Android 9 or newer). It is not a release: sound, Suno and the writer do not work there. On a phone the app has [its own layout](docs/design.md#on-a-phone), in portrait and on the whole screen; a tablet shows the desktop layout, drawn smaller to fit. The workflow `android` builds it on GitHub; with the Android SDK and NDK, `./android/build.sh` builds it at home.
+
 ## Check
 
 One command runs everything:

@@ -16,6 +16,18 @@ pub const SIDE_FROM: f32 = 1100.0
 pub const WINDOW: ui.Size = ui.Size { w: 1280.0, h: 800.0 }
 /// The smallest window.
 pub const WINDOW_MIN: ui.Size = ui.Size { w: 1000.0, h: 700.0 }
+/// Below this window width the app draws its phone layout: one column, with tabs at the bottom.
+pub const PHONE_BELOW: f32 = 600.0
+/// Height of the top bar on a phone.
+pub const PHONE_TOP_HIGH: f32 = 56.0
+/// Height of the player on a phone: the song, and below it its progress.
+pub const PHONE_PLAYER_HIGH: f32 = 96.0
+/// Height of the player on a phone while it has no song: one line.
+pub const PHONE_IDLE_HIGH: f32 = 44.0
+/// Height of the tabs at the bottom of a phone.
+pub const TABS_HIGH: f32 = 72.0
+/// Size of the title of a page on a phone.
+pub const PHONE_TITLE: f32 = 28.0
 /// The widest form.
 pub const FORM_WIDE: f32 = 936.0
 /// The widest page with cards.

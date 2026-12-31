@@ -305,43 +305,61 @@ pub fn App.pick(mut s: App, menu: u64, option: Option<u64>) {
 
 /// The page with all songs: the header and the filter bar stay, and only the list scrolls.
 pub fn songs_page(mut v: ui.View<Msg>, s: App, wide: f32) {
-    let l = s.look
-    let pad = l.d.space.xl.to_f32()
+    let pad = s.page_pad()
     let inner = std.f32.max(std.f32.min(wide - pad * 2.0, CARDS_WIDE), 1.0)
-    let gap = l.d.space.l.to_f32()
-    let (all, with_sound) = counted(s.bands)
-    let on = s.filter.is_on()
-    let places = s.shown_songs()
-    let line = if on {
-        s.language.fill(.SongsShown, "n", "${places.len()}").replace("{m}", "$all")
-    } else {
-        s.language.count(.SongsLineOne, .SongsLine, all).replace("{m}", "$with_sound")
-    }
+    let gap = s.look.d.space.l.to_f32()
     v.col("songs page", ui.Box { h: .Fill, pad: ui.Insets { left: pad, top: pad, right: pad, bottom: 0.0 }, gap }) { mut v =>
-        header(mut v, s, inner, s.say(.Songs), s.say(.SongsTitle), line, if on { .Some((.ClearFilters, .ClearFilters)) } else { .None })
-        if all == 0 {
-            nothing(mut v, s, inner, .NoSongsTitle, .NoSongsLine, false)
-        } else {
-            controls.filter_bar(mut v, "filters", s.filters(), filter_words(s), l.controls_for(s.say(.SearchSongs), s.less_motion), inner) { move action => .Filter { action } }
-            let scope = v.scope_id()
-            mark(mut v, controls.filter_search_id(scope, "filters"), .Search, "")
-            for ix in 0..FILTER_MENUS { mark(mut v, controls.filter_menu_id(scope, "filters", ix), .FilterChip { ix }, "") }
-            mark(mut v, controls.filter_toggle_id(scope, "filters", 0), .Missing, "")
-            // The names of the columns stay above the rows.
-            v.col("table", ui.Box { h: .Fill }) { mut v =>
-                if !places.is_empty() { song_head(mut v, s, inner) }
-                v.scroll("list", ui.Box { h: .Fill }) { mut v =>
-                    mark(mut v, v.scope_id(), .PageScroll, "")
-                    if places.is_empty() {
-                        nothing(mut v, s, inner, .NoMatchTitle, .NoMatchLine, true)
-                    } else {
-                        song_rows(mut v, s, places, inner, s.scrolls.page, false)
-                    }
-                    v.rect("foot", ui.Box { h: .Fixed(pad) })
-                }
+        if !songs_top(mut v, s, inner) { return }
+        // The names of the columns stay above the rows.
+        v.col("table", ui.Box { h: .Fill }) { mut v =>
+            if !s.shown_songs().is_empty() { song_head(mut v, s, inner) }
+            v.scroll("list", ui.Box { h: .Fill }) { mut v =>
+                mark(mut v, v.scope_id(), .PageScroll, "")
+                songs_list(mut v, s, inner, s.scrolls.page)
+                v.rect("foot", ui.Box { h: .Fixed(pad) })
             }
         }
     }
+}
+
+/// The same on a phone, inside the part that scrolls: below the header and the filter bar there
+/// would be no room for the list, so they scroll away with it.
+pub fn phone_songs(mut v: ui.View<Msg>, s: App, wide: f32) {
+    if songs_top(mut v, s, wide) { songs_list(mut v, s, wide, s.scrolls.page - s.rows_top) }
+}
+
+/// How far the rows of the list begin below the top of what scrolls them.
+pub fn App.rows_offset(s: App) -> f32 { if s.page is .Songs && !s.is_phone() { 0.0 } else { s.rows_top } }
+
+// The header of the page and the filter bar. Says whether there are songs to list.
+priv fn songs_top(mut v: ui.View<Msg>, s: App, inner: f32) -> bool {
+    let l = s.look
+    let (all, with_sound) = counted(s.bands)
+    let on = s.filter.is_on()
+    let phone = s.is_phone()
+    let line = if on {
+        s.language.fill(.SongsShown, "n", "${s.shown_songs().len()}").replace("{m}", "$all")
+    } else {
+        s.language.count(if phone { Text.on_phone(.SongsLineOne) } else { .SongsLineOne }, if phone { Text.on_phone(.SongsLine) } else { .SongsLine }, all).replace("{m}", "$with_sound")
+    }
+    header(mut v, s, inner, if phone { "" } else { s.say(.Songs) }, s.say(.SongsTitle), line, if on { .Some((.ClearFilters, .ClearFilters)) } else { .None })
+    if all == 0 {
+        nothing(mut v, s, inner, .NoSongsTitle, .NoSongsLine, false)
+        return false
+    }
+    controls.filter_bar(mut v, "filters", s.filters(), filter_words(s), l.controls_for(s.say(.SearchSongs), s.less_motion), inner) { move action => .Filter { action } }
+    let scope = v.scope_id()
+    mark(mut v, controls.filter_search_id(scope, "filters"), .Search, "")
+    for ix in 0..FILTER_MENUS { mark(mut v, controls.filter_menu_id(scope, "filters", ix), .FilterChip { ix }, "") }
+    mark(mut v, controls.filter_toggle_id(scope, "filters", 0), .Missing, "")
+    true
+}
+
+// The rows, or why there are none.
+priv fn songs_list(mut v: ui.View<Msg>, s: App, inner: f32, scrolled: f32) {
+    let places = s.shown_songs()
+    if places.is_empty() { nothing(mut v, s, inner, .NoMatchTitle, .NoMatchLine, true) }
+    else { song_rows(mut v, s, places, inner, scrolled, false) }
 }
 
 // The dashed area that says why the list is empty.

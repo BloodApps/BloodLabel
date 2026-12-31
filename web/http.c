@@ -50,6 +50,14 @@ void bl_http_stop_all(void) {}
 #include <stdlib.h>
 #include <string.h>
 
+#if defined(__ANDROID__)
+// Android's C library has no explicit_bzero. The barrier keeps the compiler from dropping the write.
+static void explicit_bzero(void *data, size_t length) {
+    memset(data, 0, length);
+    __asm__ __volatile__("" : : "r"(data) : "memory");
+}
+#endif
+
 typedef void CURL;
 typedef void CURLM;
 struct curl_slist;

@@ -7,8 +7,9 @@ PATH="$(./setup.sh):$PATH"
 # On Linux ui.sh made a wrapper that knows where wgpu-native is.
 if [ -x build/cc/clang ]; then export BLOOD_CC="$PWD/build/cc/clang"; fi
 
-# Blood silently skips files outside the packages in `members`, unless they are named.
-for file in $(find . -path ./build -prune -o -name '*.blood' ! -name package.blood ! -name workspace.blood -print); do
+# Blood silently skips files outside the packages in `members`, unless they are named. android/ is
+# outside on purpose: it needs `ui.android`, and android/build.sh checks it.
+for file in $(find . \( -path ./build -o -path ./android \) -prune -o -name '*.blood' ! -name package.blood ! -name workspace.blood -print); do
   blood check "${file#./}" >/dev/null || { echo "${file#./} has an error or is in no package of workspace.blood" >&2; exit 1; }
 done
 # A package without its own `caps` gets every right. Deeper `caps` belong to a dependency.
