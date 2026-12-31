@@ -107,7 +107,7 @@ priv fn font_folder() -> str needs { std.sys.Fs } {
 }
 
 /// Opens the window and starts the tasks behind it. Answers the exit code.
-pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, player.Decoder, sound.Native, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, suno.Suno, Folders, writer.Writer } {
+pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, player.Decoder, sound.Native, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, suno.Suno, suno.Browser, Folders, writer.Writer } {
     let sh = ui.Window.open(WINDOW.w, WINDOW.h, title(), app.look.window_theme(), .Standard { min_w_pt: WINDOW_MIN.w, min_h_pt: WINDOW_MIN.h })
     if !sh.is_open() {
         std.sys.Stdio.eprintln("Cannot open a window. On Linux this needs Vulkan and Wayland or X11.")
@@ -202,7 +202,7 @@ pub fn exchange(mut s: App, jobs: std.sync.Channel<Job>, answers: std.sync.Chann
 /// Passes on what `on` wrote down for Suno, for the dialog of the system and for the writer.
 pub fn send_out(mut s: App, suno_jobs: std.sync.Channel<SunoJob>, folder_jobs: std.sync.Channel<FolderJob>, writer_jobs: std.sync.Channel<WriterJob>) {
     for job in move std.mem.replace(mut s.writer_jobs, []) { let _ = writer_jobs.try_send(move job) }
-    for job in move std.mem.replace(mut s.suno_jobs, []) { let _ = suno_jobs.try_send(job) }
+    for job in move std.mem.replace(mut s.suno_jobs, []) { let _ = suno_jobs.try_send(move job) }
     for job in move std.mem.replace(mut s.folder_jobs, []) { let _ = folder_jobs.try_send(move job) }
 }
 

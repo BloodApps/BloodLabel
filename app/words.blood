@@ -236,10 +236,30 @@ pub enum Text {
     NoMatchLine,
     NoSongsTitle,
     NoSongsLine,
+    OpenAtSuno,
+    Download,
+    DownloadRetry,
+    Downloading,
+    DownloadingPercent,
+    CreditTitle,
+    CreditLine,
+    CreditLineLast,
+    CreditLineOne,
+    CreditAgain,
+    CreditAs,
+    DownloadOffline,
+    DownloadSignedOut,
+    DownloadNoCredits,
+    DownloadNeedsPlan,
+    DownloadBusy,
+    DownloadGone,
+    DownloadDisk,
+    DownloadOther,
+    BrowserNotOpened,
 }
 
 /// How many names `Text` has.
-pub const TEXTS: u64 = Text.NoSongsLine.index() + 1
+pub const TEXTS: u64 = Text.BrowserNotOpened.index() + 1
 
 /// The text in English and in German.
 pub fn Text.both(t: Text) -> (str, str) {
@@ -554,6 +574,26 @@ pub fn Text.both(t: Text) -> (str, str) {
         .NoMatchLine => ("Nothing fits this search and these filters.", "Zu dieser Suche und diesen Filtern gibt es nichts."),
         .NoSongsTitle => ("No songs yet", "Noch keine Songs"),
         .NoSongsLine => ("Make music in Suno or FL Studio. Your songs show up here.", "Mach Musik in Suno oder FL Studio. Deine Songs erscheinen hier."),
+        .OpenAtSuno => ("Open at Suno", "Bei Suno öffnen"),
+        .Download => ("Download", "Herunterladen"),
+        .DownloadRetry => ("Try the download again", "Download noch einmal versuchen"),
+        .Downloading => ("Downloading", "Wird heruntergeladen"),
+        .DownloadingPercent => ("Downloading, {p} %", "Wird heruntergeladen, {p} %"),
+        .CreditTitle => ("Download for 1 credit?", "Download für 1 Credit?"),
+        .CreditLine => ("Downloading “{title}” costs 1 of your {n} download credits.", "«{title}» herunterzuladen kostet 1 deiner {n} Download-Credits."),
+        .CreditLineLast => ("Downloading “{title}” costs your last download credit.", "«{title}» herunterzuladen kostet deinen letzten Download-Credit."),
+        .CreditLineOne => ("Downloading “{title}” costs 1 download credit.", "«{title}» herunterzuladen kostet 1 Download-Credit."),
+        .CreditAgain => ("An earlier answer got lost. The first credit may already be spent.", "Eine frühere Antwort ging verloren. Der erste Credit ist vielleicht schon verbraucht."),
+        .CreditAs => ("As", "Als"),
+        .DownloadOffline => ("The download did not work. Check your internet.", "Download hat nicht geklappt. Prüf dein Internet."),
+        .DownloadSignedOut => ("Sign in to Suno in the settings first.", "Melde dich zuerst in den Einstellungen bei Suno an."),
+        .DownloadNoCredits => ("No download credits left at Suno.", "Keine Download-Credits mehr bei Suno."),
+        .DownloadNeedsPlan => ("Your Suno plan does not include this.", "Dein Suno-Abo enthält das nicht."),
+        .DownloadBusy => ("Suno is busy. Try again later.", "Suno ist ausgelastet. Versuch es später."),
+        .DownloadGone => ("Suno does not have this song.", "Suno hat diesen Song nicht."),
+        .DownloadDisk => ("The sound could not be saved. Check your disk.", "Tondatei nicht gespeichert. Prüf deine Festplatte."),
+        .DownloadOther => ("The download did not work. Try again.", "Download hat nicht geklappt. Versuch es erneut."),
+        .BrowserNotOpened => ("No browser opened.", "Kein Browser hat sich geöffnet."),
     }
 }
 
