@@ -1,0 +1,169 @@
+namespace library
+
+// The files are built here, with invented names.
+
+priv fn ascii(t: str) -> Vec<u8> { std.bytes.of_str(t).view_of().to_vec() }
+
+priv fn cat(parts: [Vec<u8>]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for part in parts {
+        for byte in part { out.push(byte) }
+    }
+    out
+}
+
+/// `value` in `width` bytes, the highest first.
+priv fn be(value: u64, width: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for k in 0..width { out.push((value >> (8 * (width - 1 - k)).to_u32() & 0xff).to_u8()) }
+    out
+}
+
+priv fn le(value: u64, width: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for k in 0..width { out.push((value >> (8 * k).to_u32() & 0xff).to_u8()) }
+    out
+}
+
+/// A picture of 2 by 1 pixels.
+priv fn picture(w: u32, h: u32) -> Vec<u8> fails { image.Error } {
+    image.png_encode(image.Image { w, h, pixels: Vec.filled<u8>(w.to_u64() * h.to_u64() * 4, 200) })?
+}
+
+priv fn tag_frame(id: str, move body: Vec<u8>) -> Vec<u8> { cat([ascii(id), be(body.len(), 4), [0u8, 0], body]) }
+
+/// An ID3v2.3 tag with a title, an artist and a picture.
+priv fn id3_of(move cover: Vec<u8>) -> Vec<u8> {
+    let frames = cat([
+        // UTF-16 with a mark, "Zürich" and then Latin-1.
+        tag_frame("TIT2", [1u8, 0xff, 0xfe, 'Z', 0, 0xfc, 0, 'r', 0, 'i', 0, 'c', 0, 'h', 0]),
+        tag_frame("TPE1", [0u8, 'M', 0xfc, 'l', 'l', 'e', 'r']),
+        tag_frame("APIC", cat([[0u8], ascii("image/png"), [0u8, 3, 0], cover])),
+        Vec.filled<u8>(20, 0),
+    ])
+    let size = frames.len()
+    let head: Vec<u8> = [((size >> 21) & 0x7f).to_u8(), ((size >> 14) & 0x7f).to_u8(), ((size >> 7) & 0x7f).to_u8(), (size & 0x7f).to_u8()]
+    cat([ascii("ID3"), [3u8, 0, 0], head, frames])
+}
+
+priv fn comments(entries: [str]) -> Vec<u8> {
+    let out = cat([le(3, 4), ascii("enc"), le(entries.len(), 4)])
+    for entry in entries {
+        for byte in cat([le(entry.len(), 4), ascii(entry)]) { out.push(byte) }
+    }
+    out
+}
+
+priv fn picture_block(move cover: Vec<u8>) -> Vec<u8> {
+    // No description, and four numbers about the size that nobody reads.
+    cat([be(3, 4), be(9, 4), ascii("image/png"), Vec.filled<u8>(20, 0), be(cover.len(), 4), cover])
+}
+
+priv fn flac_block(kind: u64, last: bool, move body: Vec<u8>) -> Vec<u8> {
+    cat([be(kind + if last { 128 } else { 0 }, 1), be(body.len(), 3), body])
+}
+
+/// An OGG page that holds `body`, which is a whole packet if `ends`.
+priv fn ogg_page(move body: Vec<u8>, ends: bool) -> Vec<u8> {
+    let lengths: Vec<u8> = []
+    let left = body.len()
+    while left >= 255 {
+        lengths.push(255)
+        left -= 255
+    }
+    if ends { lengths.push(left.to_u8()) }
+    cat([ascii("OggS"), Vec.filled<u8>(10, 0), [7u8, 0, 0, 0], Vec.filled<u8>(8, 0), [lengths.len().to_u8()], lengths, body])
+}
+
+priv fn tags_of(data: Vec<u8>) -> Tags needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.write("/sound", data)?
+    read_tags("/sound")?
+}
+
+priv fn side(cover: Option<Vec<u8>>) -> (u32, u32) {
+    let .Some(png) = cover else { return (0, 0) }
+    match (try image.decode(png.view_of(), image.Caps.default())) {
+        .Ok(found) => (found.w, found.h),
+        .Err(_) => (0, 0),
+    }
+}
+
+test "the tags of MP3, WAV and AIFF" {
+    provide { std.sys.MemFs } {
+        let cover = picture(2, 1)?
+        let mp3 = tags_of(cat([id3_of(cover.clone()), [0xffu8, 0xfb, 0x90, 0]]))?
+        assert mp3.title == "Zürich" && mp3.artist == "Müller"
+        assert side(mp3.cover) == (2, 1)
+
+        let info = cat([ascii("INFO"), ascii("INAM"), le(6, 4), ascii("River\0"), ascii("IART"), le(3, 4), ascii("Mo\0"), [0u8]])
+        let wav = tags_of(cat([ascii("RIFF"), le(0, 4), ascii("WAVE"), ascii("LIST"), le(info.len(), 4), info]))?
+        assert wav.title == "River" && wav.artist == "Mo" && wav.cover is .None
+
+        let aiff = tags_of(cat([ascii("FORM"), be(0, 4), ascii("AIFF"), ascii("NAME"), be(5, 4), ascii("River"), [0u8], ascii("AUTH"), be(2, 4), ascii("Mo")]))?
+        assert aiff.title == "River" && aiff.artist == "Mo"
+    }
+}
+
+test "the tags of FLAC, OGG Vorbis and Opus" {
+    provide { std.sys.MemFs } {
+        let cover = picture(2, 1)?
+        let flac = tags_of(cat([
+            ascii("fLaC"),
+            flac_block(0, false, Vec.filled<u8>(34, 0)),
+            flac_block(4, false, comments(["title=River", "ARTIST=Mo"])),
+            flac_block(6, true, picture_block(cover.clone())),
+        ]))?
+        assert flac.title == "River" && flac.artist == "Mo"
+        assert side(flac.cover) == (2, 1)
+
+        let block = picture_block(cover.clone())
+        let encoded = Vec.filled<u8>(std.enc.base64_encoded_len(block.len(), .Standard), 0)
+        let written = std.enc.base64_encode_into(block.view_of(), .Standard, mut encoded.items.slice_mut(0, encoded.len()))
+        let picture_text = std.text.from_utf8_lossy(encoded.view_of()[0..written])
+        // The comments go over two pages.
+        let long = "X=${"x".repeat(600)}"
+        for (first, mark) in [("OpusHead", ascii("OpusTags")), ("\u{1}vorbis", [3u8, 'v', 'o', 'r', 'b', 'i', 's'])] {
+            let packet = cat([mark.clone(), comments([long.clone(), "TITLE=River", "METADATA_BLOCK_PICTURE=$picture_text"])])
+            let ogg = tags_of(cat([ogg_page(ascii(first), true), ogg_page(packet.view_of()[0..510].to_vec(), false), ogg_page(packet.view_of()[510..].to_vec(), true)]))?
+            assert ogg.title == "River"
+            assert side(ogg.cover) == (2, 1)
+        }
+    }
+}
+
+test "large covers shrink, and what is no picture is left out" {
+    provide { std.sys.MemFs } {
+        assert side(tags_of(id3_of(picture(2400, 600)?))?.cover) == (1200, 300)
+        let none = tags_of(id3_of(ascii("not a picture")))?
+        assert none.cover is .None && none.title == "Zürich"
+    }
+}
+
+test "names lose control characters and are not endless" {
+    assert name_from(ascii("  a\tb\n ").view_of()) == "ab"
+    assert name_from(ascii("ü".repeat(300)).view_of()) == "ü".repeat(200)
+}
+
+test "cut off and changed tags never stop the program" {
+    provide { std.sys.MemFs } {
+        let cover = picture(2, 1)?
+        let samples = [
+            id3_of(cover.clone()),
+            cat([ascii("fLaC"), flac_block(4, false, comments(["title=River"])), flac_block(6, true, picture_block(cover.clone()))]),
+            cat([ogg_page(ascii("OpusHead"), true), ogg_page(cat([ascii("OpusTags"), comments(["TITLE=River"])]), true)]),
+            cat([ascii("RIFF"), le(0, 4), ascii("WAVE"), ascii("LIST"), le(18, 4), ascii("INFOINAM"), le(6, 4), ascii("River\0")]),
+        ]
+        for data in samples {
+            for keep in 0..data.len() {
+                let _ = tags_of(data.view_of()[0..keep].to_vec())?
+            }
+            for at in 0..data.len() {
+                for value in [0u8, 0x7f, 0xff] {
+                    let changed = data.clone()
+                    changed[at] = value
+                    let _ = tags_of(changed)?
+                }
+            }
+        }
+    }
+}

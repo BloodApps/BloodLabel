@@ -1,6 +1,10 @@
 Package {
     name: "library"
     caps: [.Fs]
+    deps: [
+        // Turns the cover of a sound file into PNG.
+        Dep { name: "image", source: .Blood, caps: [] }
+    ]
     // The tests need it for a temporary folder.
     test_caps: [.Env]
 }
