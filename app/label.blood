@@ -25,6 +25,9 @@ pub enum Job {
     Read { folder: str },
     /// Create a band, and the label folder first if `create` is true.
     Sign { folder: str, create: bool, artist: library.Artist },
+    /// Change the member `before` of the band in the folder `band` of the label in `folder` to
+    /// `member`, or add `member` if there is no `before`. `place` is where `before` stood.
+    PutMember { folder: str, band: str, before: Option<library.Member>, place: u64, member: library.Member },
     /// Write the settings file.
     Save { path: str, text: str },
     /// The end of the first start: create the label folder, then write the settings file.
@@ -61,6 +64,9 @@ pub enum Answer {
     Broken,
     Signed { band: Band },
     NotSigned,
+    /// The band with the new or changed member.
+    MemberSaved { band: Band },
+    MemberNotSaved,
     /// The settings file was written.
     Saved,
     /// It could not be written.
@@ -132,6 +138,7 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Fs } {
             let made: Option<library.Entry<library.Artist>> = try lib.create_artist(move artist)
             if made is .Some(entry) { .Signed { band: band_of(lib, entry).0 } } else { .NotSigned }
         }
+        .PutMember { folder, band, before, place, member } => put_member(folder, band, before, place, move member),
         .Save { path, text } => if write_settings(path, text) { .Saved } else { .SaveFailed },
         .SetUp { folder, path, text } => {
             let (made, saved) = open_and_keep(folder, path, text)

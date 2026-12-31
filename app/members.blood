@@ -1,0 +1,435 @@
+/// The members of a band: the line-up on its page, the form that adds or changes one, and saving it.
+namespace app
+
+/// The roles that the form offers, as `artist.json` keeps them. The app shows them in its language.
+pub const ROLES: [str; 5] = ["Vocals", "Guitar", "Bass", "Drums", "Keys"]
+
+/// The longest word on a chip, so that it fits a phone.
+const CHIP_BYTES: u64 = 22
+
+/// The role of a new member, and the one that comes with a voice.
+pub const SINGS: str = "Vocals"
+
+/// The member as far as the form is written.
+pub struct MemberDraft {
+    /// The folder of the band.
+    pub band: str = ""
+    /// The member as the form found it, `.None` for a new one.
+    pub before: Option<library.Member> = .None
+    /// Where `before` stood in the line-up, which tells two equal members apart.
+    pub place: u64 = 0
+    pub name: ui.TextField = ui.TextField {}
+    /// As `artist.json` keeps it: one of `ROLES`, or whatever the file says.
+    pub role: str = ""
+    pub vocals: Option<library.Vocals> = .None
+    pub tone: Option<library.Tone> = .None
+    /// Somebody has chosen or written something about the voice. The part for it then stays, so
+    /// that it does not vanish under the keyboard while it is being changed.
+    pub voiced: bool = false
+    /// How the voice sounds, in the user's own words.
+    pub voice: Area
+    pub story: Area
+    /// The member has no name, and somebody tried to save it.
+    pub name_missing: bool = false
+    /// It is on its way to the disk.
+    pub saving: bool = false
+    /// It did not get there.
+    pub failed: bool = false
+}
+
+/// An empty form for a new member of the band in the folder `band`.
+pub fn MemberDraft.new(band: str) -> MemberDraft {
+    MemberDraft { band: band.clone(), role: SINGS, voice: Area.new(), story: Area.new() }
+}
+
+/// The form for `member`, filled in.
+pub fn MemberDraft.of(band: str, move member: library.Member) -> MemberDraft {
+    let d = MemberDraft.new(band)
+    d.name.set(member.name.clone())
+    d.role = member.role.clone()
+    d.vocals = member.vocals
+    d.tone = member.tone
+    let _ = d.voice.edit(.Put { text: member.voice.clone() })
+    let _ = d.story.edit(.Put { text: member.story.clone() })
+    d.before = .Some(member)
+    d
+}
+
+/// The roles to choose from. A role from the file that is none of `ROLES` stays one of them.
+pub fn MemberDraft.roles(d: MemberDraft) -> Vec<str> {
+    let out: Vec<str> = []
+    for role in ROLES { out.push(role.clone()) }
+    if d.before is .Some(m) && !m.role.is_empty() && !out.contains(m.role) { out.push(m.role.clone()) }
+    out
+}
+
+/// Whether the form asks for a voice: a singer, or a member who has one, saved or just written.
+/// So another role never drops what somebody chose or wrote.
+pub fn MemberDraft.has_voice(d: MemberDraft) -> bool {
+    if d.role == SINGS || d.voiced || d.vocals.is_some() || d.tone.is_some() || !d.voice.text().trim().is_empty() { return true }
+    d.before is .Some(m) && (m.vocals.is_some() || m.tone.is_some() || !m.voice.is_empty())
+}
+
+/// The member that the form describes.
+pub fn MemberDraft.member(d: MemberDraft) -> library.Member {
+    let sings = d.has_voice()
+    library.Member {
+        name: d.name.value.trim().clone()
+        role: d.role.clone()
+        story: d.story.text().trim().clone()
+        voice: if sings { d.voice.text().trim().clone() } else { "" }
+        vocals: if sings { d.vocals } else { .None }
+        tone: if sings { d.tone } else { .None }
+    }
+}
+
+/// Whether closing the form loses nothing. The chips of an empty form are not worth a question.
+pub fn MemberDraft.is_untouched(d: MemberDraft) -> bool {
+    match d.before {
+        // Space around a text that was written into the file by hand is not a change.
+        .Some(before) => {
+            let kept = before.clone()
+            kept.name = before.name.trim().clone()
+            kept.voice = before.voice.trim().clone()
+            kept.story = before.story.trim().clone()
+            d.member() == kept
+        }
+        .None => d.name.value.trim().is_empty() && d.story.text().trim().is_empty() && d.voice.text().trim().is_empty(),
+    }
+}
+
+// Writes `member` into the band, in the place of `before` or at the end. `place` is where `before`
+// stood, if it is still there. It does not overwrite a member that was changed on the disk in the
+// meantime.
+fn put_member(folder: str, band: str, before: Option<library.Member>, place: u64, move member: library.Member) -> Answer needs { std.sys.Fs } {
+    let .Ok(lib) = try library.Library.open(folder) else { return .MemberNotSaved }
+    let .Ok(found) = try lib.artists() else { return .MemberNotSaved }
+    for entry in found.entries {
+        if entry.folder() != band { continue }
+        let changed = entry.clone()
+        match before {
+            .Some(old) => {
+                let at: Option<u64> = .None
+                if place < changed.value.members.len() && changed.value.members[place] == old { at = .Some(place) }
+                for i in 0..changed.value.members.len() { if at is .None && changed.value.members[i] == old { at = .Some(i) } }
+                let .Some(i) = at else { return .MemberNotSaved }
+                changed.value.members[i] = move member
+            }
+            .None => changed.value.members.push(move member),
+        }
+        let shown = changed.clone()
+        let saved: Option<()> = try lib.save(mut changed)
+        if saved is .Some(_) { return .MemberSaved { band: band_of(lib, shown).0 } }
+        // Only the last step of saving can have failed. Then the file is new, and a report of
+        // failure would make the user add the member twice.
+        let .Ok(again) = try lib.artists() else { return .MemberNotSaved }
+        for other in again.entries {
+            if other.folder() == band && other.value.members == shown.value.members { return .MemberSaved { band: band_of(lib, other.clone()).0 } }
+        }
+        return .MemberNotSaved
+    }
+    .MemberNotSaved
+}
+
+/// The name of a role in the language of the app. Other roles are shown as the file has them.
+pub fn App.role_word(s: App, role: str) -> str {
+    match role {
+        "Vocals" => s.say(.RoleVocals),
+        "Guitar" => s.say(.RoleGuitar),
+        "Bass" => s.say(.RoleBass),
+        "Drums" => s.say(.RoleDrums),
+        "Keys" => s.say(.RoleKeys),
+        _ => role.clone(),
+    }
+}
+
+/// The word for a kind of vocals.
+pub fn App.vocals_word(s: App, vocals: library.Vocals) -> str { s.say(if vocals is .Female { .Female } else { .Male }) }
+
+/// The word for the tone of a voice.
+pub fn App.tone_word(s: App, tone: library.Tone) -> str {
+    s.say(match tone {
+        .Airy => .ToneAiry,
+        .Deep => .ToneDeep,
+        .Rough => .ToneRough,
+        .Bright => .ToneBright,
+        .Soft => .ToneSoft,
+    })
+}
+
+/// The tones in the order of their chips.
+pub fn tones() -> Vec<library.Tone> { [.Airy, .Deep, .Rough, .Bright, .Soft] }
+
+/// The line about the voice, such as "Airy voice", else the first line of its description. "" for a
+/// member without one.
+pub fn App.voice_line(s: App, m: library.Member) -> str {
+    if m.tone is .Some(tone) { return s.language.fill(.VoiceOf, "voice", s.tone_word(tone)) }
+    if m.vocals is .Some(vocals) { return s.language.fill(.VoiceOf, "voice", s.vocals_word(vocals)) }
+    // A voice that was only described stands there in its own words.
+    m.voice.split("\n")[0].trim().clone()
+}
+
+/// The heading of the line-up of `b`, a card per member and one that adds a member.
+pub fn lineup(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
+    let l = s.look
+    write(mut v, s, "line-up", s.say(.LineUp), .Title, l.p.text)
+    v.describe_heading()
+    write(mut v, s, "line-up line", s.say(if b.members.is_empty() { .NoMembers } else { .LineUpLine }), .Text, l.p.quiet)
+    let (across, card) = columns(wide)
+    let high = controls.profile_card_height(l.controls_for("", s.less_motion))
+    let cells = b.members.len() + 1
+    let rows = (cells + across - 1) / across
+    v.col("members", ui.Box { w: .Fixed(wide), gap: 16.0 }) { mut v =>
+        for row in 0..rows {
+            v.row_ix(row, ui.Box { gap: 16.0 }) { mut v =>
+                for column in 0..across {
+                    let ix = row * across + column
+                    if ix < b.members.len() { member_card(mut v, s, ix, b.members[ix], card) }
+                    else if ix == b.members.len() { add_member_card(mut v, s, card, high) }
+                }
+            }
+        }
+    }
+}
+
+priv fn member_card(mut v: ui.View<Msg>, s: App, ix: u64, m: library.Member, wide: f32) {
+    let l = s.look
+    let line = s.voice_line(m)
+    let card = controls.ProfileCard {
+        name: m.name.clone()
+        subtitle: s.role_word(m.role)
+        text: m.story.clone()
+        note: line
+        actions: [s.say(.EditMember)]
+        shadow: .Some(l.shadows.card)
+    }
+    let key = "member $ix"
+    let look = l.controls_for("${m.name} ${m.story}", s.less_motion)
+    mark(mut v, controls.profile_action_id(v.scope_id(), key, 0), .EditMember { ix }, "")
+    controls.profile_card(mut v, key, card, look, wide) { _ => .Press { spot: .EditMember { ix } } }
+}
+
+priv fn add_member_card(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
+    let l = s.look
+    let b = Shape { w: .Fixed(wide), h: high, hover: .Some(l.p.panel), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text }
+    v.stack("add member", ui.Box { w: .Fixed(wide), h: .Fixed(high) }) { mut v =>
+        press_box(mut v, s, .AddMember, "add", s.say(.AddMember), "", b) { mut v => write(mut v, s, "text", "+ ${s.say(.AddMember)}", .Label, l.p.quiet) }
+        dashes(mut v, s, wide, high)
+    }
+}
+
+/// The title of the form.
+pub fn App.member_title(s: App) -> str { s.say(if s.member.before is .None { .AddMember } else { .EditMemberTitle }) }
+
+/// The words and fields of the form for a member, in the dialog or filling a phone.
+pub fn member_form(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let l = s.look
+    let d = s.member
+    let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
+    let high = l.d.control_height.to_f32()
+    let side = ui.Insets.xy(pad, 0.0)
+    let small = l.font(.Small, "").line_height
+    let line = l.font(.Label, "").line_height
+    let around = pad * 2.0 + l.font(.Title, "").line_height + line * 2.0 + m * 2.0 + high + (if d.failed { m + small * 2.0 } else { 0.0 }) + 2.0
+    // The ring of the first and last field needs room inside the part that scrolls.
+    let room: f32 = 5.0
+    // More than the form needs at most: it scrolls where the window is lower.
+    let list = std.f32.max(s.size.h - DIALOG_ROOM * 2.0 - around, 80.0)
+    let title = s.member_title()
+    v.col("title", ui.Box { pad: side }) { mut v =>
+        let _ = write_lines(mut v, "title", title, l.font(.Title, title), l.p.text, wide, 3)
+        v.describe_heading()
+        write(mut v, s, "line", s.say(.MemberLine), .Text, l.p.quiet)
+    }
+    let part = if s.is_phone() { ui.Box { h: .Fill } } else { ui.Box { h: .Hug, max_h: list } }
+    v.scroll("fields", part) { mut v =>
+        mark(mut v, v.scope_id(), .DialogScroll, "")
+        v.col("in", ui.Box { gap: m, pad: ui.Insets.xy(pad, room) }) { mut v =>
+            v.col("name", ui.Box { gap: u }) { mut v =>
+                write(mut v, s, "label", s.say(.MemberName), .Label, l.p.text)
+                member_name_field(mut v, s, wide, high)
+                if d.name_missing { write(mut v, s, "missing", s.say(.MemberNameMissing), .Small, l.p.bad); v.describe_live_polite() }
+            }
+            let roles = d.roles()
+            let words: Vec<str> = []
+            for role in roles { words.push(short(s.role_word(role))) }
+            chips(mut v, s, "role", s.say(.WhatDo), words, wide) { mut v, ix, word =>
+                chip(mut v, s, .Role { ix }, word, word, d.role == roles[ix])
+                // A screen reader gets a shortened role in full.
+                v.describe_label(s.role_word(roles[ix]))
+            }
+            if d.has_voice() {
+                chips(mut v, s, "vocals", s.say(.RoleVocals), [s.say(.Female), s.say(.Male)], wide) { mut v, ix, word =>
+                    chip(mut v, s, .Sex { ix }, word, word, d.vocals == .Some(if ix == 0 { library.Vocals.Female } else { .Male }))
+                }
+                let all = tones()
+                let words: Vec<str> = []
+                for tone in all { words.push(s.tone_word(tone)) }
+                chips(mut v, s, "tone", s.say(.VoiceLabel), words, wide) { mut v, ix, word => chip(mut v, s, .ToneChip { ix }, word, word, d.tone == .Some(all[ix])) }
+                v.col("voice", ui.Box { gap: u }) { mut v =>
+                    write(mut v, s, "label", s.say(.DescribeVoice), .Label, l.p.text)
+                    long_field(mut v, s, .VoiceText, d.voice, .VoiceHint, .DescribeVoice)
+                }
+            }
+            v.col("story", ui.Box { gap: u }) { mut v =>
+                write(mut v, s, "label", s.say(.Story), .Label, l.p.text)
+                long_field(mut v, s, .Story, d.story, .StoryHint, .Story)
+            }
+            preview(mut v, s, wide)
+        }
+    }
+    if d.failed { v.col("failed", ui.Box { pad: side }) { mut v => write(mut v, s, "text", s.say(.MemberNotSaved), .Small, l.p.bad); v.describe_live_polite() } }
+    v.row("buttons", ui.Box { pad: side }) { mut v =>
+        let text = s.say(if d.before is .None { .AddMemberButton } else { .Save })
+        if s.is_phone() {
+            let cancel = button_wide(mut v, s, s.say(.Cancel))
+            button_sized(mut v, s, .Cancel, "cancel", s.say(.Cancel), false, cancel)
+            v.spacer("room", .Fixed(u), .Hug)
+            button_sized(mut v, s, .SaveMember, "save", text, true, std.f32.max(wide - cancel - u, 1.0))
+        } else {
+            button(mut v, s, .Cancel, "cancel", s.say(.Cancel), false)
+            v.spacer("room", .Fill, .Hug)
+            button(mut v, s, .SaveMember, "save", text, true)
+        }
+    }
+}
+
+// A role from the file may be any text, and a chip is as wide as its text.
+priv fn short(word: str) -> str {
+    if word.len() <= CHIP_BYTES { return word.clone() }
+    "${word[0..ui.doc.boundary(word, CHIP_BYTES, .Before)].trim()}…"
+}
+
+// A name over a row of chips, of which one can be on. They wrap where `wide` is too narrow.
+priv fn chips(mut v: ui.View<Msg>, s: App, key: str, name: str, words: Vec<str>, wide: f32, one: |mut ui.View<Msg>, u64, str| -> ()) {
+    let l = s.look
+    let u = l.d.space.s.to_f32()
+    let widths: Vec<f32> = []
+    for word in words { widths.push(button_wide(mut v, s, word)) }
+    let rows = rows_of(widths, wide, u)
+    v.col(key, ui.Box { gap: u }) { mut v =>
+        write(mut v, s, "label", name, .Label, l.p.text)
+        for r in 0..rows.len() {
+            let end = if r + 1 < rows.len() { rows[r + 1] } else { words.len() }
+            v.row_ix(r, ui.Box { gap: u }) { mut v =>
+                for ix in rows[r]..end { one(mut v, ix, words[ix]) }
+            }
+        }
+    }
+}
+
+priv fn member_name_field(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
+    let l = s.look
+    let d = s.member
+    let empty = d.name.value.is_empty()
+    v.stack("field", ui.Box { h: .Fixed(high) }) { mut v =>
+        v.rect("back", ui.Box { h: .Fill, style: v.style(field_style(s, .MemberName, d.name_missing)) })
+        v.decorative()
+        focus_ring(mut v, s, .MemberName, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
+        let text = v.style(ui.Style { font: l.font(.Text, d.name.value), color: .Some(ink(if empty { l.p.quiet } else { l.p.text })), caret_ink: .Some(ink(l.p.text)), pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+        v.text_field("input", s.say(.MemberNameHint), d.name, ui.FieldSpec { w: .Fixed(wide), h: .Fixed(high), font: .Some(l.font(.Text, d.name.value)), style: text }, |move change| Msg.MemberTyped { change })
+        v.on_key(.Enter, ui.Mods {}, .Press { spot: .SaveMember })
+        v.describe_label(s.say(.MemberName))
+        mark(mut v, v.last_id(), .MemberName, "")
+    }
+}
+
+// What the card will say, as far as it is written.
+priv fn preview(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let m = s.member.member()
+    let voice = s.voice_line(m)
+    let role = s.role_word(m.role)
+    let name = if m.name.is_empty() { s.say(.MemberName) } else { m.name.clone() }
+    let card = controls.ProfileCard { name, subtitle: if voice.is_empty() { role } else if role.is_empty() { voice } else { "$role · $voice" }, shadow: .Some(l.shadows.card) }
+    let look = l.controls_for(card.name, s.less_motion)
+    controls.profile_card(mut v, "preview", card, look, wide) { _ => .Press { spot: .Nothing } }
+}
+
+fn App.open_member(mut s: App, move before: Option<library.Member>, back: Spot) {
+    let .Some(ix) = s.open_band() else { return }
+    // While another folder opens, the band is about to leave the screen.
+    if s.dialog is .Some(_) || s.switching > 0 { return }
+    let folder = s.bands[ix].folder.clone()
+    s.member = match move before {
+        .Some(m) => MemberDraft.of(folder, move m),
+        .None => MemberDraft.new(folder),
+    }
+    if back is .EditMember { ix: place } { s.member.place = place }
+    s.back = back
+    s.open_dialog(.Member)
+    s.go_to(.MemberName)
+}
+
+fn App.save_member(mut s: App) {
+    if s.member.saving { return }
+    if s.member.name.value.trim().is_empty() {
+        s.member.name_missing = true
+        s.go_to(.MemberName)
+        return
+    }
+    s.member.saving = true
+    s.member.failed = false
+    s.jobs.push(.PutMember { folder: s.folder.clone(), band: s.member.band.clone(), before: s.member.before.clone(), place: s.member.place, member: s.member.member() })
+}
+
+/// The changed band takes the place of the one before, with the songs it had.
+pub fn App.member_saved(mut s: App, move band: Band) {
+    s.member.saving = false
+    for i in 0..s.bands.len() {
+        if s.bands[i].folder == band.folder {
+            s.bands[i] = move band
+            break
+        }
+    }
+    if s.dialog is .Some(.Member) || s.dialog is .Some(.Discard) { s.close_dialog() }
+    if s.closing { s.gone = true }
+}
+
+/// The member did not get to the disk. The form stays and says so.
+pub fn App.member_not_saved(mut s: App) {
+    s.member.saving = false
+    s.member.failed = true
+    s.closing = false
+    if s.dialog is .Some(.Discard) && s.discarding == .Member { s.dialog = .Some(.Member); s.go_to(.SaveMember) }
+}
+
+// A chip for the role, the vocals or the tone. A second press takes vocals and tone off again.
+fn App.choose_voice(mut s: App, spot: Spot) {
+    if s.member.saving { return }
+    let was = s.member_chips()
+    match spot {
+        .Role { ix } => {
+            let roles = s.member.roles()
+            if ix < roles.len() { s.member.role = roles[ix].clone() }
+        }
+        .Sex { ix } => {
+            s.member.voiced = true
+            let chosen: library.Vocals = if ix == 0 { .Female } else { .Male }
+            s.member.vocals = if s.member.vocals == .Some(chosen) { .None } else { .Some(chosen) }
+        }
+        .ToneChip { ix } => {
+            s.member.voiced = true
+            let all = tones()
+            if ix < all.len() { s.member.tone = if s.member.tone == .Some(all[ix]) { .None } else { .Some(all[ix]) } }
+        }
+        _ => return,
+    }
+    let ms = s.look.d.motion.switch_ms
+    let now = s.member_chips()
+    for chip in was { if !now.contains(chip) { s.movement.go(chip, .On, 1.0, 0.0, ms) } }
+    for chip in now { if !was.contains(chip) { s.movement.go(chip, .On, 0.0, 1.0, ms) } }
+}
+
+// The chips of the form that are on.
+fn App.member_chips(s: App) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    let roles = s.member.roles()
+    for i in 0..roles.len() { if roles[i] == s.member.role { out.push(.Role { ix: i }) } }
+    if s.member.vocals is .Some(v) { out.push(.Sex { ix: if v is .Female { 0 } else { 1 } }) }
+    if s.member.tone is .Some(tone) {
+        let all = tones()
+        for i in 0..all.len() { if all[i] == tone { out.push(.ToneChip { ix: i }) } }
+    }
+    out
+}

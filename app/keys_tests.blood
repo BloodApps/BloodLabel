@@ -1302,3 +1302,123 @@ test "a folder that cannot be read is not called missing" {
     d.turn(mut s)
     assert shows(d, s, .FolderTitle) && !shows(d, s, .FolderTitleUnreadable)
 }
+
+// The members of a band.
+
+test "a member is added with the keyboard alone" {
+    let s = label(2)
+    let d = desk(WINDOW)
+    s.page = .Band { folder: "/l/0" }
+    d.turn(mut s)
+    let way = round(mut d, mut s, false)
+    assert way.contains(.EditMember { ix: 0 }) && way.contains(.AddMember)
+    s.go_to(.AddMember)
+    d.run(mut s)
+    d.key(mut s, .Enter)
+    assert s.dialog == .Some(.Member) && s.focus == .MemberName
+    // Without a name it does not go on.
+    d.key(mut s, .Enter)
+    assert s.member.name_missing && s.jobs.is_empty()
+    d.send(mut s, .Commit { text: "Ines Calder" })
+    assert !s.member.name_missing
+    // Tab goes to the chips of each row once, and the arrows choose.
+    d.key(mut s, .Tab)
+    assert s.focus == .Role { ix: 0 }
+    d.key(mut s, .Tab)
+    d.key(mut s, .Space)
+    assert s.member.vocals == .Some(.Female)
+    d.key(mut s, .Right)
+    assert s.member.vocals == .Some(.Male)
+    d.key(mut s, .Tab)
+    d.key(mut s, .Right)
+    d.key(mut s, .Right)
+    assert s.member.tone == .Some(.Rough)
+    d.key(mut s, .Tab)
+    d.send(mut s, .Commit { text: "Close to the microphone" })
+    d.key(mut s, .Tab)
+    d.send(mut s, .Commit { text: "Grew up by the sea." })
+    d.ctrl(mut s, .Enter)
+    let .PutMember { folder, band, before, place: _, member } = s.jobs.pop()? else { assert false; return }
+    assert folder == "/l" && band == "/l/0" && before is .None
+    assert member == library.Member { name: "Ines Calder", role: "Vocals", story: "Grew up by the sea.", voice: "Close to the microphone", vocals: .Some(.Male), tone: .Some(.Rough) }
+    // While it is saved it is not saved twice.
+    d.ctrl(mut s, .Enter)
+    assert s.jobs.is_empty() && s.member.saving
+    let saved = Band { folder: "/l/0", name: "Band 100", members: [member] }
+    s.answer(.MemberSaved { band: saved })
+    d.turn(mut s)
+    assert s.dialog is .None && !s.member.saving && s.bands[0].members.len() == 1 && s.bands[0].members[0].name == "Ines Calder"
+    assert s.focus == .AddMember && d.w.focused() == (s.id_of(.AddMember) ?? ui.Id.none())
+}
+
+test "the form of a member asks before text is lost, and only then" {
+    let s = label(1)
+    let d = desk(WINDOW_MIN)
+    s.page = .Band { folder: "/l/0" }
+    d.turn(mut s)
+    d.click(mut s, .EditMember { ix: 0 })
+    assert s.dialog == .Some(.Member) && s.member.name.value == "Ada Example"
+    // Nothing changed, so it just closes.
+    d.key(mut s, .Escape)
+    assert s.dialog is .None && s.focus == .EditMember { ix: 0 }
+    d.click(mut s, .EditMember { ix: 0 })
+    d.send(mut s, .Commit { text: "s" })
+    d.key(mut s, .Escape)
+    assert s.dialog == .Some(.Discard)
+    d.click(mut s, .KeepWriting)
+    assert s.dialog == .Some(.Member) && s.member.name.value == "Ada Examples"
+    assert !s.may_close() && s.dialog == .Some(.Discard)
+    d.turn(mut s)
+    d.click(mut s, .Discard)
+    assert s.dialog is .None && s.gone
+}
+
+test "a member who was not saved stays in the form" {
+    let s = label(1)
+    let d = desk(WINDOW_MIN)
+    s.page = .Band { folder: "/l/0" }
+    d.turn(mut s)
+    d.click(mut s, .AddMember)
+    d.send(mut s, .Commit { text: "Ines Calder" })
+    d.click(mut s, .Role { ix: 3 })
+    // Drums ask for no voice.
+    assert s.member.role == "Drums" && !s.member.has_voice() && s.id_of(.ToneChip { ix: 0 }) is .None
+    d.key(mut s, .Enter)
+    d.click(mut s, .SaveMember)
+    assert s.jobs.len() == 1
+    s.jobs.clear()
+    s.answer(.MemberNotSaved)
+    d.turn(mut s)
+    assert s.dialog == .Some(.Member) && s.member.failed && !s.member.saving && s.member.name.value == "Ines Calder"
+    assert shows(d, s, .MemberNotSaved)
+    // What is on the disk now is read, so that the form can be opened again with it.
+    assert s.jobs == [Job.Read { folder: "/l" }]
+}
+
+test "the part for the voice does not vanish while it is being emptied" {
+    let s = label(1)
+    let d = desk(WINDOW_MIN)
+    s.page = .Band { folder: "/l/0" }
+    d.turn(mut s)
+    d.click(mut s, .AddMember)
+    d.click(mut s, .ToneChip { ix: 0 })
+    d.click(mut s, .Role { ix: 3 })
+    assert s.member.role == "Drums" && s.member.tone.is_some()
+    // Taking the last choice back leaves the part where it is.
+    d.click(mut s, .ToneChip { ix: 0 })
+    assert s.member.tone is .None && s.member.has_voice() && s.id_of(.ToneChip { ix: 0 }) is .Some(_)
+}
+
+test "another role does not drop a voice that was just written" {
+    let d = MemberDraft.of("/l/0", library.Member { name: "Ada Example", role: "Drums", story: "Drums. " })
+    assert !d.has_voice() && d.is_untouched()
+    d.role = "Vocals"
+    let _ = d.voice.edit(.Put { text: "Low and close." })
+    d.role = "Drums"
+    assert d.has_voice() && !d.is_untouched() && d.member().voice == "Low and close."
+}
+
+test "a role from the file that the form does not offer stays a choice" {
+    let d = MemberDraft.of("/l/0", library.Member { name: "Ada Example", role: "Fiddle" })
+    assert d.roles() == ["Vocals", "Guitar", "Bass", "Drums", "Keys", "Fiddle"] && !d.has_voice() && d.is_untouched()
+}

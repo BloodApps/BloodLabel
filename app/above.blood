@@ -6,11 +6,11 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
     let l = s.look
     let come = s.movement.at(.Dialog, .Open, 1.0)
     let rise = if s.less_motion { 0.0 } else { l.d.motion.open_distance.to_f32() * (1.0 - come) }
-    let wide = std.f32.min(match which { .NewBand | .Theme | .Writer | .FolderPath | .AddSongs | .FilePath => DIALOG_WIDE, .Discard | .FolderAsk | .FolderCreate | .Credit | .DropBand | .Purge | .EmptyTrash => QUESTION_WIDE }, s.size.w - DIALOG_ROOM * 2.0)
+    let wide = std.f32.min(match which { .NewBand | .Member | .Theme | .Writer | .FolderPath | .AddSongs | .FilePath => DIALOG_WIDE, .Discard | .FolderAsk | .FolderCreate | .Credit | .DropBand | .Purge | .EmptyTrash => QUESTION_WIDE }, s.size.w - DIALOG_ROOM * 2.0)
     let shadow = l.shadows.window
     let pad = l.d.space.l.to_f32()
-    // The form for a new band fills a phone.
-    if s.is_phone() && which == .NewBand { full_dialog(mut v, s); return }
+    // The forms for a new band and for a member fill a phone.
+    if s.is_phone() && (which == .NewBand || which == .Member) { full_dialog(mut v, s, which); return }
     v.stack("scrim", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, fade_exit: true }) }) { mut v =>
         shortcuts(mut v, s)
         v.rect("dark", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ink(0).with_alpha(SCRIM)), opacity: come }) })
@@ -24,6 +24,7 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
                 v.describe_dialog()
                 match which {
                     .NewBand => { v.describe_label(s.say(.NewTitle)); new_band(mut v, s, wide - pad * 2.0, pad) }
+                    .Member => { v.describe_label(s.member_title()); member_form(mut v, s, wide - pad * 2.0, pad) }
                     .Discard => { v.describe_label(s.say(.DiscardTitle)); discard(mut v, s, pad) }
                     .Theme => { v.describe_label(s.say(.ThemeTitle)); theme_dialog(mut v, s, wide - pad * 2.0, pad) }
                     .Writer => { v.describe_label(s.say(.WriterTitle)); writer_dialog(mut v, s, wide - pad * 2.0, pad) }
@@ -44,8 +45,8 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
     }
 }
 
-// The form for a new band on a phone: a cross at the top, and the buttons at the bottom.
-priv fn full_dialog(mut v: ui.View<Msg>, s: App) {
+// The form for a new band or a member on a phone: a cross at the top, and the buttons at the bottom.
+priv fn full_dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
     let l = s.look
     let m = l.d.space.m.to_f32()
     let high = l.d.control_height.to_f32()
@@ -53,7 +54,7 @@ priv fn full_dialog(mut v: ui.View<Msg>, s: App) {
         shortcuts(mut v, s)
         v.col("panel", ui.Box { h: .Fill }) { mut v =>
             v.describe_dialog()
-            v.describe_label(s.say(.NewTitle))
+            v.describe_label(if which == .Member { s.member_title() } else { s.say(.NewTitle) })
             v.col("top", ui.Box { h: .Fixed(PHONE_TOP_HIGH), style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
                 v.row("items", ui.Box { h: .Fill, align: .Center, gap: 12.0, pad: ui.Insets.xy(m, 0.0) }) { mut v =>
                     let b = Shape { w: .Fixed(high), h: high, hover: .Some(l.p.raised), radius: l.d.corners.medium.to_f32(), ring: l.p.side_text }
@@ -62,7 +63,9 @@ priv fn full_dialog(mut v: ui.View<Msg>, s: App) {
                 }
                 divider(mut v, "line", l.d.line_width.to_f32(), l.p.line)
             }
-            v.col("form", ui.Box { h: .Fill, gap: m, pad: ui.Insets.xy(0.0, m) }) { mut v => new_band(mut v, s, s.size.w - m * 2.0, m) }
+            v.col("form", ui.Box { h: .Fill, gap: m, pad: ui.Insets.xy(0.0, m) }) { mut v =>
+                if which == .Member { member_form(mut v, s, s.size.w - m * 2.0, m) } else { new_band(mut v, s, s.size.w - m * 2.0, m) }
+            }
         }
     }
 }
@@ -137,7 +140,7 @@ priv fn new_band(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
             }
             v.col("about", ui.Box { gap: u }) { mut v =>
                 write(mut v, s, "label", s.say(.AboutBand), .Label, l.p.text)
-                about_field(mut v, s, wide)
+                long_field(mut v, s, .About, s.draft.about, .AboutHint, .AboutBand)
             }
         }
     }
@@ -196,33 +199,33 @@ pub fn path_field(mut v: ui.View<Msg>, s: App, wide: f32) {
     }
 }
 
-// The field for several lines. See area.blood for the text itself.
-priv fn about_field(mut v: ui.View<Msg>, s: App, wide: f32) {
+/// A field for several lines, `spot`, with the text `a`. `hint` shows while it is empty, and a
+/// screen reader says `name`. See area.blood for the text itself.
+pub fn long_field(mut v: ui.View<Msg>, s: App, spot: Spot, a: Area, hint: Text, name: Text) {
     let l = s.look
-    let a = s.draft.about
     let font = l.font(.Text, "")
     let step = font.line_height
     let high = s.about_high()
     let view = high - 16.0
-    let has_focus = s.focus is .About
+    let has_focus = s.focus == spot
     // The line with the caret stays in view.
     let below = (a.row() + 1).to_f32() * step - view
     let up = if below > 0.0 { below } else { 0.0 }
-    let style = v.style(ui.Style { clip_children: true, ..field_style(s, .About, false) })
+    let style = v.style(ui.Style { clip_children: true, ..field_style(s, spot, false) })
     v.stack("field", ui.Box { h: .Fixed(high) }) { mut v =>
-        focus_ring(mut v, s, .About, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
+        focus_ring(mut v, s, spot, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
         v.stack("text", ui.Box { h: .Fill, style }) { mut v =>
             if a.text().is_empty() && a.composing.is_empty() {
-                v.col("hint", ui.Box { pad: ui.Insets.xy(12.0, 8.0) }) { mut v => write(mut v, s, "text", s.say(.AboutHint), .Text, l.p.quiet) }
+                v.col("hint", ui.Box { pad: ui.Insets.xy(12.0, 8.0) }) { mut v => write(mut v, s, "text", s.say(hint), .Text, l.p.quiet) }
             }
             if a.is_laid() { about_lines(mut v, s, a, font, up, has_focus) }
         }
         v.decorative()
     }
-    v.describe_label(s.say(.AboutBand))
+    v.describe_label(s.say(name))
     v.describe(0u8, a.text())
-    mark(mut v, v.scope_id().child("field"), .About, "")
-    v.on_input { move e => about_input(a, s.dragging, up, step, move e) }
+    mark(mut v, v.scope_id().child("field"), spot, "")
+    v.on_input { move e => long_input(a, spot, s.dragging, up, step, move e) }
 }
 
 // Whether the line at `y` of the long field is in view. The field scrolls by whole lines, so a line
@@ -271,30 +274,30 @@ priv fn about_lines(mut v: ui.View<Msg>, s: App, a: Area, font: ui.Font, up: f32
 
 /// What the mouse and the keyboard do in the field for several lines, whose text is moved up by `up`
 /// and has lines `step` high.
-pub fn about_input(a: Area, dragging: bool, up: f32, step: f32, move e: ui.InputEvent) -> ui.Reply<Msg> {
+pub fn long_input(a: Area, spot: Spot, dragging: bool, up: f32, step: f32, move e: ui.InputEvent) -> ui.Reply<Msg> {
     let shift = e.mods.shift
     let word = e.mods.cmd
     let (x, y) = (e.x, e.y)
     let row = std.f32.max((y - 8.0 + up) / step, 0.0).to_u64()
     match move e.kind {
         .Down { button: .Left, clicks } => {
-            if clicks == 3 { return .Send(.Edit { edit: .SelectAll }) }
+            if clicks == 3 { return .Send(.Edit { field: spot, edit: .SelectAll }) }
             if !a.is_laid() { return .Take }
-            .Send(.Grab { at: a.lines[std.num.min(row, a.lines.len() - 1)].nearest(x - 12.0), select: shift })
+            .Send(.Grab { field: spot, at: a.lines[std.num.min(row, a.lines.len() - 1)].nearest(x - 12.0), select: shift })
         }
         .Move => {
             if !dragging || !a.is_laid() { return .Pass }
-            .Send(.Grab { at: a.lines[std.num.min(row, a.lines.len() - 1)].nearest(x - 12.0), select: true })
+            .Send(.Grab { field: spot, at: a.lines[std.num.min(row, a.lines.len() - 1)].nearest(x - 12.0), select: true })
         }
         .Up { button: _ } | .Cancel => .Send(.LetGo),
-        .Text { text } => .Send(.Edit { edit: .Put { text: text.clone() } }),
-        .Composing { text, caret: _ } => .Send(.Edit { edit: .Compose { text: text.clone() } }),
-        .Key { key, repeat: _ } => about_key(a, key, shift, word),
+        .Text { text } => .Send(.Edit { field: spot, edit: .Put { text: text.clone() } }),
+        .Composing { text, caret: _ } => .Send(.Edit { field: spot, edit: .Compose { text: text.clone() } }),
+        .Key { key, repeat: _ } => long_key(a, spot, key, shift, word),
         _ => .Pass,
     }
 }
 
-priv fn about_key(a: Area, key: ui.KeyIn, select: bool, word: bool) -> ui.Reply<Msg> {
+priv fn long_key(a: Area, spot: Spot, key: ui.KeyIn, select: bool, word: bool) -> ui.Reply<Msg> {
     let edit: AreaEdit = match key {
         .Left => .Move { way: if word { .WordLeft } else { .Left }, select },
         .Right => .Move { way: if word { .WordRight } else { .Right }, select },
@@ -305,22 +308,22 @@ priv fn about_key(a: Area, key: ui.KeyIn, select: bool, word: bool) -> ui.Reply<
         .Backspace => .Erase { way: if word { .WordLeft } else { .Left } },
         .Delete => .Erase { way: if word { .WordRight } else { .Right } },
         .Space => .Put { text: " " },
-        .Enter => if word { return .Send(.Press { spot: .Sign }) } else { .Put { text: "\n" } },
+        .Enter => if word { return .Send(.Press { spot: if spot is .About { .Sign } else { .SaveMember } }) } else { .Put { text: "\n" } },
         .Char { ch } => {
             if !word { return .Pass }
             match ch {
                 'a' => .SelectAll,
                 'z' => if select { .Redo } else { .Undo },
                 'y' => .Redo,
-                'c' => return if a.selection.is_empty() { .Take } else { .Send(.Clip { clip: .Copy { text: a.selected() }, cut: false }) },
-                'x' => return if a.selection.is_empty() { .Take } else { .Send(.Clip { clip: .Copy { text: a.selected() }, cut: true }) },
-                'v' => return .Send(.Clip { clip: .Paste, cut: false }),
+                'c' => return if a.selection.is_empty() { .Take } else { .Send(.Clip { clip: .Copy { text: a.selected() }, cut: .Nothing }) },
+                'x' => return if a.selection.is_empty() { .Take } else { .Send(.Clip { clip: .Copy { text: a.selected() }, cut: spot }) },
+                'v' => return .Send(.Clip { clip: .Paste { into: spot }, cut: .Nothing }),
                 _ => return .Pass,
             }
         }
         _ => return .Pass,
     }
-    .Send(.Edit { edit })
+    .Send(.Edit { field: spot, edit })
 }
 
 /// The messages between the page and the player bar, on the right and the newest last. They have a

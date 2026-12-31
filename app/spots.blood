@@ -69,6 +69,17 @@ pub enum Spot {
     Progress,
     // The open menu.
     MenuBand { ix: u64 },
+    // The line-up of a band.
+    EditMember { ix: u64 },
+    AddMember,
+    // The form for a member.
+    MemberName,
+    Role { ix: u64 },
+    Sex { ix: u64 },
+    ToneChip { ix: u64 },
+    VoiceText,
+    Story,
+    SaveMember,
     // Dialogs.
     Name,
     Genre { ix: u64 },
@@ -148,6 +159,7 @@ pub fn Spot.place(spot: Spot) -> Option<u64> {
         .Band { ix } => .Some(ix),
         .MenuBand { ix } => .Some(ix),
         .Genre { ix } => .Some(ix),
+        .Role { ix } | .Sex { ix } | .ToneChip { ix } => .Some(ix),
         .LanguageItem { ix } => .Some(ix),
         .Choice { ix } => .Some(ix),
         .ThemeCard { ix } => .Some(ix),
@@ -172,6 +184,9 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
         .Band { ix: _ } => .Band { ix },
         .MenuBand { ix: _ } => .MenuBand { ix },
         .Genre { ix: _ } => .Genre { ix },
+        .Role { ix: _ } => .Role { ix },
+        .Sex { ix: _ } => .Sex { ix },
+        .ToneChip { ix: _ } => .ToneChip { ix },
         .LanguageItem { ix: _ } => .LanguageItem { ix },
         .Choice { ix: _ } => .Choice { ix },
         .ThemeCard { ix: _ } => .ThemeCard { ix },
@@ -194,17 +209,17 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
 pub fn Spot.same_stop(a: Spot, b: Spot) -> bool { a.neighbour(0) == b.neighbour(0) }
 
 /// Whether the part is a field for typing, which always shows its focus.
-pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .About || spot is .Path || spot is .Search || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } }
+pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } }
 
 /// The part that scrolls `spot`, if any.
 pub fn Spot.scroller(spot: Spot) -> Spot {
     match spot {
         .Band { ix: _ } => .SideScroll,
         .MenuBand { ix: _ } => .MenuScroll,
-        .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .ClearFiltersHere | .DropBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } => .PageScroll,
+        .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .ClearFiltersHere | .DropBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Key | .KeyButton | .Address => .PageScroll,
-        .Name | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } => .DialogScroll,
+        .Name | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story => .DialogScroll,
         _ => .Nothing,
     }
 }
@@ -224,6 +239,18 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             let genre = if s.focus is .Genre { ix } { ix } else { s.draft.genre ?? 0 }
             if s.is_phone() { out.push(Halt { zone: .Above, spot: .CloseDialog }) }
             for spot in [Spot.Name, Spot.Genre { ix: genre }, Spot.About, Spot.Cancel, Spot.Sign] { out.push(Halt { zone: .Above, spot }) }
+            return out
+        }
+        .Some(.Member) => {
+            if s.is_phone() { out.push(Halt { zone: .Above, spot: .CloseDialog }) }
+            out.push(Halt { zone: .Above, spot: .MemberName })
+            // One stop for each row of chips: the one that has the keyboard, else the one that is on.
+            let on = s.member_chips()
+            out.push(Halt { zone: .Above, spot: s.chip_stop(on, .Role { ix: 0 }) })
+            if s.member.has_voice() {
+                for spot in [s.chip_stop(on, .Sex { ix: 0 }), s.chip_stop(on, .ToneChip { ix: 0 }), Spot.VoiceText] { out.push(Halt { zone: .Above, spot }) }
+            }
+            for spot in [Spot.Story, Spot.Cancel, Spot.SaveMember] { out.push(Halt { zone: .Above, spot }) }
             return out
         }
         .Some(.Discard) => {
@@ -330,6 +357,10 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             if s.is_phone() { out.push(Halt { zone: .Header, spot: .Back }) }
             if s.label is .Ready && s.open_band() is .Some(_) { out.push(Halt { zone: .Header, spot: .DropBand }) }
             let empty = if s.open_band() is .Some(ix) { s.bands[ix].songs.is_empty() } else { false }
+            if s.label is .Ready && s.open_band() is .Some(ix) && !s.bands[ix].solo {
+                for member in 0..s.bands[ix].members.len() { out.push(Halt { zone: .Page, spot: .EditMember { ix: member } }) }
+                out.push(Halt { zone: .Page, spot: .AddMember })
+            }
             if s.label is .Ready && empty && !(s.suno is .SignedIn { kept: _ }) { out.push(Halt { zone: .Page, spot: .ConnectSuno }) }
             s.row_stop(mut out)
         }
@@ -405,6 +436,14 @@ priv fn App.row_stop(s: App, mut out: Vec<Halt>) {
     out.push(Halt { zone: .Page, spot: .SongBin { ix: at } })
 }
 
+// The stop of a row of chips that starts with `first`: the chip that has the keyboard, else the
+// one that is on.
+priv fn App.chip_stop(s: App, on: Vec<Spot>, first: Spot) -> Spot {
+    if s.focus.same_stop(first) { return s.focus }
+    for chip in on { if chip.same_stop(first) { return chip } }
+    first
+}
+
 // The messages and the player bar, which end every page.
 priv fn App.last_stops(s: App, mut out: Vec<Halt>) {
     for note in s.notes {
@@ -460,6 +499,9 @@ pub fn App.roved(s: App, to: Rove) -> Spot {
     }
     let n = match s.focus {
         .Genre { ix: _ } => GENRES.len(),
+        .Role { ix: _ } => s.member.roles().len(),
+        .Sex { ix: _ } => 2,
+        .ToneChip { ix: _ } => tones().len(),
         .LanguageItem { ix: _ } | .Mode { ix: _ } => 2,
         .ThemeCard { ix: _ } => theme.all().len(),
         .FilterItem { ix: _ } => if s.open_filter is .Some(menu) { s.menu_lines(menu) } else { 0 },

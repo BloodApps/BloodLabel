@@ -383,7 +383,7 @@ pub fn key_input(dialog: bool, move e: ui.InputEvent) -> ui.Reply<Msg> {
                 if !cmd { return .Pass }
                 match ch {
                     'a' => .Send(.KeyEdit { edit: .SelectAll }),
-                    'v' => .Send(.Clip { clip: .PasteKey, cut: false }),
+                    'v' => .Send(.Clip { clip: .PasteKey, cut: .Nothing }),
                     'c' | 'x' => .Take,
                     _ => .Pass,
                 }

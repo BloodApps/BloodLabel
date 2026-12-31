@@ -61,3 +61,37 @@ test "a damaged song is counted" {
         assert bands.len() == 1 && bands[0].songs.len() == 1 && bands[0].songs[0].title == "Two" && unreadable == 0 && songs == 1
     }
 }
+
+test "a member is added and changed, but not over a change on the disk" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("app-")?
+        let folder = "${temp.path()}/label"
+        defer close(move temp)
+        let artist = library.Artist { name: "Copper Lanterns", kind: .Band, members: [library.Member { name: "Ada Example", role: "Fiddle" }] }
+        let .Signed { band } = perform(.Sign { folder: folder.clone(), create: true, artist }) else { assert false; return }
+        let new = library.Member { name: "Ines Calder", role: "Vocals", story: "Sings.", tone: .Some(.Airy) }
+        let .MemberSaved { band: with } = perform(.PutMember { folder: folder.clone(), band: band.folder.clone(), before: .None, place: 0, member: new.clone() }) else { assert false; return }
+        assert with.members == [library.Member { name: "Ada Example", role: "Fiddle" }, new.clone()]
+        let changed = library.Member { name: "Ines Calder", role: "Keys" }
+        let .MemberSaved { band: after } = perform(.PutMember { folder: folder.clone(), band: band.folder.clone(), before: .Some(new.clone()), place: 1, member: changed.clone() }) else { assert false; return }
+        assert after.members[1] == changed
+        // The member is no longer as the form found it, and the band may be gone.
+        assert perform(.PutMember { folder: folder.clone(), band: band.folder.clone(), before: .Some(new), place: 1, member: changed.clone() }) == .MemberNotSaved
+        assert perform(.PutMember { folder, band: "${band.folder} gone", before: .None, place: 0, member: changed }) == .MemberNotSaved
+        assert perform(.Read { folder: "${temp.path()}/label" }) == .Bands { bands: [after], unreadable: 0, songs: 0 }
+    }
+}
+
+test "of two equal members, the one that was edited changes" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("app-")?
+        let folder = "${temp.path()}/label"
+        defer close(move temp)
+        let twin = library.Member { name: "Ines Calder" }
+        let artist = library.Artist { name: "Copper Lanterns", kind: .Band, members: [twin.clone(), twin.clone()] }
+        let .Signed { band } = perform(.Sign { folder: folder.clone(), create: true, artist }) else { assert false; return }
+        let changed = library.Member { name: "Ines Calder", role: "Keys" }
+        let .MemberSaved { band: after } = perform(.PutMember { folder, band: band.folder.clone(), before: .Some(twin.clone()), place: 1, member: changed.clone() }) else { assert false; return }
+        assert after.members == [twin, changed]
+    }
+}

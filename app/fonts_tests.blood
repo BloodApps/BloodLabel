@@ -8,6 +8,7 @@ priv fn is_labelled(spot: Spot) -> bool {
         .Roster | .BandsMenu | .AddBand | .Settings | .SignNew | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain => true,
         .ChangeFolder | .Suno | .CopyAddress | .SkipSetup | .Finish | .Writer | .KeyButton | .ThemeChange | .LanguageMenu | .LanguageItem { ix: _ } => true,
         .Genre { ix: _ } | .Cancel | .Sign | .KeepWriting | .Discard | .ThemeCard { ix: _ } | .Mode { ix: _ } | .Done => true,
+        .AddMember | .EditMember { ix: _ } | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .SaveMember => true,
         _ => false,
     }
 }
@@ -113,6 +114,15 @@ test "no button and not the name of the app wraps or is cut, in every theme, lan
                     out.append_move(faults(mut s, mut sh, size, "$here roster"))
                     s.page = .Band { folder: "/l/a" }
                     out.append_move(faults(mut s, mut sh, size, "$here band"))
+                    s.bands[0].members = [library.Member { name: "Ada Example", story: "Invented.", tone: .Some(.Airy) }, library.Member { name: "Bo Example", role: "Fiddle" }]
+                    out.append_move(faults(mut s, mut sh, size, "$here line-up"))
+                    for ix in 0..2u64 {
+                        s.member = MemberDraft.of("/l/a", s.bands[0].members[ix].clone())
+                        s.member.failed = true
+                        s.dialog = .Some(.Member)
+                        out.append_move(faults(mut s, mut sh, size, "$here member $ix"))
+                    }
+                    s.dialog = .None
                 }
             }
         }

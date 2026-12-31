@@ -62,7 +62,7 @@ pub fn shortcuts(mut v: ui.View<Msg>, s: App) {
         v.key(.Down, ui.Mods {}, .Rove { to: .After })
         v.key(.Home, ui.Mods {}, .Rove { to: .First })
         v.key(.End, ui.Mods {}, .Rove { to: .Last })
-        if s.focus is .Genre { ix: _ } || s.focus is .ThemeCard { ix: _ } || s.focus is .Mode { ix: _ } || s.focus is .Format { ix: _ } {
+        if s.focus is .Genre { ix: _ } || s.focus is .Role { ix: _ } || s.focus is .Sex { ix: _ } || s.focus is .ToneChip { ix: _ } || s.focus is .ThemeCard { ix: _ } || s.focus is .Mode { ix: _ } || s.focus is .Format { ix: _ } {
             v.key(.Left, ui.Mods {}, .Rove { to: .Before })
             v.key(.Right, ui.Mods {}, .Rove { to: .After })
         }
