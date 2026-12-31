@@ -1,0 +1,99 @@
+namespace library
+
+priv fn band(lib: Library, name: str) -> Entry<Artist> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    lib.create_artist(Artist { name: name.clone() })?
+}
+
+priv fn missing(lib: Library, item: Deleted) -> bool needs { std.sys.Fs } fails { Error } {
+    try {
+        lib.purge(item)?
+        false
+    } catch {
+        std.sys.IoError { kind, .. } => kind == std.sys.IoKind.NotFound,
+        _ => ?,
+    }
+}
+
+test "the trash lists artists and songs with what a list shows" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let harbor = band(lib, "Neon Harbor")?
+        let choir = band(lib, "Static Choir")?
+        let _ = lib.create_song(choir, Song { title: "One" })?
+        let gone = lib.create_song(choir, Song { title: "Two" })?
+        let _ = lib.delete_song(gone)?
+        let lights = lib.create_song(harbor, Song { title: "Harbor/Lights" })?
+        by_hand("${lights.folder()}/song.mp3", "ID3 sound")?
+        let _ = lib.delete_song(lights)?
+        let _ = lib.delete_artist(choir)?
+
+        let artists = lib.trashed_artists()?
+        assert [one.name.clone() for one in artists] == ["Static Choir"]
+        assert artists[0].songs == 1
+        let songs = lib.trashed_songs(harbor)?
+        assert [one.title.clone() for one in songs] == ["Harbor/Lights"]
+        assert songs[0].about.sound.is_some()
+    }
+}
+
+test "what cannot be read is listed by its folder and can be deleted" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        by_hand("/l/Broken/artist.json", "{")?
+        by_hand("/l/.trash/1/Broken/artist.json", "{")?
+        let artists = lib.trashed_artists()?
+        assert [one.name.clone() for one in artists] == ["Broken"]
+        lib.purge(artists[0].item)?
+        assert lib.trashed_artists()?.is_empty()
+        assert std.sys.Fs.exists("/l/Broken/artist.json")?
+    }
+}
+
+test "purge removes one thing for good and nothing else" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let harbor = band(lib, "Neon Harbor")?
+        let first = lib.create_song(harbor, Song { title: "First" })?
+        let second = lib.create_song(harbor, Song { title: "Second" })?
+        let _ = lib.delete_song(first)?
+        let item = lib.delete_song(second)?
+        lib.purge(item)?
+        assert [one.title.clone() for one in lib.trashed_songs(harbor)?] == ["First"]
+        assert is_tidy()?
+        // It is gone, so there is nothing to bring back.
+        assert try { lib.undo(item)?; false } catch { std.sys.IoError { .. } => true, _ => ? }
+    }
+}
+
+test "purge refuses what came back or was replaced" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let harbor = band(lib, "Neon Harbor")?
+        let item = lib.delete_artist(harbor)?
+        let again = lib.deleted_artists()?
+        lib.undo(item)?
+        assert missing(lib, again[0])?
+        // The same number and name, but another band.
+        lib.purge(lib.delete_artist(lib.artists()?.entries[0])?)?
+        let other = lib.delete_artist(band(lib, "Neon Harbor")?)?
+        assert missing(lib, again[0])?
+        assert try { lib.undo(again[0])?; false } catch { std.sys.IoError { .. } => true, _ => ? }
+        assert lib.deleted_artists()? == [move other]
+    }
+}
+
+test "purge does not follow links" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("library-")?
+        let root = "${temp.path()}/label"
+        let keep = "${temp.path()}/keep"
+        defer std.r#test.TempDir.close_quiet(move temp)
+        by_hand("$keep/mine.txt", "mine")?
+        let lib = Library.create(root)?
+        let harbor = band(lib, "Neon Harbor")?
+        std.sys.Fs.symlink(keep, "${harbor.folder()}/elsewhere")?
+        lib.purge(lib.delete_artist(harbor)?)?
+        assert lib.deleted_artists()?.is_empty()
+        assert std.sys.Fs.read_text("$keep/mine.txt")? == "mine"
+    }
+}

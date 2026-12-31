@@ -55,10 +55,13 @@ pub struct Library {
 /// Something in the trash, for `Library.undo`. It knows only its place at that time. After the
 /// artist or song around it was renamed, moved or deleted it is out of date; then
 /// `Library.deleted_songs` and `Library.deleted_versions` find the item at its new place.
+@derive(Eq, Show)
 pub struct Deleted {
     /// The name of the folder or file, to show it. `Library.undo` does not use it.
     pub name: str,
     priv path: str,
+    /// Which file or folder it is. A number of the trash is used again once it is empty.
+    priv inode: u64,
 }
 
 /// The folder that holds the file. It changes when the artist or song is renamed.
@@ -306,7 +309,7 @@ pub fn Library.deleted_versions(_lib: Library, song: Entry<Song>) -> Vec<Deleted
 
 /// Moves something back from the trash. If the name is taken by now, an artist or song gets a
 /// folder such as `name (2)`, and a version stays in the trash and fails with `Exists`. Fails with
-/// `NotFound` if it is not there any more: somebody else brought it back, or the artist or song
+/// `NotFound` if it is not there any more: somebody brought it back or deleted it for good, or the artist or song
 /// around it was renamed since. In that case get it from `Library.deleted_songs` or
 /// `Library.deleted_versions` again.
 pub fn Library.undo(lib: Library, deleted: Deleted) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
@@ -318,6 +321,8 @@ pub fn Library.undo(lib: Library, deleted: Deleted) needs { std.sys.Fs } fails {
     if is_link(trash)? { fail .Link { path: move trash } }
     // Not `deleted.name`: a caller can change that to a path out of the library.
     let name = leaf(deleted.path)
+    // A number of the trash is used again, so it may hold something else by now.
+    if std.sys.Fs.stat(deleted.path)?.inode != deleted.inode { fail std.sys.IoError { kind: std.sys.IoKind.NotFound, path: deleted.path.clone() } }
     if std.sys.Fs.stat(deleted.path)?.kind is .Dir {
         let _ = place_folder(deleted.path, home, name)?
     } else {

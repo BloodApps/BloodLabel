@@ -201,7 +201,7 @@ test "a trash that is a link is refused" {
         std.sys.Fs.symlink("/elsewhere", "/l/.trash")?
         assert try { let _ = lib.delete_artist(artist)?; false } catch { Error.Link { path } => path == "/l/.trash", _ => ? }
         assert try { let _ = lib.deleted_artists()?; false } catch { Error.Link { .. } => true, _ => ? }
-        assert try { lib.undo(Deleted { name: "X", path: "/l/.trash/1/X" })?; false } catch { Error.Link { .. } => true, _ => ? }
+        assert try { lib.undo(Deleted { name: "X", path: "/l/.trash/1/X", inode: 0 })?; false } catch { Error.Link { .. } => true, _ => ? }
         assert artist_names(lib)? == ["Mira Muster"]
         assert std.sys.Fs.list("/elsewhere")?.len() == 1
         assert std.sys.Fs.exists("/elsewhere/1/X/artist.json")?

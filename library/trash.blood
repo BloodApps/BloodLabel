@@ -1,0 +1,83 @@
+namespace library
+
+// What the trash holds, to show it, and how to delete it for good. Deleting into the trash and
+// `Library.undo` are in library.blood.
+
+/// A deleted artist, as a list shows it.
+pub struct TrashedArtist {
+    pub item: Deleted,
+    /// The name of the artist, or of the folder if `artist.json` cannot be read.
+    pub name: str,
+    /// Empty if `artist.json` cannot be read.
+    pub colours: Vec<str>,
+    /// How many song folders it holds, without those in its own trash.
+    pub songs: u64,
+}
+
+/// A deleted song of an artist who is not deleted, as a list shows it.
+pub struct TrashedSong {
+    pub item: Deleted,
+    /// The title of the song, or the name of the folder if `song.json` cannot be read.
+    pub title: str,
+    /// Empty if `song.json` cannot be read.
+    pub about: About,
+}
+
+/// The deleted artists, the last deleted one first. One whose files cannot be read is listed too,
+/// so that it can be brought back or deleted for good.
+pub fn Library.trashed_artists(lib: Library) -> Vec<TrashedArtist> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let found: Vec<TrashedArtist> = []
+    for item in lib.deleted_artists()? {
+        let read: Option<Entry<Artist>> = try read_entry<Artist>("${item.path}/artist.json")
+        let songs: u64 = 0
+        let folders: Option<Vec<std.sys.DirEntry>> = try list_or_empty("${item.path}/songs")
+        if folders is .Some(all) {
+            for one in all { if one.kind is .Dir && !one.name.starts_with(".") { songs += 1 } }
+        }
+        let name = if read is .Some(entry) { entry.value.name.clone() } else { item.name.clone() }
+        let colours: Vec<str> = if read is .Some(entry) { entry.value.colours.clone() } else { [] }
+        found.push(TrashedArtist { item: item.clone(), name: move name, colours: move colours, songs })
+    }
+    found
+}
+
+/// The deleted songs of `artist`, the last deleted one first, also those whose files cannot be read.
+pub fn Library.trashed_songs(lib: Library, artist: Entry<Artist>) -> Vec<TrashedSong> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let found: Vec<TrashedSong> = []
+    for item in lib.deleted_songs(artist)? {
+        let read: Option<Entry<Song>> = try read_entry<Song>("${item.path}/song.json")
+        let about = if read is .Some(entry) {
+            lib.about(entry)
+        } else {
+            About { source: .None, page: .None, sound: .None, seconds: .None }
+        }
+        let title = if read is .Some(entry) { entry.value.title.clone() } else { item.name.clone() }
+        found.push(TrashedSong { item: item.clone(), title: move title, about: move about })
+    }
+    found
+}
+
+/// Deletes something in the trash for good, with everything in it. This cannot be undone. Nothing
+/// outside of the trash changes, and nothing at Suno.
+///
+/// Fails with `NotFound` if it is not there any more: somebody brought it back or deleted it, or
+/// the artist around it was renamed since. Then read the trash again. If the disk refuses halfway,
+/// what is left is no longer in the trash, and `Library.open` removes it later.
+pub fn Library.purge(lib: Library, deleted: Deleted) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    let slot = parent(deleted.path)
+    let trash = parent(slot)
+    if is_link(trash)? { fail .Link { path: move trash } }
+    // The number may hold something newer by now, which nobody asked to delete.
+    let found = std.sys.Fs.stat(deleted.path)?.inode
+    if leaf(trash) != TRASH || slot_number(leaf(slot)) == 0 || found != deleted.inode {
+        fail std.sys.IoError { kind: std.sys.IoKind.NotFound, path: deleted.path.clone() }
+    }
+    let doomed = staging(lib)?
+    // In one step out of the trash, so that a crash never leaves half of it there.
+    move_item(slot, "$doomed/gone")?
+    sync_dir(trash)?
+    // Removes a link itself, never what it points to.
+    std.sys.Fs.remove_tree(doomed)?
+}
