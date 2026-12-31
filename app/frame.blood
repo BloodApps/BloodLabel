@@ -34,6 +34,7 @@ priv fn screen(mut v: ui.View<Msg>, s: App) {
         if s.open_filter is .Some(_) && s.dialog is .None { filter_layer(mut v, s) }
         if s.format_menu is .Some(_) && s.dialog is .None { format_layer(mut v, s) }
         if s.dialog is .Some(which) { dialog(mut v, s, which) }
+        if s.dialog is .Some(.AddSongs) { band_layer(mut v, s) }
         if s.tip is .Some((text, at)) { tooltip(mut v, s, text, at) }
     }
 }

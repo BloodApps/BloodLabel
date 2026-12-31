@@ -1,0 +1,233 @@
+/// Adding files of the user: what the app does, without a window, and the two jobs on the disk.
+namespace app
+
+// A label with two bands, both without songs.
+priv fn two_bands() -> App {
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    s.jobs = []
+    let bands: Vec<Band> = [Band { folder: "/l/a", name: "Copper Lanterns" }, Band { folder: "/l/b", name: "Second Tide" }]
+    s.answer(.Bands { bands, unreadable: 0, songs: 0 })
+    s.page = .Songs
+    s
+}
+
+priv fn good(name: str) -> Looked {
+    .Good { path: "/in/$name.wav", title: name.clone(), artist: "", format: .Wav, bytes: 1000, seconds: 61, cover: .None }
+}
+
+priv fn press(mut s: App, spot: Spot) {
+    let _ = on(mut s, .Press { spot }, ui.Cmds.new<Msg>())
+}
+
+// What typing into the title field does.
+priv fn retitle(mut s: App, ix: u64, title: str) {
+    let .Some(a) = std.mem.replace(mut s.adding, .None) else { return }
+    a.files[ix].title.set(title)
+    s.adding = .Some(move a)
+}
+
+priv fn looked(mut s: App, move files: Vec<Looked>) {
+    press(mut s, .AddFiles)
+    s.folder_jobs = []
+    s.answer(.Picked { picked: .Files { paths: ["/in/x.wav"], left_out: 0 } })
+    s.jobs = []
+    s.answer(.LookedInto { files })
+}
+
+test "the button asks the system for files, and they are looked into" {
+    let s = two_bands()
+    press(mut s, .AddFiles)
+    assert s.folder_jobs == [FolderJob.PickFiles { title: "Add files" }]
+    // Only one dialog of the system at a time.
+    press(mut s, .AddFiles)
+    assert s.folder_jobs.len() == 1
+    s.answer(.Picked { picked: .Files { paths: ["/in/a.wav", "/in/b.wav"], left_out: 0 } })
+    assert s.dialog == .Some(.AddSongs) && s.adding_busy()
+    assert s.jobs == [Job.LookInto { paths: ["/in/a.wav", "/in/b.wav"] }]
+}
+
+test "nothing chosen changes nothing" {
+    let s = two_bands()
+    press(mut s, .AddFiles)
+    s.answer(.Picked { picked: .Nothing })
+    assert s.dialog is .None && s.jobs.is_empty() && !s.picking
+}
+
+test "a song needs a band first" {
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    s.answer(.Bands { bands: [], unreadable: 0, songs: 0 })
+    s.folder_jobs = []
+    press(mut s, .AddFiles)
+    assert s.folder_jobs.is_empty()
+    assert s.notes.len() == 1 && s.notes[0].text == "Sign a band first. Every song belongs to one."
+}
+
+test "title, band and what it was made with can be changed before adding" {
+    let s = two_bands()
+    looked(mut s, [good("Tide"), good("Sand")])
+    assert !s.adding_busy()
+    let .Some(a) = s.adding else { assert false; return }
+    assert a.files.len() == 2 && a.files[0].title.value == "Tide" && a.files[0].band == "/l/a" && !a.files[0].fl
+    press(mut s, .SongFl { ix: 1 })
+    press(mut s, .SongBand { ix: 1 })
+    s.take_band_menu(.Pick { choice: 1 })
+    retitle(mut s, 1, "Dune")
+    press(mut s, .Done)
+    assert s.adding_busy() && s.dialog == .Some(.AddSongs)
+    assert s.jobs == [Job.AddSongs { folder: "/l", songs: [
+        NewSong { path: "/in/Tide.wav", title: "Tide", band: "/l/a", fl: false, cover: .None },
+        NewSong { path: "/in/Sand.wav", title: "Dune", band: "/l/b", fl: true, cover: .None },
+    ] }]
+    // A second press adds nothing twice, and the dialog stays while the disk is busy.
+    s.jobs = []
+    press(mut s, .Done)
+    press(mut s, .Cancel)
+    assert s.jobs.is_empty() && s.dialog == .Some(.AddSongs)
+    s.answer(.Added { added: 2, failed: [] })
+    assert s.dialog is .None && s.adding is .None
+    assert s.notes.len() == 1 && s.notes[0].text == "2 songs added."
+    assert s.jobs == [Job.Read { folder: "/l" }]
+}
+
+test "the artist that the file names chooses the band" {
+    let s = two_bands()
+    looked(mut s, [.Good { path: "/in/a.wav", title: "A", artist: "second tide", format: .Wav, bytes: 1, seconds: 1, cover: .None }])
+    let .Some(a) = s.adding else { assert false; return }
+    assert a.files[0].band == "/l/b"
+}
+
+test "files looked into for a closed dialog are dropped" {
+    let s = two_bands()
+    press(mut s, .AddFiles)
+    s.answer(.Picked { picked: .Files { paths: ["/in/a.wav"], left_out: 0 } })
+    press(mut s, .Cancel)
+    s.answer(.LookedInto { files: [good("a")] })
+    assert s.dialog is .None && s.adding is .None
+}
+
+test "a file can be left out, and with none left there is nothing to add" {
+    let s = two_bands()
+    looked(mut s, [good("Tide"), good("Sand")])
+    press(mut s, .LeaveOut { ix: 0 })
+    let .Some(a) = s.adding else { assert false; return }
+    assert a.files.len() == 1 && a.files[0].title.value == "Sand"
+    press(mut s, .LeaveOut { ix: 0 })
+    press(mut s, .Done)
+    assert s.jobs.is_empty()
+}
+
+test "what cannot be added is named with the reason" {
+    let s = two_bands()
+    looked(mut s, [good("Tide"), .Bad { name: "a.m4a", why: .Unknown }, .Bad { name: "b.wav", why: .Already { title: "Old" } }])
+    let .Some(a) = s.adding else { assert false; return }
+    assert a.files.len() == 1
+    assert s.refusals() == [
+        "a.m4a is not added: the app cannot play this kind of file. Use WAV, MP3, FLAC, AIFF, OGG or Opus.",
+        "b.wav is not added: this sound is already in your label as “Old”.",
+    ]
+}
+
+test "what could not be written stays in the dialog with the reason" {
+    let s = two_bands()
+    looked(mut s, [good("Tide")])
+    press(mut s, .Done)
+    s.jobs = []
+    s.answer(.Added { added: 0, failed: [.Bad { name: "Tide.wav", why: .NotWritten }] })
+    assert s.dialog == .Some(.AddSongs) && !s.adding_busy()
+    assert s.refusals() == ["Tide.wav is not added: it could not be written. Is the disk full?"]
+    press(mut s, .Cancel)
+    assert s.dialog is .None && s.adding is .None
+}
+
+test "without a dialog of the system the path of a file is typed" {
+    let s = two_bands()
+    press(mut s, .AddFiles)
+    s.answer(.Picked { picked: .NoFileDialog })
+    assert s.dialog == .Some(.FilePath)
+    s.path.set("~/music/a.wav")
+    press(mut s, .Done)
+    assert s.dialog == .Some(.AddSongs)
+    assert s.jobs == [Job.LookInto { paths: ["/home/x/music/a.wav"] }]
+}
+
+test "a phone has no button for files yet" {
+    let s = two_bands()
+    s.system = .Android
+    press(mut s, .AddFiles)
+    assert s.folder_jobs.is_empty()
+}
+
+// A WAV of one second with one byte per second.
+priv fn tiny_wav() -> Vec<u8> {
+    let out: Vec<u8> = []
+    out.push_str("RIFF")
+    for b in [37u8, 0, 0, 0] { out.push(b) }
+    out.push_str("WAVEfmt ")
+    for b in [16u8, 0, 0, 0, 1, 0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 8, 0] { out.push(b) }
+    out.push_str("data")
+    for b in [1u8, 0, 0, 0, 0, 0] { out.push(b) }
+    out
+}
+
+test "the disk jobs look into files and add them" {
+    provide { std.sys.MemFs } {
+        let lib = library.Library.create("/l")?
+        let artist = lib.create_artist(library.Artist { name: "A" })?
+        std.sys.Fs.make_dir_all("/in")?
+        std.sys.Fs.write("/in/Tide.wav", tiny_wav())?
+        std.sys.Fs.write("/in/note.txt", tiny_wav()[0..3].to_vec())?
+        let found = perform(.LookInto { paths: ["/in/Tide.wav", "/in/note.txt", "/in/gone.wav"] })
+        assert found == Answer.LookedInto { files: [
+            .Good { path: "/in/Tide.wav", title: "Tide", artist: "", format: .Wav, bytes: 46, seconds: 1, cover: .None },
+            .Bad { name: "note.txt", why: .Unknown },
+            .Bad { name: "gone.wav", why: .Unreadable },
+        ] }
+        let song = NewSong { path: "/in/Tide.wav", title: "Tide", band: artist.folder(), fl: true, cover: .None }
+        // The second one is the same sound again.
+        let added = perform(.AddSongs { folder: "/l", songs: [song.clone(), song] })
+        assert added == Answer.Added { added: 1, failed: [.Bad { name: "Tide.wav", why: .Already { title: "Tide" } }] }
+        let songs = lib.songs(artist)?.entries
+        assert songs.len() == 1 && lib.about(songs[0]).source == .Some(.FlStudio)
+    }
+}
+
+test "with the mouse and the keys: the menu of bands, a title, and Escape" {
+    let s = two_bands()
+    looked(mut s, [good("Tide")])
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.turn(mut s)
+    assert s.focus == .SongTitle { ix: 0 }
+    d.send(mut s, .Commit { text: "s" })
+    let .Some(a) = s.adding else { assert false; return }
+    assert a.files[0].title.value == "Tides"
+    d.click(mut s, .SongBand { ix: 0 })
+    d.turn(mut s)
+    assert s.focus == .BandItem { ix: 0 }
+    d.click(mut s, .BandItem { ix: 1 })
+    let .Some(picked) = s.adding else { assert false; return }
+    assert picked.files[0].band == "/l/b" && picked.band_menu is .None
+    d.click(mut s, .SongBand { ix: 0 })
+    d.turn(mut s)
+    d.key(mut s, .Escape)
+    let .Some(closed) = s.adding else { assert false; return }
+    assert closed.band_menu is .None && s.dialog == .Some(.AddSongs)
+    d.key(mut s, .Escape)
+    assert s.dialog is .None && s.adding is .None
+}
+
+test "a title that was emptied becomes the name of the file" {
+    let s = two_bands()
+    looked(mut s, [good("Tide")])
+    retitle(mut s, 0, "  ")
+    press(mut s, .Done)
+    assert s.jobs == [Job.AddSongs { folder: "/l", songs: [NewSong { path: "/in/Tide.wav", title: "Tide", band: "/l/a", fl: false, cover: .None }] }]
+}
+
+test "chosen files with unreadable names are told" {
+    let s = two_bands()
+    press(mut s, .AddFiles)
+    s.answer(.Picked { picked: .Files { paths: [], left_out: 2 } })
+    assert s.dialog is .None && s.notes.len() == 1
+    assert s.notes[0].text == "Left out, because the app cannot read their names: 2"
+}
