@@ -194,8 +194,8 @@ test "the page of a band shows its songs in the same rows" {
 priv fn big_band(people: u64, count: u64) -> App {
     let songs: Vec<ListedSong> = []
     for i in 0..count { songs.push(listed_song("/l/a/songs/$i", "Song number $i", .Suno, true)) }
-    let members: Vec<library.Person> = []
-    for i in 0..people { members.push(library.Person { name: "Person $i" }) }
+    let members: Vec<library.Member> = []
+    for i in 0..people { members.push(library.Member { name: "Person $i" }) }
     let bands: Vec<Band> = [Band { folder: "/l/a", name: "Copper Lanterns", members, songs }]
     let s = App.new(.English, "/l", "/home/x", false, 0)
     s.jobs = []

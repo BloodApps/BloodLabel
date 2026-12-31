@@ -62,7 +62,7 @@ fn Desk.click(mut d: Desk, mut s: App, spot: Spot) {
 
 priv fn some_bands(n: u64) -> Vec<Band> {
     let out: Vec<Band> = []
-    for i in 0..n { out.push(Band { folder: "/l/$i", name: "Band ${100 + i}", genre: "Folk", about: "Invented.", members: [library.Person { name: "Ada Example" }], songs: if i % 2 == 0 { [ListedSong { folder: "/l/$i/songs/Paper Boats", title: "Paper Boats" }] } else { [] } }) }
+    for i in 0..n { out.push(Band { folder: "/l/$i", name: "Band ${100 + i}", genre: "Folk", about: "Invented.", members: [library.Member { name: "Ada Example" }], songs: if i % 2 == 0 { [ListedSong { folder: "/l/$i/songs/Paper Boats", title: "Paper Boats" }] } else { [] } }) }
     out
 }
 

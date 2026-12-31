@@ -13,7 +13,7 @@ priv fn small_label(language: Language) -> App {
     s.jobs = []
     let sound: library.Sound = library.Sound { path: "/l/a/songs/Paper Boats/song.wav", format: .Some(.Wav), bytes: 33_000_000, seconds: .Some(189) }
     s.answer(.Bands { bands: [
-        Band { folder: "/l/a", name: "Copper Lanterns", genre: "Folk", about: "Invented acoustic stories: two voices, one fire and no hurry at all.", members: [library.Person { name: "Ada Example", role: "Vocals and guitar" }, library.Person { name: "Theo Sample", role: "Fiddle" }], songs: [
+        Band { folder: "/l/a", name: "Copper Lanterns", genre: "Folk", about: "Invented acoustic stories: two voices, one fire and no hurry at all.", members: [library.Member { name: "Ada Example", role: "Vocals and guitar" }, library.Member { name: "Theo Sample", role: "Fiddle" }], songs: [
             ListedSong { folder: "/l/a/songs/Paper Boats", title: "Paper Boats", about: library.About { source: .Some(.Suno), page: .Some("https://suno.com/song/song-1"), sound: .Some(sound), formats: [.Wav], seconds: .Some(189) } },
         ] },
         Band { folder: "/l/b", name: "A band with a name that does not fit on one line of a phone", solo: true },

@@ -14,7 +14,7 @@ pub struct Band {
     pub genre: str = "",
     pub about: str = "",
     pub colour: Option<u32> = .None,
-    pub members: Vec<library.Person> = [],
+    pub members: Vec<library.Member> = [],
     pub songs: Vec<ListedSong> = [],
 }
 

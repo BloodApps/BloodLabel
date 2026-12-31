@@ -240,15 +240,15 @@ test "version files that cannot be used" {
     }
 }
 
-test "only version files know format 2" {
+test "songs know only format 1, artists know format 2" {
     provide { std.sys.MemFs } {
         let _ = library_with_song()?
         let lib = Library.open("/l")?
         by_hand("$HOME/song.json", r#"{"format":2,"title":"S"}"#)?
         let artist = lib.artists()?.entries[0].clone()
         assert lib.songs(artist)?.problems == [Error.Newer { path: "$HOME/song.json", format: 2 }]
-        by_hand("/l/A/artist.json", r#"{"format":2,"name":"A"}"#)?
-        assert lib.artists()?.problems == [Error.Newer { path: "/l/A/artist.json", format: 2 }]
+        by_hand("/l/A/artist.json", r#"{"format":3,"name":"A"}"#)?
+        assert lib.artists()?.problems == [Error.Newer { path: "/l/A/artist.json", format: 3 }]
     }
 }
 
