@@ -155,7 +155,7 @@ priv fn prepare(listener: std.os.Fd) -> u16 needs { std.sys.Net } fails { std.sy
 }
 
 /// Stands in for the browser. The visit happens while `serve` runs.
-pub layer Visitor(how: Visit): suno.Browser needs { Fake } {
+pub layer Visitor(how: Visit): web.Browser needs { Fake } {
     fn open(url: str) -> bool {
         if how is .NoBrowser { return false }
         Fake.visit(url, how)

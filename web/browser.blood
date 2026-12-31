@@ -1,4 +1,4 @@
-namespace suno
+namespace web
 
 /// Opens addresses for the user to see.
 pub shareable service Browser {
