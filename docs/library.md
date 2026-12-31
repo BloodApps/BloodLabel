@@ -97,6 +97,7 @@ A key without "required" can be missing and then has the default. A value of the
 | `model` | the Suno model, empty for Suno's default | `""` |
 | `settings` | object with other settings for Suno, stored as they are | `{}` |
 | `chosen_version` | id of the version to keep, from any source, or `null` | `null` |
+| `sound_format` | `"wav"` or `"mp3"`: which file is used while Suno's download is there in both, or `null` for WAV first | `null` |
 | `credits` | list of `{"name": "...", "role": "..."}` | `[]` |
 | `ai_use` | who made `lyrics`, `music` and `voice`: `"human"`, `"ai"`, `"both"` or `null` for unknown | all `null` |
 
@@ -113,6 +114,7 @@ A key without "required" can be missing and then has the default. A value of the
     "weirdness": 0.4
   },
   "chosen_version": "11111111-2222-4333-8444-555555555555",
+  "sound_format": "wav",
   "credits": [
     {
       "name": "Mira Muster",
@@ -187,9 +189,9 @@ Only the lyrics, exactly as written.
 
 ## Pictures and sound
 
-Pictures are PNG. The sound is WAV or MP3. The app checks only how the file begins, so a WAV file in the RF64 form, for more than 4 GB, is refused. If both a `.wav` and an `.mp3` file of the same name exist, the `.wav` counts.
+Pictures are PNG. The sound is WAV or MP3. The app checks only how the file begins, so a WAV file in the RF64 form, for more than 4 GB, is refused. If both a `.wav` and an `.mp3` file of the same name exist, the `.wav` counts, except where `sound_format` names the other one for Suno's download.
 
-`song.wav` or `song.mp3` is Suno's download and always belongs to `chosen_version`. When the user chooses another version, from any source, the app moves it into the `.trash` folder of the song. It is never deleted, because a download can cost money. Anyone who changes `chosen_version` by hand has to remove or replace it, too.
+`song.wav` and `song.mp3` are Suno's download and always belong to `chosen_version`. A song can have one of them or both, and `sound_format` says which one is used. When the user chooses another version, from any source, the app moves both into the `.trash` folder of the song. Nothing is deleted, because a download can cost money. Anyone who changes `chosen_version` by hand has to remove or replace them, too.
 
 The sounds in `versions` stay where they are, whatever is chosen.
 

@@ -93,6 +93,9 @@ pub struct Song {
     /// The `Version.key` of the version to keep. Change it with `Library.choose`, which also takes
     /// care of the sound. `Library.save` refuses another one.
     pub chosen_version: Option<str> = .None,
+    /// Which file is used while Suno's download is there as WAV and as MP3. `.None` for WAV first.
+    /// A file that is not there counts for nothing. `Library.choose` sets it.
+    pub sound_format: Option<SoundFormat> = .None,
     pub credits: Vec<Person> = [],
     pub ai_use: AiUse = AiUse { lyrics: .None, music: .None, voice: .None },
 }

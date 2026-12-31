@@ -151,9 +151,53 @@ test "choose the same version again" {
         lib.choose(mut song, "one", [])?
         assert std.sys.Fs.read("$FOLDER/song.mp3")? == mp3("1")
         assert first_song()?.value.state is .Ready
+        // The other format comes beside the first one, and is the one used now.
         lib.choose(mut song, "one", wav("1").view_of())?
         assert lib.sound(song)? == .Some("$FOLDER/song.wav")
-        assert !std.sys.Fs.exists("$FOLDER/song.mp3")?
+        assert std.sys.Fs.read("$FOLDER/song.mp3")? == mp3("1")
+        assert first_song()?.value.sound_format == .Some(.Wav)
+
+        // The same format again replaces only that file, which goes to the trash.
+        lib.choose(mut song, "one", mp3("again").view_of())?
+        assert lib.sound(song)? == .Some("$FOLDER/song.mp3")
+        assert std.sys.Fs.read("$FOLDER/song.mp3")? == mp3("again")
+        assert std.sys.Fs.read("$FOLDER/song.wav")? == wav("1")
+        assert std.sys.Fs.read("$FOLDER/.trash/1/song.mp3")? == mp3("1")
+        assert is_tidy()?
+    }
+}
+
+test "switching between the formats is saved, and a missing one counts for nothing" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        lib.choose(mut song, "one", wav("1").view_of())?
+        lib.choose(mut song, "one", mp3("1").view_of())?
+        song.value.sound_format = .Some(.Wav)
+        lib.save(mut song)?
+        assert first_song()?.value.sound_format == .Some(.Wav)
+        assert lib.sound(first_song()?)? == .Some("$FOLDER/song.wav")
+
+        song.value.sound_format = .Some(.Mp3)
+        lib.save(mut song)?
+        assert lib.sound(first_song()?)? == .Some("$FOLDER/song.mp3")
+        std.sys.Fs.remove("$FOLDER/song.mp3")?
+        assert lib.sound(first_song()?)? == .Some("$FOLDER/song.wav")
+    }
+}
+
+test "another version takes both formats of the old one with it" {
+    provide { std.sys.MemFs } {
+        let song = one_song()?
+        let lib = Library.open("/l")?
+        lib.choose(mut song, "one", wav("1").view_of())?
+        lib.choose(mut song, "one", mp3("1").view_of())?
+        lib.choose(mut song, "two", [])?
+        assert lib.sound(song)?.is_none()
+        assert first_song()?.value.sound_format == .None
+        assert std.sys.Fs.read("$FOLDER/.trash/1/song.wav")? == wav("1")
+        assert std.sys.Fs.read("$FOLDER/.trash/1/song.mp3")? == mp3("1")
+        assert is_tidy()?
     }
 }
 
