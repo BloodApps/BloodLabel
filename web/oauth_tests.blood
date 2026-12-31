@@ -1,0 +1,18 @@
+namespace web
+
+test "challenge matches the example of RFC 7636" {
+    assert challenge("dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+}
+
+test "a form leaves out empty values and encodes the rest" {
+    assert form([("a", "1 2"), ("empty", ""), ("b", "x&y=z+ü")]) == "a=1%202&b=x%26y%3Dz%2B%C3%BC"
+    assert form([]) == ""
+}
+
+test "random texts have 32 bytes and differ" {
+    provide { std.sys.Random.Live } {
+        let first = random_text()?
+        assert first.len() == 43
+        assert first != random_text()?
+    }
+}
