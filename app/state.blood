@@ -971,20 +971,29 @@ priv fn App.forget_gone_band(mut s: App) {
     s.filter.band = .None
 }
 
-// With a song in focus, Page Up and Page Down move it by the rows in view. Says whether they did:
-// at an end of the list the page scrolls instead.
+// With a song in focus, Page Up and Page Down move it by the rows in view, and the list follows.
+// Says whether they did: where no row with a button is that near, the page scrolls instead, so that
+// songs without sound are seen and not jumped over.
 priv fn App.turn_songs(mut s: App, up: bool) -> bool {
     if s.dialog is .Some(_) { return false }
     let at: u64 = if s.focus is .Song { ix } { ix } else { return false }
     let places = s.shown_songs()
     if at >= places.len() { return false }
-    let by = std.num.max((s.page_high / controls.MEDIA_ROW_HEIGHT).to_u64(), 2) - 1
-    let to = if up { at - std.num.min(by, at) } else { std.num.min(at + by, places.len() - 1) }
-    // The nearest row with a button, not past `to`, or else the first one after it.
-    let next = s.next_usable(places, to, !up)
-    let found: Option<u64> = if next is .Some(ix) && ix != at { next } else { s.next_usable(places, to, up) }
-    let .Some(ix) = found else { return false }
-    if (up && ix >= at) || (!up && ix <= at) { return false }
+    let step = controls.MEDIA_ROW_HEIGHT
+    let by = std.num.max((s.page_high / step).to_u64(), 2) - 1
+    // The rows that can be read in full.
+    let top = if s.page is .Songs { 0.0 } else { s.rows_top }
+    let first = (std.f32.max(s.scrolls.page - top, 0.0) / step + 0.99).to_u64()
+    let end = (std.f32.max(s.scrolls.page + s.page_high - top, 0.0) / step).to_u64()
+    // A row that was scrolled away from is not gone back to: then it counts from what is in view.
+    let near = at + 1 >= first && at <= end
+    let edge = if up { if end > 0 { end - 1 } else { 0 } } else { first }
+    let from = if near { at } else { std.num.min(edge, places.len() - 1) }
+    let to = if up { from - std.num.min(by, from) } else { std.num.min(from + by, places.len() - 1) }
+    // The nearest row with a button, not past `to`.
+    let .Some(ix) = s.next_usable(places, to, !up) else { return false }
+    let onward = if up { ix < at && ix <= from } else { ix > at && ix >= from }
+    if !onward { return false }
     s.by_key = true
     s.go_to(.Song { ix })
     true

@@ -229,6 +229,61 @@ test "PageDown and PageUp in the list move the keyboard by a page of rows" {
     }
 }
 
+// Marks the rows of "Song number {i}" that can be read in full in what scrolls.
+priv fn note_shown(d: Desk, s: App, mut shown: Vec<bool>) {
+    let .Some(around) = s.id_of(.PageScroll) else { return }
+    let .Some(area) = d.w.rect_of(around) else { return }
+    for (text, r) in texts_of(d.w) {
+        if r.y < area.y || r.y + r.h > area.y + area.h { continue }
+        for i in 0..shown.len() { if text == "Song number $i" { shown[i] = true } }
+    }
+}
+
+test "Page Down passes over no row, on either page and in a high window" {
+    for size in [ui.Size { w: 1280.0, h: 800.0 }, ui.Size { w: 2400.0, h: 1300.0 }, ui.Size { w: 2560.0, h: 1440.0 }] {
+        for band in [false, true] {
+            let s = big_band(if band { 30 } else { 0 }, 120)
+            s.page = if band { Page.Band { folder: "/l/a" } } else { Page.Songs }
+            let d = desk(size)
+            d.turn(mut s)
+            d.focus_on(mut s, .Song { ix: 0 })
+            let shown: Vec<bool> = []
+            for _i in 0..120u64 { shown.push(false) }
+            for _i in 0..30u64 {
+                note_shown(d, s, mut shown)
+                if on_song(s) == 119 { break }
+                d.key(mut s, .PageDown)
+                d.turn(mut s)
+            }
+            assert on_song(s) == 119
+            let missed = ""
+            for i in 0..120u64 { if !shown[i] { missed.push("$i ") } }
+            assert missed == ""
+        }
+    }
+}
+
+// Songs without sound cannot have the keyboard, so Page Up and Page Down are the way to see them.
+test "a long stretch of songs without sound is scrolled through, not jumped over" {
+    let songs: Vec<ListedSong> = []
+    for i in 0..220u64 { songs.push(listed_song("/l/a/songs/$i", "Song number $i", .Suno, i < 11 || i >= 200)) }
+    let bands: Vec<Band> = [Band { folder: "/l/a", name: "Copper Lanterns", songs }]
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    s.jobs = []
+    s.answer(.Bands { bands, unreadable: 0, songs: 0 })
+    let d = on_songs(mut s, WINDOW)
+    d.focus_on(mut s, .Song { ix: 10 })
+    let before = s.scrolls.page
+    d.key(mut s, .PageDown)
+    assert on_song(s) == 10 && s.scrolls.page > before && s.scrolls.page - before < s.page_high
+    for _i in 0..4u64 { d.key(mut s, .PageDown) }
+    let low = s.scrolls.page
+    assert on_song(s) == 10 && low > s.page_high * 2.0
+    // Back up, the list does not jump to the song that has the keyboard.
+    d.key(mut s, .PageUp)
+    assert s.scrolls.page < low && s.scrolls.page > low - s.page_high
+}
+
 test "the wheel does not take the keyboard from a song" {
     let s = big_band(0, 100)
     let d = on_songs(mut s, WINDOW)
