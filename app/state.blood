@@ -589,7 +589,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.take_suno(move state)
         }
         .Downloading { song, percent } => s.download_moved(song, percent),
-        .CreditNeeded { song, left, again } => s.credit_needed(song, left, again),
+        .CreditNeeded { song, left, again, version, mp3 } => s.credit_needed(song, version, .Asks { left, again, mp3 }),
         .Downloaded { song, about } => s.downloaded(song, about),
         .DownloadFailed { song, problem } => s.download_failed(song, problem),
         .NotOpened => { let _ = s.notify(.Warn, s.say(.BrowserNotOpened)) }

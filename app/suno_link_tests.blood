@@ -112,7 +112,7 @@ test "a download sent while a sign-in waits is not lost" {
                     let _ = jobs.try_send(.SignIn)
                     let .Ok(first) = try answers.recv() else { assert false; return }
                     assert first is .Suno { state: _ }
-                    let _ = jobs.try_send(.Download { job: .Get { label: label.clone(), song: song.folder(), format: .Wav, yes: false } })
+                    let _ = jobs.try_send(.Download { job: .Get { label: label.clone(), song: song.folder(), format: .Wav, yes: false, version: "" } })
                     assert outcome(answers) == .DownloadFailed { song: song.folder(), problem: .SignedOut }
                     let _ = jobs.try_send(.Quit)
                     std.tasks.Task.join_ok(move worker)
@@ -149,13 +149,57 @@ test "closing the app ends a download that runs" {
                 let began = std.sys.Clock.now()
                 scope {
                     let worker = fork { suno_work(jobs, answers) }
-                    let _ = jobs.try_send(.Download { job: .Get { label: label.clone(), song: song.folder(), format: .Wav, yes: false } })
+                    let _ = jobs.try_send(.Download { job: .Get { label: label.clone(), song: song.folder(), format: .Wav, yes: false, version: "" } })
                     while !suno_fake.Fake.seen().any({ s => s.tool == "audio-download" }) { blink() }
                     let _ = jobs.try_send(.Quit)
                     std.tasks.Task.join_ok(move worker)
                 }
                 assert std.sys.Clock.now() - began < 5_000_000_000
                 assert !std.sys.Fs.exists("${song.folder()}/song.wav")? && !std.sys.Fs.exists("${song.folder()}/.download")?
+            }
+        }
+    }
+}
+
+test "cancelling a sign-in does not end a download that runs" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let order = suno.Order.new(suno.NewSong { style: "example pop", title: "Example" })?
+                let _ = suno.Suno.create(mut order)?
+                let lib = library.Library.create(label)?
+                let band = lib.create_artist(library.Artist { name: "Copper Lanterns", kind: .Band })?
+                let song = lib.create_song(band, library.Song { title: "Paper Boats" })?
+                let _ = lib.create_version(song, library.Version { suno_id: "song-1" })?
+                suno_fake.Fake.fault("file", .Slow { ms: 700 })
+                // The new sign-in stays open long enough to be cancelled.
+                suno_fake.Fake.fault("metadata", .Slow { ms: 3000 })
+                let jobs: std.sync.Channel<SunoJob> = std.sync.Channel.unbounded()
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                defer std.sync.Channel.release(move answers)
+                scope {
+                    let worker = fork { suno_work(jobs, answers) }
+                    let _ = jobs.try_send(.Download { job: .Get { label: label.clone(), song: song.folder(), format: .Wav, yes: false, version: "" } })
+                    while !suno_fake.Fake.seen().any({ s => s.path.starts_with("/file/") }) { blink() }
+                    let _ = jobs.try_send(.SignOut)
+                    let _ = jobs.try_send(.SignIn)
+                    let _ = jobs.try_send(.Cancel)
+                    let end: Option<Answer> = .None
+                    while end is .None {
+                        let .Ok(a) = try answers.recv() else { break }
+                        if a is .DownloadFailed { song: _, problem: _ } || a is .Downloaded { song: _, about: _ } { end = .Some(a.clone()) }
+                    }
+                    let _ = jobs.try_send(.Quit)
+                    std.tasks.Task.join_ok(move worker)
+                    assert end is .Some(.Downloaded { song: _, about: _ })
+                }
             }
         }
     }

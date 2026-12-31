@@ -15,8 +15,8 @@ priv fn label_with_song(root: str) -> str needs { suno.Suno, std.sys.Fs, std.sys
     song.folder()
 }
 
-priv fn get(label: str, song: str) -> DownloadJob { .Get { label: label.clone(), song: song.clone(), format: .Wav, yes: false } }
-priv fn get_yes(label: str, song: str, format: suno.AudioFormat) -> DownloadJob { .Get { label: label.clone(), song: song.clone(), format, yes: true } }
+priv fn get(label: str, song: str) -> DownloadJob { .Get { label: label.clone(), song: song.clone(), format: .Wav, yes: false, version: "" } }
+priv fn get_yes(label: str, song: str, format: suno.AudioFormat) -> DownloadJob { .Get { label: label.clone(), song: song.clone(), format, yes: true, version: "song-1" } }
 
 // Does the jobs and returns every answer.
 priv fn downloaded(move todo: Vec<DownloadJob>) -> Vec<Answer> needs { suno.Suno, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
@@ -39,6 +39,15 @@ priv fn ends(answers: Vec<Answer>) -> Vec<Answer> {
     for a in answers { if !(a is .Downloading { song: _, percent: _ }) { out.push(a.clone()) } }
     out
 }
+
+// How many half files are in the folder of a song.
+priv fn parts(song: str) -> u64 needs { std.sys.Fs } {
+    let n: u64 = 0
+    for entry in std.sys.Fs.list(song) ?? [] { if entry.name.starts_with(".download") { n += 1 } }
+    n
+}
+
+priv fn asks(song: str, version: str, again: bool) -> Answer { .CreditNeeded { song: song.clone(), left: .Some(10), again, version: version.clone(), mp3: false } }
 
 priv fn confirmed() -> u64 needs { suno_fake.Fake } {
     let n: u64 = 0
@@ -64,7 +73,7 @@ test "a free download lands in the label as WAV, and nothing is confirmed" {
                 let ok = done[0] is .Downloaded { song: of, about } && of == song && about.sound is .Some(sound) && sound.path == "$song/song.wav" && sound.format == .Some(.Wav)
                 assert ok
                 assert std.sys.Fs.read("$song/song.wav")?.view_of() == suno_fake.wav_bytes().view_of()
-                assert !std.sys.Fs.exists("$song/.download")?
+                assert parts(song) == 0
                 assert suno_fake.Fake.counts().downloads_spent == 0 && confirmed() == 0
             }
         }
@@ -83,7 +92,7 @@ test "a download that costs a credit only asks, and spends it after a yes" {
                 suno.Suno.sign_in()?
                 let song = label_with_song(label)?
                 suno_fake.Fake.set(.SongNeedsCredit { on: true })
-                assert ends(downloaded([get(label, song)])) == [.CreditNeeded { song: song.clone(), left: .Some(10), again: false }]
+                assert ends(downloaded([get(label, song)])) == [.CreditNeeded { song: song.clone(), left: .Some(10), again: false, version: "song-1", mp3: false }]
                 assert suno_fake.Fake.counts().downloads_spent == 0 && confirmed() == 0
                 assert !std.sys.Fs.exists("$song/song.wav")? && !std.sys.Fs.exists("$song/song.mp3")?
 
@@ -137,11 +146,12 @@ test "a lost connection leaves no half file, and the next try works" {
                 suno_fake.Fake.fault("audio-download", .DropBefore)
                 assert ends(downloaded([get(label, song)])) == [.DownloadFailed { song: song.clone(), problem: .Offline }]
 
-                // What a closed app left behind does not stand in the way.
-                std.sys.Fs.write("$song/.download", std.bytes.of_str("half"))?
+                // What a closed app left behind does not stand in the way. It is not touched: another
+                // copy of the app could still be writing it.
+                std.sys.Fs.write("$song/.download-1", std.bytes.of_str("half"))?
                 let done = ends(downloaded([get(label, song)]))
                 assert done.len() == 1 && done[0] is .Downloaded { song: _, about: _ }
-                assert !std.sys.Fs.exists("$song/.download")?
+                assert parts(song) == 1 && std.sys.Fs.read("$song/.download-1")?.len() == 4
             }
         }
     }
@@ -162,7 +172,7 @@ test "when the answer to a yes gets lost, the next question says so" {
                 // The first request is the one without a yes. It passes.
                 suno_fake.Fake.fault("audio-download", .Slow { ms: 0 })
                 suno_fake.Fake.fault("audio-download", .DropBefore)
-                assert ends(downloaded([get_yes(label, song, .Wav)])) == [.CreditNeeded { song: song.clone(), left: .Some(10), again: true }]
+                assert ends(downloaded([get_yes(label, song, .Wav)])) == [.CreditNeeded { song: song.clone(), left: .Some(10), again: true, version: "song-1", mp3: false }]
                 assert confirmed() == 1
 
                 // Nobody learns whether the yes arrived: the answer to it and to the question after
@@ -171,7 +181,7 @@ test "when the answer to a yes gets lost, the next question says so" {
                 suno_fake.Fake.fault("audio-download", .DropBefore)
                 suno_fake.Fake.fault("audio-download", .DropBefore)
                 let answers = ends(downloaded([get_yes(label, song, .Wav), get(label, song)]))
-                assert answers == [.DownloadFailed { song: song.clone(), problem: .Offline }, .CreditNeeded { song: song.clone(), left: .Some(10), again: true }]
+                assert answers == [.DownloadFailed { song: song.clone(), problem: .Offline }, .CreditNeeded { song: song.clone(), left: .Some(10), again: true, version: "song-1", mp3: false }]
                 assert suno_fake.Fake.counts().downloads_spent == 0 && confirmed() == 2
             }
         }
@@ -200,7 +210,269 @@ test "a file that is being prepared is asked for again, and nobody signed in is 
 
                 std.sys.Fs.remove("$song/song.wav")?
                 let _ = suno.Suno.sign_out()
-                assert ends(downloaded([get(label, song)])) == [.DownloadFailed { song: song.clone(), problem: .SignedOut }]
+                let out = ends(downloaded([get(label, song)]))
+                assert out.len() == 2 && out[0] == .DownloadFailed { song: song.clone(), problem: .SignedOut }
+                assert out[1] is .Suno { state } && state is .SignedOut { keyring: _ }
+            }
+        }
+    }
+}
+
+test "a yes counts only for the version that was asked about" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                suno_fake.Fake.set(.SongNeedsCredit { on: true })
+                assert ends(downloaded([get(label, song)])) == [asks(song, "song-1", false)]
+                // A newer version arrives while the question is open.
+                let .Some((lib, entry)) = find_song(label, song) else { assert false; return }
+                let _ = lib.create_version(entry, library.Version { suno_id: "song-2", made_at: "2030-01-01T00:00:00Z" })?
+                assert ends(downloaded([get_yes(label, song, .Wav)])) == [asks(song, "song-2", false)]
+                assert confirmed() == 0 && suno_fake.Fake.counts().downloads_spent == 0
+            }
+        }
+    }
+}
+
+test "a version that was added while the file came is not switched back" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                suno_fake.Fake.fault("file", .Slow { ms: 600 })
+                let .Some((lib, entry)) = find_song(label, song) else { assert false; return }
+                scope {
+                    let one = fork { ends(downloaded([get(label, song)])) }
+                    while !suno_fake.Fake.seen().any({ s => s.path.starts_with("/file/") }) { blink() }
+                    let added: Option<library.Entry<library.Version>> = try lib.create_version(entry, library.Version { suno_id: "song-2", made_at: "2030-01-01T00:00:00Z" })
+                    assert added is .Some(_)
+                    let done = std.tasks.Task.join_ok(move one)
+                    assert done.len() == 1 && done[0] is .Downloaded { song: _, about } && about.sound is .None
+                }
+                let .Some((lib, entry)) = find_song(label, song) else { assert false; return }
+                assert lib.standing_version(entry) == .Some("song-2")
+                assert !std.sys.Fs.exists("$song/song.wav")?
+                // The file that came waits for its version.
+                assert std.sys.Fs.read("$song/.unsaved-song-1")?.view_of() == suno_fake.wav_bytes().view_of()
+            }
+        }
+    }
+}
+
+test "two copies of the app that download one song do not spoil each other's file" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                suno_fake.Fake.fault("file", .Slow { ms: 300 })
+                suno_fake.Fake.fault("file", .Slow { ms: 800 })
+                scope {
+                    let one = fork { ends(downloaded([get(label, song)])) }
+                    while !suno_fake.Fake.seen().any({ s => s.path.starts_with("/file/") }) { blink() }
+                    let two = fork { ends(downloaded([get(label, song)])) }
+                    let a = std.tasks.Task.join_ok(move one)
+                    let b = std.tasks.Task.join_ok(move two)
+                    assert a.len() == 1 && a[0] is .Downloaded { song: _, about } && about.sound is .Some(_)
+                    assert b.len() == 1 && b[0] is .Downloaded { song: _, about } && about.sound is .Some(_)
+                }
+                assert std.sys.Fs.read("$song/song.wav")?.view_of() == suno_fake.wav_bytes().view_of()
+                assert parts(song) == 0
+            }
+        }
+    }
+}
+
+test "that a credit may be spent, and for which file, is still known after a restart" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                suno_fake.Fake.set(.SongNeedsCredit { on: true })
+                // The yes and the look after it are both lost.
+                suno_fake.Fake.fault("audio-download", .Slow { ms: 0 })
+                suno_fake.Fake.fault("audio-download", .DropBefore)
+                suno_fake.Fake.fault("audio-download", .DropBefore)
+                assert ends(downloaded([get_yes(label, song, .Mp3)])) == [.DownloadFailed { song: song.clone(), problem: .Offline }]
+                // Each call of `downloaded` is a new worker, as after a restart.
+                assert ends(downloaded([get(label, song)])) == [.CreditNeeded { song: song.clone(), left: .Some(10), again: true, version: "song-1", mp3: true }]
+                assert confirmed() == 1
+            }
+        }
+    }
+}
+
+test "a file that broke off after a yes is tried again in the format that was paid for" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                suno_fake.Fake.set(.SongNeedsCredit { on: true })
+                suno_fake.Fake.fault("file", .Cut)
+                assert ends(downloaded([get_yes(label, song, .Mp3)])) == [.DownloadFailed { song: song.clone(), problem: .Offline }]
+                assert std.sys.Fs.exists("$song/.credit-song-1")?
+                // "Try again" asks for WAV, but the yes was for MP3.
+                let done = ends(downloaded([get(label, song)]))
+                assert done.len() == 1 && done[0] is .Downloaded { song: _, about: _ }
+                assert std.sys.Fs.exists("$song/song.mp3")? && !std.sys.Fs.exists("$song/song.wav")?
+                assert !std.sys.Fs.exists("$song/.credit-song-1")?
+                assert confirmed() == 1 && suno_fake.Fake.counts().downloads_spent == 1
+            }
+        }
+    }
+}
+
+test "a yes that Suno clearly refused leaves no doubt, but does not take an older one away" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                suno_fake.Fake.set(.SongNeedsCredit { on: true })
+                let busy: Answer = .DownloadFailed { song: song.clone(), problem: .Busy }
+                let refusal: suno_fake.Fault = .Status { code: 429, reason: "rate_limited", retry_after_s: .None }
+                suno_fake.Fake.fault("audio-download", .Slow { ms: 0 })
+                suno_fake.Fake.fault("audio-download", refusal.clone())
+                assert ends(downloaded([get_yes(label, song, .Wav), get(label, song)])) == [busy.clone(), asks(song, "song-1", false)]
+
+                // A yes whose answers are lost, then one that is refused.
+                suno_fake.Fake.fault("audio-download", .Slow { ms: 0 })
+                suno_fake.Fake.fault("audio-download", .DropBefore)
+                suno_fake.Fake.fault("audio-download", .DropBefore)
+                let _ = downloaded([get_yes(label, song, .Wav)])
+                suno_fake.Fake.fault("audio-download", .Slow { ms: 0 })
+                suno_fake.Fake.fault("audio-download", refusal)
+                assert ends(downloaded([get_yes(label, song, .Wav), get(label, song)])) == [busy, asks(song, "song-1", true)]
+            }
+        }
+    }
+}
+
+test "a yes is used once, also when Suno then prepares the file and asks again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                suno_fake.Fake.set(.SongNeedsCredit { on: true })
+                // The first look passes. The yes is answered "being prepared" without being booked.
+                suno_fake.Fake.fault("audio-download", .Slow { ms: 0 })
+                suno_fake.Fake.fault("audio-download", .Processing)
+                assert ends(downloaded([get_yes(label, song, .Wav)])) == [asks(song, "song-1", true)]
+                assert confirmed() == 1
+            }
+        }
+    }
+}
+
+test "a file that cannot be saved is kept, and saved at the next press without asking Suno" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                // A folder where a sound file belongs: the library saves nothing into such a song.
+                std.sys.Fs.create_dir("$song/song.mp3")?
+                assert ends(downloaded([get(label, song)])) == [.DownloadFailed { song: song.clone(), problem: .Disk }]
+                assert std.sys.Fs.read("$song/.unsaved-song-1")?.view_of() == suno_fake.wav_bytes().view_of()
+
+                std.sys.Fs.remove_tree("$song/song.mp3")?
+                let before = suno_fake.Fake.seen().len()
+                let done = ends(downloaded([get(label, song)]))
+                assert done.len() == 1 && done[0] is .Downloaded { song: _, about } && about.sound is .Some(_)
+                assert suno_fake.Fake.seen().len() == before
+                assert !std.sys.Fs.exists("$song/.unsaved-song-1")?
+            }
+        }
+    }
+}
+
+test "a kept file that is no sound is thrown away, and the next press downloads" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                std.sys.Fs.write("$song/.unsaved-song-1", std.bytes.of_str("<html>no sound"))?
+                assert ends(downloaded([get(label, song)])) == [.DownloadFailed { song: song.clone(), problem: .Other }]
+                assert !std.sys.Fs.exists("$song/.unsaved-song-1")?
+                let done = ends(downloaded([get(label, song)]))
+                assert done.len() == 1 && done[0] is .Downloaded { song: _, about } && about.sound is .Some(_)
+            }
+        }
+    }
+}
+
+test "a job that waits when the app closes is not begun" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                let before = suno_fake.Fake.seen().len()
+                let jobs: std.sync.Channel<DownloadJob> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move answers)
+                let _ = jobs.try_send(get(label, song))
+                let _ = jobs.try_send(.Quit)
+                download_work(jobs, answers, std.sync.Atomic.new(true))
+                assert answers.try_recv() is .Err(_) && suno_fake.Fake.seen().len() == before
             }
         }
     }

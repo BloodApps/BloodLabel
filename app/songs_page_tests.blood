@@ -405,7 +405,7 @@ priv fn from_suno(language: Language) -> App {
     s
 }
 
-priv fn asked(yes: bool, format: suno.AudioFormat) -> SunoJob { .Download { job: .Get { label: "/l", song: SLOW, format, yes } } }
+priv fn asked(yes: bool, format: suno.AudioFormat) -> SunoJob { .Download { job: .Get { label: "/l", song: SLOW, format, yes, version: if yes { "v1" } else { "" } } } }
 
 priv fn row_of(s: App, song: u64) -> controls.MediaRow { s.song_row(Place { band: 0, song }) }
 
@@ -487,7 +487,7 @@ test "a download that costs a credit asks first and says how many are left" {
     let d = on_songs(mut s, WINDOW)
     d.click(mut s, .Song { ix: 1 })
     s.suno_jobs = []
-    s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false })
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
     d.turn(mut s)
     assert s.dialog == .Some(.Credit)
     assert on_screen(d, "Download for 1 credit?")
@@ -502,7 +502,7 @@ test "a download that costs a credit asks first and says how many are left" {
     // Again: Escape spends nothing either.
     d.key(mut s, .Enter)
     s.suno_jobs = []
-    s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false })
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
     d.turn(mut s)
     d.key(mut s, .Escape)
     assert s.dialog == .None && s.suno_jobs == []
@@ -510,7 +510,7 @@ test "a download that costs a credit asks first and says how many are left" {
     // MP3 instead, and yes.
     d.key(mut s, .Enter)
     s.suno_jobs = []
-    s.answer(.CreditNeeded { song: SLOW, left: .Some(1), again: true })
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(1), again: true, version: "v1", mp3: false })
     d.turn(mut s)
     assert said(d, "Downloading “Slow Morning” costs your last download credit.")
     assert said(d, "An earlier answer got lost. The first credit may already be spent.")
@@ -527,7 +527,7 @@ test "the question about a credit is used with the keyboard alone, and speaks Ge
     d.focus_on(mut s, .Song { ix: 1 })
     d.key(mut s, .Enter)
     s.suno_jobs = []
-    s.answer(.CreditNeeded { song: SLOW, left: .None, again: false })
+    s.answer(.CreditNeeded { song: SLOW, left: .None, again: false, version: "v1", mp3: false })
     d.turn(mut s)
     assert on_screen(d, "Download für 1 Credit?")
     assert said(d, "«Slow Morning» herunterzuladen kostet 1 Download-Credit.")
@@ -549,7 +549,7 @@ test "the question waits while another dialog is open" {
     d.click(mut s, .Song { ix: 1 })
     d.click(mut s, .AddBand)
     assert s.dialog == .Some(.NewBand)
-    s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false })
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
     d.turn(mut s)
     assert s.dialog == .Some(.NewBand)
     d.key(mut s, .Escape)
@@ -601,7 +601,7 @@ test "a sound that was deleted by hand brings the download button back" {
 test "what came in for another label or a song that is gone changes nothing" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
-    s.answer(.CreditNeeded { song: "/elsewhere/a/songs/Old", left: .Some(7), again: false })
+    s.answer(.CreditNeeded { song: "/elsewhere/a/songs/Old", left: .Some(7), again: false, version: "v1", mp3: false })
     s.answer(.Downloading { song: "/elsewhere/a/songs/Old", percent: 3 })
     s.answer(.DownloadFailed { song: SLOW, problem: .Offline })
     d.turn(mut s)
@@ -613,7 +613,7 @@ test "a click that lands as the question appears spends nothing" {
     let d = on_songs(mut s, WINDOW)
     d.click(mut s, .Song { ix: 1 })
     s.suno_jobs = []
-    s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false })
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
     d.now += 16_000_000
     let _ = s.tick(d.now)
     assert s.dialog == .Some(.Credit)

@@ -116,8 +116,9 @@ priv fn sign_in(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answe
                     .Check | .SignIn | .SignOut => (),
                 }
             }
-            // Again and again: a stop before the sign-in has begun would be lost.
-            if cancelled { suno.Suno.stop() }
+            // Again and again: a stop before the sign-in has begun would be lost. Cancel leaves a
+            // download alone, closing the app ends everything.
+            if quit { suno.Suno.stop() } else if cancelled { suno.Suno.stop_sign_in() }
             let now = suno.Suno.state()
             if now is .SigningIn { url: _, opened: _ } && !cancelled && shown != .Some(now.clone()) {
                 let _ = answers.try_send(.Suno { state: now.clone() })
