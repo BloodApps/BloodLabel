@@ -5,7 +5,7 @@ namespace player
 pub enum Problem {
     /// The file is missing or may not be read. `detail` is the reason the system gave.
     Unreadable { detail: str },
-    /// Not a WAV, MP3, FLAC or AIFF file.
+    /// Not a WAV, MP3, FLAC, AIFF, OGG Vorbis or Opus file.
     NotASong,
     /// A sound file that holds not one sample.
     NoSound,
@@ -16,6 +16,8 @@ pub enum Problem {
     /// A WAV, FLAC or AIFF file that is damaged, cut off or of a kind that cannot be read.
     /// `detail` says what.
     BadSound { detail: str },
+    /// The library of the system that reads this format is not installed.
+    MissingLibrary { name: str },
     /// The sample rate or the number of channels changes inside the song. It ends there.
     FormatChange,
     /// More than 64 MiB of MP3, or 256 MiB of another format.
@@ -39,6 +41,7 @@ pub fn Problem.text(p: Problem) -> str {
         .FreeFormat => "This MP3 uses the free format, which is not supported.",
         .BadTag => "The tag at the start of this MP3 is damaged.",
         .BadSound { detail } => "This sound file cannot be played: $detail.",
+        .MissingLibrary { name } => "Playing this file needs $name, which is not installed.",
         .FormatChange => "This MP3 changes its sample rate or channels in the middle, so it ends there.",
         .TooLarge => "This file is too large for a song.",
         .TooLong => "This song is longer than 20 minutes, which is too long.",

@@ -3,12 +3,16 @@ namespace player
 // Finds the frames of an MP3 and hands them one by one to minimp3, which is C. Everything that a
 // broken file can get wrong about sizes is checked here, where a mistake cannot touch memory.
 
-/// The C side, which turns one MP3 frame into samples. Several tasks may call it at once.
+/// The C side, which turns one MP3 frame into samples, and whole OGG files. Several tasks may call it at once.
 pub shareable extern service Decoder {
     /// `data` is exactly one frame, `state` belongs to one song and starts as zeros, and `out`
     /// gets the number of channels. Returns the samples for each channel, 0 when the frame cannot
     /// be decoded, or -1 when a buffer has the wrong size.
     fn decode(mut state: [u8], data: [u8], mut pcm: [i16], mut out: [u32]) -> i64 = "br_mp3_decode"
+    /// The frames of a whole OGG file, with its rate in `rate`, or an error of ogg.c.
+    fn ogg_open(kind: i32, data: [u8], mut rate: [u32]) -> i64 = "br_ogg_open"
+    /// Fills `out` with left and right alternating and returns the frames written.
+    fn ogg_read(kind: i32, data: [u8], mut out: [i16]) -> i64 = "br_ogg_read"
 }
 
 /// The most bytes of one MP3: more than 20 minutes at the highest bitrate.

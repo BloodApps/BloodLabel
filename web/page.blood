@@ -13,9 +13,10 @@ priv fn browser_page(done: bool) -> str {
         "<path class=\"mark\" style=\"stroke:var(--bg)\" d=\"M90 90l20 20M110 90l-20 20\"/>"
     }
     let label = if done { "var(--accent)" } else { "var(--bad)" }
+    // The tokens come only after this page, so it cannot say yet that all is done.
     let (title, line, en_title, en_line) = if done {
-        ("Anmeldung angekommen", "Du kannst dieses Fenster schliessen und in BloodLabel weitermachen.",
-            "Sign-in received", "You can close this window and carry on in BloodLabel.")
+        ("Anmeldung angekommen", "Du kannst dieses Fenster schliessen. BloodLabel zeigt dir, ob alles geklappt hat.",
+            "Sign-in received", "You can close this window. BloodLabel shows you whether everything worked.")
     } else {
         ("Anmeldung nicht geklappt", "Schliess dieses Fenster und versuche es in BloodLabel noch einmal.",
             "Sign-in did not work", "Close this window and try again in BloodLabel.")
