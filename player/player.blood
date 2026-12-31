@@ -115,6 +115,8 @@ priv struct Shown {
 priv const QUIT_NS: u64 = 2000000000
 /// How long to wait before the next try to open a speaker.
 priv const RETRY_NS: u64 = 500000000
+/// How long the sound task waits for a command while it keeps a silent speaker fed.
+priv const HOLD_NS: u64 = 10000000
 
 /// `device` is a `sound.Device.id`, or `""` for the default speaker of the system.
 pub fn Player.new(device: str) -> Player {
@@ -390,15 +392,19 @@ priv fn play_sound(p: Player) needs { sound.Native } {
     let quitting = false
     let patience: u64 = 0
     while !quitting || (!mixer_resting(m) && output is .Some(_)) {
-        // Nothing to play: sleep until something changes.
-        if mixer_resting(m) { patience = std.u64.MAX }
+        // Nothing to play: wait for a command. An open speaker still gets silence every
+        // 10 ms, so that it does not run dry. After it ran dry the server starts again
+        // with a few milliseconds, and the next fade can meet a hole.
+        if mixer_resting(m) {
+            patience = if output is .Some(_) { HOLD_NS } else { std.u64.MAX }
+        }
         if !quitting && !listen(p, mut m, patience) {
             quitting = true
             mixer_pause(mut m)
         }
         patience = 0
         show(p, m)
-        if mixer_resting(m) { continue }
+        if mixer_resting(m) && output is .None { continue }
         if output is .None {
             if quitting { break }
             match (try sound.Playback.open(sound.Format { rate: RATE, channels: 2 }, p.device)) {
@@ -414,7 +420,7 @@ priv fn play_sound(p: Player) needs { sound.Native } {
             }
             mixer_restart(mut m)
         }
-        let mark = Mark { position: mixer_position(m), visit: m.visit }
+        let mark = Mark { position: mixer_position(m), visit: m.visit, held: mixer_resting(m) }
         mixer_render(mut m, mut out, mut mono)
         let .Some(speaker) = output else { continue }
         let written = try {

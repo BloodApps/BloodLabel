@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- After pause or the end of a song, going on no longer leaves a short gap in the sound.
+
 ### Changed
 
 - The player bar is BloodTheme's music player. Play, pause, seeking, the states and the languages work as before.

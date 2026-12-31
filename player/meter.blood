@@ -67,6 +67,8 @@ priv struct Mark {
     position: u64
     /// `Mixer.visit` at that time.
     visit: u64
+    /// The song is not advancing: pause, the end, or waiting for more of the file.
+    held: bool = false
 }
 
 /// The last seconds of sound that was written to the speaker, before the volume.
@@ -83,7 +85,7 @@ priv struct Trail {
 }
 
 priv fn trail_new() -> Trail {
-    Trail { samples: Vec.filled<f32>(TRAIL * BLOCK, 0.0), marks: Vec.filled<Mark>(TRAIL, Mark { position: 0, visit: 0 }) }
+    Trail { samples: Vec.filled<f32>(TRAIL * BLOCK, 0.0), marks: Vec.filled<Mark>(TRAIL, Mark { position: 0, visit: 0, held: false }) }
 }
 
 /// Adds one block of `BLOCK` samples.
@@ -129,5 +131,7 @@ priv fn trail_window(t: Trail, frame: u64, mut out: Vec<f32>) {
 priv fn trail_mark(t: Trail, frame: u64) -> Option<Mark> {
     if frame >= t.written || frame + TRAIL * BLOCK < t.written { return .None }
     let mark = t.marks[frame / BLOCK % TRAIL]
-    .Some(Mark { position: mark.position + frame % BLOCK, ..mark })
+    // A held block keeps the place: silence while paused is not a later frame of the song.
+    let at = if mark.held { mark.position } else { mark.position + frame % BLOCK }
+    .Some(Mark { position: at, ..mark })
 }
