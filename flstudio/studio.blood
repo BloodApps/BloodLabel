@@ -1,0 +1,118 @@
+namespace flstudio
+
+/// How it is with FL Studio.
+@derive(Eq, Show)
+pub enum State {
+    /// The program is not where it was found.
+    NotInstalled,
+    /// The script or its settings are not as they have to be, see `install`.
+    NotSetUp { why: Setup },
+    /// No FL Studio runs.
+    Closed,
+    /// One runs that BloodLabel must not touch.
+    NotOurs { whose: Whose },
+    /// Ours was started and is not ready yet.
+    Starting,
+    /// Ours answers, and our copy is open. `changed`: it has changes that are not saved.
+    Ready { changed: bool },
+    /// Ours answers but waits, for example for an answer in a dialog. `window` is the title of the
+    /// window in front, or "" while something loads. It can be private: show it, but do not store it.
+    Blocked { window: str },
+    /// Ours runs and has not answered for `Limits.silent_ms`.
+    NotAnswering,
+}
+
+/// Why a template cannot be used.
+@derive(Copy, Eq, Show)
+pub enum TemplateTrouble {
+    /// There is no such file, or it cannot be read.
+    Missing,
+    /// The name does not end in `.flp`.
+    NoProject,
+    /// FL Studio's window did not show the name of our copy, most likely because the project has a
+    /// title in its info. Without the name BloodLabel cannot see whose project is open. Clearing the
+    /// title in FL Studio, under Options > Project info, helps.
+    SongTitle,
+}
+
+/// Drives one FL Studio that it starts itself, and leaves every other one alone. Calls work one after
+/// the other and can take as long as `Limits` says, so make them in a background task. Only `state`
+/// and `stop` return at once.
+pub shareable service Studio {
+    /// The last known state, `Closed` before the first `check`. Never waits.
+    fn state() -> State
+    /// Looks again, and returns what `state` says from now on. While another call works, that is the
+    /// last known state. Takes at most `Limits.check_ms`, but it has to start Wine the first time, after
+    /// a change of the setup, after FL Studio has ended, and every ten seconds while something is
+    /// missing. That can take some seconds. Call it about once a second: only then does anybody notice
+    /// that FL Studio has ended or does not answer.
+    fn check() -> State
+    /// Copies the template to `work/` in the folder of the package, starts FL Studio, opens the copy
+    /// and returns its path. The template is only read, and the copy stays there afterwards. Fails with
+    /// `NotOurs` if any FL Studio runs, with `NotSetUp` and with `InUse` before anything has started.
+    /// After any other error our FL Studio can be open; then `state` is `NotOurs` with `EarlierRun`,
+    /// and only the user can close it.
+    fn start(template: str) -> str fails { Error }
+    /// Waits until no FL Studio runs, of the user or ours. False: `limit_ms` is over. Call it before
+    /// `start` and before anything that renders.
+    fn wait_closed(limit_ms: u64) -> bool fails { Error }
+    /// Every call that waits now fails with `Stopped`. An order that was sent may still run.
+    /// FL Studio stays open. Later calls work as usual.
+    fn stop()
+}
+
+/// Drives the FL Studio at `place`. `folder` is `flstudio` in BloodLabel's data folder, the same as for
+/// `install`. When the layer ends, FL Studio stays open and is an `EarlierRun` for the next one.
+pub layer Studio.Live(place: Place, folder: str, limits: Limits): Studio needs { Midi, Machine, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let line: std.sync.Mutex<Line> = new_line()
+    let shown: std.sync.Mutex<Shown> = new_shown()
+    defer end_line(move line)
+
+    fn state() -> State { state_in(shown) }
+
+    fn check() -> State {
+        let before = stops_of(shown)
+        let _ = line.try_with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            show(w, look_around(mut l, place, folder, limits, w))
+        }
+        state_in(shown)
+    }
+
+    fn start(template: str) -> str fails { Error } {
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            if l.session.is_some() {
+                let state = look_around(mut l, place, folder, limits, w)
+                show(w, state)
+                if state is .NotOurs { whose } { fail .NotOurs { whose } }
+                if l.session.is_some() { fail .NotOurs { whose: .EarlierRun } }
+            }
+            let result: Result<str, Error> = try {
+                begin(mut l, place, folder, limits, template, w) catch {
+                    std.sys.IoError { kind, .. } => fail trouble(kind)
+                    e => fail e
+                }
+            }
+            if result is .Err(_) {
+                put_away(mut l)
+                show(w, look_around(mut l, place, folder, limits, w))
+            }
+            result?
+        }
+    }
+
+    fn wait_closed(limit_ms: u64) -> bool fails { Error } {
+        let w = Watch { shown, before: stops_of(shown), silent_ms: limits.silent_ms }
+        let start = now_ms()
+        loop {
+            go_on(w)?
+            if all_running()?.is_empty() { return true }
+            if now_ms() - start >= limit_ms { return false }
+            nap(limits)
+        }
+    }
+
+    fn stop() { shown.with { mut s => s.stops += 1 } }
+}

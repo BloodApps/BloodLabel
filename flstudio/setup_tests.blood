@@ -357,7 +357,7 @@ test "install refuses while FL Studio runs" {
         let place = prefix()?
         let old_registry = registry()
         let old_files = files(place.prefix)?
-        flstudio_fake.Fake.user(.StartsFl)
+        flstudio_fake.Fake.user(.StartsOwn { unsaved: false })
         assert try { let _ = install(place, FOLDER)?; false } catch { e => e == Error.NotOurs { whose: .User } }
         assert registry() == old_registry && files(place.prefix)? == old_files
         // Looking is fine.
@@ -369,7 +369,7 @@ test "install refuses while FL Studio runs" {
         Machine.start(["env", "BLOODLABEL_FL=1", "wine", place.exe.clone()])?
         assert try { let _ = remove(place, FOLDER)?; false } catch { e => e == Error.NotOurs { whose: .EarlierRun } }
         assert registry() == installed && setup_state(place, FOLDER)? == .Ready
-        flstudio_fake.Fake.user(.StartsFl)
+        flstudio_fake.Fake.user(.StartsOwn { unsaved: false })
         assert try { let _ = remove(place, FOLDER)?; false } catch { e => e == Error.NotOurs { whose: .User } }
 
         // FL Studio starts while we work: the settings stay untouched.

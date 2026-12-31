@@ -14,6 +14,8 @@ namespace flstudio
 /// Why FL Studio did not do something.
 @derive(Eq, Show)
 pub enum Error {
+    /// No FL Studio of this session runs: `Studio.start` was not called, or FL Studio has ended since.
+    NotStarted,
     /// Our MIDI ports do not work.
     NoMidi { why: MidiError },
     /// No answer came. What was asked for only wanted to read, or it was not even sent, because the
@@ -39,6 +41,12 @@ pub enum Error {
     NotSetUp { why: Setup },
     /// Another BloodLabel program drives FL Studio or changes its setup right now.
     InUse,
+    /// FL Studio cannot work with this template.
+    BadTemplate { why: TemplateTrouble },
+    /// FL Studio runs, but it did not open the copy of the template.
+    NotOpened,
+    /// `Studio.stop` ended the call.
+    Stopped,
     /// A file or Wine did not do what it should. `what` says it in English, without names of files.
     System { what: str },
 }
@@ -50,7 +58,8 @@ pub enum Whose {
     User,
     /// BloodLabel started it, and it still runs.
     EarlierRun,
-    /// BloodLabel started it, but the user opened another project in it.
+    /// BloodLabel started it, but the user opened another project in it, or has saved ours as another
+    /// file. It stays like that until FL Studio is closed, also if our copy is opened again.
     TakenOver,
 }
 
@@ -69,13 +78,17 @@ pub struct Limits {
     pub ready_ms: u64 = 60000
     /// Until a project is open.
     pub open_ms: u64 = 30000
+    /// Without an answer for this long, FL Studio counts as not answering.
+    pub silent_ms: u64 = 5000
+    /// How long `Studio.check` waits for an answer.
+    pub check_ms: u64 = 1000
     pub save_ms: u64 = 60000
     pub close_ms: u64 = 20000
 }
 
 /// Short limits for tests against the fake.
 pub fn Limits.short() -> Limits {
-    Limits { repeat_ms: [10, 40, 120], order_ms: 320, settle_ms: 40, ready_ms: 2000, open_ms: 1000, save_ms: 1000, close_ms: 1000 }
+    Limits { repeat_ms: [10, 40, 120], order_ms: 320, settle_ms: 40, ready_ms: 2000, open_ms: 1000, silent_ms: 200, check_ms: 40, save_ms: 1000, close_ms: 1000 }
 }
 
 /// One value for a function of FL Studio.
@@ -90,6 +103,7 @@ pub enum Arg {
 pub struct Call { pub name: str, pub args: Vec<Arg> }
 
 /// What the script says about itself and FL Studio.
+@derive(Eq)
 priv struct Hello {
     api: u32
     /// The version as FL Studio shows it.
@@ -125,14 +139,14 @@ priv fn new_link(id: u64, limits: Limits) -> Link needs { std.sys.Random } {
 }
 
 /// Asks the script how things are, also while a dialog is open. Changes nothing in FL Studio.
-priv fn greet(mut l: Link) -> Hello needs { Midi, std.sys.Clock } fails { Error } {
-    let hello = say_hello(mut l)?
+priv fn greet(mut l: Link, w: Watch) -> Hello needs { Midi, std.sys.Clock } fails { Error } {
+    let hello = say_hello(mut l, w)?
     if hello.api < MIN_API { fail .TooOld { api: hello.api } }
     hello
 }
 
 /// Runs functions that only read, and returns one result for each. Long lists need several orders.
-priv fn read(mut l: Link, calls: Vec<Call>) -> Vec<std.json.Value> needs { Midi, std.sys.Clock } fails { Error } {
+priv fn read(mut l: Link, w: Watch, calls: Vec<Call>) -> Vec<std.json.Value> needs { Midi, std.sys.Clock } fails { Error } {
     let texts: Vec<str> = []
     for call in calls { texts.push(call_json(call)?) }
     let results: Vec<std.json.Value> = []
@@ -145,7 +159,7 @@ priv fn read(mut l: Link, calls: Vec<Call>) -> Vec<std.json.Value> needs { Midi,
             text.push(texts[first + count])
             count += 1
         }
-        let page = order(mut l, "\"do\":[$text]", calls.slice(first, first + count), false)?
+        let page = order(mut l, w, "\"do\":[$text]", calls.slice(first, first + count), false)?
         // The script answers with as many results as fit.
         if page.is_empty() || page.len() > count { fail .Refused { what: calls[first].name.clone() } }
         results.append_move(page)
@@ -156,9 +170,9 @@ priv fn read(mut l: Link, calls: Vec<Call>) -> Vec<std.json.Value> needs { Midi,
 /// Runs one function that changes something, if the title of FL Studio's window at that moment begins
 /// with `project`, the whole name of the file. It runs once or not at all. `Unknown` is the only error that leaves open
 /// which. After `Refused` with the kind of a failure the function has run and failed.
-priv fn change(mut l: Link, call: Call, project: str) needs { Midi, std.sys.Clock } fails { Error } {
+priv fn change(mut l: Link, w: Watch, call: Call, project: str) needs { Midi, std.sys.Clock } fails { Error } {
     if project.is_empty() { fail .BadValue { field: "project" } }
-    let _ = order(mut l, "\"p\":${ascii_json(std.json.encode(project))},\"do\":[${call_json(call)?}]", [call.clone()], true)?
+    let _ = order(mut l, w, "\"p\":${ascii_json(std.json.encode(project))},\"do\":[${call_json(call)?}]", [call.clone()], true)?
 }
 
 /// Bytes for the calls of one order. The number, the project and the brackets need the rest.
@@ -185,15 +199,16 @@ priv fn call_json(call: Call) -> str fails { Error } {
 }
 
 /// Sends one order and returns its results. `body` is everything after the number.
-priv fn order(mut l: Link, body: str, calls: Vec<Call>, changes: bool) -> Vec<std.json.Value> needs { Midi, std.sys.Clock } fails { Error } {
+priv fn order(mut l: Link, w: Watch, body: str, calls: Vec<Call>, changes: bool) -> Vec<std.json.Value> needs { Midi, std.sys.Clock } fails { Error } {
     let start = now_ms()
-    if l.unsettled { let _ = say_hello(mut l)? }
+    if l.unsettled { let _ = say_hello(mut l, w)? }
     loop {
         l.number += 1
         let number = l.number
-        let answered = try ask(mut l, "{\"i\":$number,\"w\":${patience(l.limits)},$body}", number, 0)
+        let answered = try ask(mut l, w, "{\"i\":$number,\"w\":${patience(l.limits)},$body}", number, 0)
         // Once it was sent, broken ports say nothing about whether it ran.
         if answered is .Err(e) {
+            if e == .Stopped { fail .Stopped }
             if changes && l.unsettled { fail .Unknown }
             fail e.clone()
         }
@@ -207,13 +222,13 @@ priv fn order(mut l: Link, body: str, calls: Vec<Call>, changes: bool) -> Vec<st
         if refusal == "new" || refusal == "old" {
             if changes { fail .Unknown }
             if now_ms() - start >= l.limits.order_ms { fail .NotAnswering }
-            let _ = say_hello(mut l)?
+            let _ = say_hello(mut l, w)?
             continue
         }
         l.unsettled = false
         match refusal {
             "" => return list_field(answer, "r"),
-            "wait" => wait_until_safe(mut l, start + l.limits.order_ms)?,
+            "wait" => wait_until_safe(mut l, w, start + l.limits.order_ms)?,
             "project" => fail .NotOurs { whose: .TakenOver },
             "error" => {
                 let at = if answer.get_view("at") is .Some(n) { n.as_u64() ?? 0 } else { 0 }
@@ -227,9 +242,9 @@ priv fn order(mut l: Link, body: str, calls: Vec<Call>, changes: bool) -> Vec<st
 }
 
 /// The order that met a dialog did not run, so a new one may follow once this returns.
-priv fn wait_until_safe(mut l: Link, end_ms: u64) needs { Midi, std.sys.Clock } fails { Error } {
+priv fn wait_until_safe(mut l: Link, w: Watch, end_ms: u64) needs { Midi, std.sys.Clock } fails { Error } {
     loop {
-        let hello = say_hello(mut l)?
+        let hello = say_hello(mut l, w)?
         if hello.safe { return () }
         if now_ms() >= end_ms { fail .Blocked { window: hello.form } }
         std.sys.Clock.sleep(std.time.millis(l.limits.repeat_ms[0].to_i64()))
@@ -237,10 +252,10 @@ priv fn wait_until_safe(mut l: Link, end_ms: u64) needs { Midi, std.sys.Clock } 
 }
 
 /// Also ends every order that was sent before.
-priv fn say_hello(mut l: Link) -> Hello needs { Midi, std.sys.Clock } fails { Error } {
+priv fn say_hello(mut l: Link, w: Watch) -> Hello needs { Midi, std.sys.Clock } fails { Error } {
     l.number += 1
     let hi = l.number
-    let .Some(v) = ask(mut l, "{\"i\":0,\"hi\":$hi,\"w\":${patience(l.limits)}}", 0, hi)? else { fail .NotAnswering }
+    let .Some(v) = ask(mut l, w, "{\"i\":0,\"hi\":$hi,\"w\":${patience(l.limits)}}", 0, hi)? else { fail .NotAnswering }
     // It is higher only if the script has worked for somebody else.
     l.number = std.num.max(hi, number_field(v, "last"))
     l.unsettled = false
@@ -261,12 +276,13 @@ priv fn patience(limits: Limits) -> u64 {
 
 /// Sends a message, repeats it and waits for the answer with this number, for a hello with this
 /// `hi`. `None`: there was none within `order_ms`.
-priv fn ask(mut l: Link, json: str, number: u64, hi: u64) -> Option<std.json.Value> needs { Midi, std.sys.Clock } fails { Error } {
+priv fn ask(mut l: Link, w: Watch, json: str, number: u64, hi: u64) -> Option<std.json.Value> needs { Midi, std.sys.Clock } fails { Error } {
     let message = frame(json)?
     let start = now_ms()
     let sent: u64 = 0
     loop {
         let passed = now_ms() - start
+        go_on_waiting(w, passed)?
         if passed >= l.limits.order_ms { return .None }
         if sent == 0 || (sent <= l.limits.repeat_ms.len() && passed >= l.limits.repeat_ms[sent - 1]) {
             let result = try Midi.send(l.id, message)
@@ -277,7 +293,8 @@ priv fn ask(mut l: Link, json: str, number: u64, hi: u64) -> Option<std.json.Val
         }
         let next = if sent <= l.limits.repeat_ms.len() { std.num.min(l.limits.repeat_ms[sent - 1], l.limits.order_ms) } else { l.limits.order_ms }
         let wait_ms = if next > passed { next - passed } else { 0 }
-        let heard = Midi.receive(l.id, std.num.min(wait_ms, 60000).to_u32()) catch { e => fail .NoMidi { why: e } }
+        // Not longer, so that `stop` is noticed.
+        let heard = Midi.receive(l.id, std.num.min(wait_ms, l.limits.repeat_ms[0]).to_u32()) catch { e => fail .NoMidi { why: e } }
         let .Some(h) = heard else { continue }
         if l.peer is .Some(peer) && h.from != peer { continue }
         let .Some(text) = unframe(h.message) else { continue }

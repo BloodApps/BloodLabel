@@ -1,0 +1,348 @@
+namespace flstudio
+
+// Our own FL Studio, from its start to its end. Rules that keep the user's FL Studio out of this:
+//
+// - Before anything is started, no FL Studio may run at all.
+// - Ours starts without a file. The first one that runs wins, so if the user was faster, ours just
+//   ends. The file follows only when every FL Studio that runs has the token of this session.
+// - Our ports exist only from the start until our FL Studio is gone.
+// - The window has to show the whole name of our copy. That alone is no proof, because a project saved in
+//   another folder keeps its name. So whatever does not fit is a doubt, for example changes that are
+//   saved although the copy did not change. After a doubt nothing is asked, changed, saved or closed any
+//   more, however it looks later: writing into a project of the user would be worse.
+
+/// Something that everybody may see while a call works.
+priv struct Shown {
+    state: State
+    // How often `stop` was called.
+    stops: u64
+}
+
+/// Lets a call that waits show how it goes, and notice that it has to end.
+@derive(Copy)
+priv struct Watch {
+    shown: view std.sync.Mutex<Shown>
+    // `Shown.stops` when the call began.
+    before: u64
+    silent_ms: u64
+}
+
+priv fn new_shown() -> std.sync.Mutex<Shown> { std.sync.Mutex.new(Shown { state: .Closed, stops: 0 }) }
+
+priv fn stops_of(shown: std.sync.Mutex<Shown>) -> u64 { shown.with { mut s => s.stops } }
+
+priv fn state_in(shown: std.sync.Mutex<Shown>) -> State { shown.with { mut s => s.state.clone() } }
+
+priv fn show(w: Watch, state: State) { w.shown.with { mut s => s.state = state.clone() } }
+
+/// Fails if `stop` was called since the call began.
+priv fn go_on(w: Watch) fails { Error } { if stops_of(w.shown) != w.before { fail .Stopped } }
+
+/// The same while a question waits for its answer, now for `waited_ms`.
+priv fn go_on_waiting(w: Watch, waited_ms: u64) fails { Error } {
+    go_on(w)?
+    if waited_ms >= w.silent_ms { show(w, .NotAnswering) }
+}
+
+/// The FL Studio that this session has started.
+priv struct Session {
+    link: Link
+    token: str
+    /// The name of the copy without its folder.
+    project: str
+    /// Its path.
+    copy: str
+    /// The copy as it was before the last look, once it is open.
+    mark: Option<(u64, i64)> = .None
+    /// Whether it was open and had changes that were not saved at the last look.
+    dirty: bool = false
+    /// Whether the copy has been open. Before that nothing can be said about it.
+    opened: bool = false
+    /// Another project is open, or it could be. This never ends.
+    doubt: bool = false
+    /// When the first question was asked that has no answer yet.
+    silent_since: Option<u64>
+}
+
+/// What `setup_state` said, and when. Asking it starts Wine.
+priv struct Known { setup: Setup, record: Option<std.sys.Stat>, at_ms: u64 }
+
+/// What only one call at a time may use.
+priv linear struct Line {
+    // `flstudio.lock`, held as long as there is a session.
+    lock: Option<std.os.Fd>
+    session: Option<Session>
+    setup: Option<Known>
+    // A copy that no FL Studio has got yet.
+    unused: Option<str>
+}
+
+priv fn new_line() -> std.sync.Mutex<Line> { std.sync.Mutex.new(Line { lock: .None, session: .None, setup: .None, unused: .None }) }
+
+priv fn end_line(move line: std.sync.Mutex<Line>) needs { Midi, std.sys.Fs } {
+    let l = std.sync.Mutex.into_inner(move line)
+    put_away(mut l)
+    let Line { lock, .. } = move l
+    if move lock is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
+}
+
+/// Ends the session. An FL Studio that still runs is on its own from now on.
+priv fn put_away(mut l: Line) needs { Midi, std.sys.Fs } {
+    if l.session is .Some(s) { Midi.close(s.link.id) }
+    l.session = .None
+    if l.unused is .Some(copy) { discard(copy) }
+    l.unused = .None
+    let lock = std.mem.replace(mut l.lock, .None)
+    if move lock is .Some(fd) { std.sys.Fs.close_quiet(move fd) }
+}
+
+// --- Looking ---
+
+priv fn has_token(running: Vec<Running>, token: str) -> bool {
+    for r in running { if r.token is .Some(t) && t == token { return true } }
+    false
+}
+
+/// Those that this session has not started.
+priv fn others(running: Vec<Running>, token: str) -> Vec<Running> { running.filter { r => !(r.token is .Some(t) && t == token) } }
+
+/// How things are. Asks our FL Studio only if no other one runs.
+priv fn look_around(mut l: Line, place: Place, folder: str, limits: Limits, w: Watch) -> State needs { Midi, Machine, std.sys.Fs, std.sys.Clock } {
+    // If nobody knows what runs, it could be one of the user.
+    let running = Machine.running() ?? return .NotOurs { whose: .User }
+    if l.session is .Some(s) && !has_token(running, s.token) { put_away(mut l) }
+    if l.session.clone() is .Some(session) {
+        let s = session.clone()
+        let other = others(running, s.token)
+        if !other.is_empty() { return .NotOurs { whose: whose(other) } }
+        let state = ask_state(mut s, limits, w)
+        l.session = .Some(s)
+        return state
+    }
+    if !running.is_empty() {
+        // It writes its settings when it ends, so what was known about them is old.
+        l.setup = .None
+        return .NotOurs { whose: whose(running) }
+    }
+    if !is_file(place.exe) { return .NotInstalled }
+    match known_setup(mut l, place, folder) {
+        .Some(setup) if setup != .Ready => .NotSetUp { why: setup }
+        _ => .Closed
+    }
+}
+
+/// Asks ours how it is, for at most `check_ms`.
+priv fn ask_state(mut s: Session, limits: Limits, w: Watch) -> State needs { Midi, std.sys.Fs, std.sys.Clock } {
+    if s.doubt { return .NotOurs { whose: .TakenOver } }
+    let since = s.silent_since ?? now_ms()
+    match try quick_hello(mut s, limits, w) {
+        .Ok(.Some(hello)) => state_of(hello, s)
+        .Ok(.None) => {
+            s.silent_since = .Some(since)
+            if now_ms() - since >= limits.silent_ms { .NotAnswering } else { state_in(w.shown) }
+        }
+        .Err(.Stopped) => state_in(w.shown)
+        .Err(_) => .NotAnswering
+    }
+}
+
+priv fn state_of(hello: Hello, s: Session) -> State {
+    if s.doubt || !shows(hello.title, s.project) { return .NotOurs { whose: .TakenOver } }
+    if !hello.safe { return .Blocked { window: hello.form.clone() } }
+    .Ready { changed: hello.changed }
+}
+
+/// Whether this title of FL Studio's window is that of the file `project`. The script has the same rule.
+priv fn shows(title: str, project: str) -> bool { title == project || title.starts_with("$project - FL Studio") }
+
+/// The size of a file and when it was written.
+priv fn file_mark(path: str) -> Option<(u64, i64)> needs { std.sys.Fs } {
+    if (try std.sys.Fs.stat(path)) is .Ok(stat) { .Some((stat.len, stat.modified.ns)) } else { .None }
+}
+
+/// Notes what the script says, and whether the project can still be our copy. `before` is the
+/// `file_mark` of the copy from before the question, so that a save in between is no doubt.
+priv fn notice(mut s: Session, hello: Hello, before: Option<(u64, i64)>) needs { std.sys.Fs } {
+    if !s.opened { return () }
+    let saved = s.dirty && !hello.changed
+    if !shows(hello.title, s.project) || (saved && file_mark(s.copy) == s.mark) { s.doubt = true }
+    s.dirty = hello.changed
+    s.mark = before
+}
+
+/// `None`: no answer within `check_ms`.
+priv fn quick_hello(mut s: Session, limits: Limits, w: Watch) -> Option<Hello> needs { Midi, std.sys.Fs, std.sys.Clock } fails { Error } {
+    let before = file_mark(s.copy)
+    s.link.limits.order_ms = std.num.min(limits.check_ms, limits.order_ms)
+    let answer = try greet(mut s.link, w)
+    s.link.limits.order_ms = limits.order_ms
+    if answer == .Err(.NotAnswering) { return .None }
+    let hello = move answer?
+    s.silent_since = .None
+    notice(mut s, hello, before)
+    .Some(move hello)
+}
+
+/// Whether FL Studio is set up. It asks Wine only if there is a reason: nothing is known, `install`
+/// or `remove` has written, or something was missing some time ago. `None`: Wine cannot say it.
+priv fn known_setup(mut l: Line, place: Place, folder: str) -> Option<Setup> needs { Machine, std.sys.Fs, std.sys.Clock } {
+    let record = (try std.sys.Fs.stat("$folder/setup.json")).ok()
+    if l.setup is .Some(k) && k.record == record && (k.setup == .Ready || now_ms() - k.at_ms < 10_000) { return .Some(k.setup) }
+    let setup = (try setup_state(place, folder)).ok()
+    l.setup = if setup is .Some(s) { .Some(Known { setup: s, record, at_ms: now_ms() }) } else { .None }
+    setup
+}
+
+// --- Starting ---
+
+/// Starts ours and opens a copy of `template`. After a failure the caller has to `put_away`.
+priv fn begin(mut l: Line, place: Place, folder: str, limits: Limits, template: str, w: Watch) -> str needs { Midi, Machine, std.sys.Fs, std.sys.Clock, std.sys.Random } fails { Error, std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$folder/work")?
+    take_lock(mut l, "$folder/flstudio.lock")?
+    nothing_runs()?
+    if !is_file(place.exe) { fail .System { what: "FL Studio is not there" } }
+    // Looked at again, whatever `check` found some time ago.
+    l.setup = .None
+    let setup = setup_state(place, folder)?
+    if setup != .Ready { fail .NotSetUp { why: setup } }
+
+    let source = check_template(template)?
+    let project = "BloodLabel-${random_hex(4)?}.flp"
+    let copy = "$folder/work/$project"
+    // The copy gets rights of its own, because the template may be read-only.
+    let _ = std.sys.Fs.copy_file_with(source, copy, std.sys.CopyOptions { overwrite: .FailIfExists, mode: .Default })?
+    l.unused = .Some(copy.clone())
+    let windows = winepath(place, "-w", copy)?
+
+    go_on(w)?
+    // Wine lists MIDI ports only when FL Studio starts.
+    let id = Midi.open() catch { why => fail .NoMidi { why } }
+    let token = random_hex(16) catch { e => { Midi.close(id); fail e } }
+    let s = Session { link: new_link(id, limits), token, project, copy: copy.clone(), silent_since: .None }
+    l.session = .Some(s.clone())
+    nothing_runs()?
+    l.setup = .None
+    show(w, .Starting)
+    launch(fl_words(place, s.token, []))?
+    let title = wait_for_answer(mut s, limits, w)?
+    only_ours(s.token)?
+    l.unused = .None
+    let words = fl_words(place, s.token, [windows])
+    launch(words)?
+    let hello = wait_for_project(mut s, limits, w, title, words)?
+    s.opened = true
+    notice(mut s, hello, file_mark(copy))
+    show(w, state_of(hello, s))
+    l.session = .Some(move s)
+    copy
+}
+
+/// The system frees the lock when this program ends, however that happens. An FL Studio that we
+/// started does not inherit it.
+priv fn take_lock(mut l: Line, path: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .ReadWriteCreateNoFollow)?
+    if (try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)) is .Err(e) {
+        std.sys.Fs.close_quiet(move fd)
+        fail e.clone()
+    }
+    let old = std.mem.replace(mut l.lock, .Some(move fd))
+    if move old is .Some(o) { std.sys.Fs.close_quiet(move o) }
+}
+
+/// The path of the template without links.
+priv fn check_template(path: str) -> str needs { std.sys.Fs } fails { Error } {
+    if !path.starts_with("/") || !is_file(path) { fail .BadTemplate { why: .Missing } }
+    let source = std.sys.Fs.resolve(path) catch { _ => fail .BadTemplate { why: .Missing } }
+    if !std.text.lower(source).ends_with(".flp") { fail .BadTemplate { why: .NoProject } }
+    source
+}
+
+priv fn random_hex(bytes: u64) -> str needs { std.sys.Random } fails { Error } {
+    let random = std.sys.Random.bytes(bytes) catch { _ => fail .System { what: "the system gave no random numbers" } }
+    std.enc.hex_str(random)
+}
+
+priv fn fl_words(place: Place, token: str, file: Vec<str>) -> Vec<str> {
+    let words: Vec<str> = ["env", "WINEPREFIX=${place.prefix}", "$TOKEN=$token", "WINEDEBUG=-all", place.wine.clone(), place.exe.clone()]
+    words.append_cloned(file)
+    words
+}
+
+priv fn all_running() -> Vec<Running> needs { Machine } fails { Error } {
+    Machine.running() catch { std.sys.IoError { kind, .. } => fail trouble(kind) }
+}
+
+priv fn launch(words: Vec<str>) needs { Machine } fails { Error } {
+    Machine.start(words) catch { std.sys.IoError { kind, .. } => fail trouble(kind) }
+}
+
+/// Fails unless every FL Studio that runs is ours, and at least one does.
+priv fn only_ours(token: str) needs { Machine } fails { Error } {
+    let running = all_running()?
+    let other = others(running, token)
+    if !other.is_empty() { fail .NotOurs { whose: whose(other) } }
+    if running.is_empty() { fail .NotStarted }
+}
+
+/// Waits until the script answers and FL Studio is ready for a file. Returns the title of its window.
+priv fn wait_for_answer(mut s: Session, limits: Limits, w: Watch) -> str needs { Midi, Machine, std.sys.Fs, std.sys.Clock } fails { Error } {
+    let start = now_ms()
+    let seen = false
+    let window = ""
+    loop {
+        go_on(w)?
+        let passed = now_ms() - start
+        match try only_ours(s.token) {
+            .Ok(_) => seen = true
+            // Right after the start it is still on its way.
+            .Err(.NotStarted) if !seen && passed < limits.ready_ms / 6 => {}
+            .Err(e) => fail e.clone()
+        }
+        if seen && quick_hello(mut s, limits, w)? is .Some(hello) {
+            if hello.safe { return hello.title.clone() }
+            window = hello.form.clone()
+            show_waiting(w, window)
+        }
+        if now_ms() - start >= limits.ready_ms {
+            if window.is_empty() { fail .NotAnswering }
+            fail .Blocked { window }
+        }
+        nap(limits)
+    }
+}
+
+/// Waits until the copy is open. `title` is the title before, and `words` hand the copy over again.
+priv fn wait_for_project(mut s: Session, limits: Limits, w: Watch, title: str, words: Vec<str>) -> Hello needs { Midi, Machine, std.sys.Fs, std.sys.Clock } fails { Error } {
+    let start = now_ms()
+    let again = false
+    let last: Option<Hello> = .None
+    loop {
+        go_on(w)?
+        only_ours(s.token)?
+        if quick_hello(mut s, limits, w)? is .Some(hello) {
+            if hello.safe && shows(hello.title, s.project) { return hello.clone() }
+            if !hello.safe { show_waiting(w, hello.form) }
+            last = .Some(hello.clone())
+        }
+        let passed = now_ms() - start
+        if passed >= limits.open_ms {
+            let .Some(hello) = last else { fail .NotAnswering }
+            if !hello.safe && !hello.form.is_empty() { fail .Blocked { window: hello.form.clone() } }
+            // Something was opened, but the name of our file is not in the title.
+            if hello.title != title && !shows(hello.title, s.project) { fail .BadTemplate { why: .SongTitle } }
+            fail .NotOpened
+        }
+        // Opening the same copy twice does no harm: nobody has worked in it yet.
+        if !again && passed >= limits.open_ms / 3 && last is .Some(hello) && hello.safe && hello.title == title {
+            again = true
+            only_ours(s.token)?
+            launch(words)?
+        }
+        nap(limits)
+    }
+}
+
+/// While FL Studio loads, no window has a title. A title is most likely that of a dialog.
+priv fn show_waiting(w: Watch, window: str) { show(w, if window.is_empty() { .Starting } else { .Blocked { window: window.clone() } }) }
+
+priv fn nap(limits: Limits) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(limits.repeat_ms[0].to_i64())) }

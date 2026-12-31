@@ -1,7 +1,8 @@
 namespace flstudio_fake
 
-// A fake FL Studio in memory, with the script and the line to it. `computer.blood` has its Wine. Everything in it is invented. It
-// refuses what the real one would refuse, so a mistake in `flstudio` shows up here.
+// A fake FL Studio in memory, with the script and the line to it. `computer.blood` has its Wine.
+// Everything in it is invented. It refuses what the real one would refuse, so a mistake in
+// `flstudio` shows up here.
 
 /// Something that goes wrong once. An order is a message with a number; a hello is none.
 pub enum Fault {
@@ -33,6 +34,20 @@ pub enum Fault {
     WineLies,
     /// The user starts FL Studio right after the next Wine command with this word.
     FlStarts { word: str },
+    /// The next FL Studio that BloodLabel starts comes too late: the user has just started one of the
+    /// same prefix. Ours ends, as a second one always does.
+    UserIsFirst,
+    /// The user starts one in another prefix right after the next message to FL Studio.
+    FlFollows,
+    /// The next FL Studio that starts ends at once.
+    EndsAtOnce,
+    /// The next file that is handed to a running FL Studio gets lost.
+    HandOverLost,
+    /// The next time FL Studio opens a project it shows a dialog with this title, until
+    /// `Setting.Waits` ends it.
+    Dialog { title: str },
+    /// The next time somebody opens the MIDI ports, there is no sequencer.
+    NoSequencer,
 }
 
 /// How FL Studio is from now on.
@@ -57,14 +72,25 @@ pub enum Setting {
     UserData { path: str },
     /// FL Studio was only installed, so it has no settings yet.
     NeverStarted,
+    /// Whether opened projects have a song title, which the window then shows instead of the file.
+    Title { hides_name: bool },
+    /// How long FL Studio needs from now on until it answers after a start, and to open a project.
+    Loading { ms: u64 },
 }
 
 /// Something that the user does.
 pub enum Act {
-    /// Opens another project, whose name is then in the title of the window.
+    /// Opens another project in every FL Studio. Its name is then in the title of the window.
     OpensProject { title: str },
-    /// Starts an FL Studio of their own.
-    StartsFl,
+    /// Starts an FL Studio of their own, in another prefix if one runs already. `unsaved`: with
+    /// changes that are not saved.
+    StartsOwn { unsaved: bool },
+    /// Changes something in every FL Studio, so that there is something to save.
+    Edits,
+    /// Saves the open project where it is.
+    Saves,
+    /// Saves the open project as this file, a path as in Windows. From then on that one is open.
+    SavesAs { file: str },
     /// Closes every FL Studio.
     ClosesFl,
 }
@@ -72,7 +98,17 @@ pub enum Act {
 /// A mixer track.
 pub struct Track { pub name: str, pub volume: f64 = 0.8, pub pan: f64 = 0.0, pub muted: bool = false }
 
-/// What a test can look at.
+/// A file that an FL Studio opened because somebody handed it over.
+@derive(Eq, Show)
+pub struct Received {
+    /// The path as in Windows.
+    pub file: str
+    /// Whose FL Studio it was: the token of ours, `None` for one of the user.
+    pub token: Option<str>
+}
+
+/// What a test can look at. Tracks, title and `changed` are those of our FL Studio, also after its
+/// end, or of the only one.
 pub struct World {
     pub tracks: Vec<Track>
     /// The title of the main window.
@@ -88,6 +124,14 @@ pub struct World {
     pub registry: Vec<str>
     /// Every Wine command that ran, without the name of the program, for example `reg export ...`.
     pub wine: Vec<str>
+    /// Every file that any FL Studio received, in order.
+    pub files: Vec<Received>
+    /// How often BloodLabel has started the program, for a file, too.
+    pub starts: u64
+    /// How many messages an FL Studio of the user received.
+    pub user_heard: u64
+    /// How many of our ports are open.
+    pub ports: u64
 }
 
 /// The file name of our copy, which the title begins with.
@@ -98,7 +142,8 @@ priv const FL: u32 = 0x8001
 priv const STRANGER: u32 = 0x8700
 priv const OURSELVES: u32 = 0x8000
 
-/// The fake FL Studio. It runs from the start, has the script and has our project open.
+/// The fake FL Studio. It runs from the start, has the script and has our project open. With
+/// `Fake.Computer` nothing runs at first.
 pub shareable service Fake {
     /// Lets something go wrong. Several faults of a kind meet one order after the other.
     fn fault(what: Fault)
@@ -124,8 +169,14 @@ pub shareable service Fake {
     fn set_keys(keys: Vec<Key>)
     /// For `Fake.Computer`: every FL Studio that runs.
     fn running() -> Vec<flstudio.Running>
-    /// For `Fake.Computer`: one more starts.
-    fn start(token: Option<str>)
+    /// For `Fake.Computer`: BloodLabel starts one, with a file or without.
+    fn start(token: Option<str>, file: Option<str>)
+    /// For `Fake.Computer`: ends the one that runs from the start.
+    fn turn_off()
+    /// For `Fake.Computer`: the files that FL Studio has saved since the last time, as in Windows.
+    fn written() -> Vec<str>
+    /// For `Fake.Cable`: opens or closes our ports. False: there is no sequencer.
+    fn wire(open: bool) -> bool
 }
 
 /// What `Fake.next` has.
@@ -151,12 +202,10 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
     fn set(what: Setting) {
         let now = std.sys.Clock.now()
         state.with { mut s => match what {
-            .Waits { ms, window } => {
-                s.fl.waits_until = now + ms * 1_000_000
-                s.fl.form = window.clone()
+            .Waits { .. } | .Api { .. } | .Track { .. } | .Title { .. } | .Loading { .. } => {
+                adjust(mut s.fresh, what, now)
+                for i in 0..s.programs.len() { adjust(mut s.programs[i].fl, what, now) }
             }
-            .Api { version } => s.fl.api = version,
-            .Track { index, name, volume } => s.fl.tracks[index] = Track { name: name.clone(), volume },
             .Idle { ms } => s.idle_ms = ms,
             .Echo => s.echoes = true,
             .Registry { key, name, data } => match data {
@@ -169,19 +218,44 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
         } }
     }
     fn user(what: Act) {
+        let now = std.sys.Clock.now()
         state.with { mut s => match what {
-            .OpensProject { title } => s.fl.title = "$title - FL Studio",
-            .StartsFl => start_fl(mut s, .None),
-            .ClosesFl => s.running = [],
+            .OpensProject { title } => {
+                for i in 0..s.programs.len() {
+                    s.programs[i].fl.title = "$title - FL Studio"
+                    s.programs[i].fl.changed = false
+                    s.programs[i].file = .None
+                }
+            }
+            .Edits => for i in 0..s.programs.len() { s.programs[i].fl.changed = true },
+            .Saves => for i in 0..s.programs.len() { write_project(mut s, i) },
+            .SavesAs { file } => for i in 0..s.programs.len() {
+                let parts = file.split("\\")
+                s.programs[i].file = .Some(file.clone())
+                s.programs[i].fl.title = "${parts[parts.len() - 1]} - FL Studio"
+                write_project(mut s, i)
+            },
+            .StartsOwn { unsaved } => user_starts(mut s, unsaved, now),
+            .ClosesFl => for i in 0..s.programs.len() { s.programs[i].on = false },
         } }
     }
-    fn calls() -> Vec<str> { state.with { mut s => s.fl.calls.clone() } }
+    fn calls() -> Vec<str> {
+        state.with { mut s =>
+            let all: Vec<str> = []
+            for program in s.programs { all.append_cloned(program.fl.calls) }
+            all
+        }
+    }
     fn world() -> World {
-        state.with { mut s => World {
-            tracks: s.fl.tracks.clone(), title: s.fl.title.clone(), changed: s.fl.changed,
-            orders: s.orders, longest: s.longest, highest_byte: s.highest_byte,
-            registry: lines_of(s.keys), wine: s.wine.clone(),
-        } }
+        state.with { mut s =>
+            let fl = shown_fl(s)
+            World {
+                tracks: fl.tracks.clone(), title: fl.title.clone(), changed: fl.changed,
+                orders: s.orders, longest: s.longest, highest_byte: s.highest_byte,
+                registry: lines_of(s.keys), wine: s.wine.clone(),
+                files: s.files.clone(), starts: s.starts, user_heard: s.user_heard, ports: s.ports,
+            }
+        }
     }
     fn arrive(message: Vec<u8>) -> bool {
         let now = std.sys.Clock.now()
@@ -205,12 +279,27 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
     }
     fn lies() -> bool { state.with { mut s => meets(mut s, { f => f is .WineLies }) } }
     fn after_wine(command: Vec<str>) {
-        state.with { mut s => if meets(mut s, { f => f is .FlStarts { word } && command.contains(word) }) { start_fl(mut s, .None) } }
+        let now = std.sys.Clock.now()
+        state.with { mut s => if meets(mut s, { f => f is .FlStarts { word } && command.contains(word) }) { user_starts(mut s, false, now) } }
     }
     fn keys() -> Vec<Key> { state.with { mut s => s.keys.clone() } }
     fn set_keys(keys: Vec<Key>) { state.with { mut s => s.keys = keys.clone() } }
-    fn running() -> Vec<flstudio.Running> { state.with { mut s => s.running.clone() } }
-    fn start(token: Option<str>) { state.with { mut s => start_fl(mut s, token) } }
+    fn running() -> Vec<flstudio.Running> {
+        state.with { mut s => [flstudio.Running { pid: p.pid, token: p.token.clone() } for p in s.programs.filter { p => p.on }] }
+    }
+    fn start(token: Option<str>, file: Option<str>) {
+        let now = std.sys.Clock.now()
+        state.with { mut s => start_ours(mut s, token, file, now) }
+    }
+    fn turn_off() { state.with { mut s => s.programs = [] } }
+    fn written() -> Vec<str> { state.with { mut s => std.mem.take(mut s.written) } }
+    fn wire(open: bool) -> bool {
+        state.with { mut s =>
+            if open && meets(mut s, { f => f is .NoSequencer }) { return false }
+            if open { s.ports += 1 } else { s.ports -= 1 }
+            true
+        }
+    }
 }
 
 /// The line to the fake, in place of the ALSA sequencer. Like that it keeps the order of messages
@@ -220,6 +309,7 @@ pub layer Fake.Cable: flstudio.Midi needs { Fake, std.sys.Clock } {
     let ports: std.sync.Mutex<Vec<bool>> = std.sync.Mutex.new([])
 
     fn open() -> u64 fails { flstudio.MidiError } {
+        if !Fake.wire(true) { fail .NoSequencer }
         ports.with { mut p =>
             p.push(true)
             p.len()
@@ -248,7 +338,11 @@ pub layer Fake.Cable: flstudio.Midi needs { Fake, std.sys.Clock } {
         if !is_open(ports, id) { fail .Closed }
         1
     }
-    fn close(id: u64) { ports.with { mut p => if id > 0 && id <= p.len() { p[id - 1] = false } } }
+    fn close(id: u64) {
+        if !is_open(ports, id) { return () }
+        ports.with { mut p => p[id - 1] = false }
+        let _ = Fake.wire(false)
+    }
 }
 
 priv fn is_open(ports: std.sync.Mutex<Vec<bool>>, id: u64) -> bool {
@@ -260,9 +354,27 @@ priv fn is_open(ports: std.sync.Mutex<Vec<bool>>, id: u64) -> bool {
 /// Bytes on their way to us.
 priv struct Piece { bytes: Vec<u8>, from: u32, at_ns: u64 }
 
-priv struct State {
-    script: Script = Script {}
+/// An FL Studio that runs or has run.
+priv struct Program {
+    pid: u64
+    token: Option<str>
+    on: bool = true
+    // It found our script and our ports when it started.
+    wired: bool = true
+    // Nothing answers before this time of the clock.
+    answers_at: u64 = 0
+    // Before this time of the clock it does not look at messages.
+    idle_at: u64 = 0
+    // The project that is open, as in Windows. `None`: a new one, or one of the user.
+    file: Option<str> = .None
     fl: Studio
+    script: Script = Script {}
+}
+
+priv struct State {
+    programs: Vec<Program>
+    // What an FL Studio is like that starts.
+    fresh: Studio
     faults: Vec<Fault> = []
     // Messages that FL Studio has not taken yet.
     waiting: Vec<Vec<u8>> = []
@@ -274,24 +386,100 @@ priv struct State {
     begun: Vec<u8> = []
     hangs_until: u64 = 0
     idle_ms: u64 = 0
-    // Before this time of the clock it does not look at messages.
-    idle_at: u64 = 0
     echoes: bool = false
     orders: u64 = 0
     longest: u64 = 0
     highest_byte: u8 = 0
     keys: Vec<Key>
     wine: Vec<str> = []
-    running: Vec<flstudio.Running> = []
-    // How many FL Studios were ever started.
-    started: u64 = 0
+    files: Vec<Received> = []
+    starts: u64 = 0
+    user_heard: u64 = 0
+    ports: u64 = 0
+    // Saved files that `Fake.Computer` has not written yet.
+    written: Vec<str> = []
 }
 
-priv fn new_state() -> State { State { fl: new_studio(), keys: new_keys() } }
+priv fn new_state() -> State {
+    State { programs: [Program { pid: 1000, token: .None, fl: new_studio() }], fresh: new_studio(), keys: new_keys() }
+}
 
-priv fn start_fl(mut s: State, token: Option<str>) {
-    s.started += 1
-    s.running.push(flstudio.Running { pid: 1000 + s.started, token: token.clone() })
+/// Our FL Studio, or the last one that started.
+priv fn shown_fl(s: State) -> Studio {
+    let at: Option<u64> = .None
+    for i in 0..s.programs.len() { if at.is_none() || s.programs[i].token.is_some() { at = .Some(i) } }
+    if at is .Some(i) { s.programs[i].fl.clone() } else { s.fresh.clone() }
+}
+
+priv fn adjust(mut fl: Studio, what: Setting, now: u64) {
+    match what {
+        .Waits { ms, window } => {
+            fl.waits_until = now + ms * 1_000_000
+            fl.form = window.clone()
+        }
+        .Api { version } => fl.api = version,
+        .Track { index, name, volume } => fl.tracks[index] = Track { name: name.clone(), volume },
+        .Title { hides_name } => fl.hides_name = hides_name,
+        .Loading { ms } => fl.loading_ms = ms,
+        _ => {}
+    }
+}
+
+/// A new FL Studio without a project. Like the real one it finds only ports that exist by now.
+priv fn launch(mut s: State, token: Option<str>, now: u64) {
+    let fl = s.fresh.clone()
+    fl.title = "FL Studio"
+    let key = at_key(s.keys, "Software\\Image-Line\\FL Studio 26\\Devices\\MIDI input\\BloodLabel - to FL")
+    s.programs.push(Program {
+        pid: 1001 + s.programs.len(), token: token.clone(), on: !meets(mut s, { f => f is .EndsAtOnce }),
+        wired: s.ports > 0 && key.is_some(), answers_at: now + fl.loading_ms * 1_000_000, fl,
+    })
+}
+
+priv fn user_starts(mut s: State, unsaved: bool, now: u64) {
+    launch(mut s, .None, now)
+    let at = s.programs.len() - 1
+    s.programs[at].fl.title = "Example song - FL Studio"
+    s.programs[at].fl.changed = unsaved
+}
+
+/// The first FL Studio stays. A later one hands its file over and ends.
+priv fn start_ours(mut s: State, token: Option<str>, file: Option<str>, now: u64) {
+    s.starts += 1
+    let first = s.programs.find_index { p => p.on }
+    if first.is_none() {
+        if meets(mut s, { f => f is .UserIsFirst }) {
+            user_starts(mut s, false, now)
+        } else {
+            launch(mut s, token, now)
+        }
+        first = .Some(s.programs.len() - 1)
+    } else if file.is_some() && meets(mut s, { f => f is .HandOverLost }) { return () }
+    if file is .Some(path) && first is .Some(at) && s.programs[at].on {
+        s.files.push(Received { file: path.clone(), token: s.programs[at].token.clone() })
+        let parts = path.split("\\")
+        let dialog: Option<str> = .None
+        for i in 0..s.faults.len() { if s.faults[i] is .Dialog { title } { dialog = .Some(title.clone()) } }
+        if dialog.is_some() { let _ = meets(mut s, { f => f is .Dialog { .. } }) }
+        s.programs[at].file = .Some(path.clone())
+        open_project(mut s.programs[at].fl, parts[parts.len() - 1], dialog, now)
+    }
+}
+
+/// The user saves, and nothing goes wrong.
+priv fn write_project(mut s: State, i: u64) {
+    if s.programs[i].file is .Some(file) { s.written.push(file.clone()) }
+    s.programs[i].fl.changed = false
+}
+
+priv fn open_project(mut fl: Studio, name: str, dialog: Option<str>, now: u64) {
+    fl.title = if fl.hides_name { "Example title - FL Studio" } else { "$name - FL Studio" }
+    fl.changed = false
+    fl.loads_until = now + fl.loading_ms * 1_000_000
+    if dialog is .Some(title) {
+        fl.waits_until = std.u64.MAX
+        fl.form = title.clone()
+    }
 }
 
 priv fn note(mut s: State, message: Vec<u8>) {
@@ -302,9 +490,14 @@ priv fn note(mut s: State, message: Vec<u8>) {
 /// Lets FL Studio work and returns what has arrived at our side.
 priv fn next(mut s: State, now: u64) -> Next {
     if now >= s.hangs_until {
-        while idle(mut s, now) is .Some(answer) { reply(mut s, answer, now) }
+        for i in 0..s.programs.len() {
+            while has_time(s, i, now) { if idle(mut s, i, now) is .Some(answer) { reply(mut s, answer, now) } }
+        }
         let waiting = std.mem.take(mut s.waiting)
-        for message in waiting { handle(mut s, message, now) }
+        for message in waiting {
+            handle(mut s, message, now)
+            if meets(mut s, { f => f is .FlFollows }) { user_starts(mut s, false, now) }
+        }
     }
     let taken: u64 = 0
     let whole: Option<flstudio.Heard> = .None
@@ -322,7 +515,7 @@ priv fn next(mut s: State, now: u64) -> Next {
     if whole is .Some(heard) { return .Message { heard: heard.clone() } }
     if s.out.len() > 0 { return .Later { at_ns: s.out[0].at_ns } }
     if s.waiting.len() > 0 { return .Later { at_ns: s.hangs_until } }
-    if !s.script.waiting.is_empty() && s.idle_at > now { return .Later { at_ns: std.num.max(s.idle_at, s.hangs_until) } }
+    for p in s.programs { if !p.script.waiting.is_empty() && p.idle_at > now { return .Later { at_ns: std.num.max(p.idle_at, s.hangs_until) } } }
     .Nothing
 }
 
@@ -356,7 +549,7 @@ priv fn handle(mut s: State, message: Vec<u8>, now: u64) {
     if meets(mut s, { f => f is .LateCopy }) { s.late_copies.push(message.clone()) }
     if meets(mut s, { f => f is .ScriptRestarts }) {
         let _ = work(mut s, message, now)
-        s.script = Script {}
+        for i in 0..s.programs.len() { s.programs[i].script = Script {} }
     } else if meets(mut s, { f => f is .LoseAnswer }) {
         let _ = work(mut s, message, now)
     } else {
@@ -398,26 +591,40 @@ priv fn reply(mut s: State, answer: Vec<u8>, now: u64) {
     s.out.push(Piece { bytes: answer.clone(), from: FL, at_ns: now })
 }
 
-/// The script gets a message, and looks at it if FL Studio lets it.
+/// Gives a message to every FL Studio that listens, and returns the answer of the last one, if it looks
+/// at it right away.
 priv fn work(mut s: State, message: Vec<u8>, now: u64) -> Option<Vec<u8>> {
-    if is_order(message) { s.orders += 1 }
-    on_sysex(mut s.script, message, now / 1_000_000)
-    idle(mut s, now)
+    let answer: Option<Vec<u8>> = .None
+    for i in 0..s.programs.len() {
+        if !listens(s, i, now) { continue }
+        if is_order(message) { s.orders += 1 }
+        if s.programs[i].token.is_none() { s.user_heard += 1 }
+        on_sysex(mut s.programs[i].script, message, now / 1_000_000)
+        if has_time(s, i, now) { answer = idle(mut s, i, now) }
+    }
+    answer
 }
 
-/// FL Studio gives the script a moment, if it is time for that. Returns what the script sends.
-priv fn idle(mut s: State, now: u64) -> Option<Vec<u8>> {
-    if s.script.waiting.is_empty() || now < s.idle_at { return .None }
-    s.idle_at = now + s.idle_ms * 1_000_000
-    s.fl.safe = now >= s.fl.waits_until
-    for i in 0..s.faults.len() {
-        if s.faults[i] is .Raises { call } {
-            s.fl.raises.push(call.clone())
-            s.faults = without(s.faults, i)
+priv fn listens(s: State, i: u64, now: u64) -> bool { s.programs[i].on && s.programs[i].wired && now >= s.programs[i].answers_at }
+
+/// Whether the script in program i has something to do and may do it.
+priv fn has_time(s: State, i: u64, now: u64) -> bool {
+    listens(s, i, now) && !s.programs[i].script.waiting.is_empty() && now >= s.programs[i].idle_at
+}
+
+/// FL Studio gives the script a moment. Returns what the script sends.
+priv fn idle(mut s: State, i: u64, now: u64) -> Option<Vec<u8>> {
+    s.programs[i].idle_at = now + s.idle_ms * 1_000_000
+    s.programs[i].fl.loading = now < s.programs[i].fl.loads_until
+    s.programs[i].fl.safe = now >= s.programs[i].fl.waits_until && !s.programs[i].fl.loading
+    for k in 0..s.faults.len() {
+        if s.faults[k] is .Raises { call } {
+            s.programs[i].fl.raises.push(call.clone())
+            s.faults = without(s.faults, k)
             break
         }
     }
-    on_idle(mut s.script, mut s.fl, now / 1_000_000)
+    on_idle(mut s.programs[i].script, mut s.programs[i].fl, now / 1_000_000)
 }
 
 // --- FL Studio ---
@@ -429,6 +636,11 @@ priv struct Studio {
     api: u32 = 46
     safe: bool = true
     waits_until: u64 = 0
+    loading_ms: u64 = 0
+    loads_until: u64 = 0
+    // While it opens a project, no window is in front.
+    loading: bool = false
+    hides_name: bool = false
     changed: bool = false
     calls: Vec<str> = []
     // Functions that fail the next time.
