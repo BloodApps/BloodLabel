@@ -635,6 +635,14 @@ priv fn close_window(mut s: State, window: u64, now: u64) -> bool {
     let .Some(at) = list.find_index({ w => w.id == window }) else { return false }
     s.asked_to_close.push(list[at].title.clone())
     if meets(mut s, { f => f is .FlFollowsClose }) { user_starts(mut s, false, now) }
+    // A dialog that is asked to close goes away.
+    if window % 1000 == 999 {
+        if !meets(mut s, { f => f is .StaysOpen }) {
+            s.programs[i].fl.waits_until = 0
+            s.programs[i].fl.form = ""
+        }
+        return true
+    }
     // While a dialog is open the main window takes nothing.
     if window % 1000 != 0 || now < s.programs[i].fl.waits_until || meets(mut s, { f => f is .StaysOpen }) { return true }
     let dialog: Option<str> = if s.programs[i].fl.changed { .Some("Example unsaved") } else { .None }

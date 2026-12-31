@@ -55,6 +55,11 @@ pub shareable service Studio {
     /// After any other error our FL Studio can be open; then `state` is `NotOurs` with `EarlierRun`,
     /// and only the user can close it.
     fn start(template: str) -> str fails { Error }
+    /// Whether FL Studio said at the last start that it could not open a plugin of the project.
+    /// BloodLabel has closed that window. The copy then plays without the plugin, and saving the copy
+    /// may leave it out for good. The template is not changed. False before the first `start`. Never
+    /// waits.
+    fn missing_plugin() -> bool
     /// Waits until no FL Studio runs, of the user or ours. False: `limit_ms` is over. Call it before
     /// `start` and before anything that renders.
     fn wait_closed(limit_ms: u64) -> bool fails { Error }
@@ -118,6 +123,8 @@ pub layer Studio.Live(place: Place, folder: str, limits: Limits): Studio needs {
 
     fn state() -> State { state_in(shown) }
 
+    fn missing_plugin() -> bool { shown.with { mut s => s.missing_plugin } }
+
     fn check() -> State {
         let before = stops_of(shown)
         let _ = line.try_with { mut l =>
@@ -137,6 +144,7 @@ pub layer Studio.Live(place: Place, folder: str, limits: Limits): Studio needs {
                 if state is .NotOurs { whose } { fail .NotOurs { whose } }
                 if l.session.is_some() { fail .NotOurs { whose: .EarlierRun } }
             }
+            shown.with { mut s => s.missing_plugin = false }
             let result: Result<str, Error> = try {
                 begin(mut l, place, folder, limits, template, w) catch {
                     std.sys.IoError { kind, .. } => fail trouble(kind)
@@ -144,6 +152,8 @@ pub layer Studio.Live(place: Place, folder: str, limits: Limits): Studio needs {
                 }
             }
             if result is .Err(_) {
+                // It says something about a project that is open, and now there is none.
+                shown.with { mut s => s.missing_plugin = false }
                 put_away(mut l)
                 show(w, look_around(mut l, place, folder, limits, w))
             }

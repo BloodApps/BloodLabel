@@ -414,6 +414,47 @@ test "a dialog while the project opens is named" {
     }
 }
 
+test "the report of missing plugins is closed and remembered" {
+    // It comes while the project opens, or already at the start. The script answers while it is open,
+    // or it does not.
+    for at_start in [false, true] {
+        for talks in [false, true] {
+            provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+                let place = furnish()?
+                if talks { flstudio_fake.Fake.set(.IdlesInDialogs) }
+                if at_start {
+                    flstudio_fake.Fake.set(.Waits { ms: 1_000_000, window: "Problems loading the project" })
+                } else {
+                    flstudio_fake.Fake.fault(.Dialog { title: "Problems loading the project" })
+                }
+                provide { Studio.Live(place, FOLDER, Limits.short()) } {
+                    assert !Studio.missing_plugin()
+                    let _ = Studio.start(TEMPLATE)?
+                    assert Studio.missing_plugin()
+                    assert Studio.state() is .Ready { .. }
+                    assert flstudio_fake.Fake.world().asked_to_close == ["Problems loading the project"]
+                }
+            }
+        }
+    }
+}
+
+test "a report of missing plugins that stays is named" {
+    for talks in [false, true] {
+        provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+            let place = furnish()?
+            if talks { flstudio_fake.Fake.set(.IdlesInDialogs) }
+            flstudio_fake.Fake.fault(.Dialog { title: "Problems loading the project" })
+            // It stays however often it is asked.
+            for _ in 0..1000 { flstudio_fake.Fake.fault(.StaysOpen) }
+            provide { Studio.Live(place, FOLDER, Limits.short()) } {
+                assert (try Studio.start(TEMPLATE)).err() == .Some(.Blocked { window: "Problems loading the project" })
+                assert !Studio.missing_plugin()
+            }
+        }
+    }
+}
+
 test "an FL Studio that ends at once is an error" {
     provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
