@@ -1,7 +1,8 @@
 namespace flstudio_try
 
 // Tries the parts of `flstudio` on this computer. `midi` needs no FL Studio: two clients of this
-// program send each other messages through the ALSA sequencer.
+// program send each other messages through the ALSA sequencer. `script` prints the script that runs
+// inside FL Studio, so that `check.sh` can compile it.
 
 /// Returns 0 when all went well or was skipped, 1 when something was wrong and 2 for wrong arguments.
 pub fn main() -> u8 {
@@ -14,7 +15,10 @@ pub fn main() -> u8 {
                 e => { std.sys.Stdio.eprintln("flstudio_try: $e"); 1 }
             }
         }
-        std.sys.Stdio.eprintln("Usage: flstudio_try [midi]    sends messages there and back through the ALSA sequencer")
+        if words.len() == 1 && words[0] == "script" {
+            return try { std.sys.Stdio.write_out(flstudio.SCRIPT)?; 0 } catch { std.sys.IoError { .. } => 1 }
+        }
+        std.sys.Stdio.eprintln("Usage: flstudio_try [midi]    sends messages there and back through the ALSA sequencer\n       flstudio_try script    prints the script for FL Studio")
         2
     }
 }

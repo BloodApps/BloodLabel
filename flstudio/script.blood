@@ -1,0 +1,174 @@
+namespace flstudio
+
+// Blood cannot embed a file, so the script is a text here. `check.sh` compiles it if Python is
+// there. `fake/script.blood` follows it line by line: change both together.
+
+/// The Python script that runs inside FL Studio: it takes the messages of `frame`, calls functions
+/// from its two lists and answers. It never runs an order twice, none that the app has given up on,
+/// and nothing on its own.
+pub const SCRIPT: str = r#"# name=BloodLabel
+# BloodLabel writes this file and replaces it, so changes in here get lost.
+# The app sends names of functions with their values, and the script calls them.
+import json
+import time
+from collections import deque
+
+import channels
+import device
+import general
+import midi
+import mixer
+import patterns
+import plugins
+import transport
+import ui
+
+HEAD = b"\xf0}BL1"
+ROOM = 1980  # for results, so that a whole message stays below 2048 bytes
+MODULES = {"channels": channels, "mixer": mixer, "patterns": patterns, "plugins": plugins, "transport": transport}
+READS = {
+    "mixer.getCurrentTempo", "mixer.getTrackCount", "mixer.getTrackName", "mixer.getTrackVolume",
+    "mixer.getTrackPan", "mixer.isTrackMuted", "mixer.getSlotCount",
+    "transport.isPlaying", "transport.getLoopMode", "transport.getSongPos",
+    "patterns.patternNumber", "patterns.patternMax", "patterns.isPatternDefault",
+    "patterns.getPatternName", "patterns.getPatternLength",
+    "channels.channelCount", "channels.getChannelName", "channels.getChannelType",
+    "channels.getChannelVolume", "channels.getChannelPan", "channels.isChannelMuted",
+    "channels.getTargetFxTrack",
+    "plugins.isValid", "plugins.getPluginName", "plugins.getParamCount", "plugins.getParamName",
+    "plugins.getParamValue", "plugins.getParamValueString",
+}
+CHANGES = {
+    "mixer.setCurrentTempo", "mixer.setTrackName", "mixer.setTrackVolume", "mixer.setTrackPan",
+    "mixer.muteTrack",
+    "transport.start", "transport.stop", "transport.setLoopMode", "transport.setSongPos",
+    "patterns.jumpToPattern", "patterns.setPatternName", "patterns.setPatternLength",
+    "channels.setChannelName", "channels.setChannelVolume", "channels.setChannelPan",
+    "channels.muteChannel", "channels.setTargetFxTrack",
+    "plugins.setParamValue",
+    "save",
+}
+
+last = None  # the last number, None after a start
+reply = ""   # its answer, None while it still runs
+waiting = deque(maxlen=8)  # messages that nobody has looked at yet, each with the time it came
+
+
+def dump(value):
+    return json.dumps(value, allow_nan=False, separators=(",", ":"))
+
+
+def cut(value, size):
+    if isinstance(value, str):
+        value = value[:128]
+        while len(dump(value)) > size:
+            value = value[:-1]
+    return value
+
+
+# A part of the title is not enough: the user can have saved the project under a similar name.
+def shows(project):
+    title = ui.getProgTitle()
+    return title == project or title.startswith(project + " - FL Studio")
+
+
+def save():
+    transport.globalTransport(midi.FPT_Save, 1)
+
+
+def call(name, *values):
+    if name == "save":
+        return save(*values)
+    module, function = name.split(".")
+    return getattr(MODULES[module], function)(*values)
+
+
+# All numbers up to `number` are over: a copy that arrives later is refused.
+def hello(number):
+    global last, reply
+    before = number if last is None else last
+    if last is None or number > last:
+        last, reply = number, dump({"i": number, "no": "new"})
+    return dump({
+        "i": 0, "hi": number, "last": before, "api": general.getVersion(), "fl": cut(ui.getVersion(), 100),
+        "safe": int(general.safeToEdit()), "changed": int(general.getChangedFlag()),
+        "title": cut(ui.getProgTitle(), 900), "form": cut(ui.getFocusedFormCaption(), 700),
+    })
+
+
+def run(number, order):
+    calls = order["do"]
+    names = [c[0] for c in calls]
+    change = len(calls) == 1 and names[0] in CHANGES
+    if not change and not all(name in READS for name in names):
+        return dump({"i": number, "no": "call"})
+    if not general.safeToEdit():
+        return dump({"i": number, "no": "wait"})
+    if change and (not order.get("p") or not shows(order["p"])):
+        return dump({"i": number, "no": "project"})
+    results = []
+    for at, c in enumerate(calls):
+        try:
+            result = dump(cut(call(*c), 1538))
+        except Exception as e:
+            return dump({"i": number, "no": "error", "what": cut("%s: %s" % (type(e).__name__, e), 1538), "at": at})
+        if len(",".join(results + [result])) > ROOM:
+            break
+        results.append(result)
+    return '{"i":%d,"r":[%s]}' % (number, ",".join(results))
+
+
+def answer(order):
+    global last, reply
+    number = int(order["i"])
+    if reply is None:
+        return None  # FL Studio let a message in while a call still runs
+    if number == 0:
+        return hello(int(order["hi"]))
+    if number == last:
+        return reply
+    if last is None:
+        return dump({"i": number, "no": "new"})
+    if number != last + 1:
+        return dump({"i": number, "no": "old"})
+    # Before the call: whatever happens in it, this number never runs again.
+    last, reply = number, None
+    try:
+        reply = run(number, order)
+    except Exception as e:
+        reply = dump({"i": number, "no": "error", "what": type(e).__name__, "at": 0})
+    return reply
+
+
+# FL Studio calls this on its MIDI thread. If it had to answer from here it could wait for its main
+# thread while that one waits for the MIDI thread, for ever. So this only keeps the message.
+def OnSysEx(event):
+    try:
+        message = bytes(event.sysex)
+        if message[:5] != HEAD:
+            return
+        event.handled = True
+        if message[-1:] == b"\xf7" and int(message[5:9], 16) == len(message) - 10:
+            waiting.append((time.monotonic(), message[9:-1]))
+    except Exception:
+        pass  # An exception that leaves this function can stop the script.
+
+
+# FL Studio calls this on its main thread, about 20 times a second. It may stop while a dialog is open.
+def OnIdle():
+    while waiting:
+        try:
+            since, text = waiting.popleft()
+            order = json.loads(text.decode("ascii"))
+            if (time.monotonic() - since) * 1000 > order.get("w", 5000):
+                continue  # The app has given up on it, so it must not run any more.
+            text = answer(order)
+            if text is not None:
+                device.midiOutSysex(HEAD + b"%04X" % len(text) + text.encode("ascii") + b"\xf7")
+        except Exception:
+            pass
+        return  # One at a time, so that FL Studio stays quick.
+"#
+
+/// The SHA-256 of `SCRIPT` in hex digits. It tells whether an installed script is this one.
+pub fn script_hash() -> str { std.enc.hex_str(std.crypto.sha256(SCRIPT)) }

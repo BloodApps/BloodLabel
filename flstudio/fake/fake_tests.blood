@@ -1,0 +1,131 @@
+namespace flstudio_fake
+
+// These tests give messages directly to the script of the fake. Through the line, the tests of
+// `flstudio` use it.
+
+/// The names of a set in the Python text, in order.
+priv fn names(set: str) -> Vec<str> {
+    let head = "\n$set = {"
+    let start = flstudio.SCRIPT.find(head) ?? 0
+    let from = start + head.len()
+    let end = flstudio.SCRIPT.find_from("}", from) ?? from
+    let found: Vec<str> = []
+    let parts = flstudio.SCRIPT[from..end].split("\"")
+    for i in 0..parts.len() { if i % 2 == 1 { found.push(parts[i].clone()) } }
+    found
+}
+
+test "the fake knows this version of the script" {
+    assert names("READS") == READS.to_vec()
+    assert names("CHANGES") == CHANGES.to_vec()
+    // Whoever changes the script changes `script.blood` next to this file, too, and then this line.
+    assert flstudio.script_hash() == "28b2ec91a77e2134e6f250afa9fe13076d2e9ae0a3e903739a5cd1f62e79acf4"
+}
+
+/// The answer to one message, as JSON.
+priv fn ask(mut s: Script, mut fl: Studio, json: str) -> str {
+    let message = flstudio.frame(json) ?? []
+    on_sysex(mut s, message, 0)
+    let .Some(reply) = on_idle(mut s, mut fl, 0) else { return "" }
+    flstudio.unframe(reply) ?? "no frame"
+}
+
+priv fn set_volume(number: u64, value: str) -> str { "{\"i\":$number,\"p\":\"$PROJECT\",\"do\":[[\"mixer.setTrackVolume\",1,$value]]}" }
+
+test "a new script takes orders only after a hello" {
+    let s = Script {}
+    let fl = new_studio()
+    assert ask(mut s, mut fl, set_volume(8, "0.1")) == "{\"i\":8,\"no\":\"new\"}"
+    assert ask(mut s, mut fl, "{\"i\":0,\"hi\":7}").starts_with("{\"i\":0,\"hi\":7,\"last\":7,\"api\":46,")
+    assert ask(mut s, mut fl, set_volume(7, "0.1")) == "{\"i\":7,\"no\":\"new\"}"
+    assert ask(mut s, mut fl, set_volume(8, "0.1")) == "{\"i\":8,\"r\":[null]}"
+    assert fl.calls == ["mixer.setTrackVolume(1, 0.1)"]
+}
+
+test "a number runs once, and only the next one runs" {
+    let s = Script {}
+    let fl = new_studio()
+    let _ = ask(mut s, mut fl, "{\"i\":0,\"hi\":7}")
+    assert ask(mut s, mut fl, set_volume(8, "0.1")) == "{\"i\":8,\"r\":[null]}"
+    assert ask(mut s, mut fl, set_volume(8, "0.2")) == "{\"i\":8,\"r\":[null]}"
+    assert ask(mut s, mut fl, set_volume(7, "0.3")) == "{\"i\":7,\"no\":\"old\"}"
+    assert ask(mut s, mut fl, set_volume(10, "0.4")) == "{\"i\":10,\"no\":\"old\"}"
+    assert fl.calls.len() == 1
+    // A hello ends the numbers up to its own, and says how far the orders came.
+    assert ask(mut s, mut fl, "{\"i\":0,\"hi\":12}").contains("\"hi\":12,\"last\":8,")
+    assert ask(mut s, mut fl, set_volume(9, "0.5")) == "{\"i\":9,\"no\":\"old\"}"
+    assert ask(mut s, mut fl, set_volume(12, "0.5")) == "{\"i\":12,\"no\":\"new\"}"
+    // An old hello turns nothing back.
+    assert ask(mut s, mut fl, "{\"i\":0,\"hi\":3}").contains("\"hi\":3,\"last\":12,")
+    assert ask(mut s, mut fl, set_volume(13, "0.5")) == "{\"i\":13,\"r\":[null]}"
+    assert fl.calls.len() == 2
+}
+
+test "a change is one call" {
+    let s = Script {}
+    let fl = new_studio()
+    let _ = ask(mut s, mut fl, "{\"i\":0,\"hi\":1}")
+    let one = "[\"mixer.setTrackVolume\",1,0.1]"
+    assert ask(mut s, mut fl, "{\"i\":2,\"p\":\"$PROJECT\",\"do\":[$one,$one]}") == "{\"i\":2,\"no\":\"call\"}"
+    assert ask(mut s, mut fl, "{\"i\":3,\"p\":\"$PROJECT\",\"do\":[$one,[\"mixer.getTrackCount\"]]}") == "{\"i\":3,\"no\":\"call\"}"
+    assert fl.calls.is_empty()
+}
+
+test "a change needs our project" {
+    let s = Script {}
+    let fl = new_studio()
+    let _ = ask(mut s, mut fl, "{\"i\":0,\"hi\":1}")
+    let change = "\"do\":[[\"mixer.setTrackVolume\",1,0.1]]}"
+    assert ask(mut s, mut fl, "{\"i\":2,$change") == "{\"i\":2,\"no\":\"project\"}"
+    assert ask(mut s, mut fl, "{\"i\":3,\"p\":\"\",$change") == "{\"i\":3,\"no\":\"project\"}"
+    assert ask(mut s, mut fl, "{\"i\":4,\"p\":\"another\",$change") == "{\"i\":4,\"no\":\"project\"}"
+    // A name that only contains ours is that of another file.
+    for title in ["My $PROJECT - FL Studio", "BloodLabel-00000001 final.flp - FL Studio", "$PROJECT.flp - FL Studio", "BloodLabel-00000001 - FL Studio"] {
+        fl.title = title.clone()
+        assert ask(mut s, mut fl, "{\"i\":0,\"hi\":4}").contains("title")
+        let number = (s.last ?? 0) + 1
+        assert ask(mut s, mut fl, "{\"i\":$number,\"p\":\"$PROJECT\",$change") == "{\"i\":$number,\"no\":\"project\"}"
+    }
+    assert fl.calls.is_empty()
+}
+
+priv fn put(mut s: Script, json: str, now_ms: u64) { on_sysex(mut s, flstudio.frame(json) ?? [], now_ms) }
+
+test "a message waits until FL Studio has time, and not for ever" {
+    let s = Script {}
+    let fl = new_studio()
+    let _ = ask(mut s, mut fl, "{\"i\":0,\"hi\":7}")
+    let set = "\"p\":\"$PROJECT\",\"do\":[[\"mixer.setTrackVolume\",1,0.1]]}"
+    put(mut s, "{\"i\":8,\"w\":100,$set", 1000)
+    put(mut s, "{\"i\":9,\"w\":100,$set", 1050)
+    assert fl.calls.is_empty()
+    // One for each time, and the first one is too old by now.
+    assert on_idle(mut s, mut fl, 1101) is .Some(_)
+    assert s.waiting.is_empty() && s.last == .Some(7) && fl.calls.is_empty()
+    put(mut s, "{\"i\":8,\"w\":100,$set", 1200)
+    put(mut s, "{\"i\":9,\"w\":100,$set", 1200)
+    assert on_idle(mut s, mut fl, 1300) is .Some(_) && fl.calls.len() == 1 && s.waiting.len() == 1
+    // Only the newest ones are kept.
+    for i in 0u64..20 { put(mut s, "{\"i\":${i + 100}}", 1300) }
+    assert s.waiting.len() == 8 && s.waiting[0].1 == "{\"i\":112}"
+}
+
+test "a broken order is answered and uses up its number" {
+    let s = Script {}
+    let fl = new_studio()
+    let _ = ask(mut s, mut fl, "{\"i\":0,\"hi\":1}")
+    assert ask(mut s, mut fl, "{\"i\":2}") == "{\"i\":2,\"no\":\"error\",\"what\":\"KeyError\",\"at\":0}"
+    assert ask(mut s, mut fl, "{\"i\":3,\"do\":[]}") == "{\"i\":3,\"r\":[]}"
+    assert ask(mut s, mut fl, "{\"i\":4,\"do\":5}") == "{\"i\":4,\"no\":\"error\",\"what\":\"TypeError\",\"at\":0}"
+    assert ask(mut s, mut fl, "{\"i\":5,\"do\":[[5]]}") == "{\"i\":5,\"no\":\"call\"}"
+    // Without a number there is nobody to answer.
+    assert ask(mut s, mut fl, "{}") == "" && ask(mut s, mut fl, "[") == ""
+}
+
+test "messages of others get no answer" {
+    let s = Script {}
+    let fl = new_studio()
+    on_sysex(mut s, [0xF0, 0x7E, 0x7F, 0x06, 0x01, 0xF7], 0)
+    on_sysex(mut s, [], 0)
+    assert s.waiting.is_empty() && on_idle(mut s, mut fl, 0) is .None
+}

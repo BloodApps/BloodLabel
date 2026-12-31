@@ -146,6 +146,13 @@ for program in $programs; do
     app) ;;
     # scene/ has no renderer outside Linux yet, so there it is only built.
     scene.example) [ "$(uname -s)" = Linux ] || continue ;;
+    flstudio_try)
+      limited "$out" </dev/null
+      # The only Python here. It runs inside FL Studio, so this finds no more than wrong syntax.
+      "$out" script >build/device_BloodLabel.py
+      if ! has python3; then echo "FL Studio: the script was NOT compiled (it needs python3)"
+      else python3 -I -m py_compile build/device_BloodLabel.py; echo "FL Studio: the script compiles"; fi
+      continue ;;
     *) limited "$out" </dev/null; continue ;;
   esac
   if has xvfb-run weston; then on_both_desktops "$out"

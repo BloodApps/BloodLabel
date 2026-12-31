@@ -1,0 +1,6 @@
+Package {
+    name: "flstudio_fake"
+    // `.Random` is only for `flstudio`, which this package depends on for the script and `Midi`.
+    caps: [.Clock, .Random]
+    deps: [Dep { name: "flstudio", allow_ffi: true, caps: [.Clock, .Random] }]
+}

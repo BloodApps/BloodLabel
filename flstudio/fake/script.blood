@@ -1,0 +1,148 @@
+namespace flstudio_fake
+
+// `flstudio.SCRIPT` in Blood, part by part and with the same names. A test compares the lists and
+// holds the hash of the Python text, so nobody changes one without the other.
+
+priv const READS: [str; 28] = [
+    "mixer.getCurrentTempo", "mixer.getTrackCount", "mixer.getTrackName", "mixer.getTrackVolume",
+    "mixer.getTrackPan", "mixer.isTrackMuted", "mixer.getSlotCount", "transport.isPlaying",
+    "transport.getLoopMode", "transport.getSongPos", "patterns.patternNumber", "patterns.patternMax",
+    "patterns.isPatternDefault", "patterns.getPatternName", "patterns.getPatternLength",
+    "channels.channelCount", "channels.getChannelName", "channels.getChannelType",
+    "channels.getChannelVolume", "channels.getChannelPan", "channels.isChannelMuted",
+    "channels.getTargetFxTrack", "plugins.isValid", "plugins.getPluginName", "plugins.getParamCount",
+    "plugins.getParamName", "plugins.getParamValue", "plugins.getParamValueString",
+]
+priv const CHANGES: [str; 19] = [
+    "mixer.setCurrentTempo", "mixer.setTrackName", "mixer.setTrackVolume", "mixer.setTrackPan",
+    "mixer.muteTrack", "transport.start", "transport.stop", "transport.setLoopMode", "transport.setSongPos",
+    "patterns.jumpToPattern", "patterns.setPatternName", "patterns.setPatternLength",
+    "channels.setChannelName", "channels.setChannelVolume", "channels.setChannelPan", "channels.muteChannel",
+    "channels.setTargetFxTrack", "plugins.setParamValue", "save",
+]
+
+/// Bytes for the results of one answer.
+priv const ROOM: u64 = 1980
+
+/// The global variables of the script.
+priv struct Script {
+    /// The last number, `None` after a start.
+    last: Option<u64> = .None
+    /// Its answer. While a call runs it is `None` in Python; here nothing can come in between.
+    reply: str = ""
+    /// Messages that `on_idle` has not looked at yet, with the time in milliseconds.
+    waiting: Vec<(u64, str)> = []
+}
+
+/// JSON in ASCII. Like Python with `allow_nan=False` it fails for a number that is none.
+priv fn dump(value: std.json.Value) -> str fails { Raised } {
+    if value.is_number() && !std.f64.is_finite(value.as_f64() ?? std.f64.NAN) {
+        fail Raised { what: "ValueError: Out of range float values are not JSON compliant" }
+    }
+    flstudio.ascii_json(value.encode())
+}
+
+/// A text as JSON, of at most 128 characters and `size` bytes.
+priv fn cut(text: str, size: u64) -> str {
+    let kept: Vec<str> = []
+    for c in text.chars() {
+        if kept.len() == 128 { break }
+        let one = ""
+        one.push_char(c)
+        kept.push(one)
+    }
+    loop {
+        let json = flstudio.ascii_json(std.json.encode(std.text.join(kept, "")))
+        if json.len() <= size { return json }
+        kept.truncate(kept.len() - 1)
+    }
+}
+
+priv fn is_in(names: [str], name: str) -> bool {
+    for n in names { if n == name { return true } }
+    false
+}
+
+priv fn no(number: u64, why: str) -> str { "{\"i\":$number,\"no\":\"$why\"}" }
+
+priv fn failed(number: u64, what: str, at: u64) -> str {
+    "{\"i\":$number,\"no\":\"error\",\"what\":${cut(what, 1538)},\"at\":$at}"
+}
+
+priv fn hello(mut s: Script, fl: Studio, number: u64) -> str {
+    let before = s.last ?? number
+    if s.last is .None || number > before {
+        s.last = .Some(number)
+        s.reply = no(number, "new")
+    }
+    let safe: u64 = if fl.safe { 1 } else { 0 }
+    let changed: u64 = if fl.changed { 1 } else { 0 }
+    "{\"i\":0,\"hi\":$number,\"last\":$before,\"api\":${fl.api},\"fl\":${cut("Example Edition v26", 100)},\"safe\":$safe,\"changed\":$changed,\"title\":${cut(fl.title, 900)},\"form\":${cut(fl.form, 700)}}"
+}
+
+priv fn shows(fl: Studio, project: str) -> bool { fl.title == project || fl.title.starts_with("$project - FL Studio") }
+
+priv fn run(mut fl: Studio, number: u64, order: std.json.Value) -> str {
+    let .Some(calls) = order.get_view("do") else { return failed(number, "KeyError", 0) }
+    if !calls.is_array() { return failed(number, "TypeError", 0) }
+    let names: Vec<str> = []
+    for i in 0..calls.len() {
+        let name: Option<str> = if calls.at_view(i) is .Some(c) && c.at_view(0) is .Some(n) { n.as_str() } else { .None }
+        names.push(name ?? "")
+    }
+    let change = names.len() == 1 && is_in(CHANGES, names[0])
+    if !change && !names.all({ n => is_in(READS, n) }) { return no(number, "call") }
+    if !fl.safe { return no(number, "wait") }
+    let project = if order.get_view("p") is .Some(p) { p.as_str() ?? "" } else { "" }
+    if change && (project.is_empty() || !shows(fl, project)) { return no(number, "project") }
+    let results = ""
+    for at in 0..calls.len() {
+        let .Some(c) = calls.at_view(at) else { break }
+        let result = try {
+            let value = run_function(mut fl, c)?
+            if value.as_str() is .Some(text) { cut(text, 1538) } else { dump(value)? }
+        } catch { Raised { what } => return failed(number, what, at) }
+        let comma = if results.is_empty() { "" } else { "," }
+        if results.len() + comma.len() + result.len() > ROOM { break }
+        results.push(comma)
+        results.push(result)
+    }
+    "{\"i\":$number,\"r\":[$results]}"
+}
+
+priv fn answer(mut s: Script, mut fl: Studio, order: std.json.Value) -> Option<str> {
+    let .Some(i) = order.get_view("i") else { return .None }
+    let .Some(number) = i.as_u64() else { return .None }
+    if number == 0 {
+        let .Some(hi) = order.get_view("hi") else { return .None }
+        let .Some(n) = hi.as_u64() else { return .None }
+        return .Some(hello(mut s, fl, n))
+    }
+    let .Some(last) = s.last else { return .Some(no(number, "new")) }
+    if number == last { return .Some(s.reply.clone()) }
+    if number != last + 1 { return .Some(no(number, "old")) }
+    s.last = .Some(number)
+    s.reply = run(mut fl, number, order)
+    .Some(s.reply.clone())
+}
+
+/// `OnSysEx`. It only keeps the message.
+priv fn on_sysex(mut s: Script, message: Vec<u8>, now_ms: u64) {
+    let .Some(text) = flstudio.unframe(message) else { return () }
+    if s.waiting.len() == 8 { s.waiting = s.waiting.slice(1, 8) }
+    s.waiting.push((now_ms, text))
+}
+
+/// `OnIdle`. `None`: it sends nothing.
+priv fn on_idle(mut s: Script, mut fl: Studio, now_ms: u64) -> Option<Vec<u8>> {
+    while !s.waiting.is_empty() {
+        let (since, text) = s.waiting[0].clone()
+        s.waiting = s.waiting.slice(1, s.waiting.len())
+        let order = std.json.Value.parse(text) ?? return .None
+        let patience: u64 = if order.get_view("w") is .Some(w) { w.as_u64() ?? 5000 } else { 5000 }
+        if now_ms - since > patience { continue }
+        let .Some(reply) = answer(mut s, mut fl, order) else { return .None }
+        return (try flstudio.frame(reply)).ok()
+    }
+    .None
+}

@@ -1,8 +1,10 @@
 Package {
     name: "flstudio"
-    caps: []
+    // `.Random` gives the orders of a session a start that nobody can guess.
+    caps: [.Clock, .Random]
     // The round trip runs only where the environment says so, and needs two tasks.
     test_caps: [.Env, .Scheduler]
+    test_deps: [Dep { name: "flstudio_fake", allow_ffi: true, caps: [.Clock, .Random] }]
     ffi: Ffi {
         symbols: ["bl_midi_*"]
         common: Link { c_sources: ["midi.c"] }

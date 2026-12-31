@@ -1,0 +1,57 @@
+namespace flstudio
+
+// One message in either direction: F0, 7D ("for private use"), "BL1" with the version of the
+// protocol, the length of the JSON as four hex digits, the JSON in ASCII, F7.
+
+/// All bytes of a message. See `Midi.send`.
+priv const MAX_MESSAGE: u64 = 2048
+/// Everything around the JSON.
+priv const ENVELOPE: u64 = 10
+
+/// Packs JSON into one SysEx message for the script. Characters other than ASCII become `\uXXXX`,
+/// because MIDI allows no byte above 127. Fails with `BadValue` above 2048 bytes.
+pub fn frame(json: str) -> Vec<u8> fails { Error } {
+    let text = ascii_json(json)
+    if text.len() + ENVELOPE > MAX_MESSAGE { fail .BadValue { field: "message" } }
+    let message: Vec<u8> = [0xF0, 0x7D, 0x42, 0x4C, 0x31]
+    message.push_hex(text.len(), 4, .Upper)
+    message.append_copy(std.bytes.of_str(text))
+    message.push(0xF7)
+    message
+}
+
+/// The JSON of a whole message of `frame` or of the script. `None` for everything else, also when
+/// something is missing or the message is for another version. The JSON itself is not checked.
+pub fn unframe(message: [u8]) -> Option<str> {
+    if message.len() < ENVELOPE { return .None }
+    let head = [0xF0u8, 0x7D, 0x42, 0x4C, 0x31]
+    for i in 0..head.len() { if message[i] != head[i] { return .None } }
+    let end = message.len() - 1
+    if message[end] != 0xF7 { return .None }
+    for i in 5..end { if message[i] > 127 { return .None } }
+    let digits = std.text.from_utf8_slice(message[5..9]) ?? ""
+    let length = std.num.parse_u64_radix(digits, 16) ?? 0
+    if length != message.len() - ENVELOPE { return .None }
+    (try std.text.from_utf8_slice(message[9..end])).ok()
+}
+
+/// The same JSON with `\uXXXX` for every character that is not ASCII. In JSON those are only in texts.
+pub fn ascii_json(json: str) -> str {
+    let out = std.bytes.Bytes.with_capacity(json.len())
+    for c in json.chars() {
+        if c < 128 {
+            out.push_byte(c.to_u8())
+        } else if c < 0x10000 {
+            push_escape(mut out, c)
+        } else {
+            push_escape(mut out, 0xD800 + ((c - 0x10000) >> 10))
+            push_escape(mut out, 0xDC00 + ((c - 0x10000) & 0x3FF))
+        }
+    }
+    out.to_str() ?? ""
+}
+
+priv fn push_escape(mut out: std.bytes.Bytes, unit: u32) {
+    out.push_str("\\u")
+    out.push_hex(unit.to_u64(), 4, .Lower)
+}
