@@ -1,0 +1,44 @@
+# Runs ./check.sh, the same checks that are run by hand before a pull request.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # On main every commit keeps its own result.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  check:
+    name: check (${{ matrix.os }})
+    strategy:
+      matrix:
+        # Linux only: other systems are not part of this version.
+        os: [ubuntu-24.04]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Packages for the window, sound and keyring tests
+        run: |
+          # The mirror is sometimes very slow. A new connection helps, and apt continues where it stopped.
+          apt() { sudo timeout 180 apt-get -q "$@"; }
+          apt update || apt update
+          packages="pkg-config unzip clang-19 lld-19 mesa-vulkan-drivers libwayland-dev libxcb1-dev
+            libxcb-randr0-dev libxcb-imdkit-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev
+            libfontconfig-dev libfribidi-dev xvfb xauth weston pulseaudio pulseaudio-utils gnome-keyring
+            dbus libsecret-1-0 libcurl4t64 openssl fonts-inter fonts-noto-core fonts-wqy-microhei
+            fonts-noto-color-emoji"
+          for _ in 1 2 3; do apt install -y --no-install-recommends --download-only $packages && break; done
+          apt install -y --no-install-recommends $packages
+      - name: Check, lint, test, build and run
+        run: ./check.sh
