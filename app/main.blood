@@ -12,6 +12,8 @@ pub struct Options {
     pub measure: bool = false
     /// Open the label in this folder and not in the usual one.
     pub folder: str = ""
+    /// The system the app runs on. The builds for phones say theirs.
+    pub system: System = .Desktop
 }
 
 /// `None` when an argument is unknown or lacks its value.
@@ -81,6 +83,7 @@ pub fn start(o: Options) -> App needs { std.sys.Env, std.sys.Fs } {
     let known = read.is_some() || !o.folder.is_empty()
     let app = App.new(language, move folder, home, known, std.perf.now_ns())
     app.config = move path
+    app.system = o.system
     let first = read.is_none() && o.frames == 0
     app.use_settings(move settings)
     if first {

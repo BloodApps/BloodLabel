@@ -39,7 +39,7 @@ pub fn main() {}
 pub fn open(snapshot: [u8]) -> u64 {
     let _ = snapshot
     provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv } {
-        let phone = Phone { app: app.start(app.Options {}), surface: ui.android.Surface.new<app.Msg>(1024, .Dark) }
+        let phone = Phone { app: app.start(app.Options { system: .Android }), surface: ui.android.Surface.new<app.Msg>(1024, .Dark) }
         match std.hot.try_box_new(move phone) {
             .Ok(handle) => handle,
             .Err(_) => 0u64,

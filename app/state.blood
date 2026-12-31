@@ -194,6 +194,8 @@ pub struct App {
     pub movement: Movement
     /// The size of the window in points.
     pub size: ui.Size = WINDOW
+    /// The system the app runs on, which says what it can offer (platform.blood).
+    pub system: System = .Desktop
     /// How high a strip at the top of the window is that a camera covers. Only a phone has one.
     /// `size` is what is left below it.
     pub top_inset: f32 = 0.0
@@ -380,7 +382,7 @@ pub fn App.theme_place(s: App) -> u64 {
 }
 
 /// The text `t` in the language of the app.
-pub fn App.say(s: App, t: Text) -> str { s.language.say(if s.is_phone() { t.on_phone() } else { t }) }
+pub fn App.say(s: App, t: Text) -> str { s.language.say(if s.is_phone() || !(s.system is .Desktop) { t.on_phone() } else { t }) }
 
 /// Whether the window has a side bar and not a top bar.
 pub fn App.is_wide(s: App) -> bool { s.size.w >= SIDE_FROM }
@@ -397,7 +399,7 @@ pub fn App.player_high(s: App) -> f32 {
 pub fn App.page_pad(s: App) -> f32 { if s.is_phone() { s.look.d.space.m.to_f32() } else { s.look.d.space.xl.to_f32() } }
 
 /// How many ways to write lyrics there are to choose from. A phone has no model of its own.
-pub fn App.ways(s: App) -> u64 { if s.is_phone() { 2 } else { 3 } }
+pub fn App.ways(s: App) -> u64 { if s.has(.LocalModel) { 3 } else { 2 } }
 
 /// The place of the band whose page is open.
 pub fn App.open_band(s: App) -> Option<u64> {
@@ -468,7 +470,7 @@ priv fn App.hide_note(mut s: App, id: u64) {
     // The next message that can be closed, else the one before, else the page.
     let next: Spot = .Nothing
     for i in 0..s.notes.len() { if s.notes[i].stays() && (i <= at || next is .Nothing) { next = .Hide { id: s.notes[i].id } } }
-    s.go_to(if !(next is .Nothing) { next } else if s.setup { .ChangeFolder } else { .Roster })
+    s.go_to(if !(next is .Nothing) { next } else if !s.setup { .Roster } else if s.has(.LabelFolder) { .ChangeFolder } else { .Suno })
 }
 
 /// Sends the focus to `spot`.
@@ -481,7 +483,7 @@ pub fn App.go_to(mut s: App, spot: Spot) {
 /// Sends the focus to `spot` if it is a stop now, otherwise to the button that adds a band.
 priv fn App.go_back(mut s: App) {
     for stop in s.stops() { if stop.spot.same_stop(s.back) { s.go_to(s.back); return } }
-    s.go_to(if s.setup { if s.is_phone() { .Suno } else { .ChangeFolder } } else if s.can_sign() && !s.is_phone() { .AddBand } else { .Roster })
+    s.go_to(if s.setup { if s.has(.LabelFolder) { .ChangeFolder } else { .Suno } } else if s.can_sign() && !s.is_phone() { .AddBand } else { .Roster })
 }
 
 priv fn App.show(mut s: App, move page: Page) {
