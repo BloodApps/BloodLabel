@@ -124,7 +124,7 @@ priv fn metadata(w: World, i: u64) -> str {
     if f.root { fields.push("\"appProperties\":{\"bloodlabel\":\"root\"}") }
     // Google sends numbers of 64 bits as text.
     if !f.mime.starts_with("application/vnd.google-apps.") {
-        let checksum = if w.only_md5 { "\"md5Checksum\":${quoted(std.enc.hex_str(std.crypto.md5(f.content)))}" } else { "\"sha256Checksum\":${quoted(f.sha256)}" }
+        let checksum = if w.no_checksum { "\"kind\":\"drive#file\"" } else if w.only_md5 { "\"md5Checksum\":${quoted(std.enc.hex_str(std.crypto.md5(f.content)))}" } else { "\"sha256Checksum\":${quoted(f.sha256)}" }
         fields.push("\"size\":\"${f.content.len()}\",$checksum")
     }
     "{${std.text.join(fields, ",")}}"

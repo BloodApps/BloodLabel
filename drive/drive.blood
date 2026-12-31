@@ -282,8 +282,9 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
             show(view, calls, h)
             (old, keyring)
         }
-        // After `show`, so that no upload can add one behind this.
-        sessions.with { mut s => s.clear() }
+        // After `show`, so that no upload can add one behind this. The ids are no secret, and with
+        // them a later call finds a file that was finished meanwhile.
+        sessions.with { mut all => for i in 0..all.len() { all[i].address = .None } }
         Parted { revoked: reach == .Everywhere && old is .Some(e) && revoke(site, calls, revocation, e), keyring }
     }
 

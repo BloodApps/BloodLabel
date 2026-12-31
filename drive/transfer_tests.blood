@@ -227,6 +227,99 @@ test "lost answers make no second file, and a lost session begins again" {
     }
 }
 
+/// Google has trouble with the request `on` until the call gives up. The first `skip` go well.
+priv fn trouble_after(on: str, skip: u64) needs { drive_fake.Fake } {
+    for _ in 0..skip { drive_fake.Fake.fault(on, .Slow { ms: 0 }) }
+    for _ in 0..6 { drive_fake.Fake.fault(on, trouble(503, "x")) }
+}
+
+/// How many files with this name were ever made.
+priv fn ever(name: str) -> u64 needs { drive_fake.Fake } { drive_fake.Fake.files().filter({ f => f.name == name }).len() }
+
+test "a failure after the last piece makes no second file" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(600000, 23)?
+                // The first look is at the folder, the second at the new file.
+                for disconnect in [false, true] {
+                    let name = "a $disconnect"
+                    trouble_after("file", 1)
+                    assert upload_error(.New { parent: root.clone(), name: name.clone() }) == .Some(.Server { status: 503 })
+                    if disconnect {
+                        let _ = Drive.disconnect(.ThisDevice)
+                        Drive.connect()?
+                    }
+                    assert sent(root, name, sum)?
+                    assert ever(name) == 1
+                }
+                drive_fake.Fake.set(.NoChecksum { on: true })
+                assert upload_error(.New { parent: root.clone(), name: "b" }) == .Some(.BadAnswer)
+                drive_fake.Fake.set(.NoChecksum { on: false })
+                assert sent(root, "b", sum)?
+                assert ever("b") == 1
+                // The session is gone because the file is complete, but Google cannot say so.
+                drive_fake.Fake.fault("piece", .Slow { ms: 0 })
+                drive_fake.Fake.fault("piece", .DropAfter)
+                drive_fake.Fake.fault("asked", trouble(404, "notFound"))
+                trouble_after("file", 1)
+                assert upload_error(.New { parent: root.clone(), name: "c" }) == .Some(.Server { status: 503 })
+                assert sent(root, "c", sum)?
+                assert ever("c") == 1
+            }
+        }
+    }
+}
+
+test "a damaged file does not stay when the bin fails at first" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(600000, 24)?
+                let place = Place.New { parent: root.clone(), name: "a" }
+                drive_fake.Fake.set(.Damage { on: true })
+                trouble_after("change", 0)
+                assert upload_error(place) == .Some(.Server { status: 503 })
+                drive_fake.Fake.set(.Damage { on: false })
+                assert upload_error(place) == .Some(.Damaged)
+                assert standing_file("a").is_none()
+                assert sent(root, "a", sum)?
+            }
+        }
+    }
+}
+
+test "a failure before the first piece does not forget what is there" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { Drive.Live(site) } {
+                Drive.connect()?
+                let root = Drive.app_folder()?.id
+                let sum = new_song(1300000, 25)?
+                break_second()
+                assert upload_error(.New { parent: root.clone(), name: "a" }) == .Some(.Lost)
+                trouble_after("file", 0)
+                assert upload_error(.New { parent: root.clone(), name: "a" }) == .Some(.Server { status: 503 })
+                assert sent(root, "a", sum)?
+                assert starts() == 1
+            }
+        }
+    }
+}
+
 test "the same call goes on after a failure, but not with another file" {
     provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
         scope {
@@ -681,14 +774,19 @@ test "the address of an upload is kept only while its account is connected" {
     defer { let _ = std.sync.Mutex.into_inner(move view) }
     let sessions = new_sessions()
     defer { let _ = std.sync.Mutex.into_inner(move sessions) }
-    let session = Session { path: SONG, to: .New { parent: "a", name: "b" }, sha256: "", account: "fake-account-1", id: "c", address: std.Redacted.new("fake-session-1") }
-    for (id, drive, count) in [("fake-account-2", Connection.On, 0u64), ("fake-account-1", .Off, 0), ("fake-account-1", .On, 1)] {
+    let session = Session { path: SONG, to: .New { parent: "a", name: "b" }, sha256: "", account: "fake-account-1", id: "c", address: .Some(std.Redacted.new("fake-session-1")) }
+    for (id, drive, address) in [("fake-account-2", Connection.On, false), ("fake-account-1", .Off, false), ("fake-account-1", .On, true)] {
         view.with { mut v => v.access = .SignedIn { account: Account { id: id.clone(), name: "", email: "" }, drive, kept: .Keyring } }
         keep_session(view, sessions, session)
-        assert sessions.with({ mut all => all.len() }) == count
+        assert sessions.with({ mut all => all[all.len() - 1].address.is_some() }) == address
     }
     for _ in 0..150 { keep_session(view, sessions, session) }
     assert sessions.with({ mut all => all.len() }) == MAX_SESSIONS
+    sessions.with { mut all => all.clear() }
+    view.with { mut v => v.access = .SignedOut { keyring: .None } }
+    let count = sessions.with { mut all => all.len() }
+    keep_session(view, sessions, session)
+    assert sessions.with({ mut all => all.len() }) == count
 }
 
 test "files that cannot be read or written" {

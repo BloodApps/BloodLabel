@@ -75,6 +75,8 @@ pub enum Setting {
     Damage { on: bool },
     /// Google knows only the older MD5 checksum of every file.
     OnlyMd5 { on: bool },
+    /// Google does not know any checksum yet.
+    NoChecksum { on: bool },
     /// Downloads always begin at the first byte.
     NoRanges { on: bool },
 }
@@ -281,6 +283,7 @@ priv struct World {
     sessions_at: str = ""
     damage: bool = false
     only_md5: bool = false
+    no_checksum: bool = false
     no_ranges: bool = false
 }
 
@@ -313,6 +316,7 @@ priv fn change(mut w: World, what: Setting) {
         .SessionsAt { server } => w.sessions_at = server.clone(),
         .Damage { on } => w.damage = on,
         .OnlyMd5 { on } => w.only_md5 = on,
+        .NoChecksum { on } => w.no_checksum = on,
         .NoRanges { on } => w.no_ranges = on,
     }
 }

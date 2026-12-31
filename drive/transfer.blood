@@ -13,7 +13,8 @@ priv struct Session {
     account: str
     // The id of the file at Google. A new file has one before it exists.
     id: str
-    address: std.Redacted<str>
+    // Nothing when Google has forgotten the session, or the user has disconnected.
+    address: Option<std.Redacted<str>>
 }
 
 /// More failed uploads than this are not kept, the oldest go first.
@@ -108,10 +109,25 @@ priv fn upload_file(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex
             .None => Option<Session>.None,
         }
     }
-    let id = match to {
+    let session = known ?? Session { path: path.clone(), to: to.clone(), sha256: source.sha256.clone(), account, id: "", address: .None }
+    let result = try bring(site, held, view, calls, call, file, source, mut session, told)
+    // Otherwise the next call would make a second file, or leave a damaged one where it is.
+    if result is .Err(why) && why != .NotFound && why != .Damaged && why != .Changed { keep_session(view, sessions, session) }
+    result?
+}
+
+/// Everything that must be right before the upload is forgotten: the content is there and is the same.
+priv fn bring(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, file: std.os.Fd, source: Source, mut session: Session, told: std.sync.Channel<u64>) -> Entry needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    // An earlier call may have finished the file, although it failed afterwards.
+    let complete = false
+    match session.to {
         .New { parent, .. } => {
             check_parent(site, held, view, calls, call, parent)?
-            if known is .Some(s) { s.id.clone() } else { new_id(site, held, view, calls, call)? }
+            if session.id.is_empty() {
+                session.id = new_id(site, held, view, calls, call)?
+            } else if session.address.is_none() {
+                complete = exists(site, held, view, calls, call, session.id)?
+            }
         }
         .Replace { id, was } => {
             let there = item_by_id(site, held, view, calls, call, id)?
@@ -119,31 +135,27 @@ priv fn upload_file(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex
             // An earlier call has done it, but its answer got lost.
             if there.entry.sha256 == source.sha256 { return there.entry.clone() }
             if there.entry.sha256 != was { fail .Changed }
-            id.clone()
+            session.id = id.clone()
         }
     }
-    let address: Option<std.Redacted<str>> = if known is .Some(s) { .Some(s.address.clone()) } else { .None }
-    let result = try send_content(site, held, view, calls, call, file, source, to, id, mut address, told)
-    if result is .Err(why) && address is .Some(a) && (may_pass(why) || why == .Stopped) {
-        // The next call goes on.
-        keep_session(view, sessions, Session { path: path.clone(), to: to.clone(), sha256: source.sha256.clone(), account: account.clone(), id: id.clone(), address: a.clone() })
-    }
-    result?
-    let there = item_by_id(site, held, view, calls, call, id)?
+    if complete { tell(told, source.size) } else { send_content(site, held, view, calls, call, file, source, session.to, session.id, mut session.address, told)? }
+    let there = item_by_id(site, held, view, calls, call, session.id)?
     // Somebody has moved the folder or the file into the bin meanwhile.
     if there.trashed { fail .NotFound }
-    if is_content(file, size, source.sha256, there)? { return there.entry.clone() }
-    if to is .New { .. } { move_to_bin(site, held, view, calls, call, id)? }
+    if is_content(file, source.size, source.sha256, there)? { return there.entry.clone() }
+    if session.to is .New { .. } { move_to_bin(site, held, view, calls, call, session.id)? }
     fail .Damaged
 }
 
-/// Keeps nothing after `disconnect` or `sign_out`: these change `view` first and then clear `sessions`.
+/// Keeps the address only while the account is connected, and nothing after `sign_out`. `disconnect`
+/// and `sign_out` change `view` first and `sessions` afterwards, so nothing comes in behind them.
 priv fn keep_session(view: std.sync.Mutex<State>, sessions: std.sync.Mutex<Vec<Session>>, session: Session) {
     sessions.with { mut all =>
-        if (try connected_account(view)).ok() == .Some(session.account.clone()) {
-            if all.len() >= MAX_SESSIONS { let _ = (try all.remove(0)).ok() }
-            all.push(session.clone())
-        }
+        if view.with({ mut v => v.access is .SignedOut { .. } }) { return () }
+        let kept = session.clone()
+        if (try connected_account(view)).ok() != .Some(session.account.clone()) { kept.address = .None }
+        if all.len() >= MAX_SESSIONS { let _ = (try all.remove(0)).ok() }
+        all.push(kept)
     }
 }
 
