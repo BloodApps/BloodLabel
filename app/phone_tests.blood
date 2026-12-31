@@ -132,3 +132,41 @@ test "the themes stand in one column on a phone" {
     let .Some(b) = d.w.rect_of(second) else { assert false; return }
     assert b.y >= a.y + a.h && a.x == b.x
 }
+
+// The window of a phone with a camera in its top edge: higher than the app by what the camera covers.
+priv const CAMERA_HIGH: f32 = 40.0
+
+priv fn under_camera(mut s: App) -> Desk {
+    s.top_inset = CAMERA_HIGH
+    let d = desk(ui.Size { w: PHONE.w, h: PHONE.h + CAMERA_HIGH })
+    d.turn(mut s)
+    d
+}
+
+priv fn rect_at(d: Desk, s: App, spot: Spot) -> ui.Rect {
+    let .Some(id) = s.id_of(spot) else { assert false; return ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    let .Some(r) = d.w.rect_of(id) else { assert false; return ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 } }
+    r
+}
+
+test "nothing lies under a camera in the top edge of a phone" {
+    let s = small_label(.English)
+    let d = under_camera(mut s)
+    assert s.size == PHONE
+    for (_, r) in texts_of(d.w) { assert r.y >= CAMERA_HIGH }
+    let tab = rect_at(d, s, .Settings)
+    assert tab.y + tab.h <= PHONE.h + CAMERA_HIGH && tab.y + tab.h > PHONE.h + CAMERA_HIGH - TABS_HIGH
+    assert phone_faults(d, "under the camera") == ""
+    d.click(mut s, .SignNew)
+    assert rect_at(d, s, .CloseDialog).y >= CAMERA_HIGH
+}
+
+test "a menu opens at its button below the camera" {
+    let s = small_label(.English)
+    let d = under_camera(mut s)
+    d.click(mut s, .AllSongs)
+    d.click(mut s, .FilterChip { ix: 0 })
+    let chip = rect_at(d, s, .FilterChip { ix: 0 })
+    let line = rect_at(d, s, .FilterItem { ix: 0 })
+    assert line.y > chip.y + chip.h && line.y < chip.y + chip.h + 20.0
+}

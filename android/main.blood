@@ -25,6 +25,12 @@ const KEYBOARD_BYTES: u32 = 4096
 /// How many rounds of jobs and answers one event may take. An answer can ask for a new job.
 const ROUNDS: u64 = 8
 
+/// What the host asks Android about the screen; android/host.patch adds it.
+shareable extern service Screen {
+    /// How high the strip at the top is that a camera covers, in sixteenths of a point.
+    fn top() -> i32 = "bloodlabel_android_top"
+}
+
 /// Android does not start a program; it calls the functions below. `blood build` wants an entry.
 pub fn main() {}
 
@@ -59,9 +65,12 @@ pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
 pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8]) -> u32 {
     let _ = text
     let .Some(phone) = std.hot.try_box_take<Phone>(handle) else { return 0u32 }
-    provide { ui.WindowHost, std.sys.FsSys, std.sys.SystemFs } {
+    provide { ui.WindowHost, std.sys.FsSys, std.sys.SystemFs, Screen } {
         if !phone.fonts { load_fonts(mut phone, handle) }
         if reduce_motion { phone.app.less_motion = true }
+        let top = Screen.top().to_f32() / 16.0
+        let moved = top != phone.app.top_inset
+        if moved { phone.app.top_inset = top; phone.surface.inner.window.invalidate() }
         let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
         // The window takes every event, also the one for the next picture, which moves its clock.
         ui.android.route_with(mut phone.surface.inner.window, mut phone.app, ev, app.draw, app.on)
@@ -70,7 +79,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         let keyboard: u32 = if is_field(phone.app.focus) { KEYBOARD_BYTES } else { 0u32 }
         let flags = phone.surface.requests(keyboard, false)
         // Messages go away by themselves and tooltips come by themselves, so go on drawing then.
-        if phone.app.movement.is_moving() || phone.app.is_flowing() || !phone.app.notes.is_empty() {
+        if moved || phone.app.movement.is_moving() || phone.app.is_flowing() || !phone.app.notes.is_empty() {
             flags = flags | ui.android.REQ_WANTS_FRAME
         }
         let _ = std.hot.try_box_put(handle, move phone)

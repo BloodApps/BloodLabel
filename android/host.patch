@@ -1,5 +1,5 @@
---- a/native_activity.c	2026-12-31 01:14:36.011985647 +0000
-+++ b/native_activity.c	2026-12-31 01:14:36.023814245 +0000
+--- a/native_activity.c	2026-12-31 02:04:07.487624924 +0000
++++ b/native_activity.c	2026-12-31 02:04:07.498736702 +0000
 @@ -350,6 +350,14 @@
          return 1.0f;
      }
@@ -15,7 +15,81 @@
      if (scale < BLOOD_ANDROID_MIN_SCALE) return BLOOD_ANDROID_MIN_SCALE;
      if (scale > BLOOD_ANDROID_MAX_SCALE) return BLOOD_ANDROID_MAX_SCALE;
      return scale;
-@@ -2537,6 +2545,17 @@
+@@ -2313,6 +2321,65 @@
+     (void)blood_android_unpin(host);
+ }
+ 
++// BloodLabel: how high the strip at the top is that a camera covers, in sixteenths of a point.
++// The app asks for it, to keep its own bar below the camera.
++static int32_t bloodlabel_top = 0;
++
++int32_t bloodlabel_android_top(void) {
++    return bloodlabel_top;
++}
++
++// BloodLabel: the app takes the whole screen. The navigation bar comes with a swipe from the edge
++// and goes away again by itself. Android shows it again after a dialog or the keyboard, so this runs
++// whenever the window gets the focus. Also reads the height of the camera strip.
++static void bloodlabel_take_screen(BloodAndroidHost *host, ANativeActivity *activity) {
++    JNIEnv *env = activity->env;
++    jobject window = NULL;
++    jobject decor = NULL;
++    jobject insets = NULL;
++    jobject cutout = NULL;
++    jmethodID method = blood_android_jni_method(env, activity->clazz, "getWindow", "()Landroid/view/Window;");
++    if (method == NULL) goto done;
++    window = (*env)->CallObjectMethod(env, activity->clazz, method);
++    if (blood_android_jni_clear_exception(env) || window == NULL) goto done;
++    method = blood_android_jni_method(env, window, "getDecorView", "()Landroid/view/View;");
++    if (method == NULL) goto done;
++    decor = (*env)->CallObjectMethod(env, window, method);
++    if (blood_android_jni_clear_exception(env) || decor == NULL) goto done;
++
++    method = blood_android_jni_method(env, decor, "setSystemUiVisibility", "(I)V");
++    if (method == NULL) goto done;
++    // IMMERSIVE_STICKY, with the status and the navigation bar hidden and the window laid out
++    // behind both (LAYOUT_STABLE, LAYOUT_HIDE_NAVIGATION, LAYOUT_FULLSCREEN). The newer
++    // WindowInsetsController needs Android 11; this works on every version the app runs on.
++    (*env)->CallVoidMethod(env, decor, method, (jint)(0x1000 | 0x400 | 0x200 | 0x100 | 0x4 | 0x2));
++    if (blood_android_jni_clear_exception(env)) goto done;
++
++    method = blood_android_jni_method(env, decor, "getRootWindowInsets", "()Landroid/view/WindowInsets;");
++    if (method == NULL) goto done;
++    insets = (*env)->CallObjectMethod(env, decor, method);
++    if (blood_android_jni_clear_exception(env) || insets == NULL) goto done;
++    method = blood_android_jni_method(env, insets, "getDisplayCutout", "()Landroid/view/DisplayCutout;");
++    if (method == NULL) goto done;
++    cutout = (*env)->CallObjectMethod(env, insets, method);
++    if (blood_android_jni_clear_exception(env)) goto done;
++    int32_t top = 0;
++    // A screen without a camera in it has no cutout.
++    if (cutout != NULL) {
++        method = blood_android_jni_method(env, cutout, "getSafeInsetTop", "()I");
++        if (method == NULL) goto done;
++        top = (*env)->CallIntMethod(env, cutout, method);
++        if (blood_android_jni_clear_exception(env)) goto done;
++    }
++    bloodlabel_top = blood_android_fixed16_px((float)top, host->scale);
++
++done:
++    blood_android_jni_delete_local(env, cutout);
++    blood_android_jni_delete_local(env, insets);
++    blood_android_jni_delete_local(env, decor);
++    blood_android_jni_delete_local(env, window);
++}
++
+ static void blood_android_on_window_focus_changed(ANativeActivity *activity, int has_focus) {
+     BloodAndroidHost *host = blood_android_host(activity);
+     if (host == NULL || host->destroyed) return;
+@@ -2335,6 +2402,7 @@
+     } else {
+         bool was_focused = host->window_focused;
+         host->window_focused = true;
++        bloodlabel_take_screen(host, activity);
+         host->blur_pending = false;
+         if (!was_focused) {
+             host->keyboard_dismissed = false;
+@@ -2537,6 +2605,17 @@
          AConfiguration_fromAssetManager(host->config, activity->assetManager);
      }
  

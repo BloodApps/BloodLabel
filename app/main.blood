@@ -239,7 +239,9 @@ pub fn prepare(mut s: App, mut w: ui.Scene<Msg>, mut sh: ui.Window, fonts: str) 
 /// Takes over the size of the window, and breaks the lines of the long field. New lines need a new
 /// picture. `measure` says how wide a piece of normal text is.
 pub fn fit(mut s: App, mut w: ui.Scene<Msg>, measure: |str| -> f32) {
-    if s.size != w.vp() { s.size = w.vp(); w.invalidate() }
+    let window = w.vp()
+    let size = ui.Size { w: window.w, h: std.f32.max(window.h - s.top_inset, 0.0) }
+    if s.size != size { s.size = size; w.invalidate() }
     if s.dialog is .Some(.NewBand) && s.draft.about.lay_out(s.about_wide(), measure) { w.invalidate() }
 }
 

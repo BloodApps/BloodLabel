@@ -3,6 +3,16 @@ namespace app
 
 /// Draws the whole window.
 pub fn draw(s: App, mut v: ui.View<Msg>) {
+    if s.top_inset <= 0.0 { screen(mut v, s); return }
+    // The strip beside the camera has the colour of the bar below it, and nothing lies in it.
+    v.col("window", ui.Box { h: .Fill }) { mut v =>
+        v.rect("camera", ui.Box { h: .Fixed(s.top_inset), style: v.style(ui.Style { bg: .Some(ink(s.look.p.side)) }) })
+        v.col("below", ui.Box { h: .Fill }) { mut v => screen(mut v, s) }
+    }
+}
+
+// Everything the app shows.
+priv fn screen(mut v: ui.View<Msg>, s: App) {
     let l = s.look
     v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.bg)) }) }) { mut v =>
         if s.dialog is .None && !s.menu && !s.tongues && s.open_filter is .None && s.format_menu is .None { shortcuts(mut v, s) }

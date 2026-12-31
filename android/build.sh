@@ -74,7 +74,9 @@ fi
 "$llvm/llvm-nm" -D --defined-only "$so" | grep -q ' ANativeActivity_onCreate$' || { echo "libapp.so has no entry for Android" >&2; exit 1; }
 
 cp "$root"/app/fonts/* "$out/apk/assets/fonts/"
-"$tools/aapt2" link -I "$jar" --manifest "$root/android/AndroidManifest.xml" -A "$out/apk/assets" -0 ttf -o "$out/apk/base.apk"
+# The icon of the app and how its window looks.
+"$tools/aapt2" compile --dir "$root/android/res" -o "$out/apk/res.zip"
+"$tools/aapt2" link -I "$jar" --manifest "$root/android/AndroidManifest.xml" -A "$out/apk/assets" -0 ttf -o "$out/apk/base.apk" "$out/apk/res.zip"
 (cd "$out/apk" && zip -q -r base.apk lib)
 "$tools/zipalign" -p -f 4 "$out/apk/base.apk" "$out/apk/aligned.apk"
 # A key that is made for this build and thrown away: a test build is not published. So a newer test
