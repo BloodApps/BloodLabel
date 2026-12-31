@@ -16,6 +16,8 @@ priv struct Shown {
     state: State
     // How often `stop` was called.
     stops: u64
+    /// Whether FL Studio could not open a plugin at the last start.
+    missing_plugin: bool = false
 }
 
 /// Lets a call that waits show how it goes, and notice that it has to end.
@@ -215,6 +217,25 @@ priv fn hear(mut s: Session, limits: Limits, w: Watch) -> Hello needs { Midi, Ma
         if dialog_of(s, true) is .Some(window) { fail .Blocked { window } }
         fail .NotAnswering
     }
+}
+
+/// The title of the window in which FL Studio says that it could not open plugins of a project. FL
+/// Studio speaks only English.
+priv const PLUGIN_REPORT: str = "Problems loading the project"
+
+/// Closes that window of our FL Studio and notes that there was one. It only informs: FL Studio has
+/// already left the plugins out. True: there was one, and it was asked to close.
+priv fn close_plugin_report(s: Session, w: Watch) -> bool needs { Machine, Desk } {
+    let found = false
+    for r in Machine.running() ?? [] {
+        if r.token != .Some(s.token.clone()) { continue }
+        for x in Desk.windows(r.pid) ?? [] {
+            if x.title != PLUGIN_REPORT { continue }
+            if (try Desk.close(x.id)) is .Ok(_) { found = true }
+        }
+    }
+    if found { w.shown.with { mut x => x.missing_plugin = true } }
+    found
 }
 
 /// The title of the window that our FL Studio most likely waits for. Only for an FL Studio that does not
@@ -417,6 +438,7 @@ priv fn wait_for_answer(mut s: Session, limits: Limits, w: Watch) -> str needs {
             .Err(.NotStarted) if !seen && passed < limits.ready_ms / 6 => {}
             .Err(e) => fail e.clone()
         }
+        if seen { let _ = close_plugin_report(s, w) }
         if seen && quick_hello(mut s, limits, w)? is .Some(hello) {
             if hello.safe { return hello.title.clone() }
             window = hello.form.clone()
@@ -442,9 +464,11 @@ priv fn wait_for_project(mut s: Session, limits: Limits, w: Watch, title: str, w
     loop {
         go_on(w)?
         only_ours(s.token)?
+        let _ = close_plugin_report(s, w)
         let answer = quick_hello(mut s, limits, w)?
         if answer is .Some(hello) {
-            if hello.safe && shows(hello.title, s.project) { return hello.clone() }
+            // The report can come right after the project, so look once more before going on.
+            if hello.safe && shows(hello.title, s.project) && !close_plugin_report(s, w) { return hello.clone() }
             if !hello.safe { show_waiting(w, hello.form) }
             last = .Some(hello.clone())
         }
@@ -455,6 +479,8 @@ priv fn wait_for_project(mut s: Session, limits: Limits, w: Watch, title: str, w
             if dialog is .Some(window) { fail .Blocked { window } }
             let .Some(hello) = last else { fail .NotAnswering }
             if !hello.safe && !hello.form.is_empty() { fail .Blocked { window: hello.form.clone() } }
+            // The script answers while a dialog is open and may not know its title. The windows do.
+            if !hello.safe && dialog_of(s, true) is .Some(window) { fail .Blocked { window } }
             // Something was opened, but the name of our file is not in the title.
             if hello.title != title && !shows(hello.title, s.project) { fail .BadTemplate { why: .SongTitle } }
             fail .NotOpened

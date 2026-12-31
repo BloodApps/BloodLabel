@@ -111,6 +111,8 @@ The title does not show the folder, so it looks the same after File > Save As wi
 
 A template whose project info has a title cannot be used, because the window then shows that title and not the name of the file.
 
+FL Studio can report "Problems loading the project" because it cannot open a plugin. That window only informs, and it stops everything else. During a start BloodLabel closes it in its own FL Studio and `Studio.missing_plugin` returns true, so that the app can tell the user. The copy then plays without the plugin, and saving it may leave the plugin out for good. The template is not changed. This is the only window that BloodLabel closes by itself. Tried with the fake only.
+
 If a start fails after step 3, or if BloodLabel ends, FL Studio stays open. The next session does not touch it (`EarlierRun`), and only the user can close it.
 
 ## How values are changed
