@@ -69,12 +69,12 @@ priv fn used_sound(song: Entry<Song>) -> Option<str> needs { std.sys.Fs } fails 
         let wanted = if_file("$base${ending(format)}")?
         if wanted.is_some() { return wanted }
     }
-    sound_at(base)?
+    sound_at(base, download_extensions())?
 }
 
 /// The ending of a sound file of this format.
 priv fn ending(format: SoundFormat) -> str {
-    match format { .Wav => ".wav", .Mp3 => ".mp3" }
+    match format { .Wav => ".wav", .Mp3 => ".mp3", .Flac => ".flac", .Aiff => ".aiff", .Ogg => ".ogg", .Opus => ".opus" }
 }
 
 /// The path of the sound of the version with the id `id`, if it is on the computer. A version
@@ -100,7 +100,7 @@ pub fn Library.version_sound(lib: Library, song: Entry<Song>, id: str) -> Option
 /// may be missing: choose it again.
 pub fn Library.choose(lib: Library, mut song: Entry<Song>, id: str, sound: [u8]) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
     if is_own_id(id) && !sound.is_empty() { fail .WrongSource }
-    let sound_file = if sound.is_empty() { "" } else { "song${sound_extension(sound)?}" }
+    let sound_file = if sound.is_empty() { "" } else { "song${download_extension(sound)?}" }
     let lock = hold(lib)?
     defer release(move lock)
     // What the file says counts, because the sound belongs to that. The caller can have changed
@@ -160,14 +160,24 @@ pub fn Library.choose(lib: Library, mut song: Entry<Song>, id: str, sound: [u8])
     }
 }
 
-/// The endings of sound files, the one that counts first.
-priv fn sound_extensions() -> Vec<str> { [".wav", ".mp3"] }
+/// The endings of the sounds of versions that keep their own, the one that counts first.
+priv fn sound_extensions() -> Vec<str> { [".wav", ".mp3", ".flac", ".aiff", ".ogg", ".opus"] }
 
-priv fn sound_names() -> Vec<str> { ["song${extension}" for extension in sound_extensions()] }
+/// The endings of Suno's download.
+priv fn download_extensions() -> Vec<str> { [".wav", ".mp3"] }
+
+priv fn sound_names() -> Vec<str> { ["song${extension}" for extension in download_extensions()] }
+
+/// The ending for Suno's download, which is WAV or MP3.
+priv fn download_extension(sound: [u8]) -> str fails { Error } {
+    let extension = sound_extension(sound)?
+    if !download_extensions().contains(extension) { fail .UnknownSound }
+    extension
+}
 
 /// The sound file whose path without ending is `base`.
-priv fn sound_at(base: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
-    for extension in sound_extensions() {
+priv fn sound_at(base: str, extensions: Vec<str>) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    for extension in extensions {
         let path = if_file("$base$extension")?
         if path.is_some() { return path }
     }
@@ -178,7 +188,7 @@ priv fn sound_at(base: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.
 priv fn own_sound(song: Entry<Song>, id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     // Nothing else may become a part of a path.
     if !is_version_id(id) || is_link(versions_folder(song))? { return .None }
-    sound_at("${versions_folder(song)}/$id")?
+    sound_at("${versions_folder(song)}/$id", sound_extensions())?
 }
 
 /// Moves the sound of the version whose file is `name` from one folder to another, if it is there.
@@ -207,9 +217,23 @@ priv fn check_sounds(dir: str, id: str) needs { std.sys.Fs } fails { std.sys.IoE
     }
 }
 
+/// The ending for the sound in the file at `path`.
+priv fn extension_of(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let file = std.sys.Fs.open(path, .Read)?
+    defer std.sys.Fs.close_quiet(move file)
+    file_sound_extension(file)?
+}
+
 /// The ending for a sound, from how it begins.
 priv fn sound_extension(sound: [u8]) -> str fails { Error } {
     if starts_at(sound, 0, "RIFF") && starts_at(sound, 8, "WAVE") { return ".wav" }
+    if starts_at(sound, 0, "fLaC") { return ".flac" }
+    if starts_at(sound, 0, "FORM") && (starts_at(sound, 8, "AIFF") || starts_at(sound, 8, "AIFC")) { return ".aiff" }
+    if starts_at(sound, 0, "OggS") && sound.len() > 26 {
+        let body = 27 + sound[26].to_u64()
+        if starts_at(sound, body, "\u{1}vorbis") { return ".ogg" }
+        if starts_at(sound, body, "OpusHead") { return ".opus" }
+    }
     if starts_at(sound, 0, "ID3") { return ".mp3" }
     // Without a title in front, a frame begins with 11 set bits, a version and "layer 3". Other
     // layers and AAC begin almost the same.

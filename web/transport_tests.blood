@@ -213,6 +213,39 @@ test "stop_all ends a waiting read within a second, and later requests work" {
     }
 }
 
+test "stop_all leaves a request alone that its owner ends" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Curl } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (_, reply, _) = all {
+            answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n" }, Piece { text: "ok", pause_ms: 600 }])?,
+            exchange(Request { own_stop: true, ..local(port) }, 100)?,
+            { pause(200); Transport.stop_all() }
+        }
+        assert std.text.from_utf8_lossy(reply.body) == "ok"
+    }
+}
+
+test "closing one request ends its wait and no other" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, Curl } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let id = Transport.open(Request { total_ms: 5000, ..local(port) })?
+        let start = std.perf.now_ns()
+        let (closed, other, _) = all {
+            // Nobody accepts, so both wait.
+            try { let _ = whole_answer(id, 100)?; Option<TransportError>.None } catch { TooLarge { .. } => .None, e => .Some(e) },
+            failure(Request { total_ms: 1000, ..local(port) }),
+            { pause(200); Transport.close(id) }
+        }
+        assert closed == .Some(.Stopped)
+        assert other == .Some(.TimedOut)
+        assert std.perf.now_ns() - start < 2000000000
+    }
+}
+
 test "the 33rd request at once is refused, and closed or unknown ones are harmless" {
     provide { Curl } {
         let ids: Vec<u64> = []

@@ -22,6 +22,10 @@ cmp ui-patch/files/linux/br_scene_host.h scene/linux/br_scene_host.h || { echo "
 if grep -rl --include='*.blood' --exclude-dir=build 'std\.Unsafe' .; then
   echo "std.Unsafe is not allowed" >&2; exit 1
 fi
+# The client file from Google stays outside the repository. Prints only the names of the files.
+if grep -rlE --exclude-dir=build --exclude-dir=.git '[0-9]{6,}-[a-z0-9]{20,}\.apps\.googleusercontent\.com' .; then
+  echo "A Google client id must not be in the repository" >&2; exit 1
+fi
 # web must not change libcurl's certificate checks. It names options by number, so only the
 # numbers it needs are allowed. None of them concerns certificates.
 options=$(sed -n 's/^ *# *define *OPT_[A-Z_]* *//p' web/http.c | sort -n | tr '\n' ' ')
