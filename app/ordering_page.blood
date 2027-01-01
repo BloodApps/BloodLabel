@@ -1,0 +1,67 @@
+/// The page of a song that is on its way at Suno, and the two questions about it.
+namespace app
+
+pub fn ordered_page(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let .Ordered { band: _, song } = s.page else { return }
+    let .Some(b) = s.nav_band() else { return }
+    let l = s.look
+    let u = l.d.space.s.to_f32()
+    let listed = s.listed_song(song)
+    let title = s.song_title(if listed is .Some(one) { one.title.clone() } else { "" })
+    let state = s.ordered(song)
+    let problem = s.order_problem_of(song)
+    header(mut v, s, wide, s.bands[b].name, title, "", .None)
+    v.col("state", ui.Box { w: .Fixed(wide), gap: u }) { mut v =>
+        match state {
+            .Sending => { ordered_line(mut v, s, "line", s.say(.BeingMade), wide); v.describe_live_polite() }
+            .InDoubt => {
+                let old = problem == .Some(.TooOld)
+                ordered_line(mut v, s, "line", s.say(if old { .OrderTooOld } else { .MayHaveMade }), wide)
+                v.describe_live_polite()
+                if !old { ordered_line(mut v, s, "hint", s.say(.CheckAgainHint), wide) }
+                v.row("buttons", ui.Box { gap: u }) { mut v =>
+                    if !old { button(mut v, s, .CheckAgain, "again", s.say(.CheckAgain), true) }
+                    button(mut v, s, .ForgetTry, "forget", s.say(.ForgetTry), false)
+                }
+            }
+            .Waiting => {
+                ordered_line(mut v, s, "line", s.say(.BeingMade), wide)
+                if problem is .Some(p) {
+                    ordered_line(mut v, s, "trouble", if p == .SignedOut { s.say(.ConnectToSee) } else { s.say(.NoNews) }, wide)
+                    v.describe_live_polite()
+                    v.row("buttons", ui.Box { gap: u }) { mut v => button(mut v, s, .TryWaiting, "try", s.say(.TryAgain), false) }
+                }
+            }
+            .Done => { ordered_line(mut v, s, "line", s.say(.VersionsReady), wide); v.describe_live_polite() }
+        }
+    }
+    if listed is .Some(one) {
+        for i in 0..one.failed.len() { ordered_line(mut v, s, "failed$i", s.language.fill(.VersionFailed, "words", one.failed[i]), wide) }
+    }
+    v.row("back", ui.Box { w: .Fixed(wide) }) { mut v => button(mut v, s, .OrderedBack, "band", s.say(.BackToBand), false) }
+}
+
+priv fn ordered_line(mut v: ui.View<Msg>, s: App, key: str, text: str, wide: f32) {
+    let l = s.look
+    let _ = write_lines(mut v, key, text, l.font(.Text, text), l.p.text, std.f32.min(wide, TEXT_WIDE), 4)
+}
+
+/// The question before two versions are made, which spends credits.
+pub fn make_songs_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let body = s.say(.MakeBody)
+    let line = match s.make_ask {
+        .Some(ask) => match ask.credits {
+            .Some(n) => "$body ${s.language.fill(.MakeCredits, "n", "$n")}",
+            .None => body,
+        },
+        .None => body,
+    }
+    dialog_head(mut v, s, s.say(.MakeQuestion), line, wide, pad)
+    two_buttons(mut v, s, s.say(.Cancel), s.say(.MakeTwo), pad)
+}
+
+/// The question before an order is forgotten.
+pub fn forget_order_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    dialog_head(mut v, s, s.say(.ForgetQuestion), s.say(.ForgetBody), wide, pad)
+    two_buttons(mut v, s, s.say(.Cancel), s.say(.ForgetTry), pad)
+}

@@ -1,0 +1,205 @@
+/// Making songs, against the fake Suno. The real one is never asked, and every credit here is
+/// invented.
+namespace app
+
+priv fn drop_dir(move dir: std.r#test.TempDir) needs { std.sys.Fs } { std.r#test.TempDir.close_quiet(move dir) }
+
+// A label in `root` with a band and a draft that is ready to be made, and the folder of the song.
+priv fn label_with_draft(root: str) -> str needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { library.Error, std.sys.IoError } {
+    let lib = library.Library.create(root)?
+    let band = lib.create_artist(library.Artist { name: "Copper Lanterns", kind: .Band })?
+    let song = lib.create_song(band, library.Song { title: "Paper Boats", idea: "a river at night", style: "slow folk" })?
+    song.value.set_setting_text("vocal_gender", "female")
+    lib.save(mut song)?
+    let lyrics = lib.lyrics(song)?
+    lyrics.text = "[Verse 1]\nPaper boats"
+    lib.save_lyrics(mut lyrics)?
+    song.folder()
+}
+
+// The label and its only song, as they are on the disk.
+priv fn made(label: str) -> (library.Library, library.Entry<library.Song>) needs { std.sys.Fs } fails { std.sys.IoError, library.Error } {
+    let lib = library.Library.open(label)?
+    let band = lib.artists()?.entries[0].clone()
+    let songs = lib.songs(band)?
+    assert songs.entries.len() == 1
+    let entry = songs.entries[0].clone()
+    (move lib, entry)
+}
+
+// How many versions the song has.
+priv fn version_count(label: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError, library.Error } {
+    let (lib, entry) = made(label)?
+    lib.versions(entry)?.entries.len()
+}
+
+priv fn has_order(label: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, library.Error } {
+    let (lib, entry) = made(label)?
+    lib.order(entry)?.is_some()
+}
+
+test "an order is sent once, and the songs are waited for" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("order")?
+            defer drop_dir(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_draft(label)?
+                assert balance(1) == .Balanced { number: 1, credits: .Ok(.Some(500)) }
+                assert send_new(label, song) == .Sent { song: song.clone(), problem: .None, kept: false }
+                let sent = suno_fake.Fake.seen().filter(|s| s.tool == "audio-create")
+                assert sent.len() == 1 && sent[0].arguments.contains("Paper boats") && sent[0].arguments.contains("\"vocal_gender\":\"female\"")
+                assert !has_order(label)? && version_count(label)? == 2
+                let (_, entry) = made(label)?
+                assert entry.value.suno_waiting() == ["song-1", "song-2"] && entry.value.state == .InProgress
+                // The first look finds them still being made.
+                assert wait_once(label, song) == (2u64, .None)
+                assert wait_once(label, song) == (0u64, .None)
+                let (_, entry) = made(label)?
+                assert entry.value.suno_waiting().is_empty() && entry.value.state == .Ready
+                assert suno_fake.Fake.counts().credits_spent == 10
+            }
+        }
+    }
+}
+
+test "a lost answer keeps the order, and checking again pays once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("order")?
+            defer drop_dir(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_draft(label)?
+                for _ in 0..3u64 { suno_fake.Fake.fault("audio-create", .DropAfter) }
+                assert send_new(label, song) == .Sent { song: song.clone(), problem: .Some(.Unclear), kept: true }
+                assert has_order(label)? && version_count(label)? == 0
+                // A second order for the same song is refused: the first may have cost credits.
+                assert send_new(label, song) == .Sent { song: song.clone(), problem: .Some(.Disk), kept: false }
+                assert send_again(label, song) == .Sent { song: song.clone(), problem: .None, kept: false }
+                assert !has_order(label)? && version_count(label)? == 2
+                assert suno_fake.Fake.counts().credits_spent == 10
+            }
+        }
+    }
+}
+
+test "a clear no spends nothing and takes the order back, and a failed version is noted" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("order")?
+            defer drop_dir(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_draft(label)?
+                suno_fake.Fake.fault("audio-create", .ToolError { code: "insufficient_credits", reason: "" })
+                assert send_new(label, song) == .Sent { song: song.clone(), problem: .Some(.NoCredits), kept: false }
+                assert !has_order(label)? && suno_fake.Fake.counts().credits_spent == 0
+                suno_fake.Fake.set(.SecondFails { on: true })
+                assert send_new(label, song) == .Sent { song: song.clone(), problem: .None, kept: false }
+                // The failed one is done at once, the other after a second look.
+                assert wait_once(label, song) == (1u64, .None)
+                assert wait_once(label, song) == (0u64, .None)
+                let (_, entry) = made(label)?
+                assert entry.value.suno_failed("song-2").is_some() && entry.value.suno_failed("song-1").is_none()
+                assert entry.value.state == .Ready
+            }
+        }
+    }
+}
+
+// The draft of the memory label with the words open, signed in at Suno.
+priv fn ready_to_make() -> App needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, library.Error } {
+    let s = with_idea()?
+    say(mut s, .Edit { field: .MakingStyle, edit: .SelectAll })
+    say(mut s, .Edit { field: .MakingStyle, edit: .Put { text: "slow folk" } })
+    s.suno = .SignedIn { kept: .Keyring }
+    s.suno_jobs = []
+    s
+}
+
+// The balance that the question waits for.
+priv fn told(mut s: App, credits: u64) { s.answer(.Balanced { number: s.balance_asks, credits: .Ok(.Some(credits)) }) }
+
+priv fn orders(s: App) -> Vec<OrderJob> {
+    let out: Vec<OrderJob> = []
+    for job in s.suno_jobs { if job is .Order { job: order } { out.push(order.clone()) } }
+    out
+}
+
+test "songs are only made after the yes to the question with the balance" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = ready_to_make()?
+        say(mut s, .Press { spot: .MakingMake })
+        disk_work(mut s)
+        assert orders(s) == [.Balance { number: 1 }] && s.dialog is .None
+        told(mut s, 120)
+        assert s.dialog == .Some(.MakeSongs) && s.focus == .Cancel
+        say(mut s, .Press { spot: .Cancel })
+        assert s.dialog is .None && s.page is .Making { band: _, song: _ }
+        assert orders(s) == [.Balance { number: 1 }]
+        say(mut s, .Press { spot: .MakingMake })
+        disk_work(mut s)
+        told(mut s, 120)
+        let d = shown_page(mut s)
+        d.click(mut s, .Done)
+        let .Ordered { band: _, song } = s.page else { assert false; return }
+        let song = song.clone()
+        assert orders(s).len() == 3 && orders(s)[2] == .Send { label: "/l", song: song.clone() }
+        assert s.ordered(song) == .Sending && s.makings.is_empty()
+        // Refused: back to the band, where the draft is.
+        s.answer(.Sent { song: song.clone(), problem: .Some(.NoCredits), kept: false })
+        assert s.page is .Band { folder: _ } && s.notes.any(|n| n.text == "No credits left at Suno.")
+        disk_work(mut s)
+        assert s.ordered(song) == .Done && s.drafted_songs().len() == 1
+    }
+}
+
+test "no credits and no Suno mean no question" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = ready_to_make()?
+        say(mut s, .Press { spot: .MakingMake })
+        disk_work(mut s)
+        told(mut s, 0)
+        assert s.dialog is .None && s.notes.any(|n| n.text == "No credits left at Suno.")
+        s.suno = .SignedOut { keyring: .None }
+        s.suno_jobs = []
+        say(mut s, .Press { spot: .MakingMake })
+        assert s.page is .Settings && orders(s).is_empty() && s.makings.len() == 1
+    }
+}
+
+test "an order in doubt offers to check again, and forgetting it asks first" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = ready_to_make()?
+        let lib = library.Library.open("/l")?
+        let song = only_song()?
+        lib.save_order(song, "{}")?
+        say(mut s, .Press { spot: .MakingBack })
+        say(mut s, .Press { spot: .MakingCancel })
+        s.read_again()
+        disk_work(mut s)
+        assert s.ordered(song.folder()) == .InDoubt
+        say(mut s, .Press { spot: .ContinueDraft { ix: 0 } })
+        assert s.page is .Ordered { band: _, song: _ }
+        let d = shown_page(mut s)
+        d.click(mut s, .ForgetTry)
+        assert s.dialog == .Some(.ForgetOrder) && s.focus == .Cancel && orders(s).is_empty()
+        say(mut s, .Press { spot: .Cancel })
+        say(mut s, .Press { spot: .CheckAgain })
+        assert orders(s) == [.Again { label: "/l", song: song.folder() }] && s.ordered(song.folder()) == .Sending
+        // Only one at a time.
+        say(mut s, .Press { spot: .CheckAgain })
+        assert orders(s).len() == 1
+    }
+}

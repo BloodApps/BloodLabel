@@ -27,6 +27,12 @@ pub struct ListedSong {
     pub liked: bool = false,
     /// An idea from "Create music" that has no sound and no versions yet.
     pub draft: bool = false,
+    /// An order for Suno lies beside it.
+    pub ordered: bool = false,
+    /// How many songs Suno still makes for it.
+    pub waiting: u64 = 0,
+    /// Suno's words for the versions it could not make.
+    pub failed: Vec<str> = [],
 }
 
 /// What the row of one version shows.

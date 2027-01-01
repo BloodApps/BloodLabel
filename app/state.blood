@@ -23,6 +23,8 @@ pub enum Page {
     Release { band: str, release: str },
     /// "Create music", see making.blood. `song` is the folder of the draft, empty for a new one.
     Making { band: str, song: str },
+    /// A song that is on its way at Suno, see ordering.blood.
+    Ordered { band: str, song: str },
     /// Every song of the label.
     Songs,
     /// What was deleted.
@@ -75,6 +77,10 @@ pub enum Dialog {
     LeaveRelease,
     /// Asks before what was typed about a draft is thrown away.
     LeaveDraft,
+    /// Asks before two versions are made, which spends credits.
+    MakeSongs,
+    /// Asks before an order to Suno is forgotten.
+    ForgetOrder,
     /// How the sign-in at Google goes, see `App.drive`.
     DriveSignIn,
 }
@@ -400,6 +406,17 @@ pub struct App {
     pub style_asks: u64 = 0
     /// Suggestions up to this number are not wanted any more.
     pub style_dropped: u64 = 0
+    /// The question before two versions are made, and the song whose order is asked about.
+    pub make_ask: Option<MakeAsk> = .None
+    pub forgetting_order: str = ""
+    pub balance_asks: u64 = 0
+    /// The songs whose order is on its way, and those that are waited for.
+    pub sending: Vec<str> = []
+    /// Those of `sending` that were answered and wait for the label to be read.
+    pub answered: Vec<str> = []
+    pub waited: Vec<str> = []
+    /// What went wrong the last time, by song.
+    pub order_problems: Vec<(str, OrderProblem)> = []
     /// Songs that the writer is asked for, on a task of their own, see songwriting.blood.
     pub song_jobs: Vec<StyleJob> = []
     pub song_asks: u64 = 0
@@ -978,6 +995,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .Bands { bands, unreadable, songs } => {
             s.was_read()
             s.bands = move bands
+            s.settle_orders()
             s.tidy_drafts()
             s.tidy_makings()
             s.forget_gone_band()
@@ -1123,7 +1141,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.drop_menu()
             s.filter = Filter {}
             s.roster_search = ""
-            if s.page is .Band { folder: _ } || s.page is .Release { band: _, release: _ } || s.page is .Making { band: _, song: _ } { s.show(.Roster) }
+            if s.page is .Band { folder: _ } || s.page is .Release { band: _, release: _ } || s.page is .Making { band: _, song: _ } || s.page is .Ordered { band: _, song: _ } { s.show(.Roster) }
             s.drafts = []
             s.makings = []
             // The buttons of the page for a missing folder are gone with it.
@@ -1135,6 +1153,9 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .KeyForgotten { failed } => s.key_forgotten(failed),
         .StyleSuggested { number, style } => s.style_suggested(number, style),
         .SongWritten { number, written } => s.song_written(number, written),
+        .Balanced { number, credits } => s.balanced(number, credits),
+        .Sent { song, problem, kept } => s.sent(song, problem, kept),
+        .Waited { song, done, problem } => s.waited_for(song, done, problem),
         .Saved => (),
         .Installed { version } => s.take_installed(move version),
         .Updated { version, at } => s.take_update(move version, move at),
@@ -1165,7 +1186,10 @@ pub fn App.answer(mut s: App, move a: Answer) {
 
 // A button that goes away with the new state passes the keyboard on.
 priv fn App.take_suno(mut s: App, move state: suno.State) {
+    let was_in = s.suno is .SignedIn { kept: _ }
     s.suno = move state
+    // A new sign-in: ask again about every song that Suno still makes.
+    if !was_in && s.suno is .SignedIn { kept: _ } { s.waited = []; s.order_problems = []; s.follow_all() }
     if s.focus == .CopyAddress && s.address() is .None { s.go_to(.Suno) }
     if s.setup && s.focus == .Suno && s.suno is .SignedIn { kept: _ } { s.go_to(.Choice { ix: 0 }) }
 }
@@ -1395,6 +1419,8 @@ priv fn App.done(mut s: App) {
         .Some(.Purge) | .Some(.EmptyTrash) => s.purge(),
         .Some(.LeaveRelease) => s.discard_release(),
         .Some(.LeaveDraft) => s.discard_making(),
+        .Some(.MakeSongs) => s.confirm_make(),
+        .Some(.ForgetOrder) => s.confirm_forget(),
         .Some(.DriveSignIn) => s.take_drive_sign_in(if s.drive.step is .Some(.Failed { problem: _ }) { .Retry } else { .Close }),
         .Some(.FilePath) => match typed_folder(s.path.value, s.home) {
             .Some(file) => {
@@ -1437,6 +1463,8 @@ priv fn App.cancel(mut s: App) {
         .Some(.Moments) => { s.moments = .None; s.close_dialog() }
         .Some(.Purge) | .Some(.EmptyTrash) => { s.doomed = []; s.close_dialog() }
         .Some(.LeaveRelease) | .Some(.LeaveDraft) => { s.closing = false; s.close_dialog() }
+        .Some(.MakeSongs) => s.cancel_make(),
+        .Some(.ForgetOrder) => { s.forgetting_order = ""; s.close_dialog() }
         .Some(.DriveSignIn) => s.leave_drive_sign_in(),
         _ => (),
     }
@@ -1454,6 +1482,7 @@ priv fn App.act(mut s: App, spot: Spot) {
             // From a release to its band. The form keeps what was typed.
             else if s.page is .Release { band, release: _ } { s.show(.Band { folder: band.clone() }); s.go_to(.ReleaseNew) }
             else if s.page is .Making { band, song: _ } { s.show(.Band { folder: band.clone() }); s.go_to(.MakeMusic) }
+            else if s.page is .Ordered { band, song: _ } { s.show(.Band { folder: band.clone() }); s.go_to(.MakeMusic) }
             else { s.go_home() }
         },
         .ReleaseNew => if s.dialog is .None { s.new_release() },
@@ -1476,6 +1505,11 @@ priv fn App.act(mut s: App, spot: Spot) {
         .MakingCancel => if s.dialog is .None { s.cancel_making() },
         .MakingBack => if s.dialog is .None { s.back_to_idea() },
         .MakingSave => if s.dialog is .None { s.save_draft() },
+        .MakingMake => if s.dialog is .None { s.make_songs() },
+        .CheckAgain => if s.dialog is .None { s.check_again() },
+        .ForgetTry => if s.dialog is .None { s.ask_forget() },
+        .TryWaiting => if s.dialog is .None { s.try_waiting() },
+        .OrderedBack => if s.dialog is .None && s.page is .Ordered { band, song: _ } { s.show(.Band { folder: band.clone() }); s.go_to(.MakeMusic) },
         .LyricsPart { ix } => if s.dialog is .None { s.take_part(ix) },
         .MakingWrite => if s.dialog is .None { s.write_lyrics() },
         .MakingWriteYes => if s.dialog is .None { s.confirm_lyrics() },

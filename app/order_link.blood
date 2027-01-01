@@ -1,0 +1,272 @@
+/// Making songs at Suno, on a task of its own, and waiting for them on another.
+///
+/// Making costs credits. So an order is written beside its song before it is sent, and stays until
+/// the song names what Suno made. Sent again it is the same order, which Suno charges once. Nothing
+/// is ever sent that the user did not say yes to.
+namespace app
+
+/// What the tasks for orders are to do. `label` is the folder of the label, `song` that of the song.
+@derive(Eq, Show)
+pub enum OrderJob {
+    /// How many credits there are, for the question before "Make". `number` comes back.
+    Balance { number: u64 },
+    /// After the yes: writes the order for the song and sends it.
+    Send { label: str, song: str },
+    /// Sends the order that lies beside the song again. Suno cannot charge it twice.
+    Again { label: str, song: str },
+    /// Removes the order. The songs may exist already.
+    Forget { label: str, song: str },
+    /// Asks Suno once how far the songs of the song are, see `wait_work`.
+    Wait { label: str, song: str },
+    Quit,
+}
+
+/// Why there are no songs, as far as the user can act on it.
+@derive(Eq, Show)
+pub enum OrderProblem {
+    SignedOut,
+    Offline,
+    Busy,
+    DailyLimit,
+    NoCredits,
+    NeedsPlan,
+    /// Suno refuses the text, with its words.
+    Refused { words: str },
+    /// Neither lyrics nor a style, or more than Suno takes.
+    Text,
+    /// The song cannot be read or written.
+    Disk,
+    /// Nobody knows whether Suno made the songs. The order is kept.
+    Unclear,
+    /// The order is older than Suno remembers it.
+    TooOld,
+    Other,
+}
+
+/// The problem to tell for an error of Suno.
+pub fn order_problem(e: suno.Error) -> OrderProblem {
+    match e {
+        .SignedOut | .NotAllowed => .SignedOut,
+        .Offline | .Tls | .TimedOut | .Lost | .Stopped => .Offline,
+        .RateLimited { wait_s: _ } => .Busy,
+        .DailyLimit => .DailyLimit,
+        .NoCredits => .NoCredits,
+        .NeedsPlan => .NeedsPlan,
+        .Refused { text } => .Refused { words: text.clone() },
+        .TooLong { field: _ } | .BadValue { field: _ } => .Text,
+        .Unknown { after: _ } => .Unclear,
+        .OrderTooOld => .TooOld,
+        .File => .Disk,
+        _ => .Other,
+    }
+}
+
+/// Does jobs until `OrderJob.Quit`. `sending` is true while an order is on its way, which the end
+/// of a sign-in must not cut off.
+pub fn order_work(jobs: std.sync.Channel<OrderJob>, answers: std.sync.Channel<Answer>, sending: std.sync.Atomic<bool>) needs { suno.Suno, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { return }
+        match move job {
+            .Quit => return,
+            .Send { label, song } => {
+                sending.store(true, .SeqCst)
+                let answer = send_new(label, song)
+                sending.store(false, .SeqCst)
+                let _ = answers.try_send(move answer)
+            }
+            .Again { label, song } => {
+                sending.store(true, .SeqCst)
+                let answer = send_again(label, song)
+                sending.store(false, .SeqCst)
+                let _ = answers.try_send(move answer)
+            }
+            .Balance { number } => { let _ = answers.try_send(balance(number)) }
+            .Forget { label, song } => { let _ = answers.try_send(forget_order(label, song)) }
+            .Wait { label: _, song: _ } => (),
+        }
+    }
+}
+
+/// The balance that the question before "Make" names.
+pub fn balance(number: u64) -> Answer needs { suno.Suno } {
+    match move (try suno.Suno.account()) {
+        .Ok(account) => .Balanced { number, credits: .Ok(account.credits) },
+        .Err(e) => .Balanced { number, credits: .Err(order_problem(e)) },
+    }
+}
+
+/// Writes a new order for the song in the folder `song` and sends it.
+pub fn send_new(label: str, song: str) -> Answer needs { suno.Suno, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let .Some((lib, entry)) = find_song(label, song) else { return sent(song, .Some(.Disk)) }
+    let read: Option<library.Lyrics> = try lib.lyrics(entry)
+    let .Some(lyrics) = read else { return sent(song, .Some(.Disk)) }
+    let value = entry.value
+    let instrumental = value.setting_on("instrumental")
+    let gender = value.setting("vocal_gender")
+    let wish = suno.NewSong {
+        title: value.title.clone()
+        lyrics: if instrumental { "" } else { lyrics.text.clone() }
+        style: value.style.clone()
+        negative_style: value.setting("negative_style")
+        vocal_gender: if gender == "female" { .Some(.Female) } else if gender == "male" { .Some(.Male) } else { .None }
+        instrumental
+    }
+    let order = match move (try suno.Order.new(wish)) {
+        .Ok(o) => o,
+        .Err(e) => return sent(song, .Some(order_problem(e))),
+    }
+    let text = order.to_json()
+    // Refused when there is an order already: that one may have cost credits.
+    try { lib.save_order(entry, text)? } catch { e => { let _ = e; return sent(song, .Some(.Disk)) } }
+    send(label, song, lib, entry, mut order, text)
+}
+
+/// Sends the saved order of the song again.
+pub fn send_again(label: str, song: str) -> Answer needs { suno.Suno, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let .Some((lib, entry)) = find_song(label, song) else { return sent(song, .Some(.Disk)) }
+    let order_read: Option<Option<str>> = try lib.order(entry)
+    let .Some(found) = order_read else { return sent(song, .Some(.Disk)) }
+    // Another copy of the app has settled it meanwhile.
+    let .Some(text) = found else { return sent(song, .None) }
+    let order = match move (try suno.Order.from_json(text)) {
+        .Ok(o) => o,
+        .Err(e) => return .Sent { song: song.clone(), problem: .Some(order_problem(e)), kept: true },
+    }
+    send(label, song, lib, entry, mut order, text)
+}
+
+// Sends `order`, whose text `text` lies beside the song, and writes down what came of it.
+priv fn send(label: str, song: str, lib: library.Library, entry: library.Entry<library.Song>, mut order: suno.Order, text: str) -> Answer needs { suno.Suno, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    let doubted = order.is_doubtful()
+    match move (try suno.Suno.create(mut order)) {
+        .Ok(ids) => {
+            // The order stays until the song names the new ids.
+            if !note_ids(label, song, ids) { return .Sent { song: song.clone(), problem: .Some(.Disk), kept: true } }
+            let _: Option<()> = try lib.remove_order(entry, text)
+            sent(song, .None)
+        }
+        .Err(e) => {
+            let problem = order_problem(e)
+            // A clear no spends nothing, so the order goes. One that was in doubt before stays.
+            let kept = doubted || problem == .Unclear
+            if !kept { let _: Option<()> = try lib.remove_order(entry, text) }
+            .Sent { song: song.clone(), problem: .Some(problem), kept }
+        }
+    }
+}
+
+priv fn has_version(lib: library.Library, song: library.Entry<library.Song>, id: str) -> bool needs { std.sys.Fs } {
+    let .Ok(found) = try lib.versions(song) else { return false }
+    for one in found.entries { if one.value.key() == id { return true } }
+    false
+}
+
+// Writes a version for each of `ids` and notes that Suno still makes them.
+priv fn note_ids(label: str, song: str, ids: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Clock } {
+    let .Some((lib, entry)) = find_song(label, song) else { return false }
+    for id in ids {
+        // One that is there already counts as added.
+        let added: Option<library.Entry<library.Version>> = try lib.add_suno_version(entry, id)
+        if added is .None && !has_version(lib, entry, id) { return false }
+    }
+    // Read anew: the versions may have touched the folder.
+    let .Some((lib, entry)) = find_song(label, song) else { return false }
+    let waiting = entry.value.suno_waiting()
+    for id in ids { if !waiting.contains(id) { waiting.push(id.clone()) } }
+    entry.value.set_suno_waiting(waiting)
+    entry.value.state = .InProgress
+    let saved: Option<()> = try lib.save(mut entry)
+    saved.is_some()
+}
+
+priv fn forget_order(label: str, song: str) -> Answer needs { std.sys.Fs } {
+    let .Some((lib, entry)) = find_song(label, song) else { return sent(song, .Some(.Disk)) }
+    let order_read: Option<Option<str>> = try lib.order(entry)
+    let .Some(found) = order_read else { return sent(song, .Some(.Disk)) }
+    let .Some(text) = found else { return sent(song, .None) }
+    try { lib.remove_order(entry, text)? } catch { e => { let _ = e; return sent(song, .Some(.Disk)) } }
+    sent(song, .None)
+}
+
+// `kept`: the order still lies beside the song.
+priv fn sent(song: str, move problem: Option<OrderProblem>) -> Answer { .Sent { song: song.clone(), problem, kept: false } }
+
+/// How long it is until Suno is asked again after it could not be reached.
+priv const RETRY_MS: u64 = 30000
+// Between two looks at songs that are still being made.
+priv const AGAIN_MS: u64 = 2000
+
+/// Follows the songs that Suno still makes, until `closing` says that the app ends. A song that is
+/// not done goes to the back of the queue, so that many are followed at once.
+pub fn wait_work(jobs: std.sync.Channel<OrderJob>, answers: std.sync.Channel<Answer>, closing: std.sync.Atomic<bool>) needs { suno.Suno, std.sys.Fs, std.sys.Clock } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { return }
+        match move job {
+            .Quit => return,
+            .Wait { label, song } => {
+                if closing.load(.SeqCst) { return }
+                let (left, problem) = wait_once(label, song)
+                if closing.load(.SeqCst) { return }
+                let again = left > 0 && problem != .Some(.SignedOut) && problem != .Some(.Disk)
+                let _ = answers.try_send(.Waited { song: song.clone(), done: !again, problem: problem.clone() })
+                if !again { continue }
+                // A pause, longer after a failure, in which the app can close.
+                let pause = if problem.is_some() { RETRY_MS } else { AGAIN_MS }
+                for _ in 0..pause / 100 {
+                    if closing.load(.SeqCst) { return }
+                    std.sys.Clock.sleep(std.time.millis(100))
+                }
+                let _ = jobs.try_send(.Wait { label: label.clone(), song: song.clone() })
+            }
+            _ => (),
+        }
+    }
+}
+
+/// Asks Suno once about the songs of the song in the folder `song` and writes down what is done.
+/// Returns how many are still being made.
+pub fn wait_once(label: str, song: str) -> (u64, Option<OrderProblem>) needs { suno.Suno, std.sys.Fs, std.sys.Clock } {
+    let .Some((_, entry)) = find_song(label, song) else { return (0, .Some(.Disk)) }
+    let waiting = entry.value.suno_waiting()
+    if waiting.is_empty() { return (0, .None) }
+    let asked: Vec<str> = []
+    // Suno takes twelve at a time.
+    for i in 0..std.num.min(waiting.len(), 12) { asked.push(waiting[i].clone()) }
+    let found = match move (try suno.Suno.wait(asked, .Complete)) {
+        .Ok(songs) => songs,
+        .Err(e) => return (waiting.len(), .Some(order_problem(e))),
+    }
+    // Read anew: waiting takes long, and the song may have changed.
+    let .Some((lib, entry)) = find_song(label, song) else { return (0, .Some(.Disk)) }
+    let still = entry.value.suno_waiting()
+    for one in found {
+        match one.status {
+            .Complete => {
+                still = still.filter(|id| id != one.id)
+                if one.duration_s is .Some(seconds) { note_length(lib, entry, one.id, seconds) }
+            }
+            .Failed => {
+                still = still.filter(|id| id != one.id)
+                entry.value.set_suno_failed(one.id, one.error.clone() ?? "")
+            }
+            _ => (),
+        }
+    }
+    let left = still.len()
+    entry.value.set_suno_waiting(still)
+    // A state that cannot be worked out is taken as still being made.
+    entry.value.state = (try lib.state_of(entry)).ok() ?? .InProgress
+    let saved: Option<()> = try lib.save(mut entry)
+    if saved is .None { return (waiting.len(), .Some(.Disk)) }
+    (left, .None)
+}
+
+priv fn note_length(lib: library.Library, song: library.Entry<library.Song>, id: str, seconds: f64) needs { std.sys.Fs } {
+    let .Ok(found) = try lib.versions(song) else { return }
+    for one in found.entries {
+        if one.value.key() != id { continue }
+        let version = one.clone()
+        version.value.seconds = .Some(seconds.to_u32())
+        let _: Option<()> = try lib.save(mut version)
+    }
+}

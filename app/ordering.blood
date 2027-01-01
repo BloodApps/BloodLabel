@@ -1,0 +1,227 @@
+/// Making songs at Suno: the question before it, and the page of a song that is on its way.
+///
+/// The tasks that talk to Suno are in order_link.blood. Nothing here spends anything without the
+/// yes in `App.confirm_make`, and "Check again" sends the same order, which Suno charges once.
+namespace app
+
+/// The question before two versions are made.
+@derive(Eq, Show)
+pub struct MakeAsk {
+    pub band: str,
+    pub song: str,
+    pub credits: Option<u64>,
+}
+
+/// Where the songs of one song are.
+@derive(Copy, Eq, Show)
+pub enum Ordered {
+    /// The order is on its way.
+    Sending,
+    /// An order lies beside the song, and nobody knows whether Suno has it.
+    InDoubt,
+    /// Suno makes them.
+    Waiting,
+    /// Nothing is on its way.
+    Done,
+}
+
+/// The listed song in the folder `song`.
+pub fn App.listed_song(s: App, song: str) -> Option<ListedSong> {
+    for band in s.bands { for one in band.songs { if one.folder == song { return .Some(one.clone()) } } }
+    .None
+}
+
+/// Where the songs of `song` are, as far as the app knows.
+pub fn App.ordered(s: App, song: str) -> Ordered {
+    if s.sending.contains(song) { return .Sending }
+    let .Some(one) = s.listed_song(song) else { return .Done }
+    if one.ordered { .InDoubt } else if one.waiting > 0 { .Waiting } else { .Done }
+}
+
+/// What went wrong with the songs of `song` the last time.
+pub fn App.order_problem_of(s: App, song: str) -> Option<OrderProblem> {
+    for (folder, problem) in s.order_problems { if folder == song { return .Some(problem.clone()) } }
+    .None
+}
+
+priv fn App.note_order_problem(mut s: App, song: str, move problem: Option<OrderProblem>) {
+    s.order_problems.retain(|one| one.0 != song)
+    if problem is .Some(p) { s.order_problems.push((song.clone(), p.clone())) }
+}
+
+/// "Make 2 versions" on the words and sound. Saves the draft, then asks for the balance, which the
+/// question names. Without Suno the same button connects it.
+pub fn App.make_songs(mut s: App) {
+    let .Some(m) = s.making_ix() else { return }
+    if s.makings[m].saving || s.switching > 0 { return }
+    // The settings have the button that signs in. The form stays.
+    if !(s.suno is .SignedIn { kept: _ }) { s.show(.Settings); s.go_to(.Suno); return }
+    let form = s.makings[m].sketch()
+    let lyrics = if form.writes == .Nobody { "" } else { form.lyrics.clone() }
+    if form.writes != .Nobody && lyrics.is_empty() && form.style.is_empty() {
+        let _ = s.notify(.Warn, s.say(.OrderNoText))
+        return
+    }
+    // What Suno refuses for certain. The other rules of the writer are advice.
+    let broken = writer.check_song(form.title, form.style, lyrics).any(|p| p is .TooLong { field: _, length: _, max: _ } || p is .NamesAnArtist { words: _ })
+    if broken { let _ = s.notify(.Warn, s.say(.OrderTextRule)); return }
+    s.save_making(m, .Price)
+}
+
+/// Asks for the balance for the form at `m`, which is saved now.
+pub fn App.ask_price(mut s: App, m: u64) {
+    if s.makings[m].pricing != 0 { return }
+    s.balance_asks += 1
+    s.makings[m].pricing = s.balance_asks
+    s.suno_jobs.push(.Order { job: .Balance { number: s.balance_asks } })
+}
+
+/// Suno told the balance. The question is only asked while its form is still open.
+pub fn App.balanced(mut s: App, number: u64, credits: Result<Option<u64>, OrderProblem>) {
+    let found: Option<u64> = .None
+    for i in 0..s.makings.len() { if s.makings[i].pricing == number { found = .Some(i) } }
+    let .Some(m) = found else { return }
+    s.makings[m].pricing = 0
+    if s.making_ix() != .Some(m) || s.dialog is .Some(_) { return }
+    match credits {
+        .Ok(left) => if left == .Some(0) {
+            let _ = s.notify(.Warn, s.say(.OrderNoCredits))
+        } else {
+            s.make_ask = .Some(MakeAsk { band: s.makings[m].band.clone(), song: s.makings[m].song.clone(), credits: left })
+            s.open_form(.MakeSongs, .Cancel)
+        },
+        .Err(problem) => { let _ = s.notify(.Bad, s.order_words(problem)) }
+    }
+}
+
+/// The yes: the only way an order is made.
+pub fn App.confirm_make(mut s: App) {
+    let .Some(ask) = std.mem.replace(mut s.make_ask, .None) else { return }
+    s.close_dialog()
+    let (band, song) = (ask.band.clone(), ask.song.clone())
+    // An order from elsewhere is there already.
+    if s.ordered(song) != .Done { s.show_ordered(band, song); return }
+    // The text of the order is what is saved, so the form has done its work.
+    if s.making_of_song(band, song) is .Some(m) { let _: Option<Making> = try s.makings.remove(m) }
+    s.sending.push(song.clone())
+    s.note_order_problem(song, .None)
+    s.suno_jobs.push(.Order { job: .Send { label: s.folder.clone(), song: song.clone() } })
+    s.show_ordered(band, song)
+}
+
+pub fn App.cancel_make(mut s: App) {
+    s.make_ask = .None
+    s.close_dialog()
+}
+
+pub fn App.show_ordered(mut s: App, move band: str, move song: str) {
+    s.show(.Ordered { band, song })
+    s.turn_to_top()
+    s.go_to(.OrderedBack)
+}
+
+/// "Check again": the same order is sent once more.
+pub fn App.check_again(mut s: App) {
+    let .Ordered { band: _, song } = s.page else { return }
+    let song = song.clone()
+    if s.ordered(song) != .InDoubt { return }
+    s.sending.push(song.clone())
+    s.note_order_problem(song, .None)
+    s.suno_jobs.push(.Order { job: .Again { label: s.folder.clone(), song: song.clone() } })
+    s.go_to(.OrderedBack)
+}
+
+/// "Forget this try", which asks first: the songs may exist already.
+pub fn App.ask_forget(mut s: App) {
+    let .Ordered { band: _, song } = s.page else { return }
+    if s.ordered(song) != .InDoubt || s.dialog is .Some(_) { return }
+    s.forgetting_order = song.clone()
+    s.open_form(.ForgetOrder, .Cancel)
+}
+
+pub fn App.confirm_forget(mut s: App) {
+    let song = std.mem.replace(mut s.forgetting_order, "")
+    s.close_dialog()
+    if song.is_empty() || s.ordered(song) != .InDoubt { return }
+    s.note_order_problem(song, .None)
+    s.suno_jobs.push(.Order { job: .Forget { label: s.folder.clone(), song } })
+    s.go_to(.OrderedBack)
+}
+
+/// An order was answered, or forgotten. `kept` says that it still lies beside the song.
+pub fn App.sent(mut s: App, song: str, move problem: Option<OrderProblem>, kept: bool) {
+    // What is known of the song is from before the order, until the label is read again.
+    if s.sending.contains(song) { s.answered.push(song.clone()) }
+    s.note_order_problem(song, problem.clone())
+    match problem {
+        .None => (),
+        .Some(p) => {
+            if p != .Unclear { let _ = s.notify(.Bad, s.order_words(p)) }
+            // Nothing is on its way, so the draft is where the song goes on.
+            if !kept {
+                s.sending.retain(|one| one != song)
+                if s.page is .Ordered { band, song: shown } && shown == song { s.show(.Band { folder: band.clone() }) }
+            }
+        }
+    }
+    s.read_again()
+}
+
+/// The label was read: the answered orders show in it now.
+pub fn App.settle_orders(mut s: App) {
+    if s.reads == 0 {
+        let answered = std.mem.replace(mut s.answered, [])
+        s.sending.retain(|one| !answered.contains(one))
+    }
+    s.follow_all()
+}
+
+priv fn App.follow_song(mut s: App, song: str) {
+    if s.waited.contains(song) { return }
+    s.waited.push(song.clone())
+    s.suno_jobs.push(.Order { job: .Wait { label: s.folder.clone(), song: song.clone() } })
+}
+
+/// Follows every song that Suno still makes, such as after a restart. It costs nothing.
+pub fn App.follow_all(mut s: App) {
+    if !(s.suno is .SignedIn { kept: _ }) { return }
+    let songs: Vec<str> = []
+    for band in s.bands { for one in band.songs { if one.waiting > 0 && !s.sending.contains(one.folder) { songs.push(one.folder.clone()) } } }
+    for song in songs { s.follow_song(song) }
+}
+
+/// "Try again" while no news comes from Suno.
+pub fn App.try_waiting(mut s: App) {
+    let .Ordered { band: _, song } = s.page else { return }
+    let song = song.clone()
+    s.waited.retain(|one| one != song)
+    s.note_order_problem(song, .None)
+    s.follow_song(song)
+}
+
+/// One round of waiting is over.
+pub fn App.waited_for(mut s: App, song: str, done: bool, move problem: Option<OrderProblem>) {
+    // After a lost sign-in or a disk fault it stays listed, so that it is not asked at once again.
+    if done && problem is .None { s.waited.retain(|one| one != song) }
+    if problem == .Some(.SignedOut) { s.suno_jobs.push(.Check) }
+    s.note_order_problem(song, move problem)
+    s.read_again()
+}
+
+/// A problem in words.
+pub fn App.order_words(s: App, problem: OrderProblem) -> str {
+    match problem {
+        .SignedOut => s.say(.OrderSignedOut),
+        .Offline => s.say(.OrderOffline),
+        .Busy => s.say(.OrderBusy),
+        .DailyLimit => s.say(.OrderDaily),
+        .NoCredits => s.say(.OrderNoCredits),
+        .NeedsPlan => s.say(.OrderNeedsPlan),
+        .Refused { words } => s.language.fill(.OrderRefused, "words", words),
+        .Text => s.say(.OrderTextRule),
+        .Disk => s.say(.OrderDisk),
+        .Unclear => s.say(.MayHaveMade),
+        .TooOld => s.say(.OrderTooOld),
+        .Other => s.say(.OrderOther),
+    }
+}

@@ -58,6 +58,8 @@ pub enum After {
     Words,
     /// Back to the idea.
     Idea,
+    /// On to the question before two versions are made.
+    Price,
     /// Back to the page of the band.
     Leave,
 }
@@ -93,6 +95,8 @@ pub struct Making {
     pub sure: bool = false
     /// The form as the running save sends it. What the writer adds meanwhile is not saved yet.
     pub sent: Sketch = Sketch {}
+    /// The number of the balance that is asked for, 0 for none.
+    pub pricing: u64 = 0
 }
 
 /// What the form holds now.
@@ -143,16 +147,19 @@ pub fn App.making_ix(s: App) -> Option<u64> {
     s.making_of_song(band, song)
 }
 
-priv fn App.making_of_song(s: App, band: str, song: str) -> Option<u64> {
+pub fn App.making_of_song(s: App, band: str, song: str) -> Option<u64> {
     for i in 0..s.makings.len() { if s.makings[i].band == band && s.makings[i].song == song { return .Some(i) } }
     .None
 }
 
-/// The places among the songs of the open band of those that are still drafts.
+/// The places among the songs of the open band of those that are still drafts or on their way.
 pub fn App.drafted_songs(s: App) -> Vec<u64> {
     let .Some(b) = s.nav_band() else { return [] }
     let out: Vec<u64> = []
-    for i in 0..s.bands[b].songs.len() { if s.bands[b].songs[i].draft { out.push(i) } }
+    for i in 0..s.bands[b].songs.len() {
+        let song = s.bands[b].songs[i]
+        if song.draft || s.ordered(song.folder) != .Done { out.push(i) }
+    }
     out
 }
 
@@ -179,6 +186,8 @@ pub fn App.continue_draft(mut s: App, ix: u64) {
     if ix >= drafted.len() { return }
     let band = s.bands[b].folder.clone()
     let song = s.bands[b].songs[drafted[ix]].folder.clone()
+    // A song that is on its way has a page of its own.
+    if s.ordered(song) != .Done { s.show_ordered(band, song.clone()); return }
     // What was typed and not saved is still there.
     if s.making_of_song(band, song) is .Some(_) { s.show_making(band, song.clone()); return }
     s.jobs.push(.OpenDraft { folder: s.folder.clone(), band, song: song.clone() })
@@ -288,7 +297,7 @@ pub fn App.save_draft(mut s: App) {
 }
 
 // Writes the form at `m`, and goes `then` once it is written.
-priv fn App.save_making(mut s: App, m: u64, then: After) {
+pub fn App.save_making(mut s: App, m: u64, then: After) {
     s.makings[m].then = then
     let after = s.makings[m].sketch()
     // Nothing to write.
@@ -313,6 +322,7 @@ priv fn App.go_on(mut s: App, m: u64) {
     match then {
         .Stay => (),
         .Words => { s.makings[m].words = true; if shown { s.turn_to_top(); s.go_to(if s.is_phone() { .MakingBack } else { .MakingTitle }) } }
+        .Price => s.ask_price(m),
         .Idea => { s.makings[m].words = false; if shown { s.turn_to_top(); s.go_to(if s.is_phone() { .MakingCancel } else { .MakingIdea }) } }
         .Leave => {
             let title = s.song_title(s.makings[m].title.value)
