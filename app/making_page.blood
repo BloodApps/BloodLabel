@@ -1,0 +1,232 @@
+/// The two pages of "Create music" as they are drawn: the idea, then the words and sound.
+namespace app
+
+// From this width on, the style stands beside the lyrics.
+priv const WORDS_WIDE: f32 = 860.0
+priv const WORDS_SIDE: f32 = 320.0
+// The narrowest a card of a singer may be.
+priv const SINGER_CARD: f32 = 240.0
+
+/// How wide the content of the two pages is. The long fields break their lines by it.
+pub fn App.making_content(s: App) -> f32 {
+    let page = if s.is_wide() { s.size.w - s.side_wide() } else { s.size.w }
+    std.f32.min(std.f32.max(page - s.page_pad() * 2.0, 1.0), FORM_WIDE)
+}
+
+/// How wide the idea, the lyrics and the style are.
+pub fn App.making_widths(s: App) -> (f32, f32, f32) {
+    let content = s.making_content()
+    if content < WORDS_WIDE { return (content, content, content) }
+    (content, content - WORDS_SIDE - s.look.d.space.xl.to_f32(), WORDS_SIDE)
+}
+
+/// The page of the open form.
+pub fn making_page(mut v: ui.View<Msg>, s: App) {
+    let .Some(m) = s.making_ix() else { return }
+    let .Some(b) = s.nav_band() else { return }
+    if s.makings[m].words { words_page(mut v, s, m, s.bands[b]) } else { idea_page(mut v, s, m, s.bands[b]) }
+}
+
+// The label above a part of the form.
+priv fn part_label(mut v: ui.View<Msg>, s: App, text: Text) {
+    write(mut v, s, "label", s.say(text), .Label, s.look.p.text)
+}
+
+priv fn idea_page(mut v: ui.View<Msg>, s: App, m: u64, band: Band) {
+    let l = s.look
+    let u = l.d.space.s.to_f32()
+    let wide = s.making_content()
+    let form = s.makings[m]
+    header(mut v, s, wide, band.name, s.say(.CreateMusic), s.say(.CreateMusicLine), .None)
+    v.col("idea", ui.Box { w: .Fixed(wide), gap: u }) { mut v =>
+        part_label(mut v, s, .IdeaLabel)
+        long_field(mut v, s, .MakingIdea, form.idea, .IdeaHint, .IdeaLabel)
+        if form.idea_missing { write(mut v, s, "missing", s.say(.IdeaMissing), .Small, l.p.bad); v.describe_live_polite() }
+    }
+    v.col("mood", ui.Box { w: .Fixed(wide), gap: u }) { mut v =>
+        part_label(mut v, s, .MoodLabel)
+        let all = moods()
+        let names: Vec<str> = []
+        for one in all { names.push(s.say(mood_text(one))) }
+        chip_rows(mut v, s, names, wide) { mut v, ix => chip(mut v, s, .MakingMood { ix }, "mood$ix", names[ix], form.mood == .Some(all[ix])) }
+    }
+    let who = singers(band)
+    if !who.is_empty() && form.writes != .Nobody {
+        v.col("singer", ui.Box { w: .Fixed(wide), gap: u }) { mut v =>
+            part_label(mut v, s, .SingerLabel)
+            singer_cards(mut v, s, who, form.singer, wide)
+        }
+    }
+    v.col("lyrics", ui.Box { w: .Fixed(wide), gap: u }) { mut v =>
+        part_label(mut v, s, .LyricsLabel)
+        let names: Vec<str> = [s.say(.WriteForMe), s.say(.IWrite), s.say(.Instrumental)]
+        let chosen = s.writes_place()
+        chip_rows(mut v, s, names, wide) { mut v, ix => chip(mut v, s, .MakingWrites { ix }, "writes$ix", names[ix], chosen == ix) }
+    }
+    let pad = l.d.space.m.to_f32()
+    v.col("cost", ui.Box { w: .Fixed(wide), pad: ui.Insets.all(pad), gap: 2.0, style: v.style(ui.Style { bg: .Some(ink(l.p.panel)), radius: l.d.corners.medium.to_f32(), border: .Some(ink(l.p.line)), border_w: l.d.line_width.to_f32() }) }) { mut v =>
+        let inner = std.f32.max(wide - pad * 2.0, 1.0)
+        let _ = write_lines(mut v, "line", s.say(.MakeCost), l.font(.Label, ""), l.p.text, inner, 2)
+        let _ = write_lines(mut v, "more", s.say(.MakeCostLine), l.font(.Small, ""), l.p.quiet, inner, 3)
+    }
+    two_ends(mut v, s, wide, (.MakingCancel, .Cancel), (.MakingGo, .CreateMusic))
+}
+
+// Chips from the left, on as many lines as they need.
+priv fn chip_rows(mut v: ui.View<Msg>, s: App, names: Vec<str>, wide: f32, draw: |mut ui.View<Msg>, u64| -> ()) {
+    let u = s.look.d.space.s.to_f32()
+    let widths: Vec<f32> = []
+    for name in names { widths.push(button_wide(mut v, s, name)) }
+    let firsts = rows_of(widths, wide, u)
+    for r in 0..firsts.len() {
+        let to = if r + 1 < firsts.len() { firsts[r + 1] } else { names.len() }
+        v.row("chips$r", ui.Box { gap: u }) { mut v =>
+            for ix in firsts[r]..to { draw(mut v, ix) }
+        }
+    }
+}
+
+priv fn singer_cards(mut v: ui.View<Msg>, s: App, who: Vec<library.Member>, chosen: str, wide: f32) {
+    let l = s.look
+    let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
+    let per = std.f32.max(std.f32.min(std.f32.floor((wide + u) / (SINGER_CARD + u)), 3.0), 1.0)
+    let card = std.f32.floor((wide - u * (per - 1.0)) / per)
+    let per = per.to_u64()
+    let high = l.font(.Label, "").line_height + l.font(.Small, "").line_height + m * 2.0
+    let row_count = (who.len() + per - 1) / per
+    for r in 0..row_count {
+        v.row("singers$r", ui.Box { gap: u }) { mut v =>
+            for ix in r * per..std.num.min((r + 1) * per, who.len()) {
+                let one = who[ix]
+                let on = one.name == chosen
+                let line = s.voice_line(one)
+                let inner = std.f32.max(card - m * 2.0 - 2.0, 1.0)
+                let shape = Shape { w: .Fixed(card), h: high, fill: .Some(l.p.panel), hover: .Some(l.p.raised), edge: .Some(if on { l.p.accent_text } else { l.p.line }), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(m + 1.0, 0.0), align: .Center, justify: .Start }
+                press_box(mut v, s, .MakingSinger { ix }, "singer$ix", if line.is_empty() { one.name } else { "${one.name}, $line" }, "", shape) { mut v =>
+                    v.col("words", ui.Box { w: .Fixed(inner) }) { mut v =>
+                        let _ = write_cut(mut v, "name", one.name, l.font(.Label, one.name), l.p.text, inner)
+                        if !line.is_empty() { let _ = write_cut(mut v, "voice", line, l.font(.Small, line), l.p.accent_text, inner) }
+                    }
+                }
+                v.describe_radio(on)
+            }
+        }
+    }
+}
+
+priv fn mood_text(mood: Mood) -> Text {
+    match mood { .Dreamy => .MoodDreamy, .Uplifting => .MoodUplifting, .Dark => .MoodDark, .Calm => .MoodCalm, .Wild => .MoodWild }
+}
+
+// A button at each end, and on a phone one above the other with the main one first.
+priv fn two_ends(mut v: ui.View<Msg>, s: App, wide: f32, left: (Spot, Text), right: (Spot, Text)) {
+    let u = s.look.d.space.s.to_f32()
+    if s.is_phone() {
+        v.col("buttons", ui.Box { gap: u }) { mut v =>
+            button_sized(mut v, s, right.0, "main", s.say(right.1), true, wide)
+            button_sized(mut v, s, left.0, "other", s.say(left.1), false, wide)
+        }
+        return
+    }
+    v.row("buttons", ui.Box { w: .Fixed(wide), gap: u }) { mut v =>
+        button(mut v, s, left.0, "other", s.say(left.1), false)
+        v.spacer("room", .Fill, .Hug)
+        button(mut v, s, right.0, "main", s.say(right.1), true)
+    }
+}
+
+priv fn words_page(mut v: ui.View<Msg>, s: App, m: u64, band: Band) {
+    let l = s.look
+    let (content, left, right) = s.making_widths()
+    let form = s.makings[m]
+    header(mut v, s, content, band.name, s.say(.WordsTitle), s.say(.WordsLine), .None)
+    if left < content {
+        v.row("columns", ui.Box { gap: l.d.space.xl.to_f32() }) { mut v =>
+            v.col("left", ui.Box { w: .Fixed(left), gap: l.d.space.m.to_f32() }) { mut v => words_left(mut v, s, form, left) }
+            v.col("right", ui.Box { w: .Fixed(right), gap: l.d.space.m.to_f32() }) { mut v => words_right(mut v, s, form, right) }
+        }
+    } else {
+        v.col("left", ui.Box { w: .Fixed(left), gap: l.d.space.m.to_f32() }) { mut v => words_left(mut v, s, form, left) }
+        v.col("right", ui.Box { w: .Fixed(right), gap: l.d.space.m.to_f32() }) { mut v => words_right(mut v, s, form, right) }
+    }
+    two_ends(mut v, s, content, (.MakingBack, .BackStep), (.MakingSave, .SaveDraft))
+}
+
+priv fn words_left(mut v: ui.View<Msg>, s: App, form: Making, wide: f32) {
+    let u = s.look.d.space.s.to_f32()
+    v.col("title", ui.Box { gap: u }) { mut v =>
+        part_label(mut v, s, .TitleName)
+        line_field(mut v, s, .MakingTitle, form.title, false, .SongNameHint, .TitleName, wide)
+    }
+    if form.writes == .Nobody {
+        write(mut v, s, "instrumental", s.say(.InstrumentalLine), .Text, s.look.p.quiet)
+        return
+    }
+    v.col("lyrics", ui.Box { gap: u }) { mut v =>
+        part_label(mut v, s, .LyricsLabel)
+        tall_field(mut v, s, .MakingLyrics, form.lyrics, .LyricsHint, .LyricsLabel, if s.is_phone() { 8 } else { 12 })
+    }
+}
+
+priv fn words_right(mut v: ui.View<Msg>, s: App, form: Making, wide: f32) {
+    let u = s.look.d.space.s.to_f32()
+    v.col("style", ui.Box { gap: u }) { mut v =>
+        part_label(mut v, s, .StyleLabel)
+        long_field(mut v, s, .MakingStyle, form.style, .StyleHint, .StyleLabel)
+    }
+    v.col("avoid", ui.Box { gap: u }) { mut v =>
+        part_label(mut v, s, .StayAway)
+        line_field(mut v, s, .MakingAvoid, form.avoid, true, .StayAwayHint, .StayAway, wide)
+    }
+}
+
+// The field for the title or, with `avoid`, for what to stay away from.
+priv fn line_field(mut v: ui.View<Msg>, s: App, spot: Spot, field: ui.TextField, avoid: bool, hint: Text, name: Text, wide: f32) {
+    let l = s.look
+    let high = l.d.control_height.to_f32()
+    let empty = field.value.is_empty()
+    v.stack("field", ui.Box { h: .Fixed(high) }) { mut v =>
+        v.rect("back", ui.Box { h: .Fill, style: v.style(field_style(s, spot, false)) })
+        v.decorative()
+        focus_ring(mut v, s, spot, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
+        let text = v.style(ui.Style { font: l.font(.Text, field.value), color: .Some(ink(if empty { l.p.quiet } else { l.p.text })), caret_ink: .Some(ink(l.p.text)), pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+        v.text_field("input", s.say(hint), field, ui.FieldSpec { w: .Fixed(wide), h: .Fixed(high), font: .Some(l.font(.Text, field.value)), style: text }, |move change| Msg.MakingTyped { avoid, change })
+        v.describe_label(s.say(name))
+        mark(mut v, v.last_id(), spot, "")
+    }
+}
+
+/// "Songs" on the page of a band, with "Create music", and below it the drafts to go on with.
+pub fn songs_head(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let u = l.d.space.s.to_f32()
+    let make = s.say(.CreateMusic)
+    if s.is_phone() {
+        write(mut v, s, "songs", s.say(.Songs), .Title, l.p.text)
+        v.describe_heading()
+        button_sized(mut v, s, .MakeMusic, "make music", make, true, wide)
+    } else {
+        v.row("songs head", ui.Box { w: .Fixed(wide), align: .Center }) { mut v =>
+            write(mut v, s, "songs", s.say(.Songs), .Title, l.p.text)
+            v.describe_heading()
+            v.spacer("room", .Fill, .Hug)
+            button(mut v, s, .MakeMusic, "make music", make, true)
+        }
+    }
+    let drafted = s.drafted_songs()
+    if drafted.is_empty() { return }
+    let .Some(b) = s.nav_band() else { return }
+    v.col("drafts", ui.Box { gap: u }) { mut v =>
+        for ix in 0..drafted.len() {
+            let song = s.bands[b].songs[drafted[ix]]
+            let text = s.language.fill(.ContinueDraft, "title", s.song_title(song.title))
+            button_sized(mut v, s, .ContinueDraft { ix }, "draft$ix", text, false, std.f32.min(wide, TEXT_WIDE))
+        }
+    }
+}
+
+/// The question before what was typed about a song is thrown away.
+pub fn leave_draft_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    dialog_head(mut v, s, s.say(.LeaveDraftTitle), s.say(.LeaveDraftLine), wide, pad)
+    two_buttons(mut v, s, s.say(.KeepEditing), s.say(.Discard), pad)
+}

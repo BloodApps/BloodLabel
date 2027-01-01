@@ -21,6 +21,8 @@ pub enum Page {
     /// The form of a release of a band, see releases.blood. `release` is its folder, empty for a
     /// new one.
     Release { band: str, release: str },
+    /// "Create music", see making.blood. `song` is the folder of the draft, empty for a new one.
+    Making { band: str, song: str },
     /// Every song of the label.
     Songs,
     /// What was deleted.
@@ -71,6 +73,8 @@ pub enum Dialog {
     Moments,
     /// Asks before the changes to a release are thrown away.
     LeaveRelease,
+    /// Asks before what was typed about a draft is thrown away.
+    LeaveDraft,
     /// How the sign-in at Google goes, see `App.drive`.
     DriveSignIn,
 }
@@ -239,6 +243,8 @@ pub enum Msg {
     RosterFilter { action: controls.FilterAction },
     /// Typing the title of a release, or with `planned` its date.
     ReleaseTyped { planned: bool, change: ui.FieldChange },
+    /// Typing in the title of a draft or, with `avoid`, in what it stays away from.
+    MakingTyped { avoid: bool, change: ui.FieldChange },
     /// Moving and removing the songs of a release.
     Reorder { action: controls.OrderAction },
     /// The menu that adds a song to a release.
@@ -332,6 +338,8 @@ pub struct App {
     /// What the trash holds, and whether it was read since its page was opened.
     /// The forms of releases that were opened and not saved or cancelled.
     pub drafts: Vec<ReleaseDraft> = []
+    /// The forms of "Create music" that are filled, see making.blood.
+    pub makings: Vec<Making> = []
     /// The row of a release that is dragged, and where it would land.
     pub dragged: Option<controls.Dragged> = .None
     /// The menu that adds a song to a release is open, and where its button is.
@@ -793,20 +801,23 @@ pub fn App.close_dialog(mut s: App) {
 pub fn App.may_close(mut s: App) -> bool {
     // Whoever closes the window wants no restart, see `App.restart`.
     s.restarting = false
-    let .Some(dialog) = s.dialog else { return s.releases_may_go() }
-    // The question about a release is already open.
-    if dialog == .LeaveRelease { s.closing = true; return false }
+    let .Some(dialog) = s.dialog else { return s.pages_may_go() }
+    // The question about a release or a draft is already open.
+    if dialog == .LeaveRelease || dialog == .LeaveDraft { s.closing = true; return false }
     let form: Dialog = if dialog == .Discard { s.discarding } else { dialog }
     let (saving, untouched) = match form {
         .NewBand => (s.draft.saving, s.draft.is_untouched()),
         .Member => (s.member.saving, s.member.is_untouched()),
-        _ => return s.releases_may_go(),
+        _ => return s.pages_may_go(),
     }
-    if !saving && untouched { return s.releases_may_go() }
+    if !saving && untouched { return s.pages_may_go() }
     s.closing = true
     if dialog != .Discard { s.leave_form() }
     false
 }
+
+// Whether the pages with a form let the window close.
+priv fn App.pages_may_go(mut s: App) -> bool { s.releases_may_go() && s.makings_may_go() }
 
 // Whether no release has changes. If one has, its form shows with the question.
 priv fn App.releases_may_go(mut s: App) -> bool {
@@ -846,6 +857,7 @@ pub fn App.edit_long(mut s: App, field: Spot, move edit: AreaEdit) {
         .Story => if !s.member.saving { let _ = s.member.story.edit(move edit) },
         .VoiceText => if !s.member.saving { if s.member.voice.edit(move edit) { s.member.voiced = true } },
         .MainStyle => if !s.draft.saving { let _ = s.draft.main_style.edit(move edit) },
+        .MakingIdea | .MakingLyrics | .MakingStyle => s.edit_making(field, move edit),
         _ => if !s.draft.saving { let _ = s.draft.about.edit(move edit) },
     }
 }
@@ -914,7 +926,7 @@ fn App.band_saved(mut s: App, was: str, move band: Band) {
         }
     }
     s.bands.sort_by_key(|b| std.text.lower(b.name))
-    if folder != was { s.move_drafts(was, folder) }
+    if folder != was { s.move_drafts(was, folder); s.move_makings(was, folder) }
     if s.page is .Band { folder: shown } && shown == was {
         s.page = .Band { folder: folder.clone() }
         if s.open_band() is .Some(ix) { s.last_band = ix }
@@ -961,6 +973,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.was_read()
             s.bands = move bands
             s.tidy_drafts()
+            s.tidy_makings()
             s.forget_gone_band()
             s.tidy_loads()
             s.leave_gone_stops()
@@ -1104,8 +1117,9 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.drop_menu()
             s.filter = Filter {}
             s.roster_search = ""
-            if s.page is .Band { folder: _ } || s.page is .Release { band: _, release: _ } { s.show(.Roster) }
+            if s.page is .Band { folder: _ } || s.page is .Release { band: _, release: _ } || s.page is .Making { band: _, song: _ } { s.show(.Roster) }
             s.drafts = []
+            s.makings = []
             // The buttons of the page for a missing folder are gone with it.
             if s.has_lost_folder() { s.go_to(.Roster) }
             s.read()
@@ -1127,6 +1141,9 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .LogoNotSaved { unreadable } => { let _ = s.notify(.Bad, s.say(if unreadable { .LogoUnreadable } else { .LogoNotSaved })) },
         .ReleaseSaved { was, title, band } => s.release_saved(was, title, move band),
         .ReleaseNotSaved => s.release_not_saved(),
+        .DraftOpened { band, song, sketch } => s.draft_opened(band, song, sketch),
+        .DraftSaved { was, song, sketch, band } => s.draft_saved(was, song, sketch, move band),
+        .DraftNotSaved { band, was, made } => s.draft_not_saved(band, was, made),
         .Copied { band } => s.band_copied(move band),
         .NotCopied => { let _ = s.notify(.Bad, s.say(.NotCopied)) },
         .NotSigned => {
@@ -1347,6 +1364,7 @@ priv fn App.done(mut s: App) {
         .Some(.DropBand) => s.drop_band(),
         .Some(.Purge) | .Some(.EmptyTrash) => s.purge(),
         .Some(.LeaveRelease) => s.discard_release(),
+        .Some(.LeaveDraft) => s.discard_making(),
         .Some(.DriveSignIn) => s.take_drive_sign_in(if s.drive.step is .Some(.Failed { problem: _ }) { .Retry } else { .Close }),
         .Some(.FilePath) => match typed_folder(s.path.value, s.home) {
             .Some(file) => {
@@ -1388,7 +1406,7 @@ priv fn App.cancel(mut s: App) {
         .Some(.DropBand) | .Some(.Licences) => s.close_dialog(),
         .Some(.Moments) => { s.moments = .None; s.close_dialog() }
         .Some(.Purge) | .Some(.EmptyTrash) => { s.doomed = []; s.close_dialog() }
-        .Some(.LeaveRelease) => { s.closing = false; s.close_dialog() }
+        .Some(.LeaveRelease) | .Some(.LeaveDraft) => { s.closing = false; s.close_dialog() }
         .Some(.DriveSignIn) => s.leave_drive_sign_in(),
         _ => (),
     }
@@ -1405,6 +1423,7 @@ priv fn App.act(mut s: App, spot: Spot) {
             if s.page is .Trash { s.show(.Settings); s.go_to(.Trash) }
             // From a release to its band. The form keeps what was typed.
             else if s.page is .Release { band, release: _ } { s.show(.Band { folder: band.clone() }); s.go_to(.ReleaseNew) }
+            else if s.page is .Making { band, song: _ } { s.show(.Band { folder: band.clone() }); s.go_to(.MakeMusic) }
             else { s.go_home() }
         },
         .ReleaseNew => if s.dialog is .None { s.new_release() },
@@ -1418,6 +1437,15 @@ priv fn App.act(mut s: App, spot: Spot) {
         .ReleaseDelete => s.delete_release(),
         .ReleaseCancel => s.cancel_release(),
         .ReleaseSave => if s.dialog is .None { s.save_release() },
+        .MakeMusic => if s.dialog is .None { s.new_music() },
+        .ContinueDraft { ix } => if s.dialog is .None { s.continue_draft(ix) },
+        .MakingMood { ix } => s.choose_mood(ix),
+        .MakingSinger { ix } => s.choose_singer(ix),
+        .MakingWrites { ix } => s.choose_writes(ix),
+        .MakingGo => if s.dialog is .None { s.make_words() },
+        .MakingCancel => if s.dialog is .None { s.cancel_making() },
+        .MakingBack => if s.dialog is .None { s.back_to_idea() },
+        .MakingSave => if s.dialog is .None { s.save_draft() },
         .Trash => if !s.setup && s.dialog is .None { s.show_trash() },
         .SongAdd { ix } => if s.dialog is .None { s.add_version(ix) },
         .DropBand => s.ask_drop(),
@@ -1588,6 +1616,9 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             // Arrows choose only what is not on: a second choice would take it off again.
             if (next is .Role { ix: _ } || next is .Sex { ix: _ } || next is .ToneChip { ix: _ }) && !s.member_chips().contains(next) { s.act(next) }
             if next is .ThemeCard { ix: _ } || next is .Mode { ix: _ } || next is .ReleaseKind { ix: _ } { s.act(next) }
+            if next is .MakingSinger { ix: _ } || next is .MakingWrites { ix: _ } { s.act(next) }
+            // A second choice of a mood would take it off again.
+            if next is .MakingMood { ix } && !s.has_mood(ix) { s.act(next) }
             if next is .Choice { ix } && s.pen.way != ix { s.act(next) }
             if next is .Format { ix: _ } { s.act(next) }
             s.go_to(next)
@@ -1648,6 +1679,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Formats { action } => s.take_format(action),
         .SongTitle { ix, change } => s.type_title(ix, move change),
         .ReleaseTyped { planned, change } => s.type_release(planned, move change),
+        .MakingTyped { avoid, change } => s.type_making(avoid, move change),
         .Reorder { action } => s.take_order(action),
         .SongMenu { action } => s.take_song_menu(action),
         .BandMenu { action } => if s.dialog is .Some(.SunoLink) { s.take_link_bands(action) } else { s.take_band_menu(action) },

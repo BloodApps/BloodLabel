@@ -84,6 +84,28 @@ pub fn Song.set_suno_waiting(mut song: Song, ids: Vec<str>) {
     set_setting(mut song, "suno_waiting", list)
 }
 
+/// The text at `key` of the settings, or "" if there is none or it is no text.
+pub fn Song.setting(song: Song, key: str) -> str {
+    if song.settings.get_view(key) is .Some(value) && value.as_str() is .Some(text) { text.clone() } else { "" }
+}
+
+/// Whether the settings hold `true` at `key`.
+pub fn Song.setting_on(song: Song, key: str) -> bool {
+    song.settings.get_view(key) is .Some(value) && value.encode() == "true"
+}
+
+/// Puts the text `value` at `key` of the settings, and takes the key away with "". The other keys
+/// stay. Save the song afterwards.
+pub fn Song.set_setting_text(mut song: Song, key: str, value: str) {
+    set_setting(mut song, key, if value.is_empty() { .None } else { .Some(std.json.encode(value)) })
+}
+
+/// Puts `true` at `key` of the settings, and takes the key away with `false`. Save the song
+/// afterwards.
+pub fn Song.set_setting_on(mut song: Song, key: str, on: bool) {
+    set_setting(mut song, key, if on { .Some("true") } else { .None })
+}
+
 /// What Suno said when it could not make the version `id`, or `.None` if it did not fail.
 pub fn Song.suno_failed(song: Song, id: str) -> Option<str> {
     let failed = song.settings.get_view("suno_failed")?

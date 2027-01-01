@@ -1,0 +1,206 @@
+/// "Create music" up to the words and sound, with a keyboard and a mouse, and what gets to the
+/// disk. The harness is that of keys_tests.blood and releases_tests.blood.
+namespace app
+
+// A label in memory with a band of two members, read by the app, on the page of that band.
+priv fn a_band() -> App needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, library.Error } {
+    let lib = library.Library.create("/l")?
+    let _ = lib.create_artist(library.Artist { name: "Copper Lanterns", kind: .Band, main_style: "slow folk pop", members: [library.Member { name: "Mira", tone: .Some(.Airy), vocals: .Some(.Female) }, library.Member { name: "Kit", tone: .Some(.Deep) }] })?
+    let s = App.new(.English, "/l", "", true, 0)
+    disk_work(mut s)
+    s.show(.Band { folder: s.bands[0].folder.clone() })
+    s
+}
+
+// Does what the app asked of the disk, until it asks for nothing more.
+priv fn disk_work(mut s: App) needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    for _turn in 0..5u64 {
+        if s.jobs.is_empty() { return }
+        for job in move std.mem.replace(mut s.jobs, []) { s.answer(perform(move job)) }
+    }
+}
+
+// The open page, drawn.
+priv fn shown_page(mut s: App) -> Desk {
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d
+}
+
+// The only song of the only artist, as it is on the disk.
+priv fn only_song() -> library.Entry<library.Song> needs { std.sys.Fs } fails { std.sys.IoError, library.Error } {
+    let lib = library.Library.open("/l")?
+    let artist = lib.artists()?.entries[0].clone()
+    let songs = lib.songs(artist)?
+    assert songs.entries.len() == 1
+    songs.entries[0].clone()
+}
+
+priv fn only_lyrics() -> str needs { std.sys.Fs } fails { std.sys.IoError, library.Error } {
+    let lib = library.Library.open("/l")?
+    let text = lib.lyrics(only_song()?)?.text.clone()
+    text
+}
+
+// A draft with an idea, saved, and the words and sound open.
+priv fn with_idea() -> App needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, library.Error } {
+    let s = a_band()?
+    say(mut s, .Press { spot: .MakeMusic })
+    say(mut s, .Edit { field: .MakingIdea, edit: .Put { text: "The last ferry" } })
+    say(mut s, .Press { spot: .MakingGo })
+    disk_work(mut s)
+    assert s.makings[0].words
+    s
+}
+
+test "an idea becomes a draft, with the keyboard and the mouse" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = a_band()?
+        let d = shown_page(mut s)
+        d.click(mut s, .MakeMusic)
+        assert s.page is .Making { band: _, song: _ }
+        assert s.focus == .MakingIdea
+        assert s.makings[0].singer == "Mira" && s.makings[0].style.text() == "slow folk pop"
+        // Without an idea it does not go on, and no folder is made.
+        d.click(mut s, .MakingGo)
+        assert s.jobs.is_empty() && s.makings[0].idea_missing && s.focus == .MakingIdea
+        d.send(mut s, .Commit { text: "The last ferry" })
+        assert s.makings[0].idea.text() == "The last ferry" && !s.makings[0].idea_missing
+        d.key(mut s, .Tab)
+        assert s.focus == .MakingMood { ix: 0 }
+        d.key(mut s, .Right)
+        assert s.makings[0].mood == .Some(.Uplifting)
+        d.click(mut s, .MakingMood { ix: 2 })
+        assert s.makings[0].mood == .Some(.Dark)
+        d.click(mut s, .MakingSinger { ix: 1 })
+        assert s.makings[0].singer == "Kit"
+        d.click(mut s, .MakingSinger { ix: 0 })
+        d.click(mut s, .MakingWrites { ix: 1 })
+        d.click(mut s, .MakingGo)
+        disk_work(mut s)
+        d.turn(mut s)
+        assert s.makings[0].words && s.focus == .MakingTitle
+        let song = only_song()?
+        assert song.value.idea == "The last ferry" && song.value.style == "slow folk pop" && song.value.state == .Draft
+        assert song.value.setting("mood") == "dark" && song.value.setting("singer") == "Mira"
+        assert song.value.setting("vocal_gender") == "female" && song.value.setting("lyrics_by") == "me"
+        assert !song.value.setting_on("instrumental")
+
+        d.send(mut s, .Commit { text: "Last Ferry" })
+        d.click(mut s, .MakingLyrics)
+        d.send(mut s, .Commit { text: "The harbour lights go one by one" })
+        d.click(mut s, .MakingAvoid)
+        d.send(mut s, .Commit { text: "screaming" })
+        d.click(mut s, .MakingSave)
+        disk_work(mut s)
+        d.turn(mut s)
+        assert s.page is .Band { folder: _ } && s.makings.is_empty() && s.focus == .MakeMusic
+        assert s.notes.any(|n| n.text == "Last Ferry is saved as a draft.")
+        let saved = only_song()?
+        assert saved.value.title == "Last Ferry" && saved.value.setting("negative_style") == "screaming"
+        // The folder follows the title.
+        assert saved.folder().ends_with("Last Ferry")
+        assert only_lyrics()? == "The harbour lights go one by one"
+        assert s.drafted_songs().len() == 1
+    }
+}
+
+test "a draft opens again as it was left, and Back saves" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = with_idea()?
+        say(mut s, .Edit { field: .MakingLyrics, edit: .Put { text: "[Verse 1]\nOne by one" } })
+        say(mut s, .Press { spot: .MakingSave })
+        disk_work(mut s)
+        assert s.makings.is_empty()
+        // Settings that the pages do not know stay.
+        let lib = library.Library.open("/l")?
+        let song = only_song()?
+        song.value.set_setting_text("kept", "yes")
+        lib.save(mut song)?
+        s.read_again()
+        disk_work(mut s)
+        let d = shown_page(mut s)
+        d.click(mut s, .ContinueDraft { ix: 0 })
+        disk_work(mut s)
+        d.turn(mut s)
+        assert s.page is .Making { band: _, song: _ }
+        assert s.makings[0].idea.text() == "The last ferry" && s.makings[0].lyrics.text() == "[Verse 1]\nOne by one"
+        assert s.makings[0].singer == "Mira" && !s.makings[0].words && !s.makings[0].is_touched()
+        // Nothing changed, so going on writes nothing.
+        d.click(mut s, .MakingGo)
+        assert s.jobs.is_empty() && s.makings[0].words
+        d.turn(mut s)
+        d.send(mut s, .Commit { text: "Ferry" })
+        d.click(mut s, .MakingBack)
+        disk_work(mut s)
+        assert !s.makings[0].words
+        let saved = only_song()?
+        assert saved.value.title == "Ferry" && saved.value.setting("kept") == "yes"
+        assert only_lyrics()? == "[Verse 1]\nOne by one"
+    }
+}
+
+test "an instrumental has no singer and no field for lyrics" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = a_band()?
+        say(mut s, .Press { spot: .MakeMusic })
+        say(mut s, .Edit { field: .MakingIdea, edit: .Put { text: "Rain on a tin roof" } })
+        say(mut s, .Press { spot: .MakingWrites { ix: 2 } })
+        let d = shown_page(mut s)
+        assert s.id_of(.MakingSinger { ix: 0 }) is .None
+        d.click(mut s, .MakingGo)
+        disk_work(mut s)
+        d.turn(mut s)
+        assert s.makings[0].words && s.id_of(.MakingLyrics) is .None
+        let song = only_song()?
+        assert song.value.setting_on("instrumental") && song.value.setting("singer") == "" && song.value.setting("vocal_gender") == ""
+        // A second step after that still fits what is on the disk.
+        s.makings[0].title.set("Tin Roof")
+        say(mut s, .Press { spot: .MakingSave })
+        disk_work(mut s)
+        assert s.makings.is_empty() && only_song()?.value.title == "Tin Roof"
+    }
+}
+
+test "Cancel asks before text is lost, and closing the window saves" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = a_band()?
+        say(mut s, .Press { spot: .MakeMusic })
+        // Nothing typed: nothing to ask about.
+        say(mut s, .Press { spot: .MakingCancel })
+        assert s.page is .Band { folder: _ } && s.makings.is_empty()
+        say(mut s, .Press { spot: .MakeMusic })
+        say(mut s, .Edit { field: .MakingIdea, edit: .Put { text: "Night train" } })
+        // The form stays while another page is looked at.
+        let band = s.bands[0].folder.clone()
+        s.show(.Settings)
+        s.show(.Band { folder: band })
+        say(mut s, .Press { spot: .MakeMusic })
+        assert s.makings.len() == 1 && s.makings[0].idea.text() == "Night train"
+        say(mut s, .Press { spot: .MakingCancel })
+        assert s.dialog == .Some(.LeaveDraft)
+        say(mut s, .Press { spot: .Cancel })
+        assert s.dialog is .None && s.makings.len() == 1
+        assert !s.may_close()
+        assert s.closing_asked() && !s.gone
+        disk_work(mut s)
+        assert s.gone
+        assert only_song()?.value.idea == "Night train"
+    }
+}
+
+test "a draft that was changed outside the app is not written over" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = with_idea()?
+        let lib = library.Library.open("/l")?
+        let song = only_song()?
+        song.value.idea = "Somebody else's idea"
+        lib.save(mut song)?
+        s.makings[0].title.set("Mine")
+        say(mut s, .Press { spot: .MakingSave })
+        disk_work(mut s)
+        assert s.page is .Making { band: _, song: _ } && !s.makings[0].saving
+        assert s.notes.any(|n| n.text == "The draft could not be saved.")
+        assert only_song()?.value.idea == "Somebody else's idea" && only_song()?.value.title == ""
+    }
+}

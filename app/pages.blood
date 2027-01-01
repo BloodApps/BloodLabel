@@ -9,11 +9,11 @@ pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
     let l = s.look
     let pad = s.page_pad()
     let inner = std.f32.max(wide - pad * 2.0, 1.0)
-    let key = match s.page { .Roster => "roster", .Songs => "songs", .Settings => "settings", .Trash => "trash", .Band { folder } => "band $folder", .Release { band, release } => "release $band $release" }
+    let key = match s.page { .Roster => "roster", .Songs => "songs", .Settings => "settings", .Trash => "trash", .Band { folder } => "band $folder", .Release { band, release } => "release $band $release", .Making { band, song: _ } => "making $band" }
     v.scroll(key, ui.Box { h: .Fill, style: v.style(s.page_comes()) }) { mut v =>
         mark(mut v, v.scope_id(), .PageScroll, "")
         // On a very wide screen the page stands in the middle, not against the side bar.
-        let form = s.page is .Settings || s.page is .Release { band: _, release: _ } || !(s.label is .Ready)
+        let form = s.page is .Settings || s.page is .Release { band: _, release: _ } || s.page is .Making { band: _, song: _ } || !(s.label is .Ready)
         let column = std.f32.min(wide, (if form { FORM_WIDE } else { CARDS_WIDE }) + pad * 2.0)
         v.row("across", ui.Box { w: .Fill, justify: .Center }) { mut v =>
             v.col("page", ui.Box { w: .Fixed(column), pad: ui.Insets.all(pad), gap: l.d.space.l.to_f32() }) { mut v =>
@@ -23,7 +23,7 @@ pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
                     _ => match s.label {
                         .Reading { since_ns } => reading(mut v, s, since_ns),
                         .Missing | .Broken => lost_folder(mut v, s, std.f32.min(inner, FORM_WIDE)),
-                        .Ready => if s.page is .Release { band: _, release: _ } { release_page(mut v, s, std.f32.min(inner, FORM_WIDE)) } else { match s.open_band() {
+                        .Ready => if s.page is .Release { band: _, release: _ } { release_page(mut v, s, std.f32.min(inner, FORM_WIDE)) } else if s.page is .Making { band: _, song: _ } { making_page(mut v, s) } else { match s.open_band() {
                             .Some(ix) => band_page(mut v, s, s.bands[ix], std.f32.min(inner, CARDS_WIDE)),
                             .None => if s.page is .Trash { trash_page(mut v, s, std.f32.min(inner, CARDS_WIDE)) } else if s.page is .Songs { phone_songs(mut v, s, inner) } else { roster(mut v, s, std.f32.min(inner, CARDS_WIDE)) },
                         } }
@@ -352,9 +352,7 @@ priv fn band_page(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
     }
     if !b.solo { lineup(mut v, s, b, wide) }
     releases_section(mut v, s, b, wide)
-    write(mut v, s, "songs", s.say(.Songs), .Title, l.p.text)
-    v.describe_heading()
-    // #10 adds "Create music" here, and a card per song.
+    songs_head(mut v, s, wide)
     if b.songs.is_empty() && s.suno is .SignedIn { kept: _ } {
         write(mut v, s, "no songs yet", s.say(.NoSongs), .Text, l.p.quiet)
     } else if b.songs.is_empty() {
