@@ -267,7 +267,7 @@ The button at the start of a row says what can be done with the sound:
 - **A file that came but cannot be saved** is kept beside the song and saved at the next try, without asking Suno again. The same goes for a file whose version is in the trash by then.
 - **Other reasons for a failed download** have their own line: not signed in, no credit left, not in the plan, Suno busy, the song is not at Suno, the file cannot be saved, and "Try again" for the rest.
 - **A sound that was deleted by hand** is noticed when All songs is opened, at the next start, or when playing it fails. Then the row offers the download again.
-- **Keyboard:** the list has the Tab stops of the row that has the keyboard: its button, the keeping of a version or the heart of a song ("Like" / "Liken"), the fold (below), its format (if that is a button), its link and its bin. Up and Down stay in the same column, past rows that have nothing there. The menu of formats starts on the format in use, Up and Down move in it, and Escape closes it. When the row with the keyboard leaves the list, for example with "Sound missing" on and its download done, the keyboard goes to that switch and not to the next song.
+- **Keyboard:** the list has the Tab stops of the row that has the keyboard: its button, the keeping of a version or the heart of a song ("Like" / "Liken"), its comments (below), the fold (below), its format (if that is a button), its link and its bin. Up and Down stay in the same column, past rows that have nothing there. The menu of formats starts on the format in use, Up and Down move in it, and Escape closes it. When the row with the keyboard leaves the list, for example with "Sound missing" on and its download done, the keyboard goes to that switch and not to the next song.
 
 ### Versions of a song
 
@@ -281,6 +281,17 @@ A song can have several versions, for example the two that Suno makes from one p
 - **Below the versions:** "Add a version" / "Version hinzufügen" and "Suno link" / "Suno-Link" (see Links to Suno). "Add a version" opens the file dialog. Each file becomes a version of this song, at most 100 at a time. A file that a song of the label holds already as its own file is named with the reason. One message names up to three refused files and counts the others.
 - **One download at a time** for each song: pressing download on another of its rows says to wait.
 - **Keyboard:** the fold and the button that keeps a version are Tab stops of their row, between its button and its format. The two buttons below the versions are a row of their own for Up and Down, with a Tab stop each.
+
+### Comments at moments
+
+A moment of a song can be marked with a comment. A comment belongs to one version, because two versions of a song are two recordings.
+
+- **Bubble:** the row of a song and of a version has a speech bubble, "Comments" / "Kommentare", with the number of comments once there are some. It is there for every song that has a version, also while its sound is missing. The bubble in the row of a song is about the version that is in the player, else the kept one, else the newest.
+- **Dialog** (700 wide) "Comments" / "Kommentare", with the song and the letter of the version: the comments in the order of their moments, each with its time, its text (at most two lines), "Edit" / "Ändern" and a bin. Below them the fields "Time" / "Zeit" and "Comment" / "Kommentar", then [Close] [Add] / [Schliessen] [Hinzufügen]. Only this list scrolls.
+- **Time:** filled in with the moment that is playing, else 0:00, and can be typed as `83`, `1:23` or `1:02:03`. Anything else gets the line "Write the time like 1:23." / "Schreib die Zeit wie 1:23.".
+- **Play:** the time of a comment is a button, "Play from {t}" / "Ab {t} abspielen". It starts the version there, or jumps there if it is in the player. Without sound nothing happens.
+- **Edit** puts a comment back into the two fields, and [Add] becomes [Save] / [Speichern]. The bin removes it at once.
+- **Enter** in a field adds or saves. Escape and [Close] leave the dialog.
 
 ### Links to Suno
 

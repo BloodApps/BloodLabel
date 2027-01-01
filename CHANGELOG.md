@@ -7,6 +7,7 @@ The first version that installs like any other program.
 ### Added
 
 - Songs can be liked with the heart in their row, and the list of songs can show the liked ones only.
+- A moment of a song can be marked with a comment. The speech bubble in the row of a song or a version opens its comments; pressing the time of one plays the song from there.
 - The badge of a band can have its own colour: one of seven, or any other one typed as `#rrggbb`.
 - Singles, EPs and albums: the page of a band lists its releases, and a form puts the songs in order, by dragging or with the keyboard. A deleted release goes to the trash, and its songs stay.
 
@@ -20,6 +21,7 @@ The first version that installs like any other program.
 - On a computer BloodLabel draws its own window bar instead of the title bar of the system: the side bar reaches the top of the window with the name of the app, and the window buttons are at the top right. On macOS the buttons of the system stay.
 - The name of the app stands beside its logo, a record with a drop.
 - Every version of a song keeps its own sound file, so choosing another version removes nothing and needs no new download. New versions from your own files get a random id. A library from before opens as it is.
+- Menus come out of their button and fade away again, and switches and lists move with the times of the theme. With less motion, everything changes at once.
 - BloodLabel is built with Blood 0.0.30. A notch of the mouse wheel scrolls further than before, and smoothly. On Linux with Wayland the window follows fractional scaling.
 - BloodTheme 0.2.1: cards cast a shadow and fade in, their buttons are pills, a highlight glides through menus, and the player bar is a card like the others.
 - The player bar is BloodTheme's music player. Play, pause, seeking, the states and the languages work as before.

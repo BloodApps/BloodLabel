@@ -69,6 +69,15 @@ pub enum Spot {
     SongKeep { ix: u64 },
     /// The heart of the row of a song.
     SongLike { ix: u64 },
+    /// The speech bubble of a row.
+    SongComments { ix: u64 },
+    /// In the dialog of the comments: the time of one, which plays from there, and its buttons.
+    MomentPlay { ix: u64 },
+    MomentEdit { ix: u64 },
+    MomentRemove { ix: u64 },
+    /// Its fields.
+    MomentTime,
+    MomentText,
     /// The button below the versions that adds one.
     SongAdd { ix: u64 },
     // The button of a band page that drops the band, and the trash.
@@ -226,6 +235,7 @@ pub fn Spot.place(spot: Spot) -> Option<u64> {
         .SongFold { ix } => .Some(ix),
         .SongKeep { ix } => .Some(ix),
         .SongLike { ix } => .Some(ix),
+        .SongComments { ix } => .Some(ix),
         .SongAdd { ix } => .Some(ix),
         .SongAddLink { ix } => .Some(ix),
         .TrashRestore { ix } => .Some(ix),
@@ -260,6 +270,7 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
         .SongFold { ix: _ } => .SongFold { ix },
         .SongKeep { ix: _ } => .SongKeep { ix },
         .SongLike { ix: _ } => .SongLike { ix },
+        .SongComments { ix: _ } => .SongComments { ix },
         .SongAdd { ix: _ } => .SongAdd { ix },
         .SongAddLink { ix: _ } => .SongAddLink { ix },
         .TrashRestore { ix: _ } => .TrashRestore { ix },
@@ -278,18 +289,18 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
 pub fn Spot.same_stop(a: Spot, b: Spot) -> bool { a.neighbour(0) == b.neighbour(0) }
 
 /// Whether the part is a field for typing, which always shows its focus.
-pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .GenreName || spot is .ColourName || spot is .MainStyle || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } || spot is .LinkField || spot is .LinkTitle || spot is .ReleaseTitle || spot is .ReleasePlanned }
+pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .GenreName || spot is .ColourName || spot is .MainStyle || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } || spot is .LinkField || spot is .LinkTitle || spot is .MomentTime || spot is .MomentText || spot is .ReleaseTitle || spot is .ReleasePlanned }
 
 /// The part that scrolls `spot`, if any.
 pub fn Spot.scroller(spot: Spot) -> Spot {
     match spot {
         .Band { ix: _ } => .SideScroll,
         .MenuBand { ix: _ } => .MenuScroll,
-        .SignNew | .RosterSearch | .ClearRosterSearch | .ClearRosterSearchHere | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .SongFold { ix: _ } | .SongKeep { ix: _ } | .SongLike { ix: _ } | .SongAdd { ix: _ } | .SongAddLink { ix: _ } | .ClearFiltersHere | .DropBand | .EditBand | .CopyBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
+        .SignNew | .RosterSearch | .ClearRosterSearch | .ClearRosterSearchHere | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .SongFold { ix: _ } | .SongKeep { ix: _ } | .SongLike { ix: _ } | .SongComments { ix: _ } | .SongAdd { ix: _ } | .SongAddLink { ix: _ } | .ClearFiltersHere | .DropBand | .EditBand | .CopyBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
         .ReleaseNew | .ReleaseOpen { ix: _ } | .ReleaseKind { ix: _ } | .ReleaseTitle | .ReleasePlanned | .ReleaseMove { ix: _ } | .ReleaseRemove { ix: _ } | .ReleaseAdd | .ReleaseDelete | .ReleaseCancel | .ReleaseSave => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Update | .Licences | .Key | .KeyButton | .Address => .PageScroll,
-        .Name | .GenreName | .Swatch { ix: _ } | .ColourName | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story | .LinkField | .LinkTitle | .LinkBand => .DialogScroll,
+        .Name | .GenreName | .Swatch { ix: _ } | .ColourName | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story | .LinkField | .LinkTitle | .LinkBand | .MomentPlay { ix: _ } | .MomentEdit { ix: _ } | .MomentRemove { ix: _ } => .DialogScroll,
         _ => .Nothing,
     }
 }
@@ -364,6 +375,12 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         }
         .Some(.FilePath) => {
             for spot in [Spot.Path, Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
+            return out
+        }
+        .Some(.Moments) => {
+            let list = s.moment_list()
+            for ix in 0..list.len() { for spot in [Spot.MomentPlay { ix }, Spot.MomentEdit { ix }, Spot.MomentRemove { ix }] { out.push(Halt { zone: .Above, spot }) } }
+            for spot in [Spot.MomentTime, Spot.MomentText, Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
             return out
         }
         .Some(.SunoLink) => {
@@ -532,7 +549,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
 /// The row of the list of songs that has the keyboard, on its button, its format or its link.
 pub fn App.focused_row(s: App) -> Option<u64> {
     match s.focus {
-        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongLike { ix } | .SongFormat { ix } | .SongLink { ix } | .SongBin { ix } | .SongAdd { ix } | .SongAddLink { ix } => .Some(ix),
+        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongLike { ix } | .SongComments { ix } | .SongFormat { ix } | .SongLink { ix } | .SongBin { ix } | .SongAdd { ix } | .SongAddLink { ix } => .Some(ix),
         _ => .None,
     }
 }
@@ -547,14 +564,15 @@ pub fn App.same_column_as(s: App, spot: Spot, places: Vec<Place>, ix: u64) -> Sp
     else if spot is .SongFold { ix: _ } && ix < places.len() && s.has_fold(places[ix]) { .SongFold { ix } }
     else if spot is .SongKeep { ix: _ } && ix < places.len() && s.has_keep(places[ix]) { .SongKeep { ix } }
     else if spot is .SongLike { ix: _ } && ix < places.len() && s.has_like(places[ix]) { .SongLike { ix } }
+    else if spot is .SongComments { ix: _ } && ix < places.len() && s.has_comments(places[ix]) { .SongComments { ix } }
     else if spot is .SongLink { ix: _ } && ix < places.len() && s.has_link(places[ix]) { .SongLink { ix } }
     else if spot is .SongFormat { ix: _ } && ix < places.len() && s.has_format(places[ix]) { .SongFormat { ix } }
     else if spot is .SongBin { ix: _ } { .SongBin { ix } }
     else { .Song { ix } }
 }
 
-// The list of songs has up to seven stops: the button, the keeping or the heart, the fold, the
-// format, the link and the bin of the row that has the keyboard, or of the first one with a button.
+// The list of songs has up to seven stops, in the order of the row: the button, the keeping, the
+// heart, the comments, the fold, the format, the link and the bin of the row that has the keyboard, or of the first one with a button.
 priv fn App.row_stop(s: App, mut out: Vec<Halt>) {
     let places = s.shown_rows()
     if places.is_empty() { return }
@@ -566,9 +584,10 @@ priv fn App.row_stop(s: App, mut out: Vec<Halt>) {
         return
     }
     if s.can_use(places[at]) { out.push(Halt { zone: .Page, spot: .Song { ix: at } }) }
-    if s.has_like(places[at]) { out.push(Halt { zone: .Page, spot: .SongLike { ix: at } }) }
-    if s.has_fold(places[at]) { out.push(Halt { zone: .Page, spot: .SongFold { ix: at } }) }
     if s.has_keep(places[at]) { out.push(Halt { zone: .Page, spot: .SongKeep { ix: at } }) }
+    if s.has_like(places[at]) { out.push(Halt { zone: .Page, spot: .SongLike { ix: at } }) }
+    if s.has_comments(places[at]) { out.push(Halt { zone: .Page, spot: .SongComments { ix: at } }) }
+    if s.has_fold(places[at]) { out.push(Halt { zone: .Page, spot: .SongFold { ix: at } }) }
     if s.has_format(places[at]) { out.push(Halt { zone: .Page, spot: .SongFormat { ix: at } }) }
     if s.has_link(places[at]) { out.push(Halt { zone: .Page, spot: .SongLink { ix: at } }) }
     out.push(Halt { zone: .Page, spot: .SongBin { ix: at } })

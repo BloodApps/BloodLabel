@@ -16,6 +16,8 @@ fn Desk.run(mut d: Desk, mut s: App) {
     for _i in 0..5u64 {
         d.now += 100_000_000
         let moving = s.tick(d.now)
+        // The window has its own clock, which moves the menus that come and go.
+        d.w.input_with(mut s, .Tick { now_ns: d.now }, draw, on)
         fit(mut s, mut d.w, |text| text.len().to_f32() * 7.0)
         if moving { d.w.invalidate() }
         let _ = d.w.step_with(s, mut d.sh, ui.OutlineText {}, draw)
