@@ -251,6 +251,10 @@ pub enum Msg {
     ReleaseTyped { planned: bool, change: ui.FieldChange },
     /// Typing in the title of a draft or, with `avoid`, in what it stays away from.
     MakingTyped { avoid: bool, change: ui.FieldChange },
+    /// The marks on the line of the player, the card of a comment, and the menu of the eye.
+    Mark { action: controls.MarkAction },
+    Note { action: controls.CommentAction },
+    MarkMenu { action: controls.ChoiceAction },
     /// Moving and removing the songs of a release.
     Reorder { action: controls.OrderAction },
     /// The menu that adds a song to a release.
@@ -474,6 +478,8 @@ pub struct App {
     pub linking: Option<Linking> = .None
     /// The dialog of the comments, while it is open.
     pub moments: Option<Moments> = .None
+    /// The comments and hearts on the line of the player, see player_marks.blood.
+    pub marking: Marking = Marking {}
     /// The song whose dialog "Cover" is open.
     pub cover_of_song: Option<str> = .None
     /// The song whose cover the open file dialog is for.
@@ -611,7 +617,7 @@ pub fn App.is_phone(s: App) -> bool { s.size.w < PHONE_BELOW }
 /// How much room the player takes at the bottom, with the gap below it: none while nothing is loaded,
 /// and none at the first start on a phone.
 pub fn App.player_high(s: App) -> f32 {
-    if (s.is_phone() && s.setup) || s.deck.state is .Idle { 0.0 } else { PLAYER_HIGH + s.look.d.space.m.to_f32() }
+    if (s.is_phone() && s.setup) || s.deck.state is .Idle { 0.0 } else { s.island_high() + s.look.d.space.m.to_f32() }
 }
 
 /// The room around the content of a page.
@@ -652,7 +658,8 @@ pub fn App.tick(mut s: App, now_ns: u64) -> bool {
     if s.notes.len() != before { s.make_room() }
     if s.count_due is .Some((was, at)) && now_ns >= at { s.tell_count(was) }
     let asked = s.ask_next()
-    asked || moved || s.notes.len() != before || now_ns < s.room_until_ns || s.is_flowing()
+    let marks = s.tick_marks()
+    asked || moved || marks || s.notes.len() != before || now_ns < s.room_until_ns || s.is_flowing()
 }
 
 /// Whether something on the screen moves without an end: the progress of a song or the glass.
@@ -1236,13 +1243,15 @@ priv fn App.play_or_pause(mut s: App) {
     }
 }
 
-priv fn App.seek(mut s: App, ms: u64) {
+pub fn App.seek(mut s: App, ms: u64) {
     if s.deck.can_jump() { s.orders.push(.Jump { ms: std.num.min(ms, s.deck.loaded_ms) }) }
 }
 
 /// Whether the player is small, without the progress: while nothing plays, unless it was opened by
-/// hand, and while a song plays, if the progress was hidden.
+/// hand, and while a song plays, if the progress was hidden. While something on the line is open or being
+/// marked it always shows.
 pub fn App.player_compact(s: App) -> bool {
+    if s.is_marking() { return false }
     match s.deck.state {
         .Playing | .Waiting => s.settings.bar_hidden,
         .Idle | .Paused | .Ended | .Failed => !s.bar_peek,
@@ -1269,7 +1278,7 @@ pub fn App.toggle_side(mut s: App) {
 }
 
 // Writes the settings file. Before the first start is done there is none.
-priv fn App.keep(mut s: App) {
+pub fn App.keep(mut s: App) {
     if s.setup || s.config.is_empty() { return }
     // The file must not get the old folder back.
     if s.switching > 0 { s.keep_later = true; return }
@@ -1679,12 +1688,14 @@ priv fn App.act(mut s: App, spot: Spot) {
 
 /// Answers one message.
 pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    // A press elsewhere closes the card of a comment.
+    if msg is .Press { spot } { s.leave_mark(spot) }
     match move msg {
         .Window { action } => s.window_action(action),
         .DriveSignIn { action } => s.take_drive_sign_in(action),
         .Press { spot } => s.act(spot),
         .Step { back } => { s.by_key = true; s.go_to(s.next_stop(back)) }
-        .Zones { back } => if s.dialog is .None && !s.menu && !s.tongues && s.song_menu is .None { s.by_key = true; s.go_to(s.next_zone(back)) },
+        .Zones { back } => if s.dialog is .None && !s.menu && !s.tongues && s.song_menu is .None && !s.marking.menu { s.by_key = true; s.go_to(s.next_zone(back)) },
         .Rove { to } => {
             s.by_key = true
             let next = s.roved(to)
@@ -1711,6 +1722,9 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                 .Some(.Discard) => s.act(.KeepWriting),
                 .Some(_) => s.cancel(),
                 .None => if s.menu { s.menu = false; s.go_to(.BandsMenu) } else if s.tongues { s.tongues = false; s.go_to(.LanguageMenu) }
+                    else if s.marking.carried is .Some(_) { s.drop_mark() }
+                    else if s.marking.menu { s.take_mark_menu(.Close) }
+                    else if s.is_marking() { s.take_note(.Close) }
                     else if s.format_menu is .Some(_) { s.close_formats() }
                     else if s.open_filter is .Some(_) { s.close_filter() }
                     else if s.can_go_back() { s.act(.Back) },
@@ -1760,6 +1774,9 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SongTitle { ix, change } => s.type_title(ix, move change),
         .ReleaseTyped { planned, change } => s.type_release(planned, move change),
         .MakingTyped { avoid, change } => s.type_making(avoid, move change),
+        .Mark { action } => s.take_mark(action),
+        .Note { action } => s.take_note(move action),
+        .MarkMenu { action } => s.take_mark_menu(action),
         .Reorder { action } => s.take_order(action),
         .SongMenu { action } => s.take_song_menu(action),
         .BandMenu { action } => if s.dialog is .Some(.SunoLink) { s.take_link_bands(action) } else { s.take_band_menu(action) },

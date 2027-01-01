@@ -188,6 +188,7 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
         tip = .Some((text, s.below_top(at)))
     } } }
     if tip != s.tip { s.tip = move tip; changed = true }
+    if s.place_marks(s.mark_places(w)) { changed = true }
     let at = Scrolls { page: s.scrolled(w, .PageScroll), side: s.scrolled(w, .SideScroll), menu: s.scrolled(w, .MenuScroll), dialog: s.scrolled(w, .DialogScroll) }
     if at != s.scrolls { s.scrolls = at; changed = true }
     changed
@@ -214,6 +215,25 @@ priv fn App.place_parts(mut s: App, mut w: ui.Scene<Msg>) -> bool {
         } }
     }
     changed
+}
+
+// Where the parts are that the comments and hearts of the player hang on.
+priv fn App.mark_places(s: App, w: ui.Scene<Msg>) -> MarkPlaces {
+    let out = MarkPlaces {}
+    for part in s.seen {
+        if !(part.spot is .Island || part.spot is .MarkLine || part.spot is .MarkLove || part.spot is .MarkLook || part.spot is .NoteCard { id: _ }) { continue }
+        let .Some(r) = w.rect_of(part.id) else { continue }
+        let r = s.below_top(r)
+        match part.spot {
+            .Island => out.island = r,
+            .MarkLine => out.line = .Some(r),
+            .MarkLove => out.heart = .Some(r),
+            .MarkLook => out.eye = .Some(r),
+            .NoteCard { id } => out.card = .Some((id, r)),
+            _ => (),
+        }
+    }
+    out
 }
 
 // Where a part is drawn, as the floating layers count: they begin below the camera of a phone, or
