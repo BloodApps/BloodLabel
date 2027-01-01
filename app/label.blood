@@ -152,7 +152,7 @@ pub enum Answer {
 }
 
 /// Does jobs until `Job.Quit`. Runs on a task of its own.
-pub fn work(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>) needs { std.sys.Fs } {
+pub fn work(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>) needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
     loop {
         let .Ok(job) = try jobs.recv() else { return }
         if job is .Quit { return }
@@ -161,7 +161,7 @@ pub fn work(jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>) need
 }
 
 /// Does one job.
-pub fn perform(move job: Job) -> Answer needs { std.sys.Fs } {
+pub fn perform(move job: Job) -> Answer needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
     match move job {
         .Read { folder } => match try library.Library.open(folder) {
             .Ok(lib) => read(lib),

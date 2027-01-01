@@ -114,7 +114,7 @@ priv fn font_folder() -> str needs { std.sys.Fs } {
 }
 
 /// Opens the window and starts the tasks behind it. Answers the exit code.
-pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, player.Decoder, sound.Native, std.sys.Clock, std.sys.Fs, std.sys.Stdio, std.tasks.Tasks, suno.Suno, suno.Browser, Folders, writer.Writer, std.sys.Process } {
+pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, player.Decoder, sound.Native, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, suno.Suno, suno.Browser, Folders, writer.Writer, std.sys.Process } {
     // The window bar is drawn inside the window, so the window is that much higher.
     let bar = controls.WINDOW_BAR_HEIGHT
     let sh = ui.Window.open(WINDOW.w, WINDOW.h + bar, title(), app.look.window_theme(), .Standard { min_w_pt: WINDOW_MIN.w, min_h_pt: WINDOW_MIN.h + bar })

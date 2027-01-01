@@ -62,7 +62,7 @@ pub fn title_from(path: str) -> str {
 /// Creates a song of `artist` with the sound file `from`, which is never changed, and the PNG
 /// `cover`. `source` says what it was made with and is not `Suno`. After a failure no song is
 /// left, also none in the trash.
-pub fn Library.add_own_song(lib: Library, artist: Entry<Artist>, move title: str, source: Source, move cover: Option<Vec<u8>>, from: str) -> Entry<Song> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+pub fn Library.add_own_song(lib: Library, artist: Entry<Artist>, move title: str, source: Source, move cover: Option<Vec<u8>>, from: str) -> Entry<Song> needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { std.sys.IoError, Error } {
     let song = lib.create_song(artist, Song { title })?
     try {
         let _ = lib.add_version(song, Version { source }, from)?

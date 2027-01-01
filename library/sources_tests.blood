@@ -30,20 +30,35 @@ priv fn holds_text(path: str, text: str) -> bool needs { std.sys.Fs } {
     (try std.sys.Fs.read(path)) is .Ok(found) && found == bytes(text)
 }
 
+/// Whether `id` is `prefix` and a UUID.
+priv fn is_new_id(id: str, prefix: str) -> bool { id.starts_with(prefix) && id.len() == prefix.len() + 36 }
+
+/// How many files in `dir` are the sound `WAVE`, whatever their name.
+priv fn wave_count(dir: str) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !std.sys.Fs.exists(dir)? { return 0 }
+    let found: u64 = 0
+    for item in std.sys.Fs.list(dir)? {
+        if item.name.ends_with(".wav") && holds_text("$dir/${item.name}", WAVE) { found += 1 }
+    }
+    found
+}
+
 test "a version from an own file" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let song = library_with_song()?
         let lib = Library.open("/l")?
         let from = original("/in/take.wav", WAVE)?
         let version = lib.add_version(song, Version { source: .File, name: "Kitchen recording" }, from)?
-        assert version.value.key() == "file-1"
+        let id = version.value.key()
+        assert is_new_id(id, "file-")
+        assert version.value.made_at.ends_with("Z")
         assert version.value.source == .File
         assert version.value.suno_id == ""
         assert version.value.page() == .None
-        assert holds_text("$HOME/versions/file-1.wav", WAVE)
+        assert holds_text("$HOME/versions/$id.wav", WAVE)
         assert holds_text(from, WAVE)
-        let text = std.sys.Fs.read_text("$HOME/versions/file-1.json")?
-        assert text.contains("\"format\": 2") && text.contains("\"id\": \"file-1\"") && text.contains("\"source\": \"file\"")
+        let text = std.sys.Fs.read_text("$HOME/versions/$id.json")?
+        assert text.contains("\"format\": 2") && text.contains("\"id\": \"$id\"") && text.contains("\"source\": \"file\"")
         assert !text.contains("suno_id")
         let listed = lib.versions(song)?
         assert listed.problems.is_empty()
@@ -70,36 +85,47 @@ test "a version from Suno has a page, and its file is as before" {
     }
 }
 
-test "each source counts its own versions" {
-    provide { std.sys.MemFs } {
+test "every added version has an id of its own" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let song = library_with_song()?
         let lib = Library.open("/l")?
         let wave = original("/in/a.wav", WAVE)?
         let sound = original("/in/b", MP3)?
-        assert lib.add_version(song, own(), wave)?.value.key() == "file-1"
+        let first = lib.add_version(song, own(), wave)?.value.key()
         let second = lib.add_version(song, own(), sound)?
-        assert second.value.key() == "file-2"
+        let second_id = second.value.key()
+        assert is_new_id(first, "file-") && is_new_id(second_id, "file-") && first != second_id
         // The content says what it is, not the name of the file.
-        assert holds_text("$HOME/versions/file-2.mp3", MP3)
-        assert lib.add_version(song, Version { source: .FlStudio }, wave)?.value.key() == "fl-1"
-        assert holds_text("$HOME/versions/fl-1.wav", WAVE)
-
-        // A number is not used again, also not when the version is in the trash.
+        assert holds_text("$HOME/versions/$second_id.mp3", MP3)
+        let studio = lib.add_version(song, Version { source: .FlStudio }, wave)?.value.key()
+        assert is_new_id(studio, "fl-")
+        assert holds_text("$HOME/versions/$studio.wav", WAVE)
+        // The same file again is another version.
         let _ = lib.delete_version(second)?
-        assert lib.add_version(song, own(), wave)?.value.key() == "file-3"
-        // A sound that a crash left without its version keeps its number, too.
-        by_hand("$HOME/versions/file-7.mp3", MP3)?
-        assert lib.add_version(song, own(), wave)?.value.key() == "file-8"
-        assert holds_text("$HOME/versions/file-7.mp3", MP3)
+        assert lib.add_version(song, own(), wave)?.value.key() != first
+        assert keys(lib, song)?.len() == 3
     }
 }
 
-priv fn refuses_source(lib: Library, song: Entry<Song>, move version: Version, from: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+test "a version that the user names with its link at Suno" {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        let version = lib.add_suno_version(song, SUNO)?
+        assert version.value.key() == SUNO && version.value.source == .Suno
+        assert version.value.made_at.ends_with("Z")
+        assert lib.version_sound(song, SUNO)?.is_none()
+        assert try { let _ = lib.add_suno_version(song, SUNO)?; false } catch { Error.Exists { .. } => true, _ => ? }
+        assert try { let _ = lib.add_suno_version(song, "../a")?; false } catch { Error.BadVersionId => true, _ => ? }
+    }
+}
+
+priv fn refuses_source(lib: Library, song: Entry<Song>, move version: Version, from: str) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Random } fails { std.sys.IoError, Error } {
     try { let _ = lib.add_version(song, move version, from)?; false } catch { Error.WrongSource => true, _ => ? }
 }
 
 test "what cannot be added" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let song = library_with_song()?
         let lib = Library.open("/l")?
         let text = original("/in/notes.wav", "not a sound")?
@@ -123,56 +149,70 @@ test "what cannot be added" {
 }
 
 test "the sound follows the chosen version" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let song = library_with_song()?
         let lib = Library.open("/l")?
         let _ = lib.create_version(song, Version { suno_id: SUNO })?
         lib.choose(mut song, SUNO, bytes(WAVE).view_of())?
-        assert lib.sound(song)? == .Some("$HOME/song.wav")
-        assert lib.version_sound(song, SUNO)? == .Some("$HOME/song.wav")
+        assert lib.sound(song)? == .Some("$HOME/versions/$SUNO.wav")
+        assert lib.version_sound(song, SUNO)? == .Some("$HOME/versions/$SUNO.wav")
 
         let added = lib.add_version(song, own(), original("/in/b.mp3", MP3)?)?
-        assert lib.version_sound(song, "file-1")? == .Some("$HOME/versions/file-1.mp3")
+        let id = added.value.key()
+        assert lib.version_sound(song, id)? == .Some("$HOME/versions/$id.mp3")
         // Adding chooses nothing.
-        assert lib.sound(song)? == .Some("$HOME/song.wav")
+        assert lib.sound(song)? == .Some("$HOME/versions/$SUNO.wav")
 
         // Sound cannot be handed to a version that keeps its own.
-        assert try { lib.choose(mut song, "file-1", bytes(WAVE).view_of())?; false } catch { Error.WrongSource => true, _ => ? }
-        assert lib.sound(song)? == .Some("$HOME/song.wav")
+        assert try { lib.choose(mut song, id, bytes(WAVE).view_of())?; false } catch { Error.WrongSource => true, _ => ? }
+        assert lib.sound(song)? == .Some("$HOME/versions/$SUNO.wav")
 
-        lib.choose(mut song, "file-1", [])?
-        assert lib.sound(song)? == .Some("$HOME/versions/file-1.mp3")
-        // The download from Suno is moved aside, never deleted.
-        assert !std.sys.Fs.exists("$HOME/song.wav")?
-        assert holds_text("$HOME/.trash/1/song.wav", WAVE)
-        assert lib.version_sound(song, SUNO)? == .None
+        lib.choose(mut song, id, [])?
+        assert lib.sound(song)? == .Some("$HOME/versions/$id.mp3")
+        // The download from Suno stays with its version.
+        assert lib.version_sound(song, SUNO)? == .Some("$HOME/versions/$SUNO.wav")
+        assert lib.version_about(song, added.value).sound is .Some(own_sound) && own_sound.path == "$HOME/versions/$id.mp3"
 
         lib.choose(mut song, SUNO, [])?
-        assert lib.sound(song)? == .None
-        assert holds_text("$HOME/versions/file-1.mp3", MP3)
-        assert lib.version_sound(song, added.value.key())? == .Some("$HOME/versions/file-1.mp3")
+        assert lib.sound(song)? == .Some("$HOME/versions/$SUNO.wav")
         assert lib.version_sound(song, "../song")? == .None
     }
 }
 
-test "a deleted own version takes its sound along, and undo brings both back" {
+test "a deleted version from Suno takes its download along, and undo brings both back" {
     provide { std.sys.MemFs } {
         let song = library_with_song()?
         let lib = Library.open("/l")?
-        let version = lib.add_version(song, own(), original("/in/a.wav", WAVE)?)?
-        lib.choose(mut song, "file-1", [])?
+        let version = lib.create_version(song, Version { suno_id: SUNO })?
+        lib.keep_download(mut song, SUNO, bytes(WAVE).view_of())?
         let deleted = lib.delete_version(version)?
-        assert deleted.name == "file-1.json"
-        assert holds_text("$HOME/versions/.trash/1/file-1.wav", WAVE)
-        assert !std.sys.Fs.exists("$HOME/versions/file-1.wav")?
+        assert holds_text("$HOME/versions/.trash/1/$SUNO.wav", WAVE)
+        assert lib.version_sound(song, SUNO)?.is_none()
+        lib.undo(deleted)?
+        assert lib.version_sound(song, SUNO)? == .Some("$HOME/versions/$SUNO.wav")
+        assert !std.sys.Fs.exists("$HOME/versions/.trash/1")?
+    }
+}
+
+test "a deleted own version takes its sound along, and undo brings both back" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let song = library_with_song()?
+        let lib = Library.open("/l")?
+        let version = lib.add_version(song, own(), original("/in/a.wav", WAVE)?)?
+        let id = version.value.key()
+        lib.choose(mut song, id, [])?
+        let deleted = lib.delete_version(version)?
+        assert deleted.name == "$id.json"
+        assert holds_text("$HOME/versions/.trash/1/$id.wav", WAVE)
+        assert !std.sys.Fs.exists("$HOME/versions/$id.wav")?
         assert lib.sound(song)? == .None
 
         let trash = lib.deleted_versions(song)?
-        assert trash.len() == 1 && trash[0].name == "file-1.json"
+        assert trash.len() == 1 && trash[0].name == "$id.json"
         lib.undo(trash[0])?
-        assert holds_text("$HOME/versions/file-1.wav", WAVE)
-        assert keys(lib, song)? == ["file-1"]
-        assert lib.sound(song)? == .Some("$HOME/versions/file-1.wav")
+        assert holds_text("$HOME/versions/$id.wav", WAVE)
+        assert keys(lib, song)? == [id.clone()]
+        assert lib.sound(song)? == .Some("$HOME/versions/$id.wav")
         assert lib.deleted_versions(song)?.is_empty()
         assert !std.sys.Fs.exists("$HOME/versions/.trash/1")?
     }
@@ -253,23 +293,24 @@ test "songs know only format 1, artists know format 2" {
 }
 
 test "the source of a version cannot be changed" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let song = library_with_song()?
         let lib = Library.open("/l")?
         let version = lib.add_version(song, own(), original("/in/a.wav", WAVE)?)?
+        let id = version.value.key()
         version.value.source = .FlStudio
         assert try { lib.save(mut version)?; false } catch { Error.Fixed { key } => key == "source", _ => ? }
         version.value.source = .File
-        version.value.id = "file-2"
+        version.value.id = "file-other"
         assert try { lib.save(mut version)?; false } catch { Error.Fixed { key } => key == "id", _ => ? }
-        version.value.id = "file-1"
+        version.value.id = id
         version.value.name = "Second take"
         lib.save(mut version)?
         assert lib.versions(song)?.entries[0].value.name == "Second take"
     }
 }
 
-layer AddVersionCut: std.sim.CutSweepTarget needs { std.sys.Fs } {
+layer AddVersionCut: std.sim.CutSweepTarget needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
     fn setup() fails { std.sys.IoError } {
         try {
             let _ = library_with_song()?
@@ -285,16 +326,16 @@ layer AddVersionCut: std.sim.CutSweepTarget needs { std.sys.Fs } {
         try {
             let lib = Library.open("/l")?
             let listed = lib.versions(first_song()?)?
-            listed.problems.is_empty() && (listed.entries.is_empty() || holds_text("$HOME/versions/file-1.wav", WAVE))
+            listed.problems.is_empty() && (listed.entries.is_empty() || holds_text("$HOME/versions/${listed.entries[0].value.key()}.wav", WAVE))
         } catch { _ => fail cut() }
     }
 }
 
 test "add_version survives a power cut" {
-    provide { std.sim.SimDisk, std.sys.SimFs, AddVersionCut } { assert survives()? }
+    provide { std.sim.SimDisk, std.sys.SimFs, AddVersionCut, std.sys.Clock.Test, std.sys.Random.Live } { assert survives()? }
 }
 
-layer DeleteOwnCut: std.sim.CutSweepTarget needs { std.sys.Fs } {
+layer DeleteOwnCut: std.sim.CutSweepTarget needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
     fn setup() fails { std.sys.IoError } {
         try {
             let song = library_with_song()?
@@ -312,19 +353,19 @@ layer DeleteOwnCut: std.sim.CutSweepTarget needs { std.sys.Fs } {
         try {
             let lib = Library.open("/l")?
             let listed = lib.versions(first_song()?)?
-            let here = holds_text("$HOME/versions/file-1.wav", WAVE)
-            let trashed = holds_text("$HOME/versions/.trash/1/file-1.wav", WAVE)
+            let here = wave_count("$HOME/versions")? == 1
+            let trashed = wave_count("$HOME/versions/.trash/1")? == 1
             listed.problems.is_empty() && here != trashed && (listed.entries.is_empty() || here)
         } catch { _ => fail cut() }
     }
 }
 
 test "deleting an own version survives a power cut" {
-    provide { std.sim.SimDisk, std.sys.SimFs, DeleteOwnCut } { assert survives()? }
+    provide { std.sim.SimDisk, std.sys.SimFs, DeleteOwnCut, std.sys.Clock.Test, std.sys.Random.Live } { assert survives()? }
 }
 
 test "a full disk adds nothing" {
-    provide { std.sim.SimDisk, std.sys.SimFs } {
+    provide { std.sim.SimDisk, std.sys.SimFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let added: u64 = 0
         let refused: u64 = 0
         for space: u64 in 1..800 {
@@ -343,11 +384,11 @@ test "a full disk adds nothing" {
             limit(0)
             if done {
                 added += 1
-                assert keys(lib, song)? == ["file-1"]
+                assert keys(lib, song)?.len() == 1 && wave_count("$HOME/versions")? == 1
             } else {
                 refused += 1
                 assert keys(lib, song)?.is_empty()
-                assert !std.sys.Fs.exists("$HOME/versions/file-1.wav")?
+                assert wave_count("$HOME/versions")? == 0
             }
             assert is_tidy()?
         }
@@ -356,7 +397,7 @@ test "a full disk adds nothing" {
 }
 
 test "own FLAC and AIFF files keep their format" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let song = library_with_song()?
         let lib = Library.open("/l")?
         let tag: str = "ID3\u{4}\0\0\0\0\0\u{1}x"
@@ -368,8 +409,7 @@ test "own FLAC and AIFF files keep their format" {
             let path = lib.version_sound(song, version.value.id)? ?? ""
             assert path.ends_with("${version.value.id}$ending")
         }
-        // The ids go on, whatever the endings are.
-        assert keys(lib, song)? == ["file-1", "file-2", "file-3", "file-4"]
+        assert keys(lib, song)?.len() == cases.len()
     }
 }
 
@@ -384,7 +424,7 @@ test "Suno's download is WAV or MP3" {
 }
 
 test "own OGG Vorbis and Opus files are told apart" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let song = library_with_song()?
         let lib = Library.open("/l")?
         // A page header without segments, then the name of the codec.

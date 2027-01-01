@@ -65,7 +65,7 @@ pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
 pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8]) -> u32 {
     let _ = text
     let .Some(phone) = std.hot.try_box_take<Phone>(handle) else { return 0u32 }
-    provide { ui.WindowHost, std.sys.FsSys, std.sys.SystemFs, Screen } {
+    provide { ui.WindowHost, std.sys.Clock.Live, std.sys.FsSys, std.sys.SystemFs, std.sys.Random.Live, Screen } {
         if !phone.fonts { load_fonts(mut phone, handle) }
         if reduce_motion { phone.app.less_motion = true }
         let top = Screen.top().to_f32() / 16.0
@@ -90,7 +90,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
 }
 
 /// Moves on in time and draws the picture.
-priv fn tick(mut p: Phone, handle: u64, now_ns: u64) needs { ui.WindowHost, std.sys.Fs } {
+priv fn tick(mut p: Phone, handle: u64, now_ns: u64) needs { ui.WindowHost, std.sys.Clock, std.sys.Fs, std.sys.Random } {
     let moving = p.app.tick(now_ns)
     if p.app.restyle {
         p.app.restyle = false
@@ -136,7 +136,7 @@ priv fn missing(mut s: app.App, english: str, german: str) {
 
 /// Does what the app wrote down. On the desktop, tasks of their own do this. Says whether there was
 /// anything, so that the picture has to be drawn again.
-priv fn do_jobs(mut s: app.App) -> bool needs { std.sys.Fs } {
+priv fn do_jobs(mut s: app.App) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
     let rounds: u64 = 0
     while rounds < ROUNDS && !(s.jobs.is_empty() && s.suno_jobs.is_empty() && s.writer_jobs.is_empty() && s.folder_jobs.is_empty() && s.orders.is_empty()) {
         rounds += 1
