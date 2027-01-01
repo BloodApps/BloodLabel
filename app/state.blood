@@ -412,6 +412,8 @@ pub struct App {
     pub balance_asks: u64 = 0
     /// The songs whose order is on its way, and those that are waited for.
     pub sending: Vec<str> = []
+    /// What Suno offers to make songs with, as far as it was asked.
+    pub suno_models: Vec<str> = []
     /// Those of `sending` that were answered and wait for the label to be read.
     pub answered: Vec<str> = []
     pub waited: Vec<str> = []
@@ -1153,7 +1155,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .KeyForgotten { failed } => s.key_forgotten(failed),
         .StyleSuggested { number, style } => s.style_suggested(number, style),
         .SongWritten { number, written } => s.song_written(number, written),
-        .Balanced { number, credits } => s.balanced(number, credits),
+        .Balanced { number, credits, models } => s.balanced(number, credits, move models),
         .Sent { song, problem, kept } => s.sent(song, problem, kept),
         .Waited { song, done, problem } => s.waited_for(song, done, problem),
         .Saved => (),
@@ -1501,6 +1503,10 @@ priv fn App.act(mut s: App, spot: Spot) {
         .MakingMood { ix } => s.choose_mood(ix),
         .MakingSinger { ix } => s.choose_singer(ix),
         .MakingWrites { ix } => s.choose_writes(ix),
+        .MakingMore => s.toggle_more(),
+        .MakingModel { ix } => s.choose_model(ix),
+        .MakingWeird { ix } => s.choose_weirdness(ix),
+        .MakingStrength { ix } => s.choose_strength(ix),
         .MakingGo => if s.dialog is .None { s.make_words() },
         .MakingCancel => if s.dialog is .None { s.cancel_making() },
         .MakingBack => if s.dialog is .None { s.back_to_idea() },
@@ -1685,6 +1691,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if (next is .Role { ix: _ } || next is .Sex { ix: _ } || next is .ToneChip { ix: _ }) && !s.member_chips().contains(next) { s.act(next) }
             if next is .ThemeCard { ix: _ } || next is .Mode { ix: _ } || next is .ReleaseKind { ix: _ } { s.act(next) }
             if next is .MakingSinger { ix: _ } || next is .MakingWrites { ix: _ } { s.act(next) }
+            if next is .MakingModel { ix: _ } || next is .MakingWeird { ix: _ } || next is .MakingStrength { ix: _ } { s.act(next) }
             // A second choice of a mood would take it off again.
             if next is .MakingMood { ix } && !s.has_mood(ix) { s.act(next) }
             if next is .Choice { ix } && s.pen.way != ix { s.act(next) }
