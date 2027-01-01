@@ -15,11 +15,11 @@ priv fn browser_page(done: bool) -> str {
     let label = if done { "var(--accent)" } else { "var(--bad)" }
     // The tokens come only after this page, so it cannot say yet that all is done.
     let (title, line, en_title, en_line) = if done {
-        ("Anmeldung angekommen", "Du kannst dieses Fenster schliessen. BloodLabel zeigt dir, ob alles geklappt hat.",
-            "Sign-in received", "You can close this window. BloodLabel shows you whether everything worked.")
+        ("Anmeldung angekommen", "Wechsle zurück zu BloodLabel, dort siehst du, ob alles geklappt hat. Dieses Fenster kannst du schliessen.",
+            "Sign-in received", "Go back to BloodLabel, it shows you whether everything worked. You can close this window.")
     } else {
-        ("Anmeldung nicht geklappt", "Schliess dieses Fenster und versuche es in BloodLabel noch einmal.",
-            "Sign-in did not work", "Close this window and try again in BloodLabel.")
+        ("Anmeldung nicht geklappt", "Wechsle zurück zu BloodLabel und versuche es noch einmal. Dieses Fenster kannst du schliessen.",
+            "Sign-in did not work", "Go back to BloodLabel and try again. You can close this window.")
     }
     std.text.join([
         "<!doctype html><html lang=\"de\"><meta charset=\"utf-8\">",

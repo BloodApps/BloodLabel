@@ -42,7 +42,8 @@ priv const CALLER_NS: u64 = 5000000000
 
 /// Waits for the callback on `listener` and returns its code. `listener` must listen on 127.0.0.1
 /// at `port`, and the caller closes it. Wrong requests get an answer and are forgotten. The wait
-/// ends after `limit_ms`, or soon after `stopped` says true.
+/// ends after `limit_ms`, or soon after `stopped` says true. A callback that already waits is still
+/// taken when the limit has passed.
 pub fn wait_for_code(listener: std.os.Fd, port: u16, expected: Expected, limit_ms: u32, stopped: () -> bool) -> std.Redacted<str> needs { std.sys.Net, std.sys.Clock } fails { CallbackError } {
     std.sys.Net.set_nonblocking(listener, true) catch { _ => fail .NoListener }
     let start = std.sys.Clock.now()
@@ -52,7 +53,6 @@ pub fn wait_for_code(listener: std.os.Fd, port: u16, expected: Expected, limit_m
     loop {
         if stopped() { fail .Stopped }
         let now = std.sys.Clock.now()
-        if now - start >= limit_ms.to_u64() * 1000000 { fail .TimedOut }
         loop {
             match move (try std.sys.Net.accept_nonblocking(listener)) {
                 .Ok(fd) => {
@@ -73,6 +73,9 @@ pub fn wait_for_code(listener: std.os.Fd, port: u16, expected: Expected, limit_m
                 .Code { code } => return std.Redacted.new(code.clone()),
             }
         }
+        // Only after looking at what is there: a phone can freeze the app for longer than the
+        // limit while the browser is in front, and then the answer is already waiting.
+        if now - start >= limit_ms.to_u64() * 1000000 { fail .TimedOut }
         std.sys.Clock.sleep(std.time.millis(20))
     }
 }

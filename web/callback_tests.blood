@@ -188,6 +188,21 @@ test "the wait ends at its limit, and at once when stopped" {
     }
 }
 
+test "an answer that is waiting is taken even when the time is already up" {
+    // A phone can freeze the app behind the browser for longer than the limit. The answer is then
+    // already there when the app goes on.
+    provide { std.sys.Net.Live, std.sys.Clock.Live } {
+        let l = callback_listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+        defer std.sys.Net.close_quiet(move fd)
+        std.sys.Net.send(fd, "GET /callback?code=late&state=S HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n")?
+        pause(100)
+        assert waited(l, port, false, 0) == .Ok("late")
+    }
+}
+
 test "a caller that hangs up at once is still heard" {
     provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let l = callback_listener()?
@@ -214,6 +229,9 @@ test "the page is in two languages and loads nothing" {
     }
     assert browser_page(true) != browser_page(false)
     // The tokens come only after it, so it must not promise that all is done.
-    assert browser_page(true).contains("Du kannst dieses Fenster schliessen. BloodLabel zeigt dir, ob alles geklappt hat.")
-    assert browser_page(true).contains("You can close this window. BloodLabel shows you whether everything worked.")
+    // On a phone the window is not closed: the user goes back to the app.
+    assert browser_page(true).contains("Wechsle zurück zu BloodLabel, dort siehst du, ob alles geklappt hat. Dieses Fenster kannst du schliessen.")
+    assert browser_page(true).contains("Go back to BloodLabel, it shows you whether everything worked. You can close this window.")
+    assert browser_page(false).contains("Wechsle zurück zu BloodLabel und versuche es noch einmal. Dieses Fenster kannst du schliessen.")
+    assert browser_page(false).contains("Go back to BloodLabel and try again. You can close this window.")
 }

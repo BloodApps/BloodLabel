@@ -40,7 +40,7 @@ app ──> drive ──> web <── web.tls          drive_fake   a fake Googl
 
 **PUT and PATCH** are values of `web.Method` and never text from the caller. There is no DELETE, so this app cannot delete anything for good. Upload and download need nothing else: the answer's headers (`Location`, `Range`) arrive in `Head`, and a large file goes in pieces that fit in memory.
 
-**The page in the browser** is shared as it is. Its headings fit both sign-ins. As it is shown before the tokens arrive, it does not promise success: "Du kannst dieses Fenster schliessen. BloodLabel zeigt dir, ob alles geklappt hat." and "You can close this window. BloodLabel shows you whether everything worked."
+**The page in the browser** is shared as it is. Its headings fit both sign-ins. As it is shown before the tokens arrive, it does not promise success: "Wechsle zurück zu BloodLabel, dort siehst du, ob alles geklappt hat. Dieses Fenster kannst du schliessen." and "Go back to BloodLabel, it shows you whether everything worked. You can close this window." On a phone the window stays open, so the page says first to go back.
 
 ## Interface of `drive`
 
