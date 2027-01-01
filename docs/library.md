@@ -59,7 +59,8 @@ A key without "required" can be missing and then has the default. A value of the
 | `kind` | `"band"` or `"solo"` | `"solo"` |
 | `bio` | text | `""` |
 | `members` | list of members, see below | `[]` |
-| `style` | how the music sounds | `""` |
+| `style` | the genre, any text | `""` |
+| `main_style` | how the music sounds; a new song without a style of its own starts with it | `""` |
 | `voice` | how the voice sounds | `""` |
 | `voice_id` | id of a voice in the user's Suno account, or `null` | `null` |
 | `writing_rules` | list of texts, one rule each | `[]` |

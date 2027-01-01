@@ -204,6 +204,8 @@ pub fn Library.create_song(lib: Library, artist: Entry<Artist>, move song: Song)
     let songs = songs_folder(artist)
     ensure_dir(songs)?
     if is_link(songs)? { fail .Link { path: move songs } }
+    // A song without a style of its own starts with the main style of its artist.
+    if song.style.is_empty() { song.style = artist.value.main_style.clone() }
     let title = song.title.clone()
     create_folder(lib, songs, title, Shape { file: "song.json", subfolder: "versions" }, move song)?
 }

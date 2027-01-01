@@ -29,7 +29,7 @@ Writer.close(job)                     // always
 
 `stop(job)` can be called from another task and ends a `next` that is waiting.
 
-`ask` is one of: an artist from a few words, a song from an idea and an artist, a change to lyrics, or a new version of one title, style, bio or voice.
+`ask` is one of: an artist from a few words, a song from an idea and an artist, a change to lyrics, a main style for an artist and its genre, or a new version of one title, style, bio or voice.
 
 A change never touches what it was not asked to: the lyrics are cut into parts at lines such as `[Chorus]`, the model returns only the parts it changes, and every other part stays byte for byte.
 
@@ -55,7 +55,7 @@ That artists and lyrics are invented is asked for in the prompts (`writer/prompt
 - It is sent only to `https://api.anthropic.com`, over HTTPS. A local server never gets it.
 - Errors keep a status and the server's short name for the reason, never its message.
 - A local address must be `127.0.0.1` or `localhost`, so this way no text leaves the computer.
-- With Claude, the idea, the artist and the lyrics go to Anthropic.
+- With Claude, the idea, the artist and the lyrics go to Anthropic. For a main style that is the name, the words about the band, the genre and the style so far.
 
 ## Not tried yet
 

@@ -93,6 +93,13 @@ pub enum Spot {
     // Dialogs.
     Name,
     Genre { ix: u64 },
+    /// The field for the genre of a band.
+    GenreName,
+    /// The field for the main style of a band, and the button that asks the writer for one.
+    MainStyle,
+    Suggest,
+    /// The yes to the question what a suggestion costs.
+    SuggestYes,
     About,
     Cancel,
     Sign,
@@ -219,7 +226,7 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
 pub fn Spot.same_stop(a: Spot, b: Spot) -> bool { a.neighbour(0) == b.neighbour(0) }
 
 /// Whether the part is a field for typing, which always shows its focus.
-pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } }
+pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .GenreName || spot is .MainStyle || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } }
 
 /// The part that scrolls `spot`, if any.
 pub fn Spot.scroller(spot: Spot) -> Spot {
@@ -229,7 +236,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
         .SignNew | .RosterSearch | .ClearRosterSearch | .ClearRosterSearchHere | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .ClearFiltersHere | .DropBand | .EditBand | .CopyBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Update | .Key | .KeyButton | .Address => .PageScroll,
-        .Name | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story => .DialogScroll,
+        .Name | .GenreName | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story => .DialogScroll,
         _ => .Nothing,
     }
 }
@@ -246,9 +253,11 @@ pub fn App.stops(s: App) -> Vec<Halt> {
     let out: Vec<Halt> = []
     match s.dialog {
         .Some(.NewBand) => {
-            let genre = if s.focus is .Genre { ix } { ix } else { s.draft.genre ?? 0 }
+            let genre = if s.focus is .Genre { ix } { ix } else { s.draft.genre_chip() ?? 0 }
             if s.is_phone() { out.push(Halt { zone: .Above, spot: .CloseDialog }) }
-            for spot in [Spot.Name, Spot.Genre { ix: genre }, Spot.About, Spot.Cancel, Spot.Sign] { out.push(Halt { zone: .Above, spot }) }
+            for spot in [Spot.Name, Spot.GenreName, Spot.Genre { ix: genre }, Spot.MainStyle, Spot.Suggest] { out.push(Halt { zone: .Above, spot }) }
+            if s.draft.sure { out.push(Halt { zone: .Above, spot: .SuggestYes }) }
+            for spot in [Spot.About, Spot.Cancel, Spot.Sign] { out.push(Halt { zone: .Above, spot }) }
             return out
         }
         .Some(.Member) => {

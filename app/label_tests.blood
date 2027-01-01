@@ -104,14 +104,14 @@ test "a band gets new words and its folder the new name, but not over a change o
         let artist = library.Artist { name: "Copper Lanterns", kind: .Band, style: "Folk", members: [library.Member { name: "Ada Example" }] }
         let .Signed { band } = perform(.Sign { folder: folder.clone(), create: true, artist }) else { assert false; return }
         let old = BandWords { name: "Copper Lanterns", genre: "Folk" }
-        let new = BandWords { name: "Paper Lanterns", genre: "Rock", about: "Loud." }
+        let new = BandWords { name: "Paper Lanterns", genre: "Rock", main_style: "loud, fast", about: "Loud." }
         let .BandSaved { was, band: renamed } = perform(.EditBand { folder: folder.clone(), band: band.folder.clone(), before: old.clone(), after: new.clone(), rename: true }) else { assert false; return }
         assert was == band.folder && renamed.folder.ends_with("/Paper Lanterns")
-        assert renamed.name == "Paper Lanterns" && renamed.genre == "Rock" && renamed.about == "Loud." && renamed.members == band.members
+        assert renamed.name == "Paper Lanterns" && renamed.genre == "Rock" && renamed.about == "Loud." && renamed.main_style == "loud, fast" && renamed.members == band.members
         // While one of its songs is in use, only the file changes.
         let again = BandWords { name: "Glass Lanterns" }
         let .BandSaved { was: _, band: kept } = perform(.EditBand { folder: folder.clone(), band: renamed.folder.clone(), before: new.clone(), after: again.clone(), rename: false }) else { assert false; return }
-        assert kept.folder == renamed.folder && kept.name == "Glass Lanterns" && kept.genre == ""
+        assert kept.folder == renamed.folder && kept.name == "Glass Lanterns" && kept.genre == "" && kept.main_style == ""
         // The band is no longer as the form found it, and then it is gone.
         assert perform(.EditBand { folder: folder.clone(), band: kept.folder.clone(), before: new, after: old.clone(), rename: true }) == .BandNotSaved
         assert perform(.EditBand { folder: folder.clone(), band: band.folder.clone(), before: again, after: old, rename: true }) == .BandNotSaved

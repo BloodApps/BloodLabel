@@ -56,6 +56,10 @@ priv fn prompt(ask: Ask) -> str fails { Error } {
             }
             "Rewrite this text:\n${said(text)}\n\nThe wish:\n${said(wish)}\n\n$limit\n\nAnswer with the new text only."
         }
+        .MainStyle { genre, artist } => {
+            let kind = if genre.trim().is_empty() { "" } else { "The genre:\n${said(genre)}\n\n" }
+            "${about(artist)}${kind}Describe the main style of this artist's music. It is a prompt for a music generator: English, one line, at most $STYLE_MAX characters. Keep what the user has written as the style.\n\nAnswer with the text only."
+        }
     }
 }
 

@@ -57,6 +57,9 @@ pub enum Ask {
     Change { lyrics: str, wish: str, section: Option<u64>, artist: ArtistIdea, language: str },
     /// Rewrites one title, style, bio or voice. Lyrics are changed with `Change`.
     Rewrite { field: Field, text: str, wish: str, language: str },
+    /// Suggests how an artist of `genre` sounds, as a style prompt. It answers with `Output.Text`.
+    /// `artist.style` is what the user has written so far, which may be empty.
+    MainStyle { genre: str, artist: ArtistIdea },
 }
 
 /// The result of an `Ask`, in the same order.

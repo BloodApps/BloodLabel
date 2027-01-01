@@ -145,3 +145,16 @@ test "a songs folder that is a link" {
         assert std.sys.Fs.list("/elsewhere")?.len() == 1
     }
 }
+
+test "a new song starts with the main style of its artist, which can be cleared again" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        let artist = lib.create_artist(Artist { name: "Copper Lanterns", style: "Folk", main_style: "slow folk, fiddle" })?
+        assert lib.create_song(artist, Song { title: "Paper Boats" })?.value.style == "slow folk, fiddle"
+        assert lib.create_song(artist, Song { title: "Glass Boats", style: "loud rock" })?.value.style == "loud rock"
+        artist.value.main_style = ""
+        lib.save(mut artist)?
+        assert lib.artists()?.entries[0].value.main_style == ""
+        assert lib.create_song(artist, Song { title: "Tin Boats" })?.value.style == ""
+    }
+}
