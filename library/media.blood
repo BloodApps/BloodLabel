@@ -41,6 +41,30 @@ pub fn Library.set_picture(lib: Library, artist: Entry<Artist>, png: [u8]) needs
     set_png(lib, "${artist.folder()}/picture.png", png)?
 }
 
+/// The path of the artist's logo, if there is one. Links do not count. Where there is none, an app
+/// shows the initials of the name on the first colour of `Artist.colours`.
+pub fn Library.logo(_lib: Library, artist: Entry<Artist>) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if_file(logo_file(artist))?
+}
+
+/// Sets or replaces the logo of the artist, like `Library.set_picture`.
+pub fn Library.set_logo(lib: Library, artist: Entry<Artist>, png: [u8]) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    set_png(lib, logo_file(artist), png)?
+}
+
+/// Removes the logo of the artist. It is no error if there is none. A link or a folder in its place
+/// counts as none and stays where it is. The file the user added it from is not touched.
+pub fn Library.remove_logo(lib: Library, artist: Entry<Artist>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    let file = logo_file(artist)
+    if if_file(file)?.is_none() { return }
+    std.sys.Fs.remove(file)?
+    sync_dir(artist.folder())?
+}
+
 /// The path of the song's cover, if there is one. Links do not count.
 pub fn Library.cover(_lib: Library, song: Entry<Song>) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
     if_file("${song.folder()}/cover.png")?
@@ -333,6 +357,8 @@ priv fn starts_at(bytes: [u8], at: u64, text: str) -> bool {
     let end = at + text.len()
     bytes.len() >= end && bytes[at..end] == std.bytes.of_str(text).view_of()
 }
+
+priv fn logo_file(artist: Entry<Artist>) -> str { "${artist.folder()}/logo.png" }
 
 priv fn set_png(lib: Library, path: str, png: [u8]) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
     let start: Vec<u8> = [0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n']

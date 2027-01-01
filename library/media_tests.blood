@@ -90,6 +90,43 @@ test "pictures" {
     }
 }
 
+test "a logo can be set, replaced and removed" {
+    provide { std.sys.MemFs } {
+        let _song = one_song()?
+        let lib = Library.open("/l")?
+        let artist = first_artist()?
+        assert lib.logo(artist)?.is_none()
+        lib.remove_logo(artist)?
+        lib.set_logo(artist, png("one").view_of())?
+        lib.set_logo(artist, png("two").view_of())?
+        assert lib.logo(artist)? == .Some("/l/A/logo.png")
+        assert std.sys.Fs.read("/l/A/logo.png")? == png("two")
+        // The picture of the artist is another file.
+        assert lib.picture(artist)?.is_none()
+        assert try { lib.set_logo(artist, bytes("GIF89a").view_of())?; false } catch { Error.NotPng => true, _ => ? }
+        assert std.sys.Fs.read("/l/A/logo.png")? == png("two")
+        lib.remove_logo(artist)?
+        assert lib.logo(artist)?.is_none()
+        assert !std.sys.Fs.exists("/l/A/logo.png")?
+        assert is_tidy()?
+    }
+}
+
+test "a logo that is a link stays" {
+    provide { std.sys.MemFs } {
+        let _song = one_song()?
+        let lib = Library.open("/l")?
+        let artist = first_artist()?
+        std.sys.Fs.write("/elsewhere.png", png("mine"))?
+        std.sys.Fs.symlink("/elsewhere.png", "/l/A/logo.png")?
+        assert lib.logo(artist)?.is_none()
+        assert try { lib.set_logo(artist, png("new").view_of())?; false } catch { Error.Link { .. } => true, _ => ? }
+        lib.remove_logo(artist)?
+        assert std.sys.Fs.read_link("/l/A/logo.png")? == "/elsewhere.png"
+        assert std.sys.Fs.read("/elsewhere.png")? == png("mine")
+    }
+}
+
 test "a picture that is a link" {
     provide { std.sys.MemFs } {
         let song = one_song()?
