@@ -181,7 +181,8 @@ pub fn draw(a: App, mut v: ui.View<Msg>) {
             v.image("scene", size, a.image)
         }
         v.on_input(|move e| match e.kind {
-            .Wheel { dy, .. } => .Send(Msg.Zoom { delta: dy })
+            // One notch of a mouse wheel arrives as 120 points, a touchpad sends small steps.
+            .Wheel { dy, precise, .. } => .Send(Msg.Zoom { delta: if precise { dy } else { dy / 5.0 } })
             _ => .Pass
         })
     }
