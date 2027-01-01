@@ -10,7 +10,7 @@ test "a wish becomes Suno's words, and pictures to go by are refused" {
 }
 
 test "the whole way of an image through Suno" {
-    provide { std.sys.Host, std.tasks.PoolTasks, web.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)

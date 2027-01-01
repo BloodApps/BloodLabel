@@ -2,5 +2,5 @@ Package {
     name: "suno_fake"
     // `.Process` is only for `web`, which this package depends on for `web.Browser`.
     caps: [.Clock, .Net, .Process, .Random, .Scheduler]
-    deps: [Dep { name: "web", allow_ffi: true, caps: [.Clock, .Net, .Process, .Random] }]
+    deps: [Dep { name: "web", caps: [.Clock, .Net, .Process, .Random] }]
 }

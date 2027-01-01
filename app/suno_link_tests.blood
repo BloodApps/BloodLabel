@@ -11,7 +11,7 @@ priv fn outcome(answers: std.sync.Channel<Answer>) -> Answer {
 }
 
 test "signing in and out at the fake Suno" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -40,7 +40,7 @@ test "signing in and out at the fake Suno" {
 }
 
 test "a sign-in shows the address, and Cancel and closing the app end it" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.NoBrowser) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.NoBrowser) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -69,7 +69,7 @@ test "a sign-in shows the address, and Cancel and closing the app end it" {
 }
 
 test "a page that no browser opens is said" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.NoBrowser) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.NoBrowser) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -91,7 +91,7 @@ test "a page that no browser opens is said" {
 }
 
 test "a download sent while a sign-in waits is not lost" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Never) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Never) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -125,7 +125,7 @@ test "a download sent while a sign-in waits is not lost" {
 priv fn blink() needs { std.tasks.Tasks } { std.tasks.sleep(std.time.millis(10)) ?? () }
 
 test "closing the app ends a download that runs" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -162,7 +162,7 @@ test "closing the app ends a download that runs" {
 }
 
 test "cancelling a sign-in does not end a download that runs" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -206,7 +206,7 @@ test "cancelling a sign-in does not end a download that runs" {
 }
 
 test "with no download running, cancelling a sign-in does not wait for a slow request" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)

@@ -24,7 +24,7 @@ priv fn ending(answers: std.sync.Channel<Answer>) -> Option<DriveAnswer> {
 }
 
 test "connecting brings the label to Drive" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
         scope {
             let server = fork { drive_fake.serve() }
             defer drive_fake.finish(move server)
@@ -62,7 +62,7 @@ test "connecting brings the label to Drive" {
 }
 
 test "a start without a sign-in says so and does not sync" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
         scope {
             let server = fork { drive_fake.serve() }
             defer drive_fake.finish(move server)
@@ -90,7 +90,7 @@ test "a start without a sign-in says so and does not sync" {
 }
 
 test "Cancel ends a sign-in that waits" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Never) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Never) } {
         scope {
             let server = fork { drive_fake.serve() }
             defer drive_fake.finish(move server)
@@ -126,7 +126,7 @@ test "Cancel ends a sign-in that waits" {
 }
 
 test "closing the app ends a sync that runs" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
         scope {
             let server = fork { drive_fake.serve() }
             defer drive_fake.finish(move server)
@@ -160,7 +160,7 @@ test "closing the app ends a sync that runs" {
 }
 
 test "signing out forgets the account, also while a sync runs" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
         scope {
             let server = fork { drive_fake.serve() }
             defer drive_fake.finish(move server)
@@ -227,7 +227,7 @@ priv fn step_of(answers: std.sync.Channel<Answer>) -> Option<(u64, drive.Step)> 
 
 
 test "the start of a label that was never synced does not join it by itself" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
         scope {
             let server = fork { drive_fake.serve() }
             defer drive_fake.finish(move server)
@@ -265,7 +265,7 @@ test "the start of a label that was never synced does not join it by itself" {
 }
 
 test "another label that was never synced ends the sync and is not sent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
         scope {
             let server = fork { drive_fake.serve() }
             defer drive_fake.finish(move server)
@@ -301,7 +301,7 @@ test "another label that was never synced ends the sync and is not sent" {
 }
 
 test "Disconnect during a sync is not lost when the app closes" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
         scope {
             let server = fork { drive_fake.serve() }
             defer drive_fake.finish(move server)
@@ -335,7 +335,7 @@ test "Disconnect during a sync is not lost when the app closes" {
 }
 
 test "Disconnect during a sync comes before another label" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
         scope {
             let server = fork { drive_fake.serve() }
             defer drive_fake.finish(move server)
@@ -371,7 +371,7 @@ test "Disconnect during a sync comes before another label" {
 }
 
 test "a sign-in that is cancelled while it is finished connects nothing" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, SlowKeyring(700), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, SlowKeyring(700), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
         scope {
             let server = fork { drive_fake.serve() }
             defer drive_fake.finish(move server)
@@ -409,7 +409,7 @@ test "a sign-in that is cancelled while it is finished connects nothing" {
 }
 
 test "Connect right after Cancel starts a new sign-in" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Never) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Never) } {
         scope {
             let server = fork { drive_fake.serve() }
             defer drive_fake.finish(move server)
@@ -448,7 +448,7 @@ test "Connect right after Cancel starts a new sign-in" {
 }
 
 test "a computer without a keyring is not told that one still holds the sign-in" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.Some(.NoService)), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.Some(.NoService)), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
         scope {
             let server = fork { drive_fake.serve() }
             defer drive_fake.finish(move server)
@@ -476,7 +476,7 @@ test "a computer without a keyring is not told that one still holds the sign-in"
 }
 
 test "Cancel right after the sign-in ended disconnects again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
         scope {
             let server = fork { drive_fake.serve() }
             defer drive_fake.finish(move server)
@@ -509,7 +509,7 @@ test "Cancel right after the sign-in ended disconnects again" {
 }
 
 test "Cancel and Connect right after the sign-in ended start a new one" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
         scope {
             let server = fork { drive_fake.serve() }
             defer drive_fake.finish(move server)
@@ -563,7 +563,7 @@ layer LeavingKeyring: secrets.Secrets {
 }
 
 test "a keyring that cannot be reached at Disconnect still holds the sign-in" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, LeavingKeyring, drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, LeavingKeyring, drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
         scope {
             let server = fork { drive_fake.serve() }
             defer drive_fake.finish(move server)

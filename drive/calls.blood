@@ -120,7 +120,6 @@ priv fn open_failed(e: web.TransportError) -> Error { if e == .Closed { .Stopped
 
 priv fn transport_failed(e: web.TransportError) -> Error {
     match e {
-        .NoLibrary => .NoLibrary,
         .NotSent => .Offline,
         .Tls => .Tls,
         .TimedOut => .TimedOut,

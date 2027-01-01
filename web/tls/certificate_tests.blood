@@ -226,6 +226,32 @@ test "a connection that breaks after the request is Lost, and nothing is sent ag
 }
 
 @target(os: "linux")
+test "a certificate nobody signed is refused with the certificates of the system" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.PoolTasks, Blood } {
+        let dir = std.r#test.TempDir.with_prefix("web-tls")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        new_key(["-x509", "-days", "2", "-subj", "/CN=127.0.0.1", "-addext", "subjectAltName=IP:127.0.0.1"], path(dir, "key")?, path(dir, "cert")?)?
+        let port = free_port()?
+        let serve = std.sys.argv_command(["openssl", "s_server", "-accept", "127.0.0.1:$port", "-key", path(dir, "key")?, "-cert", path(dir, "cert")?, "-www", "-quiet", "-naccept", "1"])
+        std.sys.timeout(mut serve, 10_000_000_000)
+        // The time limit ends openssl in every case.
+        let (_, error) = all {
+            { let _ = std.sys.Process.run_status(serve)? },
+            {
+                let error = failure(post(port))
+                for _ in 0..50 {
+                    if error != .Some(.NotSent) { break }
+                    pause(50)
+                    error = failure(post(port))
+                }
+                error
+            }
+        }
+        assert error == .Some(.Tls)
+    }
+}
+
+@target(os: "linux")
 test "stop_all ends a handshake that gets no answer" {
     provide { std.tasks.PoolTasks, Blood } {
         let l = listener()?

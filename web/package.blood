@@ -1,14 +1,11 @@
 Package {
     name: "web"
-    // `.Net` is only for the local callback address, `.Process` only for the browser. Requests go
-    // through C, which `caps` does not limit. There is no `.Stdio`: this package cannot print.
+    // `.Net` is only for the local callback address, `.Process` only for the browser. Requests are
+    // sent by whoever provides `web.Transport`, see `web.tls`. There is no `.Stdio`: this package
+    // cannot print.
     caps: [.Clock, .Net, .Process, .Random]
-    // The tests start tasks and `openssl`, whose key lies in a temporary folder.
+    // The tests start tasks and a program that stands for the browser, which writes into a
+    // temporary folder.
     test_caps: [.Env, .Fs, .Scheduler]
     deps: [Dep { name: "theme" }]
-    ffi: Ffi {
-        symbols: ["bl_http_*"]
-        common: Link { c_sources: ["http.c"] }
-        linux: Link { libs: ["dl", "pthread"] }
-    }
 }

@@ -155,6 +155,22 @@ test "a keyring that was locked at the start is read again" {
     }
 }
 
+/// Signs out, and looks at the keyring and the state while Google is still asked. A function of its
+/// own, because Blood 0.0.30 cannot compile this `all` inside the test's `provide` blocks.
+priv fn during_revoke(sign_out: bool, before: u64) -> (Parted, str, Option<Connection>) needs { Drive, drive_fake.Fake, Ring, std.sys.Clock, std.tasks.Tasks } {
+    all {
+        if sign_out { Drive.sign_out(.Everywhere) } else { Drive.disconnect(.Everywhere) },
+        {
+            while asked("/revoke") == before { pause(5) }
+            Ring.text()
+        },
+        {
+            while asked("/revoke") == before { pause(5) }
+            connection()
+        }
+    }
+}
+
 test "the tokens are gone here before Google is asked" {
     provide { Desk, Lockable, drive_fake.Visitor(.Agree) } {
         scope {
@@ -166,17 +182,7 @@ test "the tokens are gone here before Google is asked" {
                     Drive.connect()?
                     let before = asked("/revoke")
                     drive_fake.Fake.fault("revoke", .Slow { ms: 600 })
-                    let (parted, left, shown) = all {
-                        if sign_out { Drive.sign_out(.Everywhere) } else { Drive.disconnect(.Everywhere) },
-                        {
-                            while asked("/revoke") == before { pause(5) }
-                            Ring.text()
-                        },
-                        {
-                            while asked("/revoke") == before { pause(5) }
-                            connection()
-                        }
-                    }
+                    let (parted, left, shown) = during_revoke(sign_out, before)
                     assert parted == Parted { revoked: true, keyring: .None }
                     assert !drive_fake.shows_secret(left) && left.is_empty() == sign_out
                     assert shown != .Some(.On)

@@ -2,8 +2,6 @@ namespace suno
 
 // HTTPS, the browser and the callback are in `web`. These names are for programs that only know `suno`.
 
-/// What a program provides to reach Suno: `web.Curl`.
-pub bundle Curl = { web.Curl }
 
 /// Opens addresses for the user to see: `web.Browser`. A layer of its own implements `web.Browser`.
 pub bundle Browser = { web.Browser }
@@ -16,7 +14,6 @@ pub fn Browser.open(url: str) -> bool needs { web.Browser } { web.Browser.open(u
 
 priv fn transport_failed(e: web.TransportError) -> Error {
     match e {
-        .NoLibrary => .NoLibrary,
         .BadAddress => .BadAddress,
         .NotSent => .Offline,
         .Tls => .Tls,
