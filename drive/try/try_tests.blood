@@ -21,7 +21,7 @@ priv layer Script(answers: Vec<str>): Console, Shown {
     fn text() -> str { shown.with { mut s => s.clone() } }
 }
 
-priv bundle Desk = { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.MemFs, std.tasks.PoolTasks, web.Curl, drive_fake.Fake.Live }
+priv bundle Desk = { std.sys.MemFs, std.tasks.PoolTasks, web.tls.Blood, drive_fake.Fake.Live }
 
 test "every command works, and nothing shows a token or the user" {
     provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {

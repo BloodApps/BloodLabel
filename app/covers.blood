@@ -1,0 +1,111 @@
+/// The covers of the songs. A cover is the `cover.png` of a song: the middle square of a picture the
+/// user chooses. For the row and the dialog it is read and made small once, off the window, and then
+/// handed to the window as a picture, like the logos of the bands (logos.blood).
+namespace app
+
+/// How high and wide the small picture of a cover is, in pixels. The dialog shows it at 160 points.
+pub const COVER_SIDE: u32 = 192
+/// The most pixels the saved cover has along a side.
+priv const COVER_KEPT: u32 = 1024
+
+// The middle square of the picture in `file`, at most `most` wide. None if the file is no picture
+// the app can read.
+priv fn square(file: [u8], most: u32) -> Option<image.Image> {
+    let full: Option<image.Image> = try image.decode(file, image.Caps.default())
+    let .Some(full) = move full else { return .None }
+    let side = std.num.min(full.w, full.h)
+    let (left, top) = ((full.w - side) / 2, (full.h - side) / 2)
+    let row = side.to_u64() * 4
+    let pixels: Vec<u8> = []
+    for y in 0..side.to_u64() {
+        let at = ((top.to_u64() + y) * full.w.to_u64() + left.to_u64()) * 4
+        for i in 0..row { pixels.push(full.pixels[at + i]) }
+    }
+    let cut = image.Image { w: side, h: side, pixels: move pixels }
+    if side <= most { return .Some(move cut) }
+    let small: Option<image.Image> = try image.resize(cut, most, most)
+    small
+}
+
+/// The small picture of the cover file `file`. None if the file is no picture the app can read.
+pub fn cover_thumb(file: [u8]) -> Option<Thumb> {
+    let .Some(small) = square(file, COVER_SIDE) else { return .None }
+    let side = COVER_SIDE.to_u64()
+    // A cover smaller than the small picture is made larger, so that every one has the same size.
+    let small: Option<image.Image> = if small.w == COVER_SIDE { .Some(move small) } else { try image.resize(small, COVER_SIDE, COVER_SIDE) }
+    let .Some(small) = move small else { return .None }
+    let pixels: Vec<u8> = []
+    for i in 0..side * side * 4 { pixels.push(small.pixels[i]) }
+    let mark = std.hash.crc32c(pixels.view_of())
+    .Some(Thumb { pixels, mark: if mark == 0 { 1 } else { mark } })
+}
+
+/// The picture file `file` as the PNG the label keeps as a cover, square and at most 1024 pixels
+/// wide. None if the file is no picture the app can read.
+pub fn kept_cover(file: [u8]) -> Option<Vec<u8>> {
+    let .Some(cut) = square(file, COVER_KEPT) else { return .None }
+    let png: Option<Vec<u8>> = try image.png_encode(cut)
+    png
+}
+
+/// The picture of the cover of `song`, or none while there is none or the window does not hold it.
+pub fn App.cover_picture(s: App, song: ListedSong) -> ui.ImageId {
+    if song.cover.mark == 0 { return ui.ImageId.none() }
+    s.held_picture(song.folder)
+}
+
+// The song whose dialog "Cover" is open.
+priv fn App.cover_song(s: App) -> Option<ListedSong> {
+    let .Some(folder) = s.cover_of_song else { return .None }
+    for b in s.bands { for t in b.songs { if t.folder == folder { return .Some(t.clone()) } } }
+    .None
+}
+
+/// The mark of the cover of the song whose dialog is open, 0 without one.
+pub fn App.cover_open_mark(s: App) -> u32 { if s.cover_song() is .Some(song) { song.cover.mark } else { 0 } }
+
+/// The button "Cover" below the versions of the song at the row `ix`.
+pub fn App.open_cover(mut s: App, ix: u64) {
+    if !s.has(.AddFiles) || s.dialog is .Some(_) || s.switching > 0 { return }
+    let places = s.shown_rows()
+    if ix >= places.len() { return }
+    s.cover_of_song = .Some(s.bands[places[ix].band].songs[places[ix].song].folder.clone())
+    s.open_form(.Cover, .CoverPick)
+}
+
+/// "Close" and Escape.
+pub fn App.close_cover(mut s: App) {
+    s.close_dialog()
+    s.cover_of_song = .None
+}
+
+// Asks the system for a picture for the song whose dialog is open.
+fn App.pick_cover(mut s: App) {
+    if s.picking { return }
+    let .Some(song) = s.cover_of_song.clone() else { return }
+    s.cover_for = .Some(song)
+    s.picking = true
+    s.folder_jobs.push(.PickFiles { title: s.say(.LogoPick) })
+}
+
+// What the dialog of the system answered. There is no field to type its path into, like with logos.
+fn App.take_cover(mut s: App, move picked: Picked) {
+    let .Some(song) = std.mem.replace(mut s.cover_for, .None) else { return }
+    match move picked {
+        .Files { paths, left_out: _ } => if !paths.is_empty() { s.jobs.push(.SetCover { folder: s.folder.clone(), song: song.clone(), path: .Some(paths[0].clone()) }) },
+        .NoFileDialog | .Unavailable => { let _ = s.notify(.Warn, s.say(.LogoNoDialog)) },
+        .Nothing | .Folder { path: _ } => {}
+    }
+}
+
+fn App.remove_cover(mut s: App) {
+    let .Some(song) = s.cover_of_song.clone() else { return }
+    s.jobs.push(.SetCover { folder: s.folder.clone(), song, path: .None })
+    s.go_to(.CoverPick)
+}
+
+// The picture of the cover of the song in `folder`, for the dialog.
+fn App.cover_picture_of(s: App, folder: str) -> ui.ImageId {
+    for b in s.bands { for t in b.songs { if t.folder == folder { return s.cover_picture(t) } } }
+    ui.ImageId.none()
+}

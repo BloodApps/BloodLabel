@@ -227,7 +227,6 @@ priv fn drive_problem(why: drive.Error) -> Text {
         .SignInRefused => .DriveFailed,
         .DriveRefused => .DriveUnticked,
         .OtherAccount => .DriveOtherAccount,
-        .NoLibrary => .DriveNoLibrary,
         .SeveralAppFolders => .DriveSeveralFolders,
         .DriveFull => .DriveFull,
         .NotSetUp => .DriveNoClient,

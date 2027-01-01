@@ -6,6 +6,7 @@ The first version that installs like any other program.
 
 ### Added
 
+- A song can have a cover: "Cover" below its versions takes a PNG or JPEG, and the list shows it on the button that plays the song.
 - Further artists of a song: "Featured artists" below the versions adds them by name, or from the bands of the label, and the list shows "feat." behind the band.
 - Songs can be liked with the heart in their row, and the list of songs can show the liked ones only.
 - A band can have its logo in the badge instead of the initials: "Choose a picture" in the form of the band takes a PNG or JPEG, and "Remove logo" takes it away again.
@@ -27,6 +28,7 @@ The first version that installs like any other program.
 
 ### Changed
 
+- BloodLabel reaches Suno, Google Drive and the writer with Blood's own TLS instead of the system's libcurl, which it no longer needs. It connects with TLS 1.3 only and cannot go through a proxy: `HTTPS_PROXY` is no longer read.
 - On a very wide screen the pages stand in the middle instead of against the side bar.
 - The logo and the name at the head of the window are larger.
 - On a computer BloodLabel draws its own window bar instead of the title bar of the system: the side bar reaches the top of the window with the name of the app, and the window buttons are at the top right. On macOS the buttons of the system stay.

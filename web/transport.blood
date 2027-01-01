@@ -1,15 +1,5 @@
 namespace web
 
-/// The C side. A negative result is an error, see `check_http`.
-priv shareable extern service Native {
-    // `flags`: 1 POST, 2 plain HTTP to 127.0.0.1, 4 PUT, 8 PATCH, 16 `own_stop`. `headers`: one in each line.
-    fn open(flags: u32, url: [u8], headers: [u8], header_count: u32, body: [u8], connect_ms: u32, total_ms: u32, idle_s: u32) -> i64 = "bl_http_open"
-    fn head(id: u64, mut out: [u8]) -> i64 = "bl_http_head"
-    fn read(id: u64, mut out: [u8]) -> i64 = "bl_http_read"
-    fn close(id: u64) = "bl_http_close"
-    fn stop_all() = "bl_http_stop_all"
-}
-
 /// What a request asks the server to do. There is no DELETE, so nothing can be deleted for good.
 @derive(Copy, Eq, Show)
 pub enum Method { Get, Post, Put, Patch }
@@ -41,8 +31,6 @@ pub struct Head { pub status: u16, pub headers: Vec<(str, str)> }
 /// Why there is no answer.
 @derive(Copy, Eq, Show)
 pub enum TransportError {
-    /// libcurl is not installed, or this is not Linux.
-    NoLibrary,
     /// The address or a header is not allowed. Nothing was sent.
     BadAddress,
     /// The server has not seen the request.
@@ -59,7 +47,8 @@ pub enum TransportError {
     Closed,
 }
 
-/// How bytes reach a server. Calls wait, so make them in a background task.
+/// How bytes reach a server. Calls wait, so make them in a background task. Programs provide it with
+/// one of the bundles of the package `web.tls`.
 pub shareable service Transport {
     /// Prepares a request, at most 32 at a time. `close` must follow.
     fn open(request: Request) -> u64 fails { TransportError }
@@ -71,71 +60,6 @@ pub shareable service Transport {
     fn close(id: u64)
     /// Ends every request that is open now, except those with `own_stop`.
     fn stop_all()
-}
-
-/// Uses libcurl of the system. Programs provide it as `Curl`.
-pub layer Transport.Curl: Transport needs { Native } {
-    fn open(request: Request) -> u64 fails { TransportError } {
-        let lines = ""
-        for header in request.headers {
-            let line = "${header.0}: ${header.1}"
-            for i in 0..line.len() {
-                if line.byte(i) < 32 || line.byte(i) == 127 { fail .BadAddress }
-            }
-            lines.push(line)
-            lines.push("\n")
-        }
-        let method: u32 = match request.method { .Get => 0, .Post => 1, .Put => 4, .Patch => 8 }
-        let flags = method + (if request.plain { 2 } else { 0 }) + (if request.own_stop { 16 } else { 0 })
-        check_http(Native.open(flags, request.url, lines, request.headers.len().to_u32(), request.body, request.connect_ms, request.total_ms, request.idle_s))?
-    }
-
-    fn head(id: u64) -> Head fails { TransportError } {
-        let buffer = Vec.filled<u8>(16384, 0)
-        loop {
-            let length = check_http(Native.head(id, mut buffer.items.slice_mut(0, buffer.len())))?
-            if length <= buffer.len() { break parse_head(std.text.from_utf8_lossy(buffer.view_of()[0..length]))? }
-            buffer = Vec.filled<u8>(length, 0)
-        }
-    }
-
-    fn read(id: u64, mut out: [u8]) -> u64 fails { TransportError } { check_http(Native.read(id, mut out))? }
-    fn close(id: u64) { Native.close(id) }
-    fn stop_all() { Native.stop_all() }
-}
-
-/// What a program provides to reach servers.
-pub bundle Curl = { Native, Transport.Curl }
-
-priv fn check_http(result: i64) -> u64 fails { TransportError } {
-    if result >= 0 { return result.to_u64() }
-    match result {
-        x if x == -1 => fail .NoLibrary,
-        x if x == -2 => fail .BadAddress,
-        x if x == -3 => fail .NotSent,
-        x if x == -4 => fail .Tls,
-        x if x == -6 => fail .TimedOut,
-        x if x == -7 => fail .Stopped,
-        x if x == -8 => fail .Closed,
-        _ => fail .Lost,
-    }
-}
-
-/// Reads `HTTP/1.1 200 OK` and the headers below it.
-priv fn parse_head(text: str) -> Head fails { TransportError } {
-    let lines = text.lines()
-    if lines.is_empty() { fail .Lost }
-    let words = lines[0].split(" ")
-    if words.len() < 2 { fail .Lost }
-    let status = std.num.parse_u64(words[1]) ?? 0
-    if status < 200 || status > 999 { fail .Lost }
-    let headers: Vec<(str, str)> = []
-    for i in 1..lines.len() {
-        let colon = lines[i].find(":") ?? continue()
-        let name = std.text.ascii_lower_str(lines[i][0..colon].clone())
-        headers.push((name, lines[i][colon + 1..lines[i].len()].trim().clone()))
-    }
-    Head { status: status.to_u16(), headers }
 }
 
 /// A whole answer in memory. The names of the headers are in lower case.

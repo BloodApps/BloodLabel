@@ -1,7 +1,7 @@
 namespace suno
 
 test "an answer larger than allowed is a bad answer, and nobody listening is offline" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Curl, suno_fake.Fake.Live } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, suno_fake.Fake.Live } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)

@@ -57,7 +57,7 @@ priv fn confirmed() -> u64 needs { suno_fake.Fake } {
 }
 
 test "a free download lands in the label as WAV, and nothing is confirmed" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -82,7 +82,7 @@ test "a free download lands in the label as WAV, and nothing is confirmed" {
 }
 
 test "a download that costs a credit only asks, and spends it after a yes" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -107,7 +107,7 @@ test "a download that costs a credit only asks, and spends it after a yes" {
 }
 
 test "without a download credit left there is no question and no yes" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -130,7 +130,7 @@ test "without a download credit left there is no question and no yes" {
 }
 
 test "a lost connection leaves no half file, and the next try works" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -161,7 +161,7 @@ test "a lost connection leaves no half file, and the next try works" {
 }
 
 test "when the answer to a yes gets lost, the next question says so" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -192,7 +192,7 @@ test "when the answer to a yes gets lost, the next question says so" {
 }
 
 test "a file that is being prepared is asked for again, and nobody signed in is said" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -222,7 +222,7 @@ test "a file that is being prepared is asked for again, and nobody signed in is 
 }
 
 test "a yes counts only for the version that was asked about" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -245,7 +245,7 @@ test "a yes counts only for the version that was asked about" {
 }
 
 test "a file for a version that is not the newest any more is still its sound" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -276,7 +276,7 @@ test "a file for a version that is not the newest any more is still its sound" {
 }
 
 test "two copies of the app that download one song do not spoil each other's file" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -305,7 +305,7 @@ test "two copies of the app that download one song do not spoil each other's fil
 }
 
 test "that a credit may be spent, and for which file, is still known after a restart" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -330,7 +330,7 @@ test "that a credit may be spent, and for which file, is still known after a res
 }
 
 test "a file that broke off after a yes is tried again in the chosen format, without a second credit" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -356,7 +356,7 @@ test "a file that broke off after a yes is tried again in the chosen format, wit
 }
 
 test "a yes that Suno clearly refused leaves no doubt, but does not take an older one away" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -387,7 +387,7 @@ test "a yes that Suno clearly refused leaves no doubt, but does not take an olde
 }
 
 test "a yes is used once, also when Suno then prepares the file and asks again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -409,7 +409,7 @@ test "a yes is used once, also when Suno then prepares the file and asks again" 
 }
 
 test "a file that cannot be saved is kept, and saved at the next press without asking Suno" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -436,7 +436,7 @@ test "a file that cannot be saved is kept, and saved at the next press without a
 }
 
 test "a kept file that is no sound is thrown away, and the next press downloads" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -457,7 +457,7 @@ test "a kept file that is no sound is thrown away, and the next press downloads"
 }
 
 test "a job that waits when the app closes is not begun" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -482,7 +482,7 @@ test "a job that waits when the app closes is not begun" {
 }
 
 test "an empty kept file is no success, and the note about the credit stays" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -502,7 +502,7 @@ test "an empty kept file is no success, and the note about the credit stays" {
 }
 
 test "a refused yes keeps the format of an older one" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -533,7 +533,7 @@ priv fn arrived_as(answers: Vec<Answer>, song: str, name: str) -> bool {
 }
 
 test "the other format comes beside the first one, and the one that is here is used without Suno" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -560,7 +560,7 @@ test "the other format comes beside the first one, and the one that is here is u
 }
 
 test "a second format that does not come leaves the first one as it is" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -582,7 +582,7 @@ test "a second format that does not come leaves the first one as it is" {
 }
 
 test "a kept file of the other format is saved, and the asked one comes, too" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -624,7 +624,7 @@ test "switching the format of a song that lost a file says that it failed" {
 }
 
 test "the note about a credit stays while the file it was for has not come" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -650,7 +650,7 @@ test "the note about a credit stays while the file it was for has not come" {
 }
 
 test "a kept file is told at once, also when the asked format then needs a credit" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -672,7 +672,7 @@ test "a kept file is told at once, also when the asked format then needs a credi
 }
 
 test "the job that switches formats uses the other file" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -692,7 +692,7 @@ test "the job that switches formats uses the other file" {
 }
 
 test "a yes for one format keeps the doubt about an earlier yes for the other" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)

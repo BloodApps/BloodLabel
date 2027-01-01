@@ -11,7 +11,7 @@ priv fn ask_all(jobs: std.sync.Channel<WriterJob>, answers: std.sync.Channel<Ans
 
 test "a key is kept, found and removed, and a broken keyring is told" {
     for broken in [Option<secrets.Error>.None, .Some(.Locked), .Some(.NoService)] {
-        provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(broken), writer.Writer.Live(writer.Site.local(1)) } {
+        provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(broken), writer.Writer.Live(writer.Site.local(1)) } {
             let jobs: std.sync.Channel<WriterJob> = std.sync.Channel.unbounded()
             let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
             defer std.sync.Channel.release(move jobs)
@@ -37,7 +37,7 @@ test "a key is kept, found and removed, and a broken keyring is told" {
 }
 
 test "while the app closes, waiting checks are dropped, and a key is still kept and removed" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), writer.Writer.Live(writer.Site.local(1)) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), writer.Writer.Live(writer.Site.local(1)) } {
         let jobs: std.sync.Channel<WriterJob> = std.sync.Channel.unbounded()
         let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
         defer std.sync.Channel.release(move jobs)
@@ -59,7 +59,7 @@ test "while the app closes, waiting checks are dropped, and a key is still kept 
 
 test "the app takes the same keys and local addresses as the writer" {
     assert could_be_key(KEY) && !could_be_key("") && !could_be_key("a b") && !could_be_key("é")
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), writer.Writer.Live(writer.Site.local(1)) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), writer.Writer.Live(writer.Site.local(1)) } {
         for address in ["http://127.0.0.1:8787/v1", " http://localhost:1/ ", "http://127.0.0.1:65535", "http://127.0.0.1:0", "http://127.0.0.1:65536",
             "http://127.0.0.1", "https://127.0.0.1:8787", "http://192.168.0.2:8787", "http://127.0.0.1:8787/v2", "http://127.0.0.1:8787\u{40}example.com", ""] {
             // Preparing a job sends nothing.

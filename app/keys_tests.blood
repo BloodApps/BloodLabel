@@ -497,7 +497,7 @@ test "Suno is connected, waited for and cancelled with one button" {
 }
 
 test "every way a sign-in can fail is told" {
-    for problem in [SignInProblem.Offline, .TooLong, .Refused, .NoLibrary, .Other] {
+    for problem in [SignInProblem.Offline, .TooLong, .Refused, .Other] {
         let s = new_user(.English)
         s.signing = true
         s.answer(.SignInEnded { state: .SignedOut { keyring: .None }, problem: .Some(problem) })

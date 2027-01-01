@@ -62,7 +62,7 @@ priv fn ask(url: str) -> str needs { web.Transport } {
         web.TransportError.Lost => "lost",
         web.TransportError.TimedOut => "timed_out",
         web.TransportError.BadAddress => "bad_address",
-        web.TransportError.Stopped | web.TransportError.Closed | web.TransportError.NoLibrary => "failed",
+        web.TransportError.Stopped | web.TransportError.Closed => "failed",
         web.TooLarge => "too_large",
     }
 }

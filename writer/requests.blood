@@ -131,7 +131,6 @@ priv fn first_of(models: Vec<str>) -> str fails { Error } {
 
 priv fn transport_failed(e: web.TransportError) -> Error {
     match e {
-        .NoLibrary => .NoLibrary,
         .BadAddress => .BadAddress,
         .NotSent => .Offline,
         .Tls => .Tls,

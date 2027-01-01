@@ -1,5 +1,5 @@
-/// Reaches servers with Blood's own HTTP client and TLS: a second way to provide `web.Transport`,
-/// which needs no library of the system.
+/// Reaches servers with Blood's own HTTP client and TLS. This is how programs provide
+/// `web.Transport`; no library of the system is needed.
 ///
 /// It is a package of its own, so that only what provides it needs its rights: the code that sends
 /// requests goes on to see `web` alone.
@@ -11,7 +11,7 @@ Package {
     // The tests read the environment and start `openssl`.
     test_caps: [.Env]
     deps: [
-        Dep { name: "web", allow_ffi: true, caps: [.Clock, .Net, .Process, .Random] }
+        Dep { name: "web", caps: [.Clock, .Net, .Process, .Random] }
         Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "tls", source: .Blood, caps: [.Fs] }
         Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] }

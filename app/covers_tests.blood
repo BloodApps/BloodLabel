@@ -1,0 +1,98 @@
+/// The covers of the songs: the square picture, the file in the label, the dialog and the row. The
+/// harness is that of keys_tests.blood.
+namespace app
+
+priv const COVERED: str = "/l/a/songs/Paper Boats"
+
+// A wide picture, blue at both sides and red in the middle square.
+priv fn wide_png(side: u32) -> Vec<u8> {
+    let pixels: Vec<u8> = []
+    let w = side * 2
+    for i in 0..w.to_u64() * side.to_u64() {
+        let x = i % w.to_u64()
+        let red = x >= (side / 2).to_u64() && x < (side / 2 + side).to_u64()
+        for c in if red { [255u8, 0, 0, 255] } else { [0u8, 0, 255, 255] } { pixels.push(c) }
+    }
+    let png: Option<Vec<u8>> = try image.png_encode(image.Image { w, h: side, pixels })
+    png ?? []
+}
+
+// One song with no sound, unfolded, with the dialog "Cover" open.
+priv fn covering(move cover: Thumb) -> (App, Desk) {
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    s.jobs = []
+    let song = ListedSong { folder: COVERED.clone(), title: "Paper Boats", cover }
+    s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Copper Lanterns", songs: [move song] }], unreadable: 0, songs: 0 })
+    s.page = .Songs
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.click(mut s, .SongFold { ix: 0 })
+    d.click(mut s, .SongCover { ix: 1 })
+    (move s, move d)
+}
+
+test "a cover is the middle square of the picture" {
+    let file = wide_png(400)
+    let made = cover_thumb(file.view_of())
+    let .Some(thumb) = move made else { assert false; return }
+    let side = COVER_SIDE.to_u64()
+    assert thumb.pixels.len() == side * side * 4 && thumb.mark != 0
+    // The blue sides are cut off, the first pixel is red like the middle.
+    assert thumb.pixels[0] == 255 && thumb.pixels[2] == 0
+    let kept = kept_cover(wide_png(1200).view_of())
+    let .Some(png) = move kept else { assert false; return }
+    let read: Option<image.Image> = try image.decode(png.view_of(), image.Caps.default())
+    let .Some(small) = move read else { assert false; return }
+    assert small.w == 1024 && small.h == 1024
+    let words = std.bytes.of_str("not a picture")
+    assert cover_thumb(words.view_of()) is .None && kept_cover(words.view_of()) is .None
+}
+
+test "a cover is chosen in the dialog, shown in the row and removed again" {
+    let (s, d) = covering(Thumb {})
+    assert s.dialog == .Some(.Cover) && s.focus == .CoverPick
+    d.key(mut s, .Enter)
+    assert s.folder_jobs == [.PickFiles { title: "Choose a picture" }]
+    s.answer(.Picked { picked: .Files { paths: ["/home/x/art.png"], left_out: 0 } })
+    assert s.jobs == [.SetCover { folder: "/l", song: COVERED.clone(), path: .Some("/home/x/art.png") }]
+    assert s.cover_for is .None && s.adding is .None
+
+    s.jobs = []
+    let cover = Thumb { pixels: [1, 2, 3, 4], mark: 9 }
+    s.answer(.SongChanged { song: ListedSong { folder: COVERED.clone(), title: "Paper Boats", cover } })
+    assert (s.picture_to_show() is .Some(new) && new.folder == COVERED && new.side == COVER_SIDE)
+    s.picture_shown(COVERED.clone(), 9, ui.ImageId { raw: 3 })
+    assert s.picture_to_show() is .None && s.song_row(s.shown_rows()[0]).picture.raw == 3
+    d.turn(mut s)
+    d.click(mut s, .CoverRemove)
+    assert s.jobs == [.SetCover { folder: "/l", song: COVERED.clone(), path: .None }]
+    d.key(mut s, .Escape)
+    d.turn(mut s)
+    assert s.dialog == .None && s.cover_of_song is .None && s.focus == .SongCover { ix: 1 }
+}
+
+test "a cover is set and removed in the label" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("cover")?
+        let dir = temp.path()
+        defer close(move temp)
+        let root = "$dir/label"
+        let _ = perform(.Sign { folder: root.clone(), create: true, artist: library.Artist { name: "Copper Lanterns", kind: .Band } })
+        let lib = library.Library.open(root)?
+        let found = lib.artists()?
+        let _ = lib.create_song(found.entries[0], library.Song { title: "Paper Boats" })?
+        let .Bands { bands } = perform(.Read { folder: root.clone() }) else { assert false; return }
+        let song = bands[0].songs[0].folder.clone()
+        assert bands[0].songs[0].cover.mark == 0
+
+        std.sys.Fs.write("$dir/art.png", wide_png(40))?
+        let .SongChanged { song: with } = perform(.SetCover { folder: root.clone(), song: song.clone(), path: .Some("$dir/art.png") }) else { assert false; return }
+        assert with.cover.mark != 0
+
+        std.sys.Fs.write("$dir/words.png", std.bytes.of_str("not a picture"))?
+        assert perform(.SetCover { folder: root.clone(), song: song.clone(), path: .Some("$dir/words.png") }) is .CoverNotSaved { unreadable: true }
+
+        let .SongChanged { song: without } = perform(.SetCover { folder: root.clone(), song: song.clone(), path: .None }) else { assert false; return }
+        assert without.cover.mark == 0
+    }
+}
