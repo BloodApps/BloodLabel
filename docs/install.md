@@ -42,7 +42,7 @@ This removes only the program. Your label folder (bands, songs and their sound f
 
 ## Licences
 
-The notices of all included parts are in `/usr/share/licenses/bloodlabel/`.
+The notices of all included parts are in `/usr/share/licenses/bloodlabel/` and in the app under Settings, "Licences".
 
 ## For developers
 
