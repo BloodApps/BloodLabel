@@ -23,7 +23,8 @@ static void *ask(void *activity) {
         __android_log_print(ANDROID_LOG_ERROR, "bltls", "trap=%s", blood_last_trap_msg());
     } else {
         report[n < sizeof report ? n : sizeof report - 1] = 0;
-        for (char *line = strtok(report, "\n"); line; line = strtok(NULL, "\n"))
+        char *rest = NULL;
+        for (char *line = strtok_r(report, "\n", &rest); line; line = strtok_r(NULL, "\n", &rest))
             __android_log_print(ANDROID_LOG_INFO, "bltls", "%s", line);
     }
     __android_log_print(ANDROID_LOG_INFO, "bltls", "done");
