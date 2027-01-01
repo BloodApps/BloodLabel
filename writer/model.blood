@@ -128,8 +128,6 @@ pub enum Error {
     Lost,
     /// `stop` ended the job.
     Stopped,
-    /// libcurl is not installed, or this is not Linux.
-    NoLibrary,
     /// The answer is not what was asked for, also on the second attempt.
     BadAnswer,
     /// The answer was cut off twice.

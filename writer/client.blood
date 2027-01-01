@@ -72,7 +72,7 @@ priv fn new_jobs() -> std.sync.Mutex<Jobs> {
     std.sync.Mutex.new(Jobs { made: 0, idle: Map.new(), control: Map.new(), opus: "", keys: 0 })
 }
 
-/// Asks Claude or a local model through `web.Transport`, the libcurl of the system.
+/// Asks Claude or a local model through `web.Transport`.
 pub layer Writer.Live(claude: Site): Writer needs { web.Transport, secrets.Secrets } {
     let jobs: std.sync.Mutex<Jobs> = new_jobs()
 

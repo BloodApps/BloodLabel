@@ -4,7 +4,7 @@ namespace suno
 priv fn shows_token(text: str) -> bool { text.contains("fake-access") || text.contains("fake-refresh") || text.contains("fake-code") }
 
 test "signs in, and a new start is still signed in" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -23,7 +23,7 @@ test "signs in, and a new start is still signed in" {
 }
 
 test "a locked keyring is not the same as signed out" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.Some(.Locked)), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.Some(.Locked)), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -41,7 +41,7 @@ test "a locked keyring is not the same as signed out" {
 }
 
 test "no browser leaves the address to click" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.NoBrowser) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.NoBrowser) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -68,7 +68,7 @@ priv fn state_url() -> str needs { Suno } {
 }
 
 test "a second sign-in at once is refused, and stopping ends the first" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Never) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Never) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -92,7 +92,7 @@ test "a second sign-in at once is refused, and stopping ends the first" {
 }
 
 test "a failed sign-in leaves the old one" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -109,7 +109,7 @@ test "a failed sign-in leaves the old one" {
 }
 
 test "state answers at once during a slow renewal" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -138,7 +138,7 @@ test "state answers at once during a slow renewal" {
 }
 
 test "damaged tokens in the keyring count as signed out" {
-    provide { std.sys.Host, Curl, secrets.Secrets.Test(.None), NoBrowser } {
+    provide { std.sys.Host, web.tls.Client, secrets.Secrets.Test(.None), NoBrowser } {
         let good = "{\"v\":1,\"access\":\"fake-access-1\",\"refresh\":\"fake-refresh-1\",\"expires_s\":1,\"client_id\":\"c\",\"issuer\":\"http://127.0.0.1:9/auth\",\"token_url\":\"http://127.0.0.1:9/auth/token\",\"revoke_url\":\"\",\"scope\":\"\"}"
         let site = Site.local(9)
         let _ = secrets.Secrets.keep(site.server, std.Redacted.new(good.clone()))
@@ -157,7 +157,7 @@ priv fn pause(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.mi
 priv layer NoBrowser: web.Browser { fn open(_url: str) -> bool { false } }
 
 test "no error, state or value shows a token" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -179,7 +179,7 @@ test "no error, state or value shows a token" {
 }
 
 test "signing in writes no file" {
-    provide { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.MemFs, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.Some(.NoBus)), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.MemFs, std.tasks.PoolTasks, web.tls.Blood, secrets.Secrets.Test(.Some(.NoBus)), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
@@ -197,7 +197,7 @@ test "signing in writes no file" {
 }
 
 test "a sign-in that is cancelled while its tokens come does not sign in" {
-    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)

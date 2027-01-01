@@ -1,15 +1,10 @@
 # HTTPS
 
-The app talks to servers through the service `web.Transport` (`web/transport.blood`). It has two layers, which keep the same promises:
+The app talks to servers through the service `web.Transport` (`web/transport.blood`). The package `web.tls` provides it with an HTTP/1.1 client in Blood and Blood's own TLS (`tls.awslc`, which is AWS-LC built into the program), on the desktop and on Android. No library of the system is needed for HTTPS.
 
-| Layer | Package | How | Used by |
-|---|---|---|---|
-| `Transport.Curl` | `web` | The system's libcurl, through `web/http.c` | The desktop app |
-| `web.tls.Blood` | `web.tls` | Blood's own TLS (`tls.awslc`) and an HTTP/1.1 client in Blood | Android, once Suno and Drive are wired in there |
+A program that provides `std.sys.Host` adds `web.tls.Client`; any other program provides `web.tls.Blood`.
 
-The desktop app is to move to `web.tls` too ([#346](https://github.com/BloodApps/BloodLabel/issues/346)); then libcurl is no longer needed.
-
-## What both promise
+## What it promises
 
 - Only `https://`. Plain HTTP only to `127.0.0.1`, for tests.
 - The certificate and the name in it are checked. The app has no switch that turns this off. Tests trust an authority of their own instead of the certificates of the system, and `check.sh` refuses that outside the tests of `web/tls` and `web/tls/probe`.
@@ -17,13 +12,17 @@ The desktop app is to move to `web.tls` too ([#346](https://github.com/BloodApps
 - A request is sent once. Once bytes of it may have left, a failure is `Lost`, never `NotSent`, and nothing tries again.
 - No address, header or body is written into a log or an error.
 
-## How `web.tls` differs from libcurl
+## What it cannot do
+
+Until 2027-01-01 the desktop app sent its requests with the system's libcurl. The client in Blood differs from it:
 
 - **TLS 1.3 only.** All servers the app talks to speak it: `api.suno.com`, `suno.com`, `cdn1.suno.ai`, `accounts.google.com`, `oauth2.googleapis.com`, `openidconnect.googleapis.com`, `www.googleapis.com` and `api.anthropic.com` (checked 2027-01-01).
 - **No proxy.** `HTTPS_PROXY` and the proxy settings of the system are not read.
 - **Looking up a name cannot be interrupted.** `stop_all`, `close`, `connect_ms` and `total_ms` are looked at again when the resolver of the system has answered or given up. Waiting for a connection can be interrupted.
+- **One connection for each request**, which says `Connection: close`. The addresses of a server are tried one after another, each with its share of `connect_ms`.
+- **Addresses are read strictly.** One with a character that a standard address has to write with `%`, such as `"`, `|` or `{`, is refused as `BadAddress`; libcurl sent it as it was.
 - **A refusal can get lost.** An answer that arrives while the request is still going out is read, and after a refusal (a status of 300 or more) nothing more is sent. But when a server refuses a long upload and closes the connection at once, its answer can be lost; the request then ends with `Lost`.
-- **Memory.** The headers of a request are overwritten once they were sent; other copies of a request are not wiped the way `web/http.c` wipes its own.
+- **Memory.** The headers of a request are overwritten once they were sent; other copies of a request are not wiped.
 
 ## Certificates on Android
 
