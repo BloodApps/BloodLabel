@@ -1,0 +1,115 @@
+/// The parts of lyrics that stand in square brackets, such as "[Verse 1]": how they are found, and
+/// the ones that are offered while one is typed. Suno reads them in English, so they are not
+/// translated.
+namespace app
+
+/// How many parts are offered at once.
+priv const OFFERED: u64 = 5
+
+/// Where the brackets of `line` open and close, as bytes of the line, the closing one counted.
+pub fn tag_spans(line: str) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    let from: u64 = 0
+    while from < line.len() {
+        let .Some(open) = next_at(line, "[", from) else { break }
+        let .Some(close) = next_at(line, "]", open) else { break }
+        // "[[Chorus]" is marked from the inner one.
+        let start = open
+        while next_at(line, "[", start + 1) is .Some(next) && next < close { start = next }
+        out.push((start, close + 1))
+        from = close + 1
+    }
+    out
+}
+
+// Where `what` comes next in `text`, at `from` or behind it.
+priv fn next_at(text: str, what: str, from: u64) -> Option<u64> {
+    if from > text.len() { return .None }
+    (try text.find_from(what, from)).ok()
+}
+
+/// The part that is being typed at `caret`: where its "[" stands and what follows it so far.
+/// `.None` when the caret is not behind an open bracket of its line.
+pub fn open_tag(text: str, caret: u64) -> Option<(u64, str)> {
+    let start: u64 = 0
+    while next_at(text, "\n", start) is .Some(end) && end < caret { start = end + 1 }
+    let .Some(first) = next_at(text, "[", start) else { return .None }
+    if first >= caret { return .None }
+    let open = first
+    while next_at(text, "[", open + 1) is .Some(next) && next < caret { open = next }
+    let line_end = next_at(text, "\n", caret) ?? text.len()
+    let typed = text[open + 1..caret].clone()
+    if typed.contains("]") { return .None }
+    // The rest of the line closes it already.
+    let rest = text[caret..line_end].clone()
+    if next_at(rest, "]", 0) is .Some(close) && !rest[0..close].clone().contains("[") { return .None }
+    .Some((open, typed))
+}
+
+/// The parts that fit `typed`, the next verse counted from those in `lyrics`.
+pub fn offered_tags(lyrics: str, typed: str) -> Vec<str> {
+    let verses = tag_spans_of(lyrics).filter(|t| std.text.ascii_lower_str(t).starts_with("[verse")).len()
+    let all: Vec<str> = ["Verse ${verses + 1}", "Chorus", "Bridge", "Intro", "Outro", "Pre-Chorus", "Hook", "Break", "Instrumental", "Guitar Solo"]
+    let wanted = std.text.ascii_lower_str(typed.trim().clone())
+    let out: Vec<str> = []
+    for one in all {
+        if out.len() < OFFERED && std.text.ascii_lower_str(one).starts_with(wanted) { out.push(one.clone()) }
+    }
+    out
+}
+
+// Every bracket of `lyrics`, line by line.
+priv fn tag_spans_of(lyrics: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in lyrics.lines() {
+        let one = line.clone()
+        for span in tag_spans(one) { out.push(one[span.0..span.1].clone()) }
+    }
+    out
+}
+
+/// The parts that the open form offers, which depend on what is typed at the caret.
+pub fn App.offered_parts(s: App) -> Vec<str> {
+    let .Some(m) = s.making_ix() else { return [] }
+    let text = s.makings[m].lyrics.text().to_owned()
+    let typed = match s.typed_part() { .Some(found) => found.1.clone(), .None => "" }
+    offered_tags(text, typed)
+}
+
+priv fn App.typed_part(s: App) -> Option<(u64, str)> {
+    let .Some(m) = s.making_ix() else { return .None }
+    let selection = s.makings[m].lyrics.selection
+    if !selection.is_empty() { return .None }
+    let text = s.makings[m].lyrics.text().to_owned()
+    open_tag(text, selection.end())
+}
+
+/// Puts the part at `ix` of `App.offered_parts` into the lyrics: it finishes what is typed in an
+/// open bracket, and otherwise goes on a line of its own where the caret is.
+pub fn App.take_part(mut s: App, ix: u64) {
+    let .Some(m) = s.making_ix() else { return }
+    if s.makings[m].saving { return }
+    let parts = s.offered_parts()
+    if ix >= parts.len() { return }
+    let text = s.makings[m].lyrics.text().to_owned()
+    let selection = s.makings[m].lyrics.selection
+    let typed = s.typed_part()
+    let (from, to) = match typed { .Some(found) => (found.0, selection.end()), .None => (selection.start(), selection.end()) }
+    let before = text[0..from].clone()
+    let after = text[to..text.len()].clone()
+    let at_start = before.is_empty() || before.ends_with("\n")
+    // A blank line sets a new part apart. A bracket that was typed stays where it was typed.
+    let lead = if typed.is_some() || before.is_empty() || before.ends_with("\n\n") { "" } else if before.ends_with("\n") { "\n" } else { "\n\n" }
+    let tail = if (typed.is_none() || at_start) && !after.starts_with("\n") { "\n" } else { "" }
+    let _ = s.makings[m].lyrics.edit(.Place { at: from, select: false })
+    let _ = s.makings[m].lyrics.edit(.Place { at: to, select: true })
+    let _ = s.makings[m].lyrics.edit(.Put { text: "$lead[${parts[ix]}]$tail" })
+    s.go_to(.MakingLyrics)
+}
+
+/// Enter behind an open bracket takes the first part that fits. Says whether it did.
+pub fn App.finishes_part(mut s: App, edit: AreaEdit) -> bool {
+    if edit != (AreaEdit.Put { text: "\n" }) || s.typed_part().is_none() || s.offered_parts().is_empty() { return false }
+    s.take_part(0)
+    true
+}
