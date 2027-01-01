@@ -6,6 +6,7 @@ The first version that installs like any other program.
 
 ### Added
 
+- The badge of a band can have its own colour: one of seven, or any other one typed as `#rrggbb`.
 - Singles, EPs and albums: the page of a band lists its releases, and a form puts the songs in order, by dragging or with the keyboard. A deleted release goes to the trash, and its songs stay.
 
 ### Fixed
@@ -49,6 +50,6 @@ The first version that installs like any other program.
 - The package `scene`, which draws lit 3D scenes in the window, and an example with an invented record that is turned with the mouse or the keyboard. Without a usable graphics driver it shows a still picture.
 - The package `writer`, which suggests artists, lyrics and style prompts through the Claude API or a model on this computer. Nothing in the app writes lyrics yet.
 - The package `drive`, which signs in with Google, connects Google Drive, keeps a folder `BloodLabel` there and sends and fetches files. Broken transfers go on where they stopped. Nothing in the app uses it yet.
-- The package `flstudio`, which starts FL Studio on Linux with a copy of a project, sets tempo, patterns, channels, mixer and plugins in it, and saves and closes it. It was tried with FL Studio 26.2.3 on Wine 11.23. It can also prepare the notes of a channel for the piano roll, which you then run there with a key press; that part was not tried with FL Studio yet. The app does not use the package yet.
+- The package `flstudio`, which starts FL Studio on Linux with a copy of a project, sets tempo, patterns, channels, mixer and plugins in it, and saves and closes it. It was tried with FL Studio 26.2.3 on Wine 11.23. It can also prepare the notes of a channel for the piano roll, which you then run there with a key press; that part was not tried with FL Studio yet. A saved copy can be rendered to a WAV file, whose length and loudness are measured. The app does not use the package yet.
 - `check.sh`, which type-checks, lints, tests and opens the window on hidden X11 and Wayland desktops.
 - The page in the browser after the Suno sign-in looks like BloodLabel, dark or light, in German and English.

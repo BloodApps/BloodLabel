@@ -3,6 +3,8 @@ Package {
     // `.Fs` finds FL Studio and puts the script there, `.Process` runs it and Wine. `.Random` gives the
     // orders of a session a start that nobody can guess.
     caps: [.Clock, .Fs, .Process, .Random]
+    // Reads the sound file that FL Studio renders.
+    deps: [Dep { name: "audio", source: .Blood, caps: [] }]
     // The round trip runs only where the environment says so, and needs two tasks.
     test_caps: [.Env, .Scheduler]
     test_deps: [Dep { name: "flstudio_fake", allow_ffi: true, caps: [.Clock, .Fs, .Process, .Random] }]

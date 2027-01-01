@@ -62,3 +62,10 @@ pub fn Draft.genre_chip(d: Draft) -> Option<u64> {
     for i in 0..GENRES.len() { if GENRES[i] == d.genre.value { return .Some(i) } }
     .None
 }
+
+/// Which of the offered colours is typed, whatever the case of its letters.
+pub fn Draft.colour_chip(d: Draft) -> Option<u64> {
+    let typed = std.text.lower(d.colour.value.trim())
+    for i in 0..BAND_COLOURS.len() { if BAND_COLOURS[i] == typed { return .Some(i) } }
+    .None
+}

@@ -223,6 +223,16 @@ test "a band is signed with the keyboard alone" {
     d.key(mut s, .Enter)
     d.send(mut s, .Commit { text: "One fire" })
     assert s.draft.about.text() == "Two voices\nOne fire"
+    // The badge colours: the arrows choose, a second press takes it off.
+    d.key(mut s, .Tab)
+    assert s.focus == .Swatch { ix: 0 } && s.draft.colour.value.is_empty()
+    d.key(mut s, .Right)
+    assert s.focus == .Swatch { ix: 1 } && s.draft.colour.value == BAND_COLOURS[1]
+    d.key(mut s, .Space)
+    assert s.draft.colour.value.is_empty()
+    d.key(mut s, .Space)
+    d.key(mut s, .Tab)
+    assert s.focus == .ColourName
     d.key(mut s, .Tab)
     assert s.focus == .Cancel
     d.key(mut s, .Tab)
@@ -233,7 +243,7 @@ test "a band is signed with the keyboard alone" {
     assert s.focus == .Name
     d.key(mut s, .Enter)
     let .Sign { folder, create, artist } = s.jobs.pop()? else { assert false; return }
-    assert folder == "/l" && create && artist.name == "Copper Lanterns" && artist.style == "Folk" && artist.bio == "Two voices\nOne fire" && artist.kind is .Band
+    assert folder == "/l" && create && artist.name == "Copper Lanterns" && artist.style == "Folk" && artist.bio == "Two voices\nOne fire" && artist.kind is .Band && artist.colours == [BAND_COLOURS[1]]
     // While it is saved nothing changes, and it is not saved twice.
     assert s.draft.saving
     d.key(mut s, .Enter)
@@ -297,8 +307,8 @@ test "a dialog keeps the keyboard and the mouse from the page" {
     d.ctrl(mut s, .Char { ch: ',' })
     assert s.dialog == .Some(.NewBand) && s.page == .Roster
     let inside = round(mut d, mut s, false)
-    for spot in inside { assert spot is .Name || spot is .GenreName || spot is .Genre { ix: _ } || spot is .MainStyle || spot is .Suggest || spot is .About || spot is .Cancel || spot is .Sign || spot is .CloseDialog }
-    assert inside.len() == 9
+    for spot in inside { assert spot is .Name || spot is .GenreName || spot is .Genre { ix: _ } || spot is .MainStyle || spot is .Suggest || spot is .About || spot is .Swatch { ix: _ } || spot is .ColourName || spot is .Cancel || spot is .Sign || spot is .CloseDialog }
+    assert inside.len() == 11
 }
 
 test "the dialog fits the smallest window in both languages, with every message" {

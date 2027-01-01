@@ -15,8 +15,9 @@ BloodLabel starts FL Studio on a copy of a template and drives it through a smal
 | Plugins and their parameters | `effects`, `parameters`, `set_parameter` |
 | Notes into the piano roll, run by the user with a key press | `Studio.write_notes` |
 | Save and close | `save`, `close` |
+| Render a closed copy to WAV and measure it | `render` |
 
-It cannot add plugins or render. It does not read notes back either.
+It cannot add plugins, and it does not read notes back.
 
 ## Using it
 
@@ -84,6 +85,7 @@ The caller names a folder for the package. `flstudio_try` uses `~/.local/share/b
 | `setup.json` | the old values and what did not exist before. Written before anything changes, and deleted by `remove` |
 | `flstudio.lock` | empty, keeps two BloodLabel programs apart. Held during `install` and `remove`, and as long as our FL Studio runs |
 | `work/BloodLabel-*.flp` | the copies of templates that were opened. BloodLabel does not delete them |
+| `work/BloodLabel-*.wav` | what `render` made of them |
 | `settings-*.reg` | settings on their way to or from Wine. They exist only for a moment. If the program is killed in it, the next `install` or `remove` deletes them |
 
 `setup.json` has `format`, now `1`, and `entries`, one for each Wine prefix and version of FL Studio:
@@ -148,6 +150,20 @@ If a start fails after step 3, or if BloodLabel ends, FL Studio stays open. The 
 - FL Studio only has toggles for "play" and for pattern or song mode. BloodLabel reads the value first and sends the toggle only if it is needed.
 - The length of a pattern goes to FL Studio in steps, four for a beat. Its manual says beats, but others measured steps with version 26.1.7. The tour measures which one is right.
 - A switch of a plugin goes to one of its steps. So a parameter is no error if it differs from what was asked for: the call returns the value it has.
+
+## Rendering
+
+`render(place, folder, project, limit_ms)` turns a copy that `Studio.start` made into a WAV file beside it, with FL Studio's own command line `FL64.exe /R /Ewav project`, and measures that file: length, peak and mean level in dB of full scale, and how many samples are at full scale. `Loudness.is_silent` is true below -60 dB.
+
+- **Close FL Studio first.** One that runs would take the order over, so `render` fails with `NotOurs` or `InUse`.
+- **Do not start FL Studio while a render runs.** One that appears fails the call with `NotOurs`. Unlike `Studio.start`, `render` cannot check before it hands the project over: one that you start in the very same moment gets the order and could replace your open project with the copy.
+- **Save in pattern mode**, with the pattern selected that should sound: `set_transport` with mode `.Pattern`, then `save`. FL Studio renders what was saved.
+- **Only copies in `work/` are rendered.** An older WAV with the same name is deleted first.
+- **Very long songs are not measured.** A WAV file above 512 MiB, about 50 minutes, stays in `work/`, and the call fails.
+- **Check the result.** FL Studio also renders when a sample or a plugin is missing, and ends as if all was well.
+- If FL Studio has not ended after `limit_ms`, the call fails with `Blocked` and FL Studio stays open, for example with a dialog that the user has to answer. It is not ended by force.
+
+The command line itself was tried with the real FL Studio on Wine. `render` as a whole has run only against the fake.
 
 ## How it saves and closes
 
