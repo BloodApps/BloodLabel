@@ -13,6 +13,8 @@ Package {
     ]
     deps: [
         Dep { name: "library", caps: [.Clock, .Fs, .Random] }
+        // Makes the pictures of the logos.
+        Dep { name: "image", source: .Blood, caps: [] }
         Dep { name: "drive", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }
         Dep { name: "sync", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }
         Dep { name: "motion", caps: [] }

@@ -5,6 +5,13 @@ namespace app
 priv const CROSS: f32 = 32.0
 priv const CROSS_SIGN: f32 = 18.0
 
+/// The style of a dialog or a menu that fades away once it is closed, faster than it came. Put it on
+/// the part that holds all of it and keeps its place and colour.
+pub fn App.leaves(s: App) -> ui.Style { controls.movement_leave(.Open, s.look.controls_for("", s.less_motion)) }
+
+/// The style of a page, which fades in when another one was shown before.
+pub fn App.page_comes(s: App) -> ui.Style { controls.movement_enter(.Switch, 0.0, s.look.controls_for("", s.less_motion)) }
+
 /// Draws the open dialog over the darkened window.
 pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
     // This one comes from BloodTheme, with its own frame.
@@ -17,7 +24,7 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
     let pad = l.d.space.l.to_f32()
     // The forms for a new band and for a member fill a phone.
     if s.is_phone() && (which == .NewBand || which == .Member) { full_dialog(mut v, s, which); return }
-    v.stack("scrim", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, fade_exit: true }) }) { mut v =>
+    v.stack("scrim", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, ..s.leaves() }) }) { mut v =>
         shortcuts(mut v, s)
         v.rect("dark", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ink(0).with_alpha(SCRIM)), opacity: come }) })
         v.decorative()
@@ -86,7 +93,7 @@ priv fn full_dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
     let l = s.look
     let m = l.d.space.m.to_f32()
     let high = l.d.control_height.to_f32()
-    v.stack("scrim", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, fade_exit: true, bg: .Some(ink(l.p.bg)) }) }) { mut v =>
+    v.stack("scrim", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, bg: .Some(ink(l.p.bg)), ..s.leaves() }) }) { mut v =>
         shortcuts(mut v, s)
         v.col("panel", ui.Box { h: .Fill }) { mut v =>
             v.describe_dialog()
@@ -201,6 +208,7 @@ priv fn new_band(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
                 long_field(mut v, s, .About, s.draft.about, .AboutHint, .AboutBand)
             }
             v.col("colour", ui.Box { gap: u }) { mut v => badge_colour(mut v, s, wide, high) }
+            if d.editing is .Some(e) { v.col("logo", ui.Box { gap: u }) { mut v => logo_row(mut v, s, e.folder) } }
         }
     }
     if d.failed { v.col("failed", ui.Box { pad: side }) { mut v => write(mut v, s, "text", s.say(if editing { .BandNotSaved } else { .NotSigned }), .Small, l.p.bad); v.describe_live_polite() } }
@@ -228,7 +236,8 @@ priv fn badge_colour(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
     let (u, xs) = (l.d.space.s.to_f32(), l.d.space.xs.to_f32())
     v.row("head", ui.Box { gap: u, align: .Center }) { mut v =>
         let name = d.name.value.trim().clone()
-        badge(mut v, s, "badge", if name.is_empty() { "?" } else { name }, colour(d.colour.value.trim()), BADGE_PREVIEW)
+        let logo = if d.editing is .Some(e) { s.logo_of(e.folder) } else { ui.ImageId.none() }
+        badge(mut v, s, "badge", if name.is_empty() { "?" } else { name }, colour(d.colour.value.trim()), logo, BADGE_PREVIEW)
         v.col("words", ui.Box {}) { mut v =>
             write(mut v, s, "label", s.say(.BadgeColour), .Label, l.p.text)
             write(mut v, s, "line", s.say(.BadgeColourLine), .Small, l.p.quiet)
@@ -254,6 +263,20 @@ priv fn badge_colour(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
         mark(mut v, v.last_id(), .ColourName, "")
     }
     if d.colour_wrong { write(mut v, s, "wrong", s.say(.ColourWrong), .Small, l.p.bad); v.describe_live_polite() }
+}
+
+// The logo of a band that exists: choose its picture or remove it.
+priv fn logo_row(mut v: ui.View<Msg>, s: App, band: str) {
+    let l = s.look
+    let xs = l.d.space.xs.to_f32()
+    v.col("words", ui.Box {}) { mut v =>
+        write(mut v, s, "label", s.say(.Logo), .Label, l.p.text)
+        write(mut v, s, "line", s.say(.LogoLine), .Small, l.p.quiet)
+    }
+    v.row("buttons", ui.Box { gap: xs }) { mut v =>
+        button(mut v, s, .LogoPick, "pick", s.say(.LogoPick), false)
+        if s.has_logo(band) { button(mut v, s, .LogoRemove, "remove", s.say(.LogoRemove), false) }
+    }
 }
 
 // The fill and edge of a field.

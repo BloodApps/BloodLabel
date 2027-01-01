@@ -7,6 +7,7 @@ The first version that installs like any other program.
 ### Added
 
 - Songs can be liked with the heart in their row, and the list of songs can show the liked ones only.
+- A band can have its logo in the badge instead of the initials: "Choose a picture" in the form of the band takes a PNG or JPEG, and "Remove logo" takes it away again.
 - A moment of a song can be marked with a comment. The speech bubble in the row of a song or a version opens its comments; pressing the time of one plays the song from there.
 - The badge of a band can have its own colour: one of seven, or any other one typed as `#rrggbb`.
 - Google Drive on Linux: connect it in Settings, and your label lies there too. BloodLabel compares both sides when it starts and when you press "Sync now". A label folder that was never synced is joined with Drive only when you press it. What is deleted on one side goes to a bin on the other, not away for good. It needs the Google client file on the computer, see [docs/drive.md](docs/drive.md).
@@ -17,6 +18,8 @@ The first version that installs like any other program.
 
 - A new window no longer shows an empty strip below the player.
 - Every dialog has a cross at its top right, which closes it. With text in it the cross asks first, as Escape does.
+- Linux: with its own window bar, the window has round corners, unless it fills the screen. On X11 this needs a compositor.
+- Linux: with its own window bar, the pointer shows an arrow for resizing at the edges and corners of the window, and the corners are easier to hit.
 - After pause or the end of a song, going on no longer leaves a short gap in the sound.
 
 ### Changed
@@ -28,6 +31,7 @@ The first version that installs like any other program.
 - The name of the app stands beside its logo, a record with a drop.
 - Every version of a song keeps its own sound file, so choosing another version removes nothing and needs no new download. New versions from your own files get a random id. A library from before opens as it is.
 - Menus come out of their button and fade away again, and switches and lists move with the times of the theme. With less motion, everything changes at once.
+- A new page fades in, all colours fade when you choose another theme or switch to light, and dialogs leave faster than they came.
 - BloodLabel is built with Blood 0.0.30. A notch of the mouse wheel scrolls further than before, and smoothly. On Linux with Wayland the window follows fractional scaling.
 - BloodTheme 0.2.1: cards cast a shadow and fade in, their buttons are pills, a highlight glides through menus, and the player bar is a card like the others.
 - The player bar is BloodTheme's music player. Play, pause, seeking, the states and the languages work as before.

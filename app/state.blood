@@ -279,6 +279,8 @@ pub struct App {
     /// Only colours and fades move.
     pub less_motion: bool = false
     pub movement: Movement
+    /// The colours before and after a change of the theme, while they fade into each other.
+    priv fading: Option<(theme.Palette, theme.Palette)> = .None
     /// The size of the window in points.
     pub size: ui.Size = WINDOW
     /// The system the app runs on, which says what it can offer (platform.blood).
@@ -441,6 +443,10 @@ pub struct App {
     pub drive: DriveView = DriveView {}
     pub drive_jobs: Vec<DriveJob> = []
     pub folder_jobs: Vec<FolderJob> = []
+    /// The band whose logo the open file dialog is for.
+    pub logo_for: Option<str> = .None
+    /// The logos the window holds as pictures.
+    pub logos: Vec<ShownLogo> = []
 
     pub notes: Vec<Note> = []
     /// The message under the mouse.
@@ -585,6 +591,7 @@ pub fn App.tick(mut s: App, now_ns: u64) -> bool {
     let passed = now_ns - std.num.min(s.movement.now_ns, now_ns)
     let moved = s.movement.is_moving()
     s.movement.tick(now_ns)
+    s.fade_colours()
     s.ask_updater(now_ns)
     let before = s.notes.len()
     for i in 0..s.notes.len() {
@@ -1033,8 +1040,9 @@ pub fn App.answer(mut s: App, move a: Answer) {
         }
         .Picked { picked } => {
             s.picking = false
-            // The files for the dialog of the references, which stays while they are chosen.
-            if s.adding_reference is .Some(_) && s.dialog == .Some(.References) {
+            // A logo is chosen from the open form of its band, so its answer does not wait.
+            if s.logo_for is .Some(_) { s.take_logo(move picked) } else if s.adding_reference is .Some(_) && s.dialog == .Some(.References) {
+                // The files for the dialog of the references, which stays while they are chosen.
                 // The field for a path opens in its place, and what was typed is kept.
                 if picked is .NoFileDialog { s.close_dialog() }
                 s.take_picked(move picked)
@@ -1101,6 +1109,8 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .MemberNotSaved => { s.member_not_saved(); s.read_again() }
         .BandSaved { was, band } => s.band_saved(was, move band),
         .BandNotSaved => s.band_not_saved(),
+        .LogoSaved { band } => s.logo_saved(move band),
+        .LogoNotSaved { unreadable } => { let _ = s.notify(.Bad, s.say(if unreadable { .LogoUnreadable } else { .LogoNotSaved })) },
         .ReleaseSaved { was, title, band } => s.release_saved(was, title, move band),
         .ReleaseNotSaved => s.release_not_saved(),
         .Copied { band } => s.band_copied(move band),
@@ -1175,10 +1185,34 @@ priv fn App.keep(mut s: App) {
     s.jobs.push(.Save { path: s.config.clone(), text: s.settings.to_text() })
 }
 
-priv fn App.apply_look(mut s: App) {
+/// Takes the theme and the mode of the settings. The colours fade from the ones before.
+fn App.apply_look(mut s: App) {
+    let before = s.look.p
     s.look = Look.of(s.settings.theme, s.settings.is_light())
     s.movement.curve = s.look.d.motion.curve
     s.restyle = true
+    // Nothing fades before the first picture, where the time still stands at 0.
+    let ms = if s.less_motion || s.movement.now_ns == 0 { 0 } else { s.look.d.motion.switch_ms }
+    s.fading = .Some((before, s.look.p))
+    s.movement.go(.ThemeChange, .Open, 0.0, 0.0, 0)
+    s.movement.go(.ThemeChange, .Open, 0.0, 1.0, ms)
+    s.fade_colours()
+}
+
+// Gives the look the colours of this picture while one theme fades into another.
+priv fn App.fade_colours(mut s: App) {
+    let .Some((from, to)) = s.fading else { return }
+    let part = s.movement.at(.ThemeChange, .Open, 1.0)
+    if part >= 1.0 { s.look.p = to; s.fading = .None; return }
+    s.look.p = theme.Palette {
+        radius: to.radius
+        bg: mix(from.bg, to.bg, part), side: mix(from.side, to.side, part)
+        side_text: mix(from.side_text, to.side_text, part), side_quiet: mix(from.side_quiet, to.side_quiet, part)
+        panel: mix(from.panel, to.panel, part), raised: mix(from.raised, to.raised, part), line: mix(from.line, to.line, part)
+        text: mix(from.text, to.text, part), quiet: mix(from.quiet, to.quiet, part)
+        accent: mix(from.accent, to.accent, part), on_accent: mix(from.on_accent, to.on_accent, part), accent_text: mix(from.accent_text, to.accent_text, part)
+        ok: mix(from.ok, to.ok, part), warn: mix(from.warn, to.warn, part), bad: mix(from.bad, to.bad, part)
+    }
 }
 
 // Connect, Cancel or Sign out, as the button reads just now.
@@ -1492,6 +1526,8 @@ priv fn App.act(mut s: App, spot: Spot) {
         },
         .Suggest => if s.dialog is .Some(.NewBand) { s.suggest_style() },
         .SuggestYes => if s.dialog is .Some(.NewBand) { s.confirm_suggestion() },
+        .LogoPick => s.pick_logo(),
+        .LogoRemove => s.remove_logo(),
         .Cancel => s.cancel(),
         .Format { ix } => if s.question is .Some(q) {
             let next = q.clone()

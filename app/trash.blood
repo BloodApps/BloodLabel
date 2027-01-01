@@ -346,7 +346,7 @@ priv fn trash_row(mut v: ui.View<Msg>, s: App, ix: u64, wide: f32) {
     let line = s.trash_line(one)
     v.col_ix(ix, ui.Box { w: .Fixed(wide), gap: u, pad: ui.Insets.xy(m, u), style: v.style(ui.Style { bg: .Some(ink(l.p.panel)), border: .Some(ink(l.p.line)), border_w: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32() }) }) { mut v =>
         v.row("what", ui.Box { align: .Center, gap: 12.0 }) { mut v =>
-            badge(mut v, s, "badge", if one.kind is .Band { one.name.clone() } else { one.band.clone() }, one.colour, BADGE_MEMBER)
+            badge(mut v, s, "badge", if one.kind is .Band { one.name.clone() } else { one.band.clone() }, one.colour, ui.ImageId.none(), BADGE_MEMBER)
             v.col("words", ui.Box { w: .Fixed(text) }) { mut v =>
                 let _ = write_cut(mut v, "name", name, l.font(.Label, name), l.p.text, text)
                 let _ = write_cut(mut v, "line", line, l.font(.Small, line), l.p.quiet, text)

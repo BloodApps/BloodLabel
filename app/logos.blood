@@ -1,0 +1,148 @@
+namespace app
+
+// The logos of the bands. A logo is a file in the folder of its band. For the badges it is read,
+// made small and cut round, once, off the window, and then handed to the window as a picture.
+
+/// How high and wide the picture of a badge is, in pixels. The largest badge is 40 points.
+pub const LOGO_SIDE: u32 = 96
+/// The most bytes of a logo file the app reads.
+pub const LOGO_BYTES: u64 = 16 << 20
+/// The most pixels the saved logo has along its longer side.
+priv const LOGO_KEPT: u32 = 1024
+
+/// The picture of a badge: `LOGO_SIDE` squared pixels, the whole logo inside a circle.
+@derive(Eq, Show)
+pub struct BadgeLogo {
+    pub pixels: Vec<u8> = [],
+    /// Changes when the pixels change. 0 for a band without a logo.
+    pub mark: u32 = 0,
+}
+
+/// The badge picture of the logo file `file`. None if the file is no picture the app can read.
+pub fn badge_logo(file: [u8]) -> Option<BadgeLogo> {
+    let full: Option<image.Image> = try image.decode(file, image.Caps.default())
+    let .Some(full) = move full else { return .None }
+    let (w, h) = fitted(full.w, full.h, LOGO_SIDE)
+    let small: Option<image.Image> = try image.resize(full, w, h)
+    let .Some(small) = move small else { return .None }
+    let side = LOGO_SIDE.to_u64()
+    let pixels: Vec<u8> = []
+    let (left, top) = ((LOGO_SIDE - w) / 2, (LOGO_SIDE - h) / 2)
+    let middle = LOGO_SIDE.to_f32() / 2.0
+    for y in 0..side {
+        for x in 0..side {
+            let (px, py) = (x.to_u32(), y.to_u32())
+            if px < left || py < top || px >= left + w || py >= top + h {
+                for _c in 0..4u64 { pixels.push(0) }
+                continue
+            }
+            let at = ((py - top).to_u64() * w.to_u64() + (px - left).to_u64()) * 4
+            for c in 0..3u64 { pixels.push(small.pixels[at + c]) }
+            // One pixel of soft edge, so that the circle has no steps.
+            let (dx, dy) = (x.to_f32() + 0.5 - middle, y.to_f32() + 0.5 - middle)
+            let inside = std.f32.max(std.f32.min(middle - std.f32.sqrt(dx * dx + dy * dy) + 0.5, 1.0), 0.0)
+            pixels.push((small.pixels[at + 3].to_f32() * inside).to_u8())
+        }
+    }
+    let mark = std.hash.crc32c(pixels.view_of())
+    .Some(BadgeLogo { pixels, mark: if mark == 0 { 1 } else { mark } })
+}
+
+/// The logo file `file` as a PNG the label keeps, at most 1024 pixels wide and high. None if the
+/// file is no picture the app can read.
+pub fn kept_logo(file: [u8]) -> Option<Vec<u8>> {
+    let full: Option<image.Image> = try image.decode(file, image.Caps.default())
+    let .Some(full) = move full else { return .None }
+    let small: Option<image.Image> = if std.num.max(full.w, full.h) <= LOGO_KEPT { .Some(move full) } else {
+        let (w, h) = fitted(full.w, full.h, LOGO_KEPT)
+        try image.resize(full, w, h)
+    }
+    let .Some(small) = move small else { return .None }
+    let png: Option<Vec<u8>> = try image.png_encode(small)
+    png
+}
+
+// The size of a picture of `w` times `h` pixels whose longer side becomes `side`.
+priv fn fitted(w: u32, h: u32, side: u32) -> (u32, u32) {
+    let longest = std.num.max(w, h).to_u64()
+    (std.num.max(1u64, w.to_u64() * side.to_u64() / longest).to_u32(), std.num.max(1u64, h.to_u64() * side.to_u64() / longest).to_u32())
+}
+
+/// A logo the window holds as a picture. `mark` tells whether it is still the one of the band.
+pub struct ShownLogo {
+    pub folder: str,
+    pub mark: u32,
+    pub image: ui.ImageId,
+}
+
+/// The picture of the logo of the band in `folder`, or none while the window does not hold one.
+pub fn App.logo_of(s: App, folder: str) -> ui.ImageId {
+    if !s.has_logo(folder) { return ui.ImageId.none() }
+    for shown in s.logos { if shown.folder == folder { return shown.image } }
+    ui.ImageId.none()
+}
+
+/// Whether the band in `folder` has a logo.
+pub fn App.has_logo(s: App, folder: str) -> bool { s.bands.any(|b| b.folder == folder && b.logo.mark != 0) }
+
+/// The first band whose logo the window does not hold yet, or holds an older one of, as the place
+/// of the band in `bands`.
+pub fn App.logo_to_show(s: App) -> Option<u64> {
+    for i in 0..s.bands.len() {
+        let mark = s.bands[i].logo.mark
+        if mark == 0 { continue }
+        if !s.logos.any(|l| l.folder == s.bands[i].folder && l.mark == mark) { return .Some(i) }
+    }
+    .None
+}
+
+/// Notes that the window holds the logo of the band at `ix` as `image` now.
+pub fn App.logo_shown(mut s: App, ix: u64, image: ui.ImageId) {
+    let shown = ShownLogo { folder: s.bands[ix].folder.clone(), mark: s.bands[ix].logo.mark, image }
+    for i in 0..s.logos.len() {
+        if s.logos[i].folder == shown.folder {
+            s.logos[i] = move shown
+            return
+        }
+    }
+    s.logos.push(move shown)
+}
+
+// Asks the system for a picture for the band whose form is open.
+fn App.pick_logo(mut s: App) {
+    if !(s.dialog is .Some(.NewBand)) || s.picking { return }
+    let .Some(e) = s.draft.editing else { return }
+    s.logo_for = .Some(e.folder.clone())
+    s.picking = true
+    s.folder_jobs.push(.PickFiles { title: s.say(.LogoPick) })
+}
+
+// What the dialog of the system answered for a logo. There is no field to type its path into, so
+// without such a dialog no logo can be chosen.
+fn App.take_logo(mut s: App, move picked: Picked) {
+    let .Some(band) = std.mem.replace(mut s.logo_for, .None) else { return }
+    match move picked {
+        .Files { paths, left_out: _ } => if !paths.is_empty() { s.jobs.push(.SetLogo { folder: s.folder.clone(), band: band.clone(), path: .Some(paths[0].clone()) }) },
+        .NoFileDialog | .Unavailable => { let _ = s.notify(.Warn, s.say(.LogoNoDialog)) },
+        .Nothing | .Folder { path: _ } => {}
+    }
+}
+
+fn App.remove_logo(mut s: App) {
+    if !(s.dialog is .Some(.NewBand)) { return }
+    let .Some(e) = s.draft.editing else { return }
+    let band = e.folder.clone()
+    s.jobs.push(.SetLogo { folder: s.folder.clone(), band, path: .None })
+    s.go_to(.LogoPick)
+}
+
+// The band with its new logo, or without one, takes the place of the one in the list. The form
+// stays as it is.
+fn App.logo_saved(mut s: App, move band: Band) {
+    for i in 0..s.bands.len() {
+        if s.bands[i].folder == band.folder {
+            s.bands[i] = move band
+            return
+        }
+    }
+}

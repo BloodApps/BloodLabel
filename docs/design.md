@@ -88,12 +88,13 @@ All looks come from BloodTheme's package `theme`, at the commit that `ui.sh` nam
 | Dialog, menu and message open | fade in and rise `open_distance` | `open_ms` |
 | They close | fade out only, faster than they came | `switch_ms` |
 | Messages and cards make room | slide to the new place | `move_ms` |
-| Page change, focus ring, typing, scrolling to focus | at once | 0 |
+| Another page, another theme, light or dark | the new page fades in, all colours fade | `switch_ms` |
+| Focus ring, typing, scrolling to focus | at once | 0 |
 
 - A reversed movement starts from where the part is now. Input is never blocked by a movement.
 - `ui` moves styles with springs and cannot take the curve. Use `motion.curve_window` with `.Bezier` and the frame time. Where only a spring fits, use `motion.Spring { duration: ms / 1000, bounce: 0 }`.
 
-**Less motion** (a setting, off at first; `ui` cannot read the setting of the system): `ui.MotionPref.Reduced`, `open_distance` 0, `press_scale` 100, `move_ms` 0. Only colours and fades stay. The progress of the player stands still and still shows the position, the glass stands still, and 3D scenes stand still (`docs/scene.md`).
+**Less motion** (a setting, off at first; `ui` cannot read the setting of the system): `ui.MotionPref.Reduced`, `open_distance` 0, `press_scale` 100, `move_ms` 0. Only colours and fades stay, and another page or theme is there at once. The progress of the player stands still and still shows the position, the glass stands still, and 3D scenes stand still (`docs/scene.md`).
 
 ## Layout
 
@@ -110,6 +111,7 @@ Sizes are in points. **[app]** applies to all of them, unless a field is named.
 - **Roster with bands:** below the header three numbers (`h1`, `accent_text`, a label under each, gaps 40), then "Roster" (`h2`) and a card per band: badge, name (`h3`), genre tag, about text, members, and the button "Open band". The last card adds a band.
 - **Edit band:** a button beside the header of the band page (on a phone below it) opens the form of "Sign a new band", filled in, with "Save". The folder of the band gets the new name, except while one of its songs is in the player, being downloaded or can still be brought back with "Undo". Closing asks first if a change would be lost.
 - **Badge colour:** the last part of both forms of a band: the badge as it will look, BloodTheme's `colour_swatches` with seven colours, and a field for any other one as `#rrggbb`. A second press on the chosen colour takes it off. A colour that is none is not saved. The arrows move among the samples and choose. The first colour in `artist.json` is the one shown and changed, further ones stay.
+- **Logo:** below the badge colour in the form of a band that exists: "Logo", one line, "Choose a picture" / "Bild wählen" and, once there is one, "Remove logo" / "Logo entfernen". The picture is a PNG or JPEG of at most 16 MB, chosen in the system's file dialog; it is saved as `logo.png` of the band, at most 1024 pixels, at once and without the Save of the form. Every badge of the band then shows it, whole and cut round, instead of the initials. Without a file dialog the app says so. The trash shows initials.
 - **Band page, line-up:** "Line-up" (`h2`), one line in `quiet`, then cards in the same columns as the roster: `controls.profile_card` with badge, name, role, up to three lines of the story, the voice in `accent_text` and the button "Edit". The last card adds a member.
 - **Add a member:** a dialog (700 wide, on a phone the whole window): name, the role as chips (Vocals preselected), for a singer "Female"/"Male", the tone as chips and a field for the voice, then a field for the story and the card as it will look. Vocals and tone can stay empty. "Edit" opens the same form filled in. Closing asks first if something written would be lost.
 - **Player bar:** BloodTheme's `controls.music_player`, at the commit that `ui.sh` names. It is 72 high, with `line` above, and always there. Idle: one sentence in `side_quiet`. Otherwise: round play or pause button in `accent`, title and band, position, progress, length. The progress follows the theme. It follows `Player.moment` by `State`: `Idle`, `Playing`, `Paused`, `Waiting` (the text "Loading"), `Ended` (play again, position 0), `Failed` (the reason in `bad`). The player's own sentences are English only, so `app` translates them by `Problem` case. Only songs with sound on disk can play. Others open in the browser at Suno and never show a play button. Without a speaker the song waits, and a message says so.
