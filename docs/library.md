@@ -28,6 +28,7 @@ The library folder is never inside the source code repository.
         lyrics.txt                optional, no file means no lyrics
         cover.png                 optional
         suno-order.json           only while it is open whether Suno made songs, see "Orders at Suno"
+        visual-orders/            only while images or videos are ordered, see "Orders for images and videos"
         versions/
           <id>.json               one small file per version
           <id>.wav, .mp3, .flac, .aiff, .ogg or .opus   the sound of that version, optional for Suno
@@ -246,6 +247,10 @@ Two keys of `settings` belong to this:
 3. With a chosen version it is `"kept"`.
 4. With a version that did not fail it is `"ready"`.
 5. Else it is a `"draft"`.
+
+### Orders for images and videos
+
+Making an image or a video costs money or credits, so the app writes the order down before it sends it: `visual-orders/<id>.json` in the folder of the artist, song or release it is for. The package `visuals` makes and reads the text, the library only keeps it (`Library.keep_visual_order`, `visual_orders`, `remove_visual_order`). There can be many at once. A change names the text it replaces, so that two apps never send the same order. A file that cannot be read is listed with an empty text, because it may be an order that was paid.
 
 ## Pictures and sound
 
