@@ -27,6 +27,7 @@ The first version that installs like any other program.
 ### Added
 
 - "Suno link" adds a song, or one more version of a song, by its link at Suno, without a file. Two links pasted at once become two versions. A song that is only at Suno plays there, in the browser, and has its download button in the column of the format.
+- A first version of an MCP server, `bloodlabel_mcp`, with which an AI assistant can make a song in FL Studio from one of your templates and render it. You still run each channel's notes in the piano roll with a key press. It was tried against a fake FL Studio only.
 - A song with several versions opens and shuts in the list. Each version has its own letter, colour, source and day, plays its own file and can be kept, deleted and brought back. "Add a version" adds your own files to a song.
 - A package for Arch Linux and CachyOS with a start menu entry and an icon. `./packaging/linux/package.sh --install` builds and installs it, `sudo pacman -R bloodlabel` removes it and leaves your label and settings in place, see [docs/install.md](docs/install.md).
 - "Licences" in Settings of an installed app shows the licence notices of everything it is built from.
