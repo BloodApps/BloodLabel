@@ -513,6 +513,10 @@ pub enum Text {
     DriveCloseDialog,
     DriveContinue,
     SettingsLineDrive,
+    DriveNotYet,
+    DriveLeftOneUntimed,
+    DriveLeftUntimed,
+    DriveKeyringStuck,
     BrowserNotOpened,
     // Releases.
     Releases,
@@ -1235,6 +1239,13 @@ pub fn Text.both(t: Text) -> (str, str) {
         .DriveCloseDialog => ("Close", "Schliessen"),
         .DriveContinue => ("Continue", "Weiter"),
         .SettingsLineDrive => ("Your label is on this computer and in your Google Drive.", "Dein Label liegt auf diesem Computer und in deinem Google Drive."),
+        .DriveNotYet => ("Connected as {account}. This folder was never synced. \"Sync now\" joins it with the label in your Drive.", "Verbunden als {account}. Dieser Ordner wurde noch nie abgeglichen. „Jetzt abgleichen“ führt ihn mit dem Label in deinem Drive zusammen."),
+        .DriveLeftOneUntimed => ("Connected as {account}. Synced, 1 file left out: {path}", "Verbunden als {account}. Abgeglichen, 1 Datei ausgelassen: {path}"),
+        .DriveLeftUntimed => ("Connected as {account}. Synced, {n} files left out, for example {path}", "Verbunden als {account}. Abgeglichen, {n} Dateien ausgelassen, zum Beispiel {path}"),
+        .DriveKeyringStuck => (
+            "Your keyring did not take the change. The connection to Google may be back at the next start.",
+            "Dein Schlüsselbund hat die Änderung nicht übernommen. Beim nächsten Start kann die Verbindung zu Google wieder da sein.",
+        ),
         .BrowserNotOpened => ("No browser opened.", "Kein Browser hat sich geöffnet."),
     }
 }

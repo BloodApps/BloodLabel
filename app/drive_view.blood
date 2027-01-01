@@ -7,6 +7,8 @@ pub struct DriveView {
     pub access: DriveAccess = .Unread
     /// What the dialog of the sign-in shows, while it is open.
     pub step: Option<controls.SignInStep> = .None
+    /// The number of the sign-in that the dialog shows.
+    pub attempt: u64 = 0
     /// A sync runs: how many of how many files are over. Both are 0 while it compares.
     pub running: Option<(u64, u64)> = .None
     /// How the last sync since the start went.
@@ -19,6 +21,8 @@ pub enum LastSync {
     /// It ran to its end at `at`. `left` files were left out, `path` is the first of them.
     Done { at: str, left: u64, path: str },
     Failed { why: sync.Error },
+    /// The open label has never been synced.
+    NotYet,
 }
 
 priv fn App.drive_connected(s: App) -> bool { s.drive.access is .SignedIn { who: _, drive: .On, kept: _ } }
@@ -37,31 +41,41 @@ pub fn App.take_drive(mut s: App, move answer: DriveAnswer) {
     match move answer {
         .State { access, step } => {
             s.drive.access = access
-            if step is .Some(step) { s.show_drive_step(step) }
+            if step is .Some((number, step)) && number == s.drive.attempt { s.show_drive_step(step) }
         }
-        .SignInEnded { access, problem } => {
+        .SignInEnded { access, problem, number } => {
             s.drive.access = access
             if s.drive_connected() && s.drive.access is .SignedIn { who: _, drive: _, kept: .Memory { why: _ } } {
                 let _ = s.notify(.Warn, s.say(.KeyringMemory))
             }
-            if s.drive.step is .None { return }
+            // A late answer of an attempt that was left is not about this dialog.
+            if s.drive.step is .None || number != s.drive.attempt { return }
             if s.drive_connected() { s.set_drive_step(.Worked) }
             else if problem is .Some(why) { s.set_drive_step(.Failed { problem: s.say(drive_problem(why)).clone() }) }
             else { s.close_drive_sign_in() }
         }
         .Parted { access, stuck } => {
+            // A sync that was cut short may have changed something.
+            if s.drive.running is .Some(_) { s.read_again() }
             s.drive.access = access
             s.drive.running = .None
             s.drive.last = .None
-            if stuck { let _ = s.notify(.Warn, s.say(.KeyringStuck)) }
+            if stuck { let _ = s.notify(.Warn, s.say(.DriveKeyringStuck)) }
         }
         .Syncing { done, total } => s.drive.running = .Some((done, total)),
         .Synced { report, at } => {
             s.drive.running = .None
             let path = if report.left.is_empty() { "" } else { report.left[0].path.clone() }
-            s.drive.last = .Some(.Done { at, left: report.left.len(), path })
+            let full = false
+            for left in report.left { if left.why == .DriveFull { full = true } }
+            // A full Drive is no sync that went well: it says what to do.
+            s.drive.last = .Some(if full { .Failed { why: .Google { why: .DriveFull } } } else { .Done { at, left: report.left.len(), path } })
             // What came from Drive, or moved to make room, is not on the screen yet.
             if report.fetched > 0 || report.removed > 0 || !report.renamed.is_empty() { s.read_again() }
+        }
+        .Unjoined => {
+            s.drive.running = .None
+            s.drive.last = .Some(.NotYet)
         }
         .NotSynced { why } => {
             s.drive.running = .None
@@ -70,6 +84,15 @@ pub fn App.take_drive(mut s: App, move answer: DriveAnswer) {
             s.read_again()
         }
     }
+    s.keep_drive_focus()
+}
+
+// A button of the row can go away with an answer. The keyboard then goes to the one beside it.
+priv fn App.keep_drive_focus(mut s: App) {
+    if s.dialog is .Some(_) || !(s.focus == .Drive || s.focus == .DriveLeave) { return }
+    let stops = s.drive_stops()
+    if stops.contains(s.focus) { return }
+    s.go_to(if stops.contains(.Drive) { .Drive } else { .Suno })
 }
 
 // Takes over how far the sign-in is, as long as the dialog shows one.
@@ -110,7 +133,8 @@ priv fn App.open_drive_sign_in(mut s: App) {
 priv fn App.start_drive_sign_in(mut s: App) {
     s.drive.step = .None
     s.set_drive_step(.Waiting { address: "", copied: false })
-    s.drive_jobs.push(.Connect { folder: s.folder.clone() })
+    s.drive.attempt += 1
+    s.drive_jobs.push(.Connect { folder: s.folder.clone(), number: s.drive.attempt })
 }
 
 priv fn App.close_drive_sign_in(mut s: App) {
@@ -120,8 +144,15 @@ priv fn App.close_drive_sign_in(mut s: App) {
 
 /// Closes the dialog of the sign-in, and stops a sign-in that still runs.
 pub fn App.leave_drive_sign_in(mut s: App) {
-    if s.drive.step is .Some(.Waiting { address: _, copied: _ }) || s.drive.step is .Some(.Finishing) { s.drive_jobs.push(.Cancel) }
+    s.stop_drive_sign_in()
     s.close_drive_sign_in()
+}
+
+/// Stops a sign-in that still runs and forgets its step. For the dialog, and for another dialog that
+/// takes its place: no later answer may then move the keyboard onto a button of that one.
+pub fn App.stop_drive_sign_in(mut s: App) {
+    if s.drive.step is .Some(.Waiting { address: _, copied: _ }) || s.drive.step is .Some(.Finishing) { s.drive_jobs.push(.Cancel) }
+    s.drive.step = .None
 }
 
 /// What a button of the dialog does.
@@ -209,7 +240,7 @@ priv fn sync_problem(why: sync.Error) -> Text {
     match why {
         .Busy => .DriveBusy,
         .Stopped => .DriveStopped,
-        .Google { why } => drive_problem(why),
+        .Google { why: google } => drive_problem(google),
         .Disk { kind: _ } => .DriveDisk,
         .Library { why: _ } => .DriveLibrary,
     }
@@ -237,12 +268,15 @@ priv fn App.drive_line_connected(s: App, who: str) -> str {
     match s.drive.last {
         .None => s.language.fill(.DriveConnected, "account", who),
         .Some(.Failed { why }) => s.say(sync_problem(why)).clone(),
+        .Some(.NotYet) => s.language.fill(.DriveNotYet, "account", who),
         .Some(.Done { at, left, path }) => {
             if left == 0 {
                 if at.is_empty() { s.language.fill(.DriveUpToDate, "account", who) }
                 else { s.language.fill(.DriveUpToDateAt, "account", who).replace("{time}", at) }
             } else {
-                let text: Text = if left == 1 { .DriveLeftOne } else { .DriveLeft }
+                // The time of day is not always known.
+                let text: Text = if at.is_empty() { if left == 1 { .DriveLeftOneUntimed } else { .DriveLeftUntimed } }
+                    else if left == 1 { .DriveLeftOne } else { .DriveLeft }
                 // The path comes last: it may hold braces.
                 s.language.fill(text, "account", who).replace("{time}", at).replace("{n}", "$left").replace("{path}", path)
             }
@@ -304,11 +338,15 @@ pub fn drive_sign_in(mut v: ui.View<Msg>, s: App) {
     v.stack("google", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, fade_exit: true }) }) { mut v =>
         shortcuts(mut v, s)
         let scope = v.scope_id()
-        for (action, spot) in [(controls.SignInAction.Cancel, Spot.Cancel), (.Retry, .Done), (.CopyAddress, .CopyAddress)] {
-            mark(mut v, controls.sign_in_button_id(scope, "sign in", action), spot, "")
+        // Only the buttons of this step: the keyboard takes the first one that is marked for a spot.
+        // After a sign-in that worked, "Continue" is the button that the dialog calls "Close".
+        let buttons: Vec<(controls.SignInAction, Spot)> = match step {
+            .Waiting { address, copied: _ } => if address.is_empty() { [(.Cancel, .Cancel)] } else { [(.Cancel, .Cancel), (.CopyAddress, .CopyAddress)] },
+            .Finishing => [(.Cancel, .Cancel)],
+            .Worked => [(.Close, .Done)],
+            .Failed { problem: _ } => [(.Close, .Cancel), (.Retry, .Done)],
         }
-        // "Close" is the button that goes away, or after a sign-in that worked the one that goes on.
-        mark(mut v, controls.sign_in_button_id(scope, "sign in", .Close), if step is .Worked { .Done } else { .Cancel }, "")
+        for (action, spot) in buttons { mark(mut v, controls.sign_in_button_id(scope, "sign in", action), spot, "") }
         controls.sign_in_modal(mut v, "sign in", step, s.drive_words(), s.look.controls_for(s.say(.DriveSignInTitle), s.less_motion), s.size) { move action => .DriveSignIn { action } }
     }
 }

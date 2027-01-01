@@ -738,6 +738,8 @@ priv fn Draft.words(d: Draft) -> BandWords {
 }
 
 pub fn App.open_dialog(mut s: App, dialog: Dialog) {
+    // The sign-in ends when another question takes its place.
+    if dialog != .DriveSignIn { s.stop_drive_sign_in() }
     s.dialog = .Some(dialog)
     s.movement.go(.Dialog, .Open, 0.0, 0.0, 0)
     s.movement.go(.Dialog, .Open, 0.0, 1.0, s.look.d.motion.open_ms)

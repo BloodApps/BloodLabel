@@ -43,6 +43,13 @@ priv fn recall(root: str, folder: str) -> Memory needs { std.sys.Fs } fails { st
     memory
 }
 
+/// Whether the library in `root` has been synced from this folder. A program can ask this before
+/// it syncs by itself: the first run joins what lies in the library with what lies in Drive.
+pub fn synced_before(root: str) -> bool needs { std.sys.Fs } {
+    let found: Option<bool> = try std.sys.Fs.exists("$root/$MEMORY_FILE")
+    found ?? false
+}
+
 /// Writes the memory in one step.
 priv fn keep(root: str, memory: Memory) needs { std.sys.Fs } fails { std.sys.IoError } {
     let files: Vec<Known> = []
