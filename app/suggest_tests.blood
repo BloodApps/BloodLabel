@@ -22,7 +22,13 @@ test "Claude is asked only after the second press" {
     let s = form("claude")
     s.suggest_style()
     assert s.style_jobs.is_empty() && s.draft.sure
+    // The same button again takes the question back.
     s.suggest_style()
+    assert s.style_jobs.is_empty() && !s.draft.sure
+    s.confirm_suggestion()
+    assert s.style_jobs.is_empty()
+    s.suggest_style()
+    s.confirm_suggestion()
     assert s.style_jobs.len() == 1 && !s.draft.sure && s.draft.asked == 1
     // Only one at a time.
     s.suggest_style()
@@ -49,10 +55,23 @@ test "a late answer finds nobody, and a failure says so" {
     let s = form("local")
     s.suggest_style()
     // The form is closed and a new one opened.
+    s.close_dialog()
+    assert s.style_dropped == 1
+    s.answer(.StyleSuggested { number: 1, style: .Err(.Offline) })
+    assert s.notes.is_empty()
     s.draft = Draft { about: Area.new(), main_style: Area.new() }
+    s.open_dialog(.NewBand)
     s.answer(.StyleSuggested { number: 1, style: .Ok("slow folk") })
     assert s.draft.main_style.text().is_empty() && s.notes.is_empty()
     s.suggest_style()
     s.answer(.StyleSuggested { number: 2, style: .Err(.Offline) })
     assert s.draft.asked == 0 && s.notes.len() == 1 && s.draft.main_style.text().is_empty()
+}
+
+test "what is typed while waiting stays" {
+    let s = form("local")
+    s.suggest_style()
+    let _ = s.draft.main_style.edit(.Put { text: "warm" })
+    s.answer(.StyleSuggested { number: 1, style: .Ok("slow folk") })
+    assert s.draft.main_style.text() == "warm\nslow folk"
 }

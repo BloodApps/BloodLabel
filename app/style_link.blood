@@ -9,6 +9,7 @@ namespace app
 pub enum StyleJob {
     /// `number` comes back with the answer, so that a late one finds nobody.
     Suggest { number: u64, way: writer.Way, ask: writer.Ask },
+    /// Ends `style_work`.
     Quit,
 }
 
@@ -19,6 +20,7 @@ pub enum NoStyle {
     Key,
     /// Nothing answers.
     Offline,
+    /// Anything else.
     Failed,
 }
 
@@ -32,15 +34,16 @@ pub fn no_style_of(why: writer.Error) -> NoStyle {
 }
 
 /// Does jobs until `StyleJob.Quit`. `current` holds the job of the writer that is waited for, so
-/// that the end of the app can stop it. Once `closing` is true, nothing more is asked.
-pub fn style_work(jobs: std.sync.Channel<StyleJob>, answers: std.sync.Channel<Answer>, current: std.sync.Atomic<u64>, closing: std.sync.Atomic<bool>) needs { writer.Writer } {
+/// that the end of the app can stop it. Once `closing` is true, nothing more is asked. Suggestions
+/// up to the number in `dropped` are not asked for, and one that arrives is ended.
+pub fn style_work(jobs: std.sync.Channel<StyleJob>, answers: std.sync.Channel<Answer>, current: std.sync.Atomic<u64>, dropped: std.sync.Atomic<u64>, closing: std.sync.Atomic<bool>) needs { writer.Writer } {
     loop {
         let .Ok(job) = try jobs.recv() else { return }
         match move job {
             .Suggest { number, way, ask } => {
-                if closing.load(.SeqCst) { continue }
+                if closing.load(.SeqCst) || number <= dropped.load(.SeqCst) { continue }
                 let style: Result<str, NoStyle> = .Err(.Failed)
-                try { style = .Ok(suggested(way, move ask, current, closing)?) } catch { e => style = .Err(no_style_of(e)) }
+                try { style = .Ok(suggested(number, way, move ask, current, dropped, closing)?) } catch { e => style = .Err(no_style_of(e)) }
                 let _ = answers.try_send(.StyleSuggested { number, style })
             }
             .Quit => return,
@@ -49,7 +52,7 @@ pub fn style_work(jobs: std.sync.Channel<StyleJob>, answers: std.sync.Channel<An
 }
 
 // Runs one job of the writer to its end.
-priv fn suggested(way: writer.Way, move ask: writer.Ask, current: std.sync.Atomic<u64>, closing: std.sync.Atomic<bool>) -> str needs { writer.Writer } fails { writer.Error } {
+priv fn suggested(number: u64, way: writer.Way, move ask: writer.Ask, current: std.sync.Atomic<u64>, dropped: std.sync.Atomic<u64>, closing: std.sync.Atomic<bool>) -> str needs { writer.Writer } fails { writer.Error } {
     let job = writer.Writer.begin(way, ask)?
     current.store(job, .SeqCst)
     defer {
@@ -57,7 +60,7 @@ priv fn suggested(way: writer.Way, move ask: writer.Ask, current: std.sync.Atomi
         writer.Writer.close(job)
     }
     loop {
-        if closing.load(.SeqCst) { fail .Stopped }
+        if closing.load(.SeqCst) || number <= dropped.load(.SeqCst) { fail .Stopped }
         if writer.Writer.next(job)? is .Done(done) {
             if done.output is .Text(text) { return text.clone() }
             fail .BadAnswer

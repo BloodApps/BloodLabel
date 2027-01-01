@@ -114,6 +114,7 @@ priv fn new_band(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     let small = l.font(.Small, "").line_height
     let fields = label.line_height * 4.0 + u * 7.0 + high * 3.0 + small + (if d.name_missing { small + u } else { 0.0 })
         + (high + u) * rows.len().to_f32() - u + s.about_high() * 2.0 + m * 3.0
+        + (if d.sure { high + u + small } else { 0.0 })
     let line = label.line_height
     let around = pad * 2.0 + l.font(.Title, "").line_height + line + m * 2.0 + high + (if d.failed { m + small * 2.0 } else { 0.0 }) + 2.0
     // The ring of the first and last field needs room inside the part that scrolls.
@@ -151,7 +152,8 @@ priv fn new_band(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
                 let cost = d.sure && d.asked == 0
                 write(mut v, s, "line", s.say(if cost { .SuggestCost } else { .MainStyleLine }), .Small, l.p.quiet)
                 if cost { v.describe_live_polite() }
-                button(mut v, s, .Suggest, "suggest", s.say(if d.asked != 0 { .Suggesting } else if d.sure { .SuggestSure } else { .Suggest }), false)
+                button(mut v, s, .Suggest, "suggest", s.say(if d.asked != 0 { .Suggesting } else if d.sure { .Cancel } else { .Suggest }), false)
+                if cost { button(mut v, s, .SuggestYes, "yes", s.say(.SuggestSure), false) }
             }
             v.col("about", ui.Box { gap: u }) { mut v =>
                 write(mut v, s, "label", s.say(.AboutBand), .Label, l.p.text)

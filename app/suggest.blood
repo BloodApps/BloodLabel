@@ -1,42 +1,54 @@
 /// The button "Suggest one" under the main style in the form of a band.
 namespace app
 
-/// Asks the writer of the settings for a main style. Claude costs money, so it takes a second press
-/// after the user was told. A model on this computer is asked at once.
+/// Asks the writer of the settings for a main style. A model on this computer is asked at once.
+/// Claude costs money, so the button only says so: `confirm_suggestion` sends it, which is another
+/// button. A second press of this one takes the question back, so that a held key or a double click
+/// never pays.
 pub fn App.suggest_style(mut s: App) {
     if s.draft.saving || s.draft.asked != 0 { return }
-    let way: writer.Way = if s.settings.writer == "claude" {
-        writer.Way.Claude { model: "" }
+    if s.settings.writer == "claude" {
+        s.draft.sure = !s.draft.sure
     } else if s.settings.writer == "local" {
-        writer.Way.Local { address: s.settings.local_address.clone(), model: "" }
+        s.ask_for_style(.Local { address: s.settings.local_address.clone(), model: "" })
     } else {
         let _ = s.notify(.Warn, s.say(.SuggestNoWriter))
-        return
     }
-    if way is .Claude { .. } && !s.draft.sure {
-        s.draft.sure = true
-        return
-    }
+}
+
+/// The yes to the question about the money.
+pub fn App.confirm_suggestion(mut s: App) {
+    if s.draft.saving || s.draft.asked != 0 || !s.draft.sure || s.settings.writer != "claude" { return }
     s.draft.sure = false
+    s.ask_for_style(.Claude { model: "" })
+    // The button of the yes is gone now.
+    s.go_to(.Suggest)
+}
+
+priv fn App.ask_for_style(mut s: App, move way: writer.Way) {
     s.style_asks += 1
     s.draft.asked = s.style_asks
+    s.draft.asked_for = s.draft.main_style.text().trim().clone()
     let artist = writer.ArtistIdea {
         name: s.draft.name.value.trim().clone()
         bio: s.draft.about.text().trim().clone()
-        style: s.draft.main_style.text().trim().clone()
+        style: s.draft.asked_for.clone()
     }
     s.style_jobs.push(.Suggest { number: s.style_asks, way, ask: .MainStyle { genre: s.draft.genre.value.trim().clone(), artist } })
 }
 
-/// Takes what the writer suggested into the field, where Undo brings back what stood there. An
-/// answer for a form that is gone is dropped.
+/// Takes what the writer suggested into the field, where Undo brings back what stood there. What was
+/// typed while waiting stays, with the suggestion below it. An answer for a form that is gone is
+/// dropped.
 pub fn App.style_suggested(mut s: App, number: u64, style: Result<str, NoStyle>) {
-    if s.draft.asked != number || s.draft.saving { return }
+    if s.draft.asked != number { return }
     s.draft.asked = 0
     match style {
         .Ok(text) => {
+            let now = s.draft.main_style.text().trim().clone()
+            let whole = if now == s.draft.asked_for || now.is_empty() { text.clone() } else { "$now\n$text" }
             let _ = s.draft.main_style.edit(.SelectAll)
-            let _ = s.draft.main_style.edit(.Put { text: text.clone() })
+            let _ = s.draft.main_style.edit(.Put { text: whole })
         }
         .Err(why) => {
             let words: Text = match why { .Key => .SuggestNoKey, .Offline => .SuggestOffline, .Failed => .SuggestFailed }

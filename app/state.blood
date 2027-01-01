@@ -76,8 +76,12 @@ pub struct Draft {
     /// The band that the form changes. `None` signs a new one.
     pub editing: Option<EditedBand> = .None
     pub name: ui.TextField = ui.TextField {}
+    /// The genre as it is typed. The chips are suggestions for it.
     pub genre: ui.TextField = ui.TextField {}
+    /// The main style of the band as it is typed.
     pub main_style: Area
+    /// What stood in the main style when a suggestion was asked for.
+    pub asked_for: str = ""
     /// The number of the suggestion for the main style that is waited for, 0 for none.
     pub asked: u64 = 0
     /// The user has pressed the button for a suggestion once and was told that it costs money.
@@ -184,6 +188,7 @@ pub enum Msg {
     Clip { clip: Clip, cut: Spot },
     /// Typing the name of a member.
     MemberTyped { change: ui.FieldChange },
+    /// The field for the genre of a band changed.
     GenreTyped { change: ui.FieldChange },
     /// What is done in the field for the key, and in that for the address of the local model.
     KeyEdit { edit: KeyEdit },
@@ -310,6 +315,8 @@ pub struct App {
     pub style_jobs: Vec<StyleJob> = []
     /// The number of the last suggestion that was asked for.
     pub style_asks: u64 = 0
+    /// Suggestions up to this number are not wanted any more.
+    pub style_dropped: u64 = 0
     /// A `WriterJob.Check` has not been answered yet.
     pub checking: bool = false
     /// A `WriterJob.Forget` has not been answered yet.
@@ -656,6 +663,9 @@ pub fn App.open_dialog(mut s: App, dialog: Dialog) {
 }
 
 pub fn App.close_dialog(mut s: App) {
+    // Nobody waits for a suggestion any more.
+    if s.draft.asked != 0 { s.style_dropped = s.draft.asked; s.draft.asked = 0 }
+    s.draft.sure = false
     s.dialog = .None
     s.go_back()
     if std.mem.replace(mut s.later, .None) is .Some(picked) { s.take_picked(move picked) }
@@ -1266,6 +1276,7 @@ priv fn App.act(mut s: App, spot: Spot) {
             if was == GENRES[ix] { s.draft.genre.set("") } else { s.movement.go(spot, .On, 0.0, 1.0, ms); s.draft.genre.set(GENRES[ix].clone()) }
         },
         .Suggest => if s.dialog is .Some(.NewBand) { s.suggest_style() },
+        .SuggestYes => if s.dialog is .Some(.NewBand) { s.confirm_suggestion() },
         .Cancel => s.cancel(),
         .Format { ix } => if s.question is .Some(q) {
             let next = q.clone()
@@ -1294,7 +1305,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.by_key = true
             let next = s.roved(to)
             // In a row of chips or cards the arrow keys choose, as with radio buttons.
-            if next is .Genre { ix } && s.draft.genre.value != GENRES[ix] { s.act(next) }
+            if next is .Genre { ix } && s.draft.genre.value != GENRES[ix] && (s.draft.genre.value.is_empty() || s.draft.genre_chip() is .Some(_)) { s.act(next) }
             // Arrows choose only what is not on: a second choice would take it off again.
             if (next is .Role { ix: _ } || next is .Sex { ix: _ } || next is .ToneChip { ix: _ }) && !s.member_chips().contains(next) { s.act(next) }
             if next is .ThemeCard { ix: _ } || next is .Mode { ix: _ } { s.act(next) }

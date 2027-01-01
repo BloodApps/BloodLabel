@@ -500,7 +500,7 @@ pub fn Text.both(t: Text) -> (str, str) {
         .MainStyleLine => ("New songs of the band start with it.", "Gilt für jeden neuen Song der Band."),
         .Suggest => ("Suggest one", "Vorschlagen lassen"),
         .SuggestSure => ("Yes, ask Claude", "Ja, Claude fragen"),
-        .SuggestCost => ("Claude uses your key and costs money. Ask?", "Claude nutzt deinen Schlüssel und kostet Geld. Fragen?"),
+        .SuggestCost => ("Sends name, genre and words to Claude. Costs money, at most two requests.", "Schickt Name, Genre und Text an Claude. Kostet Geld, höchstens zwei Anfragen."),
         .Suggesting => ("Writing …", "Schreibt …"),
         .SuggestNoWriter => ("Choose Claude or a local model in Settings first.", "Wähl zuerst in den Einstellungen Claude oder ein lokales Modell."),
         .SuggestNoKey => ("Claude has no key that works. Check Settings.", "Claude hat keinen gültigen Schlüssel. Prüf die Einstellungen."),

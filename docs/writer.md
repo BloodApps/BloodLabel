@@ -55,7 +55,7 @@ That artists and lyrics are invented is asked for in the prompts (`writer/prompt
 - It is sent only to `https://api.anthropic.com`, over HTTPS. A local server never gets it.
 - Errors keep a status and the server's short name for the reason, never its message.
 - A local address must be `127.0.0.1` or `localhost`, so this way no text leaves the computer.
-- With Claude, the idea, the artist and the lyrics go to Anthropic.
+- With Claude, the idea, the artist and the lyrics go to Anthropic. For a main style that is the name, the words about the band, the genre and the style so far.
 
 ## Not tried yet
 

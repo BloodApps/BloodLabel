@@ -29,6 +29,7 @@ pub struct Band {
 pub struct BandWords {
     pub name: str,
     pub genre: str = "",
+    /// How the music sounds.
     pub main_style: str = "",
     pub about: str = "",
 }
