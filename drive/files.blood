@@ -264,6 +264,13 @@ priv fn list_all(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<St
     result
 }
 
+/// Only Google's answer that there is no such file, or that it is in the bin, counts as gone. Every
+/// other failure is a failure.
+priv fn is_gone(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, id: str) -> bool needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let item = item_by_id(site, held, view, calls, call, id) catch { why => if why == .NotFound { return true } else { fail why } }
+    item.trashed
+}
+
 /// The same for the user of this package, who must not lose the whole label with one call.
 priv fn bin_entry(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, id: str) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
     if item_by_id(site, held, view, calls, call, id)?.root { fail .NotAllowed }

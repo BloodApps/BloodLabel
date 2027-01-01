@@ -21,7 +21,7 @@ priv fn label_to_link(language: Language) -> App {
     s
 }
 
-priv fn drawn(mut s: App) -> Desk {
+priv fn link_desk(mut s: App) -> Desk {
     let d = desk(WINDOW)
     d.turn(mut s)
     d
@@ -41,7 +41,7 @@ priv fn typed(mut s: App, link: str, title: str) {
 
 // Opens the dialog for a new song, with `link` and `title` typed into it.
 priv fn asking(mut s: App, link: str, title: str) -> Desk {
-    let d = drawn(mut s)
+    let d = link_desk(mut s)
     d.click(mut s, .AddLink)
     typed(mut s, link, title)
     d.turn(mut s)
@@ -130,7 +130,7 @@ test "an answer for a dialog that was left adds nothing" {
 
 test "the button below the versions adds to that song, and says what the label has already" {
     let s = label_to_link(.English)
-    let d = drawn(mut s)
+    let d = link_desk(mut s)
     d.click(mut s, .SongFold { ix: 0 })
     d.click(mut s, .SongAddLink { ix: 1 })
     assert s.dialog == .Some(.SunoLink) && s.id_of(.LinkTitle) is .None && s.id_of(.LinkBand) is .None
@@ -158,7 +158,7 @@ test "the button below the versions adds to that song, and says what the label h
 
 test "the keyboard goes through the dialog, and Escape shuts the menu of bands first" {
     let s = label_to_link(.English)
-    let d = drawn(mut s)
+    let d = link_desk(mut s)
     d.click(mut s, .AddLink)
     assert s.focus == .LinkField
     for spot in [Spot.LinkTitle, .LinkBand, .Cancel, .Done, .LinkField, .LinkTitle, .LinkBand] {
@@ -184,7 +184,7 @@ test "after the dialog the keyboard is back at the row it came from, also furthe
     let second = ListedSong { folder: PAPER_BOATS.clone(), title: "Paper Boats" }
     s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Copper Lanterns", songs: [move first, move second] }], unreadable: 0, songs: 0 })
     s.page = .Songs
-    let d = drawn(mut s)
+    let d = link_desk(mut s)
     d.click(mut s, .SongFold { ix: 1 })
     d.click(mut s, .SongAddLink { ix: 2 })
     d.key(mut s, .Escape)

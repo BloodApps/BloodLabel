@@ -1,0 +1,228 @@
+/// Singles, EPs and albums as they are drawn: the list on the page of a band, and the form.
+namespace app
+
+// From this width on, the fields stand left of the songs.
+priv const RELEASE_WIDE: f32 = 860.0
+priv const RELEASE_FIELDS: f32 = 320.0
+
+/// The releases of the band on its page, with the button for a new one.
+pub fn releases_section(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
+    let l = s.look
+    let u = l.d.space.s.to_f32()
+    write(mut v, s, "releases", s.say(.Releases), .Title, l.p.text)
+    v.describe_heading()
+    if b.releases.is_empty() { write(mut v, s, "no releases", s.say(.NoReleases), .Text, l.p.quiet) }
+    else {
+        let width = std.f32.min(wide, FORM_WIDE)
+        let inner = width - l.d.space.m.to_f32() * 2.0 - 2.0
+        let high = l.font(.Label, "").line_height + l.font(.Small, "").line_height + u * 2.0 + 2.0
+        v.col("release list", ui.Box { w: .Fixed(width), gap: u }) { mut v =>
+            for ix in 0..b.releases.len() {
+                let one = b.releases[ix]
+                let title = s.song_title(one.title)
+                let line = s.release_line(one)
+                let row = Shape { w: .Fixed(width), h: high, fill: .Some(l.p.panel), hover: .Some(l.p.raised), edge: .Some(l.p.line), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(l.d.space.m.to_f32() + 1.0, 0.0), align: .Center, justify: .Start }
+                press_box(mut v, s, .ReleaseOpen { ix }, "release $ix", "$title, $line", "", row) { mut v =>
+                    v.col("words", ui.Box { w: .Fixed(inner) }) { mut v =>
+                        let _ = write_cut(mut v, "title", title, l.font(.Label, title), l.p.text, inner)
+                        let _ = write_cut(mut v, "line", line, l.font(.Small, line), l.p.quiet, inner)
+                    }
+                }
+            }
+        }
+    }
+    button(mut v, s, .ReleaseNew, "new release", s.say(.NewRelease), false)
+}
+
+/// "EP · 4 songs · 2027-03-01". Songs that are not there are not counted.
+pub fn App.release_line(s: App, one: ListedRelease) -> str {
+    let there: u64 = 0
+    if s.nav_band() is .Some(b) {
+        for id in one.songs { if s.bands[b].songs.any(|t| t.id == id) { there += 1 } }
+    }
+    let line = "${s.say(kind_text(one.kind))} · ${s.language.count(.SongOne, .SongMany, there)}"
+    if one.planned.is_empty() { line } else { "$line · ${one.planned}" }
+}
+
+priv fn kind_text(kind: library.ReleaseKind) -> Text {
+    match kind { .Single => .KindSingle, .Ep => .KindEp, .Album => .KindAlbum }
+}
+
+/// What the rows of the form show: title, artists and length of each song that is there.
+pub fn App.release_items(s: App) -> Vec<controls.OrderItem> {
+    let .Some(d) = s.draft_ix() else { return [] }
+    let .Some(b) = s.nav_band() else { return [] }
+    let band = s.bands[b]
+    let out: Vec<controls.OrderItem> = []
+    for at in s.drafts[d].rows() {
+        let pick = s.drafts[d].picks[at]
+        for song in band.songs {
+            if song.folder != pick.folder { continue }
+            let artists = if song.featured.is_empty() { band.name.clone() } else { "${band.name} feat. ${std.text.join(song.featured, ", ")}" }
+            let length = if song.about.seconds is .Some(seconds) { clock_text(seconds.to_u64() * 1000) } else { "" }
+            out.push(controls.OrderItem { id: pick.key, title: s.song_title(song.title), sub: artists, end: length })
+            break
+        }
+    }
+    out
+}
+
+// "4 songs · 13:34 · drag to change the order". The length only if that of every song is known.
+priv fn App.release_total(s: App) -> str {
+    let .Some(d) = s.draft_ix() else { return "" }
+    let .Some(b) = s.nav_band() else { return "" }
+    let count: u64 = 0
+    let seconds: u64 = 0
+    let known = true
+    for pick in s.drafts[d].picks {
+        for song in s.bands[b].songs {
+            if song.folder != pick.folder { continue }
+            count += 1
+            if song.about.seconds is .Some(long) { seconds += long.to_u64() } else { known = false }
+            break
+        }
+    }
+    let line = s.language.count(.SongOne, .SongMany, count)
+    if known && count > 0 { line = "$line · ${clock_text(seconds * 1000)}" }
+    if count > 1 { line = "$line · ${s.say(.DragToOrder)}" }
+    line
+}
+
+/// The form for a release.
+pub fn release_page(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let .Some(d) = s.draft_ix() else { return }
+    let .Some(b) = s.nav_band() else { return }
+    let draft = s.drafts[d]
+    let l = s.look
+    let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
+    let tag_text = s.language.fill(.ReleaseTag, "band", s.bands[b].name)
+    let heading = if draft.before is .Some(before) { s.song_title(before.title) } else { s.say(.NewRelease) }
+    header(mut v, s, wide, tag_text, heading, "", .None)
+    let chosen = s.kind_place()
+    v.row("kinds", ui.Box { gap: u, align: .Center }) { mut v =>
+        for (ix, kind) in [(0u64, library.ReleaseKind.Single), (1, .Ep), (2, .Album)] {
+            chip(mut v, s, .ReleaseKind { ix }, "kind$ix", s.say(kind_text(kind)), chosen == ix)
+        }
+    }
+    let _ = write_lines(mut v, "kind hint", s.say(.KindHint), l.font(.Small, ""), l.p.quiet, std.f32.min(wide, TEXT_WIDE), 3)
+    let columns = wide >= RELEASE_WIDE
+    let fields = if columns { RELEASE_FIELDS } else { std.f32.min(wide, TEXT_WIDE) }
+    let list = if columns { wide - RELEASE_FIELDS - l.d.space.xl.to_f32() } else { wide }
+    if columns {
+        v.row("columns", ui.Box { gap: l.d.space.xl.to_f32() }) { mut v =>
+            v.col("left", ui.Box { w: .Fixed(fields), gap: m }) { mut v => release_fields(mut v, s, d, fields) }
+            v.col("right", ui.Box { w: .Fixed(list), gap: m }) { mut v => release_songs(mut v, s, b, d, list) }
+        }
+    } else {
+        v.col("left", ui.Box { w: .Fixed(fields), gap: m }) { mut v => release_fields(mut v, s, d, fields) }
+        v.col("right", ui.Box { w: .Fixed(list), gap: m }) { mut v => release_songs(mut v, s, b, d, list) }
+    }
+    release_buttons(mut v, s, d, wide)
+}
+
+priv fn release_fields(mut v: ui.View<Msg>, s: App, d: u64, wide: f32) {
+    let l = s.look
+    let u = l.d.space.s.to_f32()
+    let draft = s.drafts[d]
+    v.col("title", ui.Box { gap: u }) { mut v =>
+        write(mut v, s, "label", s.say(.ReleaseTitle), .Label, l.p.text)
+        release_field(mut v, s, .ReleaseTitle, draft.title, false, draft.title_missing, wide)
+        if draft.title_missing { write(mut v, s, "missing", s.say(.ReleaseTitleMissing), .Small, l.p.bad); v.describe_live_polite() }
+    }
+    v.col("planned", ui.Box { gap: u }) { mut v =>
+        write(mut v, s, "label", s.say(.Planned), .Label, l.p.text)
+        release_field(mut v, s, .ReleasePlanned, draft.planned, true, false, wide)
+    }
+}
+
+// The field for the title or, with `planned`, for the date. Enter saves.
+priv fn release_field(mut v: ui.View<Msg>, s: App, spot: Spot, field: ui.TextField, planned: bool, bad: bool, wide: f32) {
+    let l = s.look
+    let high = l.d.control_height.to_f32()
+    let empty = field.value.is_empty()
+    let hint = s.say(if planned { .PlannedHint } else { .ReleaseTitleHint })
+    let name = s.say(if planned { .Planned } else { .ReleaseTitle })
+    v.stack("field", ui.Box { h: .Fixed(high) }) { mut v =>
+        v.rect("back", ui.Box { h: .Fill, style: v.style(field_style(s, spot, bad)) })
+        v.decorative()
+        focus_ring(mut v, s, spot, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
+        let text = v.style(ui.Style { font: l.font(.Text, field.value), color: .Some(ink(if empty { l.p.quiet } else { l.p.text })), caret_ink: .Some(ink(l.p.text)), pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+        v.text_field("input", hint, field, ui.FieldSpec { w: .Fixed(wide), h: .Fixed(high), font: .Some(l.font(.Text, field.value)), style: text }, |move change| Msg.ReleaseTyped { planned, change })
+        v.on_key(.Enter, ui.Mods {}, .Press { spot: .ReleaseSave })
+        v.describe_label(name)
+        mark(mut v, v.last_id(), spot, "")
+    }
+}
+
+priv fn release_songs(mut v: ui.View<Msg>, s: App, b: u64, d: u64, wide: f32) {
+    let l = s.look
+    let m = l.d.space.m.to_f32()
+    let items = s.release_items()
+    if items.is_empty() {
+        let line = if s.bands[b].songs.is_empty() { s.language.fill(.NoSongsToRelease, "band", s.bands[b].name) } else { s.say(.NoSongsInRelease) }
+        write(mut v, s, "empty", line, .Text, l.p.quiet)
+    } else {
+        let words = controls.OrderWords { title: s.say(.OrderTitle), sub: s.say(.OrderArtist), end: s.say(.OrderLength), reorder: s.say(.MoveSong), remove: s.say(.TakeOut) }
+        let all = ""
+        for item in items { all = "$all ${item.title} ${item.sub}" }
+        let look = l.controls_for(all, s.less_motion)
+        let scope = v.scope_id()
+        for ix in 0..items.len() {
+            mark(mut v, controls.order_handle_id(scope, "songs", items[ix].id), .ReleaseMove { ix }, "")
+            mark(mut v, controls.order_remove_id(scope, "songs", items[ix].id), .ReleaseRemove { ix }, "")
+        }
+        controls.order_list(mut v, "songs", s.say(.Songs), items, words, s.dragged, look, wide) { action => .Reorder { action } }
+    }
+    v.row("add", ui.Box { w: .Fixed(wide), gap: m, align: .Center }) { mut v =>
+        if !s.songs_to_add().is_empty() { button(mut v, s, .ReleaseAdd, "add song", s.say(.AddToRelease), false) }
+        v.spacer("room", .Fill, .Hug)
+        let total = s.release_total()
+        write(mut v, s, "total", total, .Text, l.p.quiet)
+    }
+}
+
+priv fn release_buttons(mut v: ui.View<Msg>, s: App, d: u64, wide: f32) {
+    let l = s.look
+    let u = l.d.space.s.to_f32()
+    let draft = s.drafts[d]
+    let save = s.say(match draft.kind { .Single => .SaveSingle, .Ep => .SaveEp, .Album => .SaveAlbum })
+    let existing = draft.before is .Some(_)
+    if s.is_phone() {
+        v.col("buttons", ui.Box { gap: u }) { mut v =>
+            button_sized(mut v, s, .ReleaseSave, "save", save, true, wide)
+            button_sized(mut v, s, .ReleaseCancel, "cancel", s.say(.Cancel), false, wide)
+            if existing { button_sized(mut v, s, .ReleaseDelete, "delete", s.say(.DeleteRelease), false, wide) }
+        }
+        return
+    }
+    v.row("buttons", ui.Box { w: .Fixed(wide), gap: u }) { mut v =>
+        if existing { button(mut v, s, .ReleaseDelete, "delete", s.say(.DeleteRelease), false) }
+        v.spacer("room", .Fill, .Hug)
+        button(mut v, s, .ReleaseCancel, "cancel", s.say(.Cancel), false)
+        button(mut v, s, .ReleaseSave, "save", save, true)
+    }
+}
+
+/// The open menu with the songs that can be added, over the page.
+pub fn song_layer(mut v: ui.View<Msg>, s: App) {
+    let .Some(at) = s.song_menu else { return }
+    // Where its button is known only after a picture.
+    if at.w <= 0.0 { return }
+    let name = s.say(.AddToReleaseName)
+    let choices = s.song_choices()
+    let all = ""
+    for choice in choices { all = "$all ${choice.label}" }
+    let count = choices.len()
+    let look = s.look.controls_for(all, s.less_motion)
+    controls.choice_menu(mut v, "song menu", name, choices, look, at, s.size) { move action => .SongMenu { action } }
+    let scope = v.scope_id()
+    for ix in 0..count { mark(mut v, controls.choice_item_id(scope, "song menu", ix), .ReleaseSong { ix }, "") }
+}
+
+/// The question before changes to a release are thrown away.
+pub fn leave_release_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let .Some(d) = s.draft_ix() else { return }
+    let line = s.language.fill(.LeaveReleaseLine, "title", s.song_title(s.drafts[d].title.value))
+    dialog_head(mut v, s, s.say(.LeaveReleaseTitle), line, wide, pad)
+    two_buttons(mut v, s, s.say(.KeepEditing), s.say(.Discard), pad)
+}

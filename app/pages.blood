@@ -9,7 +9,7 @@ pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
     let l = s.look
     let pad = s.page_pad()
     let inner = std.f32.max(wide - pad * 2.0, 1.0)
-    let key = match s.page { .Roster => "roster", .Songs => "songs", .Settings => "settings", .Trash => "trash", .Band { folder } => "band $folder" }
+    let key = match s.page { .Roster => "roster", .Songs => "songs", .Settings => "settings", .Trash => "trash", .Band { folder } => "band $folder", .Release { band, release } => "release $band $release" }
     v.scroll(key, ui.Box { h: .Fill }) { mut v =>
         mark(mut v, v.scope_id(), .PageScroll, "")
         v.col("page", ui.Box { pad: ui.Insets.all(pad), gap: l.d.space.l.to_f32() }) { mut v =>
@@ -19,10 +19,10 @@ pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
                 _ => match s.label {
                     .Reading { since_ns } => reading(mut v, s, since_ns),
                     .Missing | .Broken => lost_folder(mut v, s, std.f32.min(inner, FORM_WIDE)),
-                    .Ready => match s.open_band() {
+                    .Ready => if s.page is .Release { band: _, release: _ } { release_page(mut v, s, std.f32.min(inner, FORM_WIDE)) } else { match s.open_band() {
                         .Some(ix) => band_page(mut v, s, s.bands[ix], std.f32.min(inner, CARDS_WIDE)),
                         .None => if s.page is .Trash { trash_page(mut v, s, std.f32.min(inner, CARDS_WIDE)) } else if s.page is .Songs { phone_songs(mut v, s, inner) } else { roster(mut v, s, std.f32.min(inner, CARDS_WIDE)) },
-                    }
+                    } }
                 }
             }
         }
@@ -346,6 +346,7 @@ priv fn band_page(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
         }
     }
     if !b.solo { lineup(mut v, s, b, wide) }
+    releases_section(mut v, s, b, wide)
     write(mut v, s, "songs", s.say(.Songs), .Title, l.p.text)
     v.describe_heading()
     // #10 adds "Create music" here, and a card per song.

@@ -1,0 +1,60 @@
+namespace sync
+
+// What has to happen to one file, from what the library has, what Drive has and what both had at
+// the last sync. Nothing here reads a disk or asks Google, so every case has a test of its own.
+// See "The rules" in docs/sync.md.
+
+/// A file as one side of a sync has it.
+@derive(Eq, Show)
+pub struct Side {
+    /// Of the content, 64 small hexadecimal digits.
+    pub sha256: str
+    /// When it was last changed, in milliseconds since 1970.
+    pub modified_ms: i64
+}
+
+/// What to do with one file.
+@derive(Copy, Eq, Show)
+pub enum Step {
+    /// Both sides are as they were at the last sync.
+    Rest,
+    /// Both have the same content, and the memory of it is missing or old.
+    Remember,
+    /// It is gone on both sides.
+    Forget,
+    /// Send it to Drive as a new file.
+    Add,
+    /// Send it in place of Drive's file, which is as it was at the last sync.
+    Send,
+    /// Both have changed and the library's file is newer: keep Drive's file in the trash of the
+    /// library, then send this one in its place.
+    SendOverTheirs,
+    /// Fetch Drive's file. What the library has in its place goes into its trash.
+    Fetch,
+    /// It was deleted in the library: move Drive's file into Drive's bin.
+    Bin,
+    /// It was deleted in Drive: move the library's file into its trash.
+    Remove,
+}
+
+/// `base` is the SHA-256 that both sides had at the last sync, or nothing if they never had the
+/// file. A change always wins over a deletion, so that no work is thrown away.
+pub fn decide(local: Option<Side>, remote: Option<Side>, base: Option<str>) -> Step {
+    match (local, remote) {
+        (.Some(mine), .Some(theirs)) => decide_both(mine, theirs, base),
+        (.Some(mine), .None) => if base == .Some(mine.sha256.clone()) { .Remove } else { .Add },
+        (.None, .Some(theirs)) => if base == .Some(theirs.sha256.clone()) { .Bin } else { .Fetch },
+        (.None, .None) => if base.is_some() { .Forget } else { .Rest },
+    }
+}
+
+priv fn decide_both(mine: Side, theirs: Side, base: Option<str>) -> Step {
+    if mine.sha256 == theirs.sha256 {
+        return if base == .Some(mine.sha256.clone()) { .Rest } else { .Remember }
+    }
+    if base == .Some(mine.sha256.clone()) { return .Fetch }
+    if base == .Some(theirs.sha256.clone()) { return .Send }
+    // Both are new or both have changed. With the same time the library's file stays: it is the
+    // one the user sees.
+    if theirs.modified_ms > mine.modified_ms { .Fetch } else { .SendOverTheirs }
+}

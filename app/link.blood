@@ -172,6 +172,7 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
     if s.open_filter is .Some(menu) { if s.id_of(.FilterChip { ix: menu }) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != s.filter_at { s.filter_at = r; changed = true } } } }
     if s.format_menu is .Some(song) { if s.format_spot(song) is .Some(spot) { if s.id_of(spot) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != s.format_at { s.format_at = r; changed = true } } } } }
     if s.linking is .Some(l) && l.band_menu { if s.id_of(.LinkBand) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != l.band_at { if s.set_link_band_at(r) { changed = true } } } } }
+    if s.song_menu is .Some(at) { if s.id_of(.ReleaseAdd) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != at { s.song_menu = .Some(r); changed = true } } } }
     if s.adding is .Some(a) && a.band_menu is .Some(ix) { if s.id_of(.SongBand { ix }) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != a.band_at { if s.set_band_at(r) { changed = true } } } } }
     if s.id_of(.LanguageMenu) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != s.anchor { s.anchor = r; changed = true } } }
     let text = s.tip_of(over)

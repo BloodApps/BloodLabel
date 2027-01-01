@@ -1,6 +1,7 @@
 # The version of the app
 
-The app shows the commit it was built from. There are no version numbers yet.
+The app shows the commit it was built from. The package has a version number of its own, set in
+`packaging/linux/package.sh`.
 
 The build passes it in a file named `version` next to the program, one line with the short
 commit and the date of the commit:

@@ -9,7 +9,7 @@ pub fn phone_top(mut v: ui.View<Msg>, s: App) {
     let pad = l.d.space.m.to_f32()
     v.col("top", ui.Box { h: .Fixed(PHONE_TOP_HIGH), style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
         v.row("items", ui.Box { h: .Fill, align: .Center, pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
-            if (s.page is .Band { folder: _ } || s.page is .Trash) && !s.setup { back(mut v, s) } else { brand(mut v, s, l.font(.Title, title())) }
+            if (s.page is .Band { folder: _ } || s.page is .Release { band: _, release: _ } || s.page is .Trash) && !s.setup { back(mut v, s) } else { brand(mut v, s, l.font(.Title, title())) }
         }
         divider(mut v, "line", line, l.p.line)
     }
@@ -18,7 +18,7 @@ pub fn phone_top(mut v: ui.View<Msg>, s: App) {
 priv fn back(mut v: ui.View<Msg>, s: App) {
     let l = s.look
     // The trash of a phone is reached from the settings.
-    let text = s.say(if s.page is .Trash { .Settings } else { .LabelRoster })
+    let text = if s.page is .Release { band: _, release: _ } && s.nav_band() is .Some(ix) { s.bands[ix].name.clone() } else { s.say(if s.page is .Trash { .Settings } else { .LabelRoster }) }
     let high = l.d.control_height.to_f32()
     // The arrow stands where the name of the app does, and the whole row can be pressed.
     let wide = std.f32.ceil(v.measure_text(text, l.font(.Label, text))) + 20.0 + 12.0 + 8.0
@@ -38,7 +38,7 @@ pub fn tabs(mut v: ui.View<Msg>, s: App) {
     v.col("tabs", ui.Box { h: .Fixed(TABS_HIGH), style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
         divider(mut v, "line", line, l.p.line)
         v.row("items", ui.Box { h: .Fill, gap: u, align: .Center, pad: ui.Insets.xy(u, 0.0) }) { mut v =>
-            tab(mut v, s, .Roster, "roster", .Home, s.say(.LabelRoster), s.page is .Roster || s.page is .Band { folder: _ }, wide)
+            tab(mut v, s, .Roster, "roster", .Home, s.say(.LabelRoster), s.page is .Roster || s.page is .Band { folder: _ } || s.page is .Release { band: _, release: _ }, wide)
             tab(mut v, s, .AllSongs, "all songs", .Notes, s.say(.AllSongs), s.page is .Songs, wide)
             tab(mut v, s, .Settings, "settings", .Gear, s.say(.Settings), s.page is .Settings || s.page is .Trash, wide)
         }
