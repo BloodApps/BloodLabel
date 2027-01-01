@@ -128,8 +128,9 @@ priv fn nav_texts(s: App, spot: Spot, on: bool, off: bool) -> (u32, u32) {
 // The font for the name of the app in `room` points: smaller in themes whose heading is too wide.
 priv fn brand_font(mut v: ui.View<Msg>, s: App, room: f32) -> ui.Font {
     let font = s.look.font(.Title, title())
-    let wide = v.measure_text(title(), font) + v.measure_text(".", font) + 2.0
-    if wide <= room { font } else { ui.Font { size_pt: std.f32.floor(font.size_pt * room / wide), ..font } }
+    // The logo is as wide as the letters are high, so it shrinks with them. The gap does not.
+    let wide = font.size_pt + v.measure_text(title(), font) + v.measure_text(".", font) + 2.0
+    if wide + LOGO_GAP <= room { font } else { ui.Font { size_pt: std.f32.floor(font.size_pt * (room - LOGO_GAP) / wide), ..font } }
 }
 
 // The space between the logo and the name.
