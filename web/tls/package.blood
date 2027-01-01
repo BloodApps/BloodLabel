@@ -1,0 +1,21 @@
+/// Reaches servers with Blood's own HTTP client and TLS: a second way to provide `web.Transport`,
+/// which needs no library of the system.
+///
+/// It is a package of its own, so that only what provides it needs its rights: the code that sends
+/// requests goes on to see `web` alone.
+Package {
+    name: "web.tls"
+    // `.Net` is for the requests, `.Fs` only for the certificates that the system trusts. There is
+    // no `.Stdio`: this package cannot print, so nothing of a request gets into a log.
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    // The tests read the environment and start `openssl`.
+    test_caps: [.Env]
+    deps: [
+        Dep { name: "web", allow_ffi: true, caps: [.Clock, .Net, .Process, .Random] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] }
+        // AWS-LC, built into the program, checks the certificates and encrypts.
+        Dep { name: "tls.awslc", source: .Blood, caps: [.Fs, .Random], allow_ffi: true }
+    ]
+}

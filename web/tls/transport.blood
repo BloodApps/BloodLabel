@@ -1,0 +1,394 @@
+namespace web.tls
+
+/// The connection limit of a request that names none, in milliseconds.
+priv const CONNECT_MS_UNNAMED: u64 = 300_000
+
+/// A request that has been answered, and what of its body is not read yet.
+priv struct Answering {
+    link: Link,
+    head: web.Head,
+    body: Body,
+    /// Bytes of the connection that the body has not taken yet.
+    raw: std.bytes.Bytes,
+    /// Bytes of the body, of which `at` are read.
+    ready: std.bytes.Bytes,
+    at: u64,
+    limits: Limits,
+}
+
+/// Where a request is.
+priv enum Stage {
+    /// Nothing was sent yet.
+    Unsent { request: web.Request },
+    Answering { answer: Answering },
+    /// It failed, and every later call says the same.
+    Failed { error: web.TransportError },
+    /// A task is sending it or reading from it.
+    Busy,
+}
+
+/// One request between `open` and `close`.
+priv struct Entry {
+    id: u64,
+    own_stop: bool,
+    stopped: bool,
+    stop: std.tasks.CancelSource,
+    stage: Stage,
+}
+
+priv struct Table {
+    last: u64,
+    entries: Vec<Entry>,
+}
+
+/// What a task holds while it works on a request, without the lock of the table.
+priv struct Lease {
+    stop: std.tasks.CancelSource,
+    stage: Stage,
+}
+
+/// Reaches servers with Blood's own HTTP client and TLS, so that no library of the system is needed.
+/// TLS is version 1.3 only, and there is no proxy. Programs provide it as `Blood`.
+///
+/// A request is sent by the first `head` or `read`, not by `open`. Only one task at a time may call
+/// these two for a request; `close` and `stop_all` may come from any task.
+pub layer web.tls.Live: web.Transport needs { tls.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let table: std.sync.Shared<std.sync.Mutex<Table>> = std.sync.Shared.new_mutex<Table>(Table { last: 0, entries: [] })
+    defer close_all(table)
+
+    fn open(request: web.Request) -> u64 fails { web.TransportError } {
+        check_request(request)?
+        open_entry(table, request)?
+    }
+
+    fn head(id: u64) -> web.Head fails { web.TransportError } {
+        let lease = take(table, id)?
+        let Lease { stop, stage } = move lease
+        let (next, result) = answered(move stage, std.tasks.CancelSource.token(stop))
+        std.tasks.CancelSource.close(move stop)
+        give_back(table, id, move next)?
+        match result {
+            .Ok(head) => head,
+            .Err(error) => fail error,
+        }
+    }
+
+    fn read(id: u64, mut out: [u8]) -> u64 fails { web.TransportError } {
+        let lease = take(table, id)?
+        let Lease { stop, stage } = move lease
+        let (next, result) = read_stage(move stage, mut out, std.tasks.CancelSource.token(stop))
+        std.tasks.CancelSource.close(move stop)
+        give_back(table, id, move next)?
+        match result {
+            .Ok(count) => count,
+            .Err(error) => fail error,
+        }
+    }
+
+    fn close(id: u64) {
+        let entry: Option<Entry> = std.sync.Shared.with_mutex(table) { t =>
+            match (t.entries.find_index() { e => e.id == id }) {
+                .Some(i) => try { .Some(std.Vec.swap_remove(mut t.entries, i)?) } catch { std.NotFound { .. } => .None },
+                .None => .None,
+            }
+        }
+        if move entry is .Some(found) { dispose_entry(move found) }
+    }
+
+    fn stop_all() {
+        std.sync.Shared.with_mutex(table) { t =>
+            for i in 0..t.entries.len() {
+                if !t.entries[i].own_stop {
+                    t.entries[i].stopped = true
+                    std.tasks.CancelSource.cancel(t.entries[i].stop)
+                }
+            }
+        }
+    }
+}
+
+/// Everything of `Blood` but the certificates that are trusted, for a program that brings its own
+/// `std.sys.TlsRoots`, as the tests do.
+pub bundle Unrooted = { tls.awslc.Sys, tls.awslc.Live, std.sys.Dns.Live, std.sys.Random.Live, std.sys.Poll.Live, std.sys.Net.Live, std.sys.Clock.Live, http.DnsLookup, web.tls.Live }
+
+/// What a program provides to reach servers with Blood's TLS. It needs `tls.awslc`, which is AWS-LC
+/// built into the program, and trusts the certificates that the system trusts.
+pub bundle Blood = { Unrooted, std.sys.TlsRoots.Live }
+
+/// Refuses what must not be sent: a header with a line break, and an address that is not HTTPS,
+/// except `http://127.0.0.1` for a request that asks for it.
+priv fn check_request(request: web.Request) fails { web.TransportError } {
+    for header in request.headers {
+        if has_control(header.0) || has_control(header.1) || header.0.is_empty() { fail .BadAddress }
+    }
+    let url = request.url
+    for i in 0..url.len() {
+        if url.byte(i) <= 32 || url.byte(i) == 127 { fail .BadAddress }
+    }
+    let allowed = if request.plain { is_local(url) } else { url.starts_with("https://") }
+    if !allowed { fail .BadAddress }
+}
+
+priv fn has_control(text: str) -> bool {
+    for i in 0..text.len() {
+        if text.byte(i) < 32 || text.byte(i) == 127 { return true }
+    }
+    false
+}
+
+/// Whether `url` is `http://127.0.0.1:<port>/...` and nothing that only looks like it.
+priv fn is_local(url: str) -> bool {
+    let prefix = "http://127.0.0.1:"
+    if !url.starts_with(prefix) { return false }
+    let i = prefix.len()
+    let digits: u64 = 0
+    let zero: u8 = '0'
+    let nine: u8 = '9'
+    let slash: u8 = '/'
+    while i < url.len() && url.byte(i) >= zero && url.byte(i) <= nine {
+        digits += 1
+        i += 1
+    }
+    digits >= 1 && digits <= 5 && i < url.len() && url.byte(i) == slash
+}
+
+priv fn open_entry(table: std.sync.Shared<std.sync.Mutex<Table>>, request: web.Request) -> u64 fails { web.TransportError } {
+    let opened: Option<u64> = std.sync.Shared.with_mutex(table) { t =>
+        if t.entries.len() >= 32 {
+            .None
+        } else {
+            t.last += 1
+            let id = t.last
+            t.entries.push_linear(Entry { id, own_stop: request.own_stop, stopped: false, stop: std.tasks.CancelSource.new(), stage: .Unsent { request: request.clone() } })
+            .Some(id)
+        }
+    }
+    opened ?? fail .NotSent
+}
+
+/// Takes the request out of the table for a task to work on. It must come back with `give_back`.
+priv fn take(table: std.sync.Shared<std.sync.Mutex<Table>>, id: u64) -> Lease fails { web.TransportError } {
+    let taken: Result<Lease, web.TransportError> = std.sync.Shared.with_mutex(table) { t =>
+        match (t.entries.find_index() { e => e.id == id }) {
+            .None => .Err(.Closed),
+            .Some(i) => {
+                if t.entries[i].stopped {
+                    .Err(.Stopped)
+                } else if t.entries[i].stage is .Busy {
+                    // Another task works on it, which the service does not allow.
+                    .Err(.Closed)
+                } else {
+                    let stage = std.mem.replace(mut t.entries[i].stage, .Busy)
+                    .Ok(Lease { stop: std.tasks.CancelSource.share(t.entries[i].stop), stage })
+                }
+            }
+        }
+    }
+    match move taken {
+        .Ok(lease) => lease,
+        .Err(error) => fail error,
+    }
+}
+
+/// Puts the request back. When it was closed in the meantime, ends the connection instead and says so.
+priv fn give_back(table: std.sync.Shared<std.sync.Mutex<Table>>, id: u64, move stage: Stage) needs { tls.Tls, std.sys.Net, std.sys.Poll } fails { web.TransportError } {
+    // What the table does not keep: the mark of the lease, or the whole request when it is gone.
+    let (over, gone) = std.sync.Shared.with_mutex(table) { t =>
+        match (t.entries.find_index() { e => e.id == id }) {
+            .Some(i) => (std.mem.replace(mut t.entries[i].stage, move stage), false),
+            .None => (move stage, true),
+        }
+    }
+    dispose(move over)
+    if gone { fail .Stopped }
+}
+
+priv fn dispose(move stage: Stage) needs { tls.Tls, std.sys.Net, std.sys.Poll } {
+    match move stage {
+        .Answering { answer } => {
+            let Answering { link, raw, ready, .. } = move answer
+            raw.zeroize()
+            ready.zeroize()
+            disconnect(move link)
+        }
+        .Unsent { .. } => (),
+        .Failed { .. } => (),
+        .Busy => (),
+    }
+}
+
+priv fn dispose_entry(move entry: Entry) needs { tls.Tls, std.sys.Net, std.sys.Poll } {
+    let Entry { stop, stage, .. } = move entry
+    // A task that works on this request sees this and ends the connection itself.
+    std.tasks.CancelSource.cancel(stop)
+    std.tasks.CancelSource.close(move stop)
+    dispose(move stage)
+}
+
+priv fn close_all(move table: std.sync.Shared<std.sync.Mutex<Table>>) needs { tls.Tls, std.sys.Net, std.sys.Poll } {
+    std.sync.Shared.release_mutex_with(move table) { move t =>
+        let Table { entries, .. } = move t
+        std.Vec.drain_with(move entries) { move e => dispose_entry(move e) }
+    }
+}
+
+priv fn copy_head(head: web.Head) -> web.Head {
+    let headers: Vec<(str, str)> = []
+    for h in head.headers { headers.push((h.0.clone(), h.1.clone())) }
+    web.Head { status: head.status, headers }
+}
+
+/// Sends the request if that has not happened, and says how it went.
+priv fn answered(move stage: Stage, cancel: std.tasks.CancelToken) -> (Stage, Result<web.Head, web.TransportError>) needs { tls.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    match move stage {
+        .Unsent { request } => {
+            let sent: Result<Answering, web.TransportError> = try perform(move request, cancel)
+            match move sent {
+                .Ok(answer) => {
+                    let head = copy_head(answer.head)
+                    (.Answering { answer }, .Ok(head))
+                }
+                .Err(error) => {
+                    let seen = if cancelled(cancel) { web.TransportError.Stopped } else { error }
+                    (.Failed { error: seen }, .Err(seen))
+                }
+            }
+        }
+        .Answering { answer } => {
+            let head = copy_head(answer.head)
+            (.Answering { answer }, .Ok(head))
+        }
+        .Failed { error } => (.Failed { error }, .Err(error)),
+        .Busy => (.Failed { error: .Closed }, .Err(.Closed)),
+    }
+}
+
+priv fn read_stage(move stage: Stage, mut out: [u8], cancel: std.tasks.CancelToken) -> (Stage, Result<u64, web.TransportError>) needs { tls.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } {
+    let (ready, sent) = answered(move stage, cancel)
+    if sent is .Err(error) { return (move ready, .Err(error)) }
+    match move ready {
+        .Answering { answer } => {
+            let (after, filled) = fill(move answer, cancel)
+            if filled is .Err(error) {
+                let seen = if cancelled(cancel) { web.TransportError.Stopped } else { error }
+                dispose(.Answering { answer: after })
+                return (.Failed { error: seen }, .Err(seen))
+            }
+            let count = std.num.min(out.len(), after.ready.len() - after.at)
+            for i in 0..count { out[i] = after.ready.view_of()[after.at + i] }
+            after.at += count
+            (.Answering { answer: after }, .Ok(count))
+        }
+        .Failed { error } => (.Failed { error }, .Err(error)),
+        other => (move other, .Err(.Closed)),
+    }
+}
+
+/// Reads from the connection until there is a piece of the body to hand out, or the body has ended.
+priv fn fill(move answer: Answering, cancel: std.tasks.CancelToken) -> (Answering, Result<(), web.TransportError>) needs { tls.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    loop (current: Answering = answer) {
+        if current.at < current.ready.len() { return (move current, .Ok(())) }
+        current.ready.clear()
+        current.at = 0
+        let decoded: Result<(), web.TransportError> = try decode(mut current.body, mut current.raw, mut current.ready)
+        if decoded is .Err(error) { return (move current, .Err(error)) }
+        if !current.ready.is_empty() { continue(current) }
+        if current.body is .Ended { return (move current, .Ok(())) }
+        let Answering { link, head, body, raw, ready, at, limits } = move current
+        let (after, got) = receive(move link, mut raw, limits, cancel)
+        let next = Answering { link: after, head, body, raw, ready, at, limits }
+        match got {
+            .Ok(.Bytes) => (),
+            // Only a body without a length may end with the connection, and only a clean end says
+            // that nothing of it is missing.
+            .Ok(.Done) => {
+                if next.body is .UntilClose { next.body = .Ended } else { return (move next, .Err(.Lost)) }
+            }
+            .Ok(.Cut) => return (move next, .Err(.Lost)),
+            .Err(error) => return (move next, .Err(error)),
+        }
+        continue(next)
+    }
+}
+
+/// Connects, sends the request once and waits for the start of the answer. A redirect is an answer
+/// like any other.
+priv fn perform(move request: web.Request, cancel: std.tasks.CancelToken) -> Answering needs { tls.Tls, http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock, std.sys.Random, std.sys.TlsRoots } fails { web.TransportError } {
+    let started = std.sys.Clock.now()
+    let url = try { http.parse_url(request.url)? } catch { _ => fail .BadAddress }
+    let total_ms = request.total_ms.to_u64()
+    let total_end = if total_ms == 0 { std.u64.MAX } else { started + total_ms * 1_000_000 }
+    let connect_ms = if request.connect_ms == 0 { CONNECT_MS_UNNAMED } else { request.connect_ms.to_u64() }
+    let connect_end = std.num.min(started + connect_ms * 1_000_000, total_end)
+    // With a total limit only that counts. Without one, silence of `idle_s` seconds ends the request.
+    let limits = Limits { total_end, idle_ns: if total_ms == 0 { request.idle_s.to_u64() * 1_000_000_000 } else { 0 } }
+
+    // The request is put into words before anything is connected, so a bad one costs nothing.
+    let lines = header_lines(request)
+    defer std.text.zeroize(mut lines)
+    let method: http.Method = match request.method { .Get => .Get, .Post => .Post, .Put => .Put, .Patch => .Patch }
+    let body: Vec<u8> = if method is .Get { [] } else { request.body.clone() }
+    let head: str = try { http.format_request_head(method, url, "*/*", lines, body.len(), false)? } catch { _ => fail .BadAddress }
+    defer std.text.zeroize(mut head)
+
+    // An IPv6 address is written in brackets in an address, and without them everywhere else.
+    let named = url.host
+    let host = if named.starts_with("[") && named.ends_with("]") { named[1..named.len() - 1].clone() } else { named.clone() }
+    let link = connect(host, url.port, !request.plain, connect_end, cancel)?
+    let raw = std.bytes.Bytes.new()
+    let (after, sent) = send(move link, head, body.view_of(), mut raw, limits, cancel)
+    // The head of the answer, when it arrived while the request was still going out.
+    let heard: Option<Reply> = match move sent {
+        .Ok(found) => found,
+        .Err(error) => {
+            disconnect(move after)
+            fail error
+        }
+    }
+    loop (open: Link = after) {
+        let early: Option<Reply> = std.mem.replace(mut heard, .None)
+        let parsed: Result<Option<Reply>, web.TransportError> = match move early {
+            .Some(reply) => .Ok(.Some(move reply)),
+            .None => try take_reply(mut raw),
+        }
+        match move parsed {
+            .Ok(.Some(reply)) => {
+                let Reply { head: found, body: rest } = move reply
+                break Answering { link: open, head: found, body: rest, raw, ready: std.bytes.Bytes.new(), at: 0, limits }
+            }
+            .Ok(.None) => (),
+            .Err(error) => {
+                disconnect(move open)
+                fail error
+            }
+        }
+        let (next, got) = receive(move open, mut raw, limits, cancel)
+        match got {
+            .Ok(.Bytes) => (),
+            .Ok(_) => {
+                disconnect(move next)
+                fail .Lost
+            }
+            .Err(error) => {
+                disconnect(move next)
+                fail error
+            }
+        }
+        continue(next)
+    }
+}
+
+/// The headers of the request, one in each line. The app names itself unless the caller does.
+priv fn header_lines(request: web.Request) -> str {
+    let lines = ""
+    let named = false
+    for header in request.headers {
+        if std.text.ascii_lower_str(header.0) == "user-agent" { named = true }
+        lines.push(header.0)
+        lines.push(": ")
+        lines.push(header.1)
+        lines.push("\r\n")
+    }
+    if !named { lines.push("User-Agent: BloodLabel\r\n") }
+    lines
+}

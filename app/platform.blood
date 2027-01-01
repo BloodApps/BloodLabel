@@ -18,11 +18,13 @@ pub enum Part {
     FlStudio,
     /// Choosing sound files of the user to add them. A phone has no dialog for that yet.
     AddFiles,
+    /// Keeping the label in Google Drive, too. The sign-in works on Linux only, so far.
+    Drive,
 }
 
 pub fn System.has(s: System, part: Part) -> bool {
     match part {
-        .LabelFolder | .LocalModel | .FlStudio | .AddFiles => s is .Desktop,
+        .LabelFolder | .LocalModel | .FlStudio | .AddFiles | .Drive => s is .Desktop,
     }
 }
 

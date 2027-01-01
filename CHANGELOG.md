@@ -10,6 +10,7 @@ The first version that installs like any other program.
 - A band can have its logo in the badge instead of the initials: "Choose a picture" in the form of the band takes a PNG or JPEG, and "Remove logo" takes it away again.
 - A moment of a song can be marked with a comment. The speech bubble in the row of a song or a version opens its comments; pressing the time of one plays the song from there.
 - The badge of a band can have its own colour: one of seven, or any other one typed as `#rrggbb`.
+- Google Drive on Linux: connect it in Settings, and your label lies there too. BloodLabel compares both sides when it starts and when you press "Sync now". A label folder that was never synced is joined with Drive only when you press it. What is deleted on one side goes to a bin on the other, not away for good. It needs the Google client file on the computer, see [docs/drive.md](docs/drive.md).
 - The side bar folds to a narrow column of signs and unfolds again, with the button beside it in the window bar or with Ctrl+B. The choice is kept.
 - Singles, EPs and albums: the page of a band lists its releases, and a form puts the songs in order, by dragging or with the keyboard. A deleted release goes to the trash, and its songs stay.
 
@@ -21,6 +22,7 @@ The first version that installs like any other program.
 
 ### Changed
 
+- On a very wide screen the pages stand in the middle instead of against the side bar.
 - The logo and the name at the head of the window are larger.
 - On a computer BloodLabel draws its own window bar instead of the title bar of the system: the side bar reaches the top of the window with the name of the app, and the window buttons are at the top right. On macOS the buttons of the system stay.
 - The name of the app stands beside its logo, a record with a drop.
@@ -30,6 +32,7 @@ The first version that installs like any other program.
 - BloodTheme 0.2.1: cards cast a shadow and fade in, their buttons are pills, a highlight glides through menus, and the player bar is a card like the others.
 - The player bar is BloodTheme's music player. Play, pause, seeking, the states and the languages work as before.
 - The calmer look of the new BloodTheme: nearly neutral surfaces, smaller text, buttons and corners, and the font Inter in all themes but X-ray.
+- The Android test build asks for the permission to use the internet, and for nothing else. Suno and Drive are not on the phone yet.
 
 ### Added
 

@@ -37,6 +37,12 @@ fi
 if grep -n 'SET(\|curl_easy_setopt' web/http.c | grep -v 'SET(OPT_[A-Z_]*, \|SET(option, value)\|curl_easy_setopt(r->easy, \(OPT_URL\|option\), \|X(int, curl_easy_setopt, '; then
   echo "web/http.c must name each libcurl option as OPT_..." >&2; exit 1
 fi
+# Which certificates are trusted stays the system's. Only tests of web/tls may bring their own,
+# through `Unrooted` or `std.sys.TlsRoots.Test`.
+if grep -rnE --include='*.blood' --exclude-dir=build 'Unrooted|TlsRoots\.Test' . |
+  grep -vE '^\./web/tls/([a-z0-9_]+_tests\.blood|probe/[^:]+):|^\./web/tls/transport\.blood:[0-9]+:(///|pub bundle (Unrooted|Blood) = )'; then
+  echo "Only the tests of web/tls may trust other certificates than the system's" >&2; exit 1
+fi
 # Only our packages: ui is checked by its own project.
 ours=$(sed '/^ *\/\//d' workspace.blood | tr -d '\r\n' | sed 's/.*members: *\[\([^]]*\)\].*/\1/' | tr ',' '\n' | tr -d ' "' | grep -v '^build/deps/' | tr '\n' ' ')
 [ -n "$ours" ] || { echo "Cannot read our packages from workspace.blood" >&2; exit 1; }

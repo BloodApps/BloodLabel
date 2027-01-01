@@ -1,0 +1,334 @@
+namespace web.tls
+
+// These tests cover what happens around a request: waiting for a connection, answers that arrive
+// early, and what a client must not accept. The certificates and the servers are those of
+// certificate_tests.blood and transport_tests.blood.
+
+/// Finds every name at this machine, so that a test can ask for a name.
+priv layer web.tls.Here: http.HostLookup {
+    fn resolve(_host: str) -> Vec<str> fails { http.FetchError } { ["127.0.0.1"] }
+}
+
+/// A body far larger than what a connection holds while nobody reads it.
+priv const LARGE: u64 = 32_000_000
+
+priv fn large(move request: web.Request) -> web.Request {
+    web.Request { method: .Post, body: Vec.filled<u8>(LARGE, 97), total_ms: 30000, ..request }
+}
+
+/// Reads from a plain connection until the head of the request is there. Returns what arrived.
+priv fn read_head(fd: std.os.Fd, mut got: std.bytes.Bytes) needs { std.sys.Net } fails { std.sys.IoError } {
+    loop {
+        let n = std.sys.Net.recv(fd, mut got)?
+        if n == 0 || std.text.from_utf8_lossy(got).contains("\r\n\r\n") { break }
+    }
+}
+
+/// How many bytes of `got` are the head of the request, once all of the head is there.
+priv fn head_length(got: std.bytes.Bytes) -> u64 {
+    let end = std.text.from_utf8_lossy(got).find("\r\n\r\n") ?? 0
+    end + 4
+}
+
+/// Reads the head of one request, answers with `reply` and then either reads the rest of the
+/// body (`take`) or stops reading for a while and closes. Returns how much of the body arrived.
+priv fn answer_early(listener: std.os.Fd, reply: str, take: bool) -> u64 needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let fd = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move fd)
+    let got = std.bytes.Bytes.new()
+    read_head(fd, mut got)?
+    let head = head_length(got)
+    std.sys.Net.send(fd, reply)?
+    if !take {
+        pause(1500)
+        return got.len() - head
+    }
+    while got.len() - head < LARGE {
+        if std.sys.Net.recv(fd, mut got)? == 0 { break }
+    }
+    got.len() - head
+}
+
+/// The same over TLS.
+priv fn answer_early_tls(listener: std.os.Fd, identity: (Vec<u8>, Vec<u8>), reply: str, take: bool) -> u64
+    needs { tls.Tls, std.sys.Net, std.sys.Clock } fails { std.sys.IoError, tls.ServerConfigError, tls.Error } {
+    let certified = tls.ServerIdentity.from_pem(identity.0.view_of(), identity.1.view_of(), [])?
+    let server = tls.Tls.open_server(tls.ServerConfig { identities: [move certified], fallback: .Some(0) })?
+    defer tls.Tls.close_server(move server)
+    let .Some(open) = greet(server, std.sys.Net.accept(listener)?) else { return 0 }
+    let got = std.bytes.Bytes.new()
+    let heading: tls.io.Stream = loop (s: tls.io.Stream = open) {
+        let (after, flow) = tls.io.Stream.read(move s, mut got)
+        if std.text.from_utf8_lossy(got).contains("\r\n\r\n") || !(flow is .Moved { .. } || flow is .Blocked) { break move after }
+        continue(after)
+    }
+    let head = head_length(got)
+    let (written, _) = tls.io.Stream.write(move heading, std.bytes.of_str(reply))
+    let done: tls.io.Stream = loop (s: tls.io.Stream = written) {
+        if !take || got.len() - head >= LARGE { break move s }
+        let (after, flow) = tls.io.Stream.read(move s, mut got)
+        if !(flow is .Moved { .. } || flow is .Blocked) { break move after }
+        continue(after)
+    }
+    if !take { pause(1500) }
+    tls.io.Stream.close(move done)
+    got.len() - head
+}
+
+/// Fills the queue of `listener`, which nobody accepts from, so that the next connection gets no
+/// answer. Returns the connections that fill it.
+priv fn fill_queue(port: u16) -> Vec<std.os.Fd> needs { std.sys.Net } {
+    let held: Vec<std.os.Fd> = []
+    for _ in 0..8 {
+        let limit = std.os.Timespec { sec: 0, nsec: 200_000_000 }
+        let connected: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .Some(limit))
+        match move connected {
+            .Ok(fd) => held.push_linear(fd),
+            .Err(_) => break,
+        }
+    }
+    held
+}
+
+@target(os: "linux")
+test "waiting for a connection ends with the time limits, close and stop_all" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions { backlog: 0 })?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let held = fill_queue(port)
+        defer std.Vec.drain_with(move held) { move fd => std.sys.Net.close_quiet(move fd) }
+        // Fewer than the tries: the last one got no answer.
+        assert held.len() < 8
+        let waiting = web.Request { connect_ms: 10000, total_ms: 10000, ..local(port) }
+
+        let start = std.perf.now_ns()
+        assert failure(web.Request { connect_ms: 300, total_ms: 0, ..local(port) }) == .Some(.TimedOut)
+        assert failure(web.Request { total_ms: 300, ..waiting.clone() }) == .Some(.TimedOut)
+        assert std.perf.now_ns() - start < 3_000_000_000
+
+        let stopping = std.perf.now_ns()
+        let (stopped, _) = all { failure(waiting.clone()), { pause(200); web.Transport.stop_all() } }
+        assert stopped == .Some(.Stopped)
+        assert std.perf.now_ns() - stopping < 1_500_000_000
+
+        let id = web.Transport.open(waiting)?
+        let closing = std.perf.now_ns()
+        let (closed, _) = all {
+            try { let _ = web.Transport.head(id)?; Option<web.TransportError>.None } catch { e => .Some(e) },
+            { pause(200); web.Transport.close(id) }
+        }
+        assert closed == .Some(.Stopped)
+        assert std.perf.now_ns() - closing < 1_500_000_000
+    }
+}
+
+test "a refusal that arrives while the body is still going out is the answer" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (arrived, reply) = all {
+            answer_early(l, "HTTP/1.1 413 Content Too Large\r\nContent-Length: 2\r\n\r\nno", false)?,
+            web.exchange(large(local(port)), 100)?
+        }
+        assert reply.status == 413
+        assert std.text.from_utf8_lossy(reply.body) == "no"
+        assert arrived < LARGE
+        assert nobody_else(l)?
+    }
+}
+
+test "an early answer that is no refusal does not cut the body short" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (arrived, reply) = all {
+            answer_early(l, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", true)?,
+            web.exchange(large(local(port)), 100)?
+        }
+        assert reply.status == 200
+        assert arrived == LARGE
+    }
+}
+
+@target(os: "linux")
+test "over TLS too, an early refusal is the answer and an early success waits" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.PoolTasks, std.sys.TlsRoots.Test, Unrooted } {
+        let dir = std.r#test.TempDir.with_prefix("web-tls")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let certs = certificates(dir)?
+        std.sys.TlsRoots.Test.set_pem(certs.authority.view_of())
+        for (reply_line, take) in [("413 Content Too Large", false), ("200 OK", true)] {
+            let l = listener()?
+            defer std.sys.Net.close_quiet(move l)
+            let port = std.sys.Net.local_port(l)?
+            let (arrived, reply) = all {
+                answer_early_tls(l, certs.good, "HTTP/1.1 $reply_line\r\nContent-Length: 2\r\n\r\nok", take)?,
+                web.exchange(large(post(port)), 100)?
+            }
+            assert reply.status == if take { 200 } else { 413 }
+            assert std.text.from_utf8_lossy(reply.body) == "ok"
+            assert if take { arrived == LARGE } else { arrived < LARGE }
+        }
+    }
+}
+
+/// Reads the head of one request and closes with the rest of it unread.
+priv fn hang_up(listener: std.os.Fd) needs { std.sys.Net } fails { std.sys.IoError } {
+    let fd = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move fd)
+    let got = std.bytes.Bytes.new()
+    read_head(fd, mut got)?
+}
+
+/// Completes the handshake, then reads one request and answers with bytes that are no TLS.
+priv fn talk_nonsense(listener: std.os.Fd, identity: (Vec<u8>, Vec<u8>)) needs { tls.Tls, std.sys.Net, std.sys.Clock } fails { std.sys.IoError, tls.ServerConfigError, tls.Error } {
+    let certified = tls.ServerIdentity.from_pem(identity.0.view_of(), identity.1.view_of(), [])?
+    let server = tls.Tls.open_server(tls.ServerConfig { identities: [move certified], fallback: .Some(0) })?
+    defer tls.Tls.close_server(move server)
+    let .Some(open) = greet(server, std.sys.Net.accept(listener)?) else { return }
+    let got = std.bytes.Bytes.new()
+    let read: tls.io.Stream = loop (s: tls.io.Stream = open) {
+        let (after, flow) = tls.io.Stream.read(move s, mut got)
+        if std.text.from_utf8_lossy(got).contains("body") || !(flow is .Moved { .. } || flow is .Blocked) { break move after }
+        continue(after)
+    }
+    let fd = tls.io.Stream.into_fd(move read)
+    defer std.sys.Net.close_quiet(move fd)
+    std.sys.Net.send(fd, "this is not a record of TLS, not at all")?
+    pause(200)
+}
+
+test "a connection that breaks while the body goes out is Lost" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (_, error) = all { hang_up(l)?, failure(large(local(port))) }
+        assert error == .Some(.Lost)
+        assert nobody_else(l)?
+    }
+}
+
+@target(os: "linux")
+test "an answer that TLS cannot open is Lost" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.PoolTasks, std.sys.TlsRoots.Test, Unrooted } {
+        let dir = std.r#test.TempDir.with_prefix("web-tls")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let certs = certificates(dir)?
+        std.sys.TlsRoots.Test.set_pem(certs.authority.view_of())
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (_, error) = all { talk_nonsense(l, certs.good)?, failure(post(port)) }
+        assert error == .Some(.Lost)
+        assert nobody_else(l)?
+    }
+}
+
+@target(os: "linux")
+test "the certificate is checked against the name that was asked for" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.PoolTasks, std.sys.TlsRoots.Test, tls.awslc.Sys, tls.awslc.Live, std.sys.Dns.Live, std.sys.Random.Live, std.sys.Poll.Live, std.sys.Net.Live, std.sys.Clock.Live, Here, web.tls.Live } {
+        let dir = std.r#test.TempDir.with_prefix("web-tls")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let certs = certificates(dir)?
+        std.sys.TlsRoots.Test.set_pem(certs.authority.view_of())
+        // The first names api.example.com, the second only the address it is found at.
+        for (identity, accepted) in [(certs.named.clone(), true), (certs.good.clone(), false)] {
+            let l = listener()?
+            defer std.sys.Net.close_quiet(move l)
+            let port = std.sys.Net.local_port(l)?
+            let request = web.Request { url: "https://api.example.com:$port/x", ..post(port) }
+            let (got, error) = all { serve(l, identity, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", .Clean)?, failure(request) }
+            assert error == if accepted { Option<web.TransportError>.None } else { .Some(.Tls) }
+            assert if accepted { got.contains("\r\nHost: api.example.com:$port\r\n") } else { got == "" }
+        }
+    }
+}
+
+test "a request that failed is not sent again" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let id = web.Transport.open(local(port))?
+        defer web.Transport.close(id)
+        let (_, first) = all { answer(l, [Piece { text: "hello\r\n\r\n" }])?, (try web.Transport.head(id)).err() }
+        assert first == .Some(.Lost)
+        assert (try web.Transport.head(id)).err() == .Some(.Lost)
+        assert (try read_text(id)).err() == .Some(.Lost)
+        assert nobody_else(l)?
+    }
+}
+
+test "stop_all ends an answered request, even when its body has arrived" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let id = web.Transport.open(local(port))?
+        defer web.Transport.close(id)
+        let (_, status) = all { answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" }])?, web.Transport.head(id)?.status }
+        assert status == 200
+        web.Transport.stop_all()
+        assert (try read_text(id)).err() == .Some(.Stopped)
+    }
+}
+
+test "total_ms also ends a body that comes too slowly" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let start = std.perf.now_ns()
+        let (_, error) = all {
+            answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\no" }, Piece { text: "k", pause_ms: 1500 }])?,
+            failure(web.Request { total_ms: 300, ..local(port) })
+        }
+        assert error == .Some(.TimedOut)
+        assert std.perf.now_ns() - start < 2_500_000_000
+    }
+}
+
+/// What a client makes of `reply`: the status and the body, or the error.
+priv fn outcome(reply: str) -> (u16, str, Option<web.TransportError>) needs { web.Transport, std.sys.Net, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError } {
+    let l = listener()?
+    defer std.sys.Net.close_quiet(move l)
+    let port = std.sys.Net.local_port(l)?
+    let (_, result) = all {
+        answer(l, [Piece { text: reply.clone() }])?,
+        try { Result<web.Answer, web.TransportError>.Ok(web.exchange(local(port), 100)?) } catch {
+            web.TooLarge { .. } => .Err(.Closed),
+            e => .Err(e),
+        }
+    }
+    match move result {
+        .Ok(got) => (got.status, std.text.from_utf8_lossy(got.body), .None),
+        .Err(error) => (0, "", .Some(error)),
+    }
+}
+
+test "where the body of an answer ends" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        // Chunks count, whatever a length says, and an empty element of the list is nothing.
+        let chunked = outcome("HTTP/1.1 200 OK\r\nContent-Length: 1\r\nTransfer-Encoding: chunked,\r\n\r\n2\r\nab\r\n0\r\n\r\n")?
+        assert chunked.0 == 200 && chunked.1 == "ab"
+        // A coding that was not asked for cannot be undone.
+        for coding in ["gzip", "gzip, chunked", "chunked, gzip", "chunked, chunked"] {
+            let odd = outcome("HTTP/1.1 200 OK\r\nTransfer-Encoding: $coding\r\n\r\n0\r\n\r\n")?
+            assert odd.2 == .Some(.Lost)
+        }
+        // These have no body, whatever their headers say.
+        for status in [204u16, 304u16] {
+            let empty = outcome("HTTP/1.1 $status X\r\nContent-Length: 5\r\n\r\n")?
+            assert empty.0 == status && empty.1 == "" && empty.2 == .None
+        }
+        // Switching protocols was not asked for.
+        assert outcome("HTTP/1.1 101 Switching Protocols\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n")?.2 == .Some(.Lost)
+        // A head has a limit.
+        let long = std.text.from_utf8_lossy(Vec.filled<u8>(270000, 97).view_of())
+        assert outcome("HTTP/1.1 200 OK\r\nX-A: $long\r\nContent-Length: 0\r\n\r\n")?.2 == .Some(.Lost)
+    }
+}

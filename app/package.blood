@@ -2,15 +2,21 @@ Package {
     name: "app"
     // `.Env` for the arguments, the home folder and the language, `.Fs` for the library, songs and
     // settings, `.Scheduler` for the tasks that play songs, read the library and talk to Suno.
-    // `.Clock`, `.Net`, `.Process` and `.Random` are for the sign-in at Suno, see `suno`.
+    // `.Clock`, `.Net`, `.Process` and `.Random` are for the sign-in at Suno, see `suno`, and for
+    // Google sign-in and the Drive sync, see `drive` and `sync`.
     // `.Process` also runs the updater, see `docs/version.md`.
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     // The tests sign in at the fake Suno, which needs `openssl`, too.
-    test_deps: [Dep { name: "suno_fake", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
+    test_deps: [
+        Dep { name: "suno_fake", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "drive_fake", allow_ffi: true, caps: [.Clock, .Net, .Process, .Random, .Scheduler] }
+    ]
     deps: [
         Dep { name: "library", caps: [.Clock, .Fs, .Random] }
         // Makes the pictures of the logos.
         Dep { name: "image", source: .Blood, caps: [] }
+        Dep { name: "drive", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }
+        Dep { name: "sync", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }
         Dep { name: "motion", caps: [] }
         Dep { name: "player", allow_ffi: true, caps: [] }
         Dep { name: "secrets", allow_ffi: true, caps: [] }
