@@ -28,12 +28,11 @@ The library folder is never inside the source code repository.
         lyrics.txt                optional, no file means no lyrics
         cover.png                 optional
         suno-order.json           only while it is open whether Suno made songs, see "Orders at Suno"
-        song.wav or song.mp3      optional, the sound of the chosen version
         versions/
           <id>.json               one small file per version
-          <id>.wav, .mp3, .flac, .aiff, .ogg or .opus   the sound of a version from FL Studio or an own file
+          <id>.wav, .mp3, .flac, .aiff, .ogg or .opus   the sound of that version, optional for Suno
           .trash/                 see "Trash"
-        .trash/                   sounds of versions that were chosen before
+        .trash/                   sounds that were replaced
       .trash/
   .trash/
   .bloodlabel-tmp/                unfinished writes, only the app uses it
@@ -151,9 +150,9 @@ A version has one of three sources. The file has the name of the version's id, o
 
 | Source | `source` | The id | Where the sound is |
 |---|---|---|---|
-| Suno | not written | `suno_id`, the id of the song at Suno | `song.wav` or `song.mp3` of the song, only for the chosen version |
-| FL Studio | `"fl_studio"` | `id`, `fl-1`, `fl-2` and so on | `versions/<id>.wav`, `.mp3`, `.flac`, `.aiff`, `.ogg` or `.opus`, for every version |
-| Own file | `"file"` | `id`, `file-1`, `file-2` and so on | `versions/<id>.wav`, `.mp3`, `.flac`, `.aiff`, `.ogg` or `.opus`, for every version |
+| Suno | not written | `suno_id`, the id of the song at Suno | `versions/<id>.wav` or `.mp3`, Suno's download; only a link while there is none |
+| FL Studio | `"fl_studio"` | `id`, `fl-` and a random UUID | `versions/<id>.wav`, `.mp3`, `.flac`, `.aiff`, `.ogg` or `.opus` |
+| Own file | `"file"` | `id`, `file-` and a random UUID | `versions/<id>.wav`, `.mp3`, `.flac`, `.aiff`, `.ogg` or `.opus` |
 
 | Key | Value | Default |
 |---|---|---|
@@ -180,10 +179,10 @@ A version has one of three sources. The file has the name of the version's id, o
 ```json
 {
   "format": 2,
-  "id": "file-1",
+  "id": "file-0b6f7a52-93c4-4d8e-9a1b-2f5c7e8d9a01",
   "source": "file",
   "name": "Kitchen recording",
-  "made_at": "",
+  "made_at": "2026-01-31T18:00:00.000Z",
   "rating": null,
   "seconds": null
 }
@@ -191,11 +190,13 @@ A version has one of three sources. The file has the name of the version's id, o
 
 An id has 1 to 100 letters without accents, digits, `-` or `_`. Ids that begin with `file-` or `fl-` are never from Suno, so the id in `chosen_version` alone says where to look for the sound.
 
-The app gives an id one number higher than it finds among the versions, their sounds, the trash and the chosen version.
+The app gives a new version from FL Studio or from a file an id that no other version anywhere has, and notes in `made_at` when it was added. Libraries written before have numbers such as `file-1`; they stay as they are.
+
+A song can have many versions. Their names may be the same, and the title belongs to the song: the id alone tells the files apart.
 
 In a version file of format 1, `source` and `id` mean nothing, and a `seconds` that is no whole number is left as it is. Before format 2 they were unknown keys.
 
-A Suno version is only an id. Its sound is not kept here, because Suno allows keeping sound only from its own download. That download is the sound of the song, see below. The page of the version at Suno is `https://suno.com/song/<suno_id>`.
+A Suno version is its id, from making a song in the app or from a link that the user gives (`Library.add_suno_version`). Sound is kept only from Suno's own download, because Suno allows nothing else. The page of the version at Suno is `https://suno.com/song/<suno_id>`.
 
 Sound from FL Studio or from a file of the user belongs to the user. It is copied into `versions`, and the original is never changed.
 
@@ -228,9 +229,9 @@ Pictures are PNG. The logo of an artist is `logo.png`; without one, an app shows
 
 Suno's download is WAV or MP3. Own files and versions from FL Studio can also be FLAC, AIFF, OGG Vorbis or Opus. The app checks only how the file begins, so a WAV file in the RF64 form, for more than 4 GB, is refused. If both a `.wav` and an `.mp3` file of the same name exist, the `.wav` counts, except where `sound_format` names the other one for Suno's download.
 
-`song.wav` and `song.mp3` are Suno's download and always belong to `chosen_version`. A song can have one of them or both, and `sound_format` says which one is used. When the user chooses another version, from any source, the app moves both into the `.trash` folder of the song. Nothing is deleted, because a download can cost money. Anyone who changes `chosen_version` by hand has to remove or replace them, too.
+Every version keeps its sound in `versions`, whatever is chosen, so choosing again needs no download. A version from Suno can have its download as WAV, as MP3 or as both, and `sound_format` says which one of the version that stands for the song is used. A download that replaces one of the same format moves the old one into the `.trash` folder of the song: nothing is deleted, because a download can cost money.
 
-The sounds in `versions` stay where they are, whatever is chosen.
+Libraries written before keep the download in `song.wav` and `song.mp3` of the song. Those belong to `chosen_version`, or to the version that stands for the song while none is chosen, and they are read from there. When the user chooses another version or takes the choice back, the app moves them to `versions/<id>.wav` and `.mp3` of the version they belong to. Anyone who changes `chosen_version` in such a song by hand has to move them, too.
 
 ## What a list shows
 
@@ -293,13 +294,13 @@ Deleting moves the folder or file, complete, into the `.trash` folder next to it
 
 - an artist into `<library>/.trash/<number>/`
 - a song into `<artist>/songs/.trash/<number>/`
-- a version into `<song>/versions/.trash/<number>/`, a version from FL Studio or an own file together with its sound
+- a version into `<song>/versions/.trash/<number>/`, together with its sound
 
-Choosing another version moves the replaced sound into `<song>/.trash/<number>/`. The app does not list it there, and the file does not say which version it belongs to.
+A sound that a new download replaces moves into `<song>/.trash/<number>/`. The app does not list it there; the name of the file is the id of its version.
 
 The highest number was deleted last. Undo moves it back. If the name is taken by then, an artist or song gets ` (2)`; a version with the same id is refused. Because the trash of an artist's songs lies in the artist's folder, undo still works after the artist was renamed.
 
-An app that knows only format 1 brings back only the `.json` file when it undoes the deletion of a version that has its own sound. The sound stays in the same numbered folder of the trash; move it back by hand.
+An app that knows only format 1 brings back only the `.json` file when it undoes the deletion of a version that has its own sound. The sound stays in the same numbered folder of the trash; move it back by hand. The same goes for the download of a Suno version in an app written before downloads moved to `versions`, which also does not find it there.
 
 To undo by hand, move the folder back. Nothing empties the trash by itself.
 
@@ -312,8 +313,8 @@ Deleting for good (`Library.purge`) removes one numbered folder with everything 
 - Everything new is first written completely into `.bloodlabel-tmp`, forced to the disk, and then moved to its place in one step. So a file holds either the old or the new content, and a new artist or song is there completely or not at all. A full disk is noticed before anything changes.
 - After a crash, `.bloodlabel-tmp` can hold leftovers. The app deletes this folder when it opens the library, unless another app is writing right now.
 - Renaming takes two steps. After a crash in between, the new name is saved and the folder still has the old one.
-- A new version with sound puts the sound in place first and its `.json` file second. Deleting moves the `.json` file first. After a crash in between, a sound can lie in `versions` without a version. The app does not show it, and never gives its number to another version.
-- Choosing another version first moves the old sound to `<song>/.trash/<number>/`, where it stays. After a crash in between, the song may have no sound, but never the sound of another version.
+- A new version with sound puts the sound in place first and its `.json` file second. Deleting moves the `.json` file first. After a crash in between, a sound can lie in `versions` without a version. The app does not show it, and never gives its id to another version.
+- A download is in its place before `chosen_version` names its version. A `song.wav` of a library written before moves to its version in one step, so a crash loses no sound and gives none to another version.
 - If the app runs twice, each change waits until the other app has finished its own. The apps lock `.bloodlabel.lock` for that. The system ends the lock when an app crashes, so a file that is still there blocks nothing. Do not delete it while the app runs.
 - Some network disks have no locks. There, leftovers in `.bloodlabel-tmp` stay until you delete them, and of two changes to the same file in the same instant one can be lost.
 
