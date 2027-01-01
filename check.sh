@@ -175,4 +175,18 @@ for program in $programs; do
     case "$said" in *"the still picture was on the screen"*) ;; *) echo "FAIL: no still picture without a graphics driver" >&2; exit 1 ;; esac
   fi
 done
+# The package for Arch and CachyOS: its scripts, then the package itself, built from the program
+# above and searched for private data and files that do not belong in it.
+if [ "$(uname -s)" = Linux ]; then
+  ./packaging/linux/test.sh
+  if has bsdtar zstd; then
+    rm -rf build/package
+    ./packaging/linux/stage.sh build/bin/app build/package
+    mkdir -p build/dist
+    ./packaging/linux/pack.sh build/package 0.1.0-1 build/dist/check.pkg.tar.zst
+    ./packaging/linux/check-package.sh build/dist/check.pkg.tar.zst
+    rm -rf build/package build/dist/check.pkg.tar.zst
+  elif [ -n "${CI:-}" ]; then echo "Cannot build the package: install libarchive-tools and zstd" >&2; exit 1
+  else echo "Package: SKIPPED (it needs bsdtar and zstd)"; fi
+fi
 echo "All checks passed"

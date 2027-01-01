@@ -23,7 +23,7 @@ jobs:
       os: '["ubuntu-24.04"]'
       # For the window, sound and keyring tests.
       apt: >-
-        pkg-config unzip clang-19 lld-19 mesa-vulkan-drivers libwayland-dev libxcb1-dev libxcb-randr0-dev libxcb-imdkit-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libfribidi-dev xvfb xauth weston pulseaudio pulseaudio-utils gnome-keyring dbus libsecret-1-0 libcurl4t64 libvorbisfile3 libopusfile0 openssl fonts-inter fonts-noto-core fonts-wqy-microhei fonts-noto-color-emoji
+        pkg-config unzip clang-19 lld-19 mesa-vulkan-drivers libwayland-dev libxcb1-dev libxcb-randr0-dev libxcb-imdkit-dev libxkbcommon-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libfribidi-dev xvfb xauth weston pulseaudio pulseaudio-utils gnome-keyring dbus libsecret-1-0 libcurl4t64 libvorbisfile3 libopusfile0 openssl libarchive-tools zstd fonts-inter fonts-noto-core fonts-wqy-microhei fonts-noto-color-emoji
       timeout-minutes: 45
 
   # The website in site/: fetches the pinned template of BloodTheme and builds the page, which also checks app.json.
