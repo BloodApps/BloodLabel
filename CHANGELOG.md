@@ -6,6 +6,7 @@ The first version that installs like any other program.
 
 ### Added
 
+- Comments and hearts in the player: the line above the progress shows the comments of the song, and a comment or a heart can be set there, also for a whole part. Comments pop up when the song comes to them, and hearts rise where you love it. The eye in the player turns that down or off. C writes a comment where the song is, H sets a heart.
 - "Make 2 versions" in "Create music" asks Suno for the songs of a draft. The balance is shown and nothing is spent before the yes. The app waits for the versions in the background, also after a restart, and an order whose answer was lost can be checked without paying twice.
 - In the lyrics of "Create music", parts in square brackets such as "[Chorus]" stand out, and the next ones are offered below the field. Typing "[" and the first letters narrows them, and Enter takes the first.
 - "Create music" on the page of a band starts a song from an idea: what it is about, its mood, who sings and who writes the lyrics, then title, lyrics, style and what to stay away from. It is saved as a draft that can be opened again. "Write the lyrics" asks the writer of the settings for them; for Claude, which costs money, only a second button sends.

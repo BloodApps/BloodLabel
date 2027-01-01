@@ -1,0 +1,727 @@
+/// Comments and hearts on the line of the player: what is marked in the song that plays, which
+/// comment shows, and the one that is being written.
+///
+/// A mark is a `library.Comment` of the version that plays. BloodTheme draws them: the signs on the
+/// line (`controls.PlayerMarks`), the card of a comment (`controls.comment_card`) and the hearts
+/// (`controls.rising_hearts`). Everything here hangs on the time of the song, so it is also right after
+/// a jump.
+namespace app
+
+/// A mark is a part and not a spot from this length on.
+priv const PART_MS: u64 = 1_000
+// A heart that is held this long marks a part and not a spot.
+priv const HOLD_MS: u64 = 350
+// How long after its start a mark still counts as just reached, for its hearts.
+priv const REACHED_MS: u64 = 700
+// While a loved part plays on, one heart rises each time this has passed, and while the heart is held.
+priv const DRIP_NS: u64 = 620_000_000
+priv const HELD_DRIP_NS: u64 = 300_000_000
+// A key that is held down repeats, and only its first press counts.
+priv const REPEAT_NS: u64 = 700_000_000
+// How long hearts wait for the card they rise from to be drawn.
+priv const PLACE_WITHIN_NS: u64 = 200_000_000
+/// The lines of the menu of the eye.
+pub const MARK_MENU_LINES: u64 = 5
+
+/// The comment that is being written.
+pub struct MarkEdit {
+    /// The one it replaces. `.None` for a new one.
+    pub old: Option<library.Comment> = .None
+    /// The part it is about, in milliseconds, in any order. Both are the same for a spot.
+    pub part: (u64, u64)
+    pub text: ui.TextField = ui.TextField {}
+    pub loved: bool = false
+}
+
+// Where hearts rise from.
+@derive(Copy, Eq)
+priv enum HeartPlace {
+    /// The card of a mark, or the line above `ms` if that mark has none.
+    Mark { id: u64, ms: u64 },
+    Line { ms: u64 },
+    /// The button with the heart.
+    Button,
+}
+
+// Hearts that are to rise once the picture says where that is.
+@derive(Copy)
+priv struct HeartWish {
+    place: HeartPlace
+    count: u64
+    since_ns: u64
+}
+
+// The heart of the tools while it is pressed.
+@derive(Eq)
+priv struct HeldHeart {
+    at_ms: u64
+    since_ns: u64
+    drip_ns: u64
+    /// The mark that got the heart because it was playing. It gets longer instead of a new one.
+    mark: Option<library.Comment>
+}
+
+/// Where things are in the picture, as the floating layers count.
+@derive(Copy, Eq)
+pub struct MarkPlaces {
+    pub island: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub line: Option<ui.Rect> = .None
+    pub heart: Option<ui.Rect> = .None
+    pub eye: Option<ui.Rect> = .None
+    /// The card that shows, and the mark it belongs to.
+    pub card: Option<(u64, ui.Rect)> = .None
+}
+
+/// The marks of the player as far as they are not in the library.
+pub struct Marking {
+    /// The mark that was opened by hand. Only one is open at a time.
+    pub open: Option<u64> = .None
+    /// The mark that popped up because its place plays.
+    pub shown: Option<u64> = .None
+    pub edit: Option<MarkEdit> = .None
+    /// The menu of the eye is open.
+    pub menu: bool = false
+    /// The mark that is dragged, and where it would begin.
+    pub carried: Option<(u64, u64)> = .None
+    // Escape let go of the mark, and the mouse button is still down.
+    priv let_go: bool = false
+    /// The part that is being dragged: the end that stays and the one that moves.
+    pub stretch: Option<(u64, u64)> = .None
+    pub at: MarkPlaces = MarkPlaces {}
+    /// The file these belong to.
+    priv path: str = ""
+    // Closed by hand: it does not pop up again before its place is over.
+    priv mute: Option<u64> = .None
+    priv held: Option<HeldHeart> = .None
+    priv loved_ns: u64 = 0
+    // When the card came, and when it took on its mode.
+    priv card_ns: u64 = 0
+    priv mode_ns: u64 = 0
+    priv wishes: Vec<HeartWish> = []
+    priv bursts: Vec<(controls.HeartBurst, u64)> = []
+    priv burst_id: u64 = 0
+    // Where the song was in the picture before, and when the last single heart rose.
+    priv last_ms: u64 = 0
+    priv drip_ns: u64 = 0
+}
+
+/// A number for a mark that stays the same while it is where it is and says what it says.
+priv fn mark_id(c: library.Comment) -> u64 {
+    // FNV-1a, cut so that it stays a whole number everywhere.
+    let hash: u64 = 2_166_136_261
+    let text = "${c.at_ms} ${c.until_ms ?? 0} ${c.text}"
+    for i in 0..text.len() { hash = ((hash ^ text.byte(i).to_u64()) * 16_777_619) & 0xffff_ffff }
+    hash
+}
+
+/// The marks of `list` with their numbers. Two that are alike get different ones.
+pub fn numbered(list: Vec<library.Comment>) -> Vec<(u64, library.Comment)> {
+    let out: Vec<(u64, library.Comment)> = []
+    for c in list {
+        let id = mark_id(c)
+        let again = true
+        while again {
+            again = false
+            for (other, _) in out { if other == id { again = true } }
+            if again { id += 1 }
+        }
+        out.push((id, c.clone()))
+    }
+    out
+}
+
+/// Until when a mark counts as playing. A comment stays long enough to be read, and for a long part no
+/// longer than twelve seconds.
+pub fn mark_end(c: library.Comment) -> u64 {
+    let at = c.at_ms.to_u64()
+    let until = until_of(c)
+    if c.text.is_empty() { return std.num.max(until, at + 800) }
+    let read = std.num.min(std.num.max(1_600 + c.text.len() * 70, 3_000), 7_000)
+    std.num.max(at + read, std.num.min(until, at + 12_000))
+}
+
+// Where the mark ends, which for a spot is where it is.
+priv fn until_of(c: library.Comment) -> u64 { std.num.max((c.until_ms ?? c.at_ms).to_u64(), c.at_ms.to_u64()) }
+
+// The place of the version that the player has.
+priv fn App.deck_version(s: App) -> Option<(u64, u64, u64)> {
+    if s.setup || s.deck.state is .Idle || s.deck.state is .Failed || s.deck.path.is_empty() { return .None }
+    for b in 0..s.bands.len() {
+        for t in 0..s.bands[b].songs.len() {
+            let versions = s.bands[b].songs[t].versions
+            for v in 0..versions.len() { if versions[v].about.sound is .Some(sound) && sound.path == s.deck.path { return .Some((b, t, v)) } }
+        }
+    }
+    .None
+}
+
+/// Whether the song in the player can be marked: it is a version of a song of the label.
+pub fn App.can_mark(s: App) -> bool { s.deck_version() is .Some(_) }
+
+/// Everything that is marked in the song that plays, in the order of its time.
+pub fn App.deck_marks(s: App) -> Vec<(u64, library.Comment)> {
+    let .Some((b, t, v)) = s.deck_version() else { return [] }
+    numbered(s.bands[b].songs[t].versions[v].comments)
+}
+
+priv fn App.deck_mark(s: App, id: u64) -> Option<library.Comment> {
+    for (other, c) in s.deck_marks() { if other == id { return .Some(c.clone()) } }
+    .None
+}
+
+// Whether the line shows it, after the choices in the menu of the eye.
+priv fn App.shows_mark(s: App, c: library.Comment) -> bool { (!c.text.is_empty() && s.settings.show_comments) || (c.loved && s.settings.show_hearts) }
+
+// The mark that plays now. With `words` only one whose comment pops up, and not one that was closed.
+priv fn App.playing_mark(s: App, words: bool) -> Option<(u64, library.Comment)> {
+    let now = s.deck.shown_ms()
+    let out: Option<(u64, library.Comment)> = .None
+    for (id, c) in s.deck_marks() {
+        if words && (c.text.is_empty() || s.marking.mute == .Some(id)) { continue }
+        if now >= c.at_ms.to_u64() && now < mark_end(c) { out = .Some((id, c.clone())) }
+    }
+    out
+}
+
+/// Whether the player has to show its line, because something on it is open or being marked.
+pub fn App.is_marking(s: App) -> bool {
+    let m = s.marking
+    m.edit is .Some(_) || m.open is .Some(_) || m.menu || m.stretch is .Some(_)
+}
+
+// Whether hearts may fly: they are the liveliest thing the player does.
+priv fn App.hearts_fly(s: App) -> bool { s.settings.show_hearts && s.settings.popups == "animated" && !s.less_motion }
+
+/// What the line of the player shows, or `.None` for a song that cannot be marked.
+pub fn App.player_marks(s: App) -> Option<controls.PlayerMarks> {
+    if !s.can_mark() { return .None }
+    let m = s.marking
+    let out: Vec<controls.PlayerMark> = []
+    for (id, c) in s.deck_marks() {
+        if !s.shows_mark(c) { continue }
+        let comment = !c.text.is_empty() && s.settings.show_comments
+        let until_ms: Option<u64> = if until_of(c) >= c.at_ms.to_u64() + PART_MS { .Some(until_of(c)) } else { .None }
+        out.push(controls.PlayerMark { id, at_ms: c.at_ms.to_u64(), until_ms, comment, loved: c.loved && s.settings.show_hearts, name: s.mark_name(c) })
+    }
+    let part: Option<(u64, u64)> = .None
+    if m.stretch is .Some(p) { part = .Some(p) }
+    else if m.edit is .Some(e) { part = .Some(e.part) }
+    else if m.held is .Some(h) && h.mark is .None && s.held_long(h) { part = .Some((h.at_ms, s.deck.shown_ms())) }
+    let loved = m.held is .Some(_)
+    if s.playing_mark(false) is .Some((_, c)) && c.loved { loved = true }
+    .Some(controls.PlayerMarks { marks: out, now: m.open, carried: m.carried, part, loved })
+}
+
+// What a screen reader says for a mark.
+priv fn App.mark_name(s: App, c: library.Comment) -> str {
+    let what = s.say(if c.text.is_empty() { .MarkHeart } else if c.loved { .MarkBoth } else { .MarkComment })
+    let time = clock_text(c.at_ms.to_u64())
+    if c.text.is_empty() { "$what $time" } else { "$what $time: ${c.text}" }
+}
+
+// Puts `new` in the place of `old` in the version that plays, and writes that.
+priv fn App.change_mark(mut s: App, move old: Option<library.Comment>, move new: Option<library.Comment>) {
+    // While another folder opens, the job would look into the old one.
+    if s.switching > 0 { return }
+    let .Some((b, t, v)) = s.deck_version() else { return }
+    s.put_comment((b, t, v), old, new)
+}
+
+// The number that `c` has on the line, once it is there.
+priv fn App.number_of(s: App, c: library.Comment) -> Option<u64> {
+    for (id, other) in s.deck_marks() { if other == c { return .Some(id) } }
+    .None
+}
+
+priv fn to_ms(ms: u64) -> u32 { std.num.min(ms, 4_294_967_295).to_u32() }
+
+// The end of a part, or `.None` if it is so short that it is a spot.
+priv fn part_end(from: u64, to: u64) -> Option<u32> { if to >= from + PART_MS { .Some(to_ms(to)) } else { .None } }
+
+/// What the user does on the line, and with the tools beside it.
+pub fn App.take_mark(mut s: App, action: controls.MarkAction) {
+    if !s.can_mark() || s.dialog is .Some(_) { return }
+    match action {
+        .Open { id } => {
+            s.marking.carried = .None
+            if std.mem.replace(mut s.marking.let_go, false) { return }
+            if s.marking.open == .Some(id) { s.close_mark(false) } else { s.open_mark(id) }
+        }
+        .Carry { id, at_ms } => {
+            if s.marking.let_go { return }
+            if s.marking.carried is .None {
+                // Until the mouse has gone some way it is still a press.
+                let .Some(c) = s.deck_mark(id) else { return }
+                if c.at_ms.to_u64() == at_ms { return }
+                s.close_mark(false)
+            }
+            s.marking.carried = .Some((id, at_ms))
+        }
+        .Move { id, at_ms } => if !std.mem.replace(mut s.marking.let_go, false) { s.move_mark(id, at_ms) },
+        .Leave => { s.marking.carried = .None; s.marking.let_go = false; s.marking.stretch = .None }
+        .Stretch { stays_ms, moves_ms } => {
+            if s.marking.edit is .None { s.close_mark(false) }
+            s.marking.stretch = .Some((stays_ms, moves_ms))
+        }
+        .Part { from_ms, to_ms } => {
+            s.marking.stretch = .None
+            if s.marking.edit is .Some(_) {
+                let .Some(e) = std.mem.replace(mut s.marking.edit, .None) else { return }
+                e.part = (from_ms, to_ms)
+                s.marking.edit = .Some(move e)
+            } else {
+                s.write_mark(from_ms, if part_end(from_ms, to_ms) is .Some(_) { to_ms } else { from_ms })
+            }
+        }
+        .Comment => if s.marking.edit is .Some(e) && e.old is .None { s.close_mark(true) } else {
+            // At the start of the second that the card shows.
+            let now = s.deck.shown_ms() / 1000 * 1000
+            s.write_mark(now, now)
+        },
+        .Love => {
+            let again = s.movement.now_ns < s.marking.loved_ns + REPEAT_NS && s.marking.loved_ns > 0
+            s.marking.loved_ns = s.movement.now_ns
+            if !again { s.hold_heart(); s.release_heart() }
+        }
+        .Hold => s.hold_heart(),
+        .Release => s.release_heart(),
+        .Look => if s.marking.menu { s.take_mark_menu(.Close) } else {
+            s.close_mark(false)
+            s.marking.menu = true
+            s.go_to(.MarkMenuItem { ix: 0 })
+        },
+    }
+}
+
+// Shows the comment of a mark, in the way it also pops up while the song plays.
+priv fn App.open_mark(mut s: App, id: u64) {
+    let .Some(c) = s.deck_mark(id) else { return }
+    s.close_mark(false)
+    let now = s.movement.now_ns
+    // One that popped up already stays, and only its buttons come.
+    let there = s.marking.shown == .Some(id)
+    if !there { s.marking.card_ns = now }
+    s.marking.mode_ns = now
+    s.marking.mute = .None
+    s.marking.shown = .None
+    s.marking.open = .Some(id)
+    if c.loved && !there { s.wish_hearts(.Mark { id, ms: c.at_ms.to_u64() }, controls.HEARTS_MOST) }
+    s.tell(s.mark_name(c))
+}
+
+// Opens the card for a new comment.
+priv fn App.write_mark(mut s: App, from: u64, to: u64) {
+    s.close_mark(false)
+    s.marking.card_ns = s.movement.now_ns
+    s.marking.mode_ns = s.movement.now_ns
+    s.marking.edit = .Some(MarkEdit { part: (from, to) })
+    s.go_to(.NoteWords)
+}
+
+// Closes the card, the one being written without saving. With `back` the keyboard goes to where it
+// came from.
+priv fn App.close_mark(mut s: App, back: bool) {
+    let to: Spot = .MarkComment
+    if s.marking.edit is .Some(e) && e.old is .Some(old) {
+        if s.number_of(old) is .Some(id) { s.marking.mute = .Some(id); to = .MarkSign { id } }
+    }
+    if s.marking.open is .Some(id) { s.marking.mute = .Some(id); to = .MarkSign { id } }
+    let was = s.marking.edit is .Some(_) || s.marking.open is .Some(_)
+    s.marking.edit = .None
+    s.marking.open = .None
+    s.marking.stretch = .None
+    if s.marking.menu { s.marking.menu = false }
+    if back && was { s.go_to(to) }
+}
+
+/// A press somewhere else closes the card. Nothing is saved, and what was pressed has the keyboard.
+pub fn App.leave_mark(mut s: App, pressed: Spot) {
+    if s.marking.edit is .None && s.marking.open is .None { return }
+    // Stopping and going on stays allowed, to listen again while writing.
+    if pressed is .Play || pressed is .MarkComment || pressed is .MarkLove || pressed is .MarkLook { return }
+    s.close_mark(false)
+}
+
+/// Lets go of a mark that is carried, which stays where it was: Escape while the button is down.
+pub fn App.drop_mark(mut s: App) {
+    s.marking.carried = .None
+    s.marking.let_go = true
+}
+
+// Moves a mark. A part keeps its length.
+priv fn App.move_mark(mut s: App, id: u64, at_ms: u64) {
+    s.marking.carried = .None
+    let .Some(old) = s.deck_mark(id) else { return }
+    if old.at_ms.to_u64() == at_ms { return }
+    let until_ms: Option<u32> = if old.until_ms is .Some(_) { .Some(to_ms(at_ms + (until_of(old) - old.at_ms.to_u64()))) } else { .None }
+    let new = library.Comment { at_ms: to_ms(at_ms), until_ms, ..old.clone() }
+    let had = s.focus == (Spot.MarkSign { id })
+    s.close_mark(false)
+    s.change_mark(.Some(move old), .Some(new.clone()))
+    if s.number_of(new) is .Some(next) {
+        // It does not pop up just because it was put where the song is.
+        s.marking.mute = .Some(next)
+        if had { s.go_to(.MarkSign { id: next }) }
+    }
+    s.tell(s.language.fill(.MarkMoved, "t", clock_text(at_ms)))
+}
+
+/// What the user does on the card of a comment.
+pub fn App.take_note(mut s: App, move action: controls.CommentAction) {
+    match move action {
+        .Close => s.close_mark(true),
+        .Play => {
+            let at: Option<u64> = .None
+            if s.marking.edit is .Some(e) { at = .Some(std.num.min(e.part.0, e.part.1)) }
+            else if s.marking.open is .Some(id) { if s.deck_mark(id) is .Some(c) { at = .Some(c.at_ms.to_u64()) } }
+            let .Some(ms) = at else { return }
+            s.close_mark(false)
+            s.marking.mute = .None
+            // Going on first: at the end of a song it starts over, and then jumps.
+            if s.deck.state is .Paused || s.deck.state is .Ended { s.orders.push(.Resume) }
+            s.seek(ms)
+            s.go_to(.Play)
+        }
+        .Edit => {
+            let .Some(id) = s.marking.open else { return }
+            let .Some(c) = s.deck_mark(id) else { return }
+            let e = MarkEdit { part: (c.at_ms.to_u64(), until_of(c)), loved: c.loved }
+            e.text.set(c.text.clone())
+            e.old = .Some(move c)
+            s.marking.open = .None
+            s.marking.edit = .Some(move e)
+            s.marking.mode_ns = s.movement.now_ns
+            s.go_to(.NoteWords)
+        }
+        .Type { change } => {
+            let .Some(e) = std.mem.replace(mut s.marking.edit, .None) else { return }
+            let _ = e.text.apply_change(change)
+            s.marking.edit = .Some(move e)
+        }
+        .Love => {
+            let .Some(e) = std.mem.replace(mut s.marking.edit, .None) else { return }
+            e.loved = !e.loved
+            let loved = e.loved
+            s.marking.edit = .Some(move e)
+            if loved { s.wish_hearts(.Mark { id: s.card_id() ?? 0, ms: 0 }, controls.HEARTS_MOST) }
+        }
+        .Save => s.save_note(),
+        .Remove => {
+            let .Some(e) = s.marking.edit else { return }
+            let .Some(old) = e.old.clone() else { return }
+            s.close_mark(false)
+            s.change_mark(.Some(move old), .None)
+            s.tell(s.say(.MarkRemoved))
+            s.go_to(if s.deck.can_jump() { .Progress } else { .Play })
+        }
+    }
+}
+
+// The mark as the card says it.
+priv fn MarkEdit.written(e: MarkEdit) -> library.Comment {
+    let (from, to) = (std.num.min(e.part.0, e.part.1), std.num.max(e.part.0, e.part.1))
+    library.Comment { at_ms: to_ms(from), until_ms: part_end(from, to), text: e.text.value.trim().clone(), loved: e.loved }
+}
+
+/// Whether there is something to save: a text or a heart, and a change.
+pub fn MarkEdit.can_save(e: MarkEdit) -> bool {
+    let new = e.written()
+    (!new.text.is_empty() || new.loved) && e.old != .Some(new)
+}
+
+priv fn App.save_note(mut s: App) {
+    if s.switching > 0 { return }
+    let .Some(e) = s.marking.edit else { return }
+    if !e.can_save() { return }
+    let (old, new) = (e.old.clone(), e.written())
+    let time = clock_text(new.at_ms.to_u64())
+    s.close_mark(false)
+    s.change_mark(old, .Some(new.clone()))
+    if s.number_of(new) is .Some(id) {
+        s.marking.mute = .Some(id)
+        s.go_to(if s.shows_mark(new) { .MarkSign { id } } else { .MarkComment })
+    }
+    s.tell(s.language.fill(.MarkSaved, "t", time))
+}
+
+// The heart goes down. What plays and is marked gets it or loses it, else a new mark begins here.
+priv fn App.hold_heart(mut s: App) {
+    if s.marking.held is .Some(_) || s.switching > 0 { return }
+    s.close_mark(false)
+    let now = s.movement.now_ns
+    let held = HeldHeart { at_ms: s.deck.shown_ms(), since_ns: now, drip_ns: now, mark: .None }
+    if s.playing_mark(false) is .Some((_, old)) {
+        let new = library.Comment { loved: !old.loved, ..old.clone() }
+        let gone = old.loved
+        // A heart without a comment is the whole mark.
+        s.change_mark(.Some(old.clone()), if gone && old.text.is_empty() { .None } else { .Some(new.clone()) })
+        s.tell(if gone { s.say(.HeartGone) } else { s.language.fill(.HeartSet, "t", clock_text(old.at_ms.to_u64())) })
+        if gone { return }
+        held.mark = .Some(move new)
+    }
+    s.marking.held = .Some(move held)
+    s.wish_hearts(.Button, controls.HEARTS_MOST)
+}
+
+priv fn App.held_long(s: App, h: HeldHeart) -> bool { s.movement.now_ns >= h.since_ns + HOLD_MS * 1_000_000 }
+
+// The heart is let go: a spot, or a part if the song went on for long enough.
+priv fn App.release_heart(mut s: App) {
+    let .Some(h) = std.mem.replace(mut s.marking.held, .None) else { return }
+    let now = s.deck.shown_ms()
+    let long = s.held_long(h)
+    if h.mark is .Some(old) {
+        if long && now > until_of(old) { s.change_mark(.Some(old.clone()), .Some(library.Comment { until_ms: part_end(old.at_ms.to_u64(), now), ..old.clone() })) }
+        return
+    }
+    let new = library.Comment { at_ms: to_ms(h.at_ms), until_ms: if long { part_end(h.at_ms, now) } else { .None }, text: "", loved: true }
+    s.change_mark(.None, .Some(move new))
+    s.tell(s.language.fill(.HeartSet, "t", clock_text(h.at_ms)))
+}
+
+// Asks for hearts. They rise once the next picture says from where.
+priv fn App.wish_hearts(mut s: App, place: HeartPlace, count: u64) {
+    if s.hearts_fly() { s.marking.wishes.push(HeartWish { place, count, since_ns: s.movement.now_ns }) }
+}
+
+/// The lines of the menu of the eye.
+pub fn App.mark_menu(s: App) -> Vec<controls.Choice> {
+    let how = s.settings.popups.clone()
+    [
+        controls.Choice { label: s.say(.PopupsAnimated), on: .Some(how == "animated") },
+        controls.Choice { label: s.say(.PopupsSubtle), on: .Some(how == "subtle") },
+        controls.Choice { label: s.say(.PopupsOff), on: .Some(how == "off") },
+        controls.Choice { label: s.say(.ShowComments), on: .Some(s.settings.show_comments) },
+        controls.Choice { label: s.say(.ShowHearts), on: .Some(s.settings.show_hearts) },
+    ]
+}
+
+/// What the user does in that menu. It stays open after a choice, to see what it changes.
+pub fn App.take_mark_menu(mut s: App, action: controls.ChoiceAction) {
+    if !s.marking.menu { return }
+    match action {
+        .Pick { choice } => {
+            match choice {
+                0 => s.settings.popups = "animated",
+                1 => s.settings.popups = "subtle",
+                2 => s.settings.popups = "off",
+                3 => s.settings.show_comments = !s.settings.show_comments,
+                _ => s.settings.show_hearts = !s.settings.show_hearts,
+            }
+            if !s.hearts_fly() { s.marking.bursts = [] }
+            s.keep()
+        }
+        .Close => { s.marking.menu = false; s.go_to(.MarkLook) }
+        .Step { down } => {
+            let at = if s.focus is .MarkMenuItem { ix } { ix } else { 0 }
+            s.go_to(.MarkMenuItem { ix: (at + if down { 1 } else { MARK_MENU_LINES - 1 }) % MARK_MENU_LINES })
+        }
+    }
+}
+
+/// Moves the marks on to the time of this picture: what pops up, and the hearts. Says whether something
+/// of them still moves.
+pub fn App.tick_marks(mut s: App) -> bool {
+    let now = s.movement.now_ns
+    if s.marking.path != s.deck.path || !s.can_mark() {
+        // Another song: nothing of the old one stays.
+        let bursts = move std.mem.replace(mut s.marking.bursts, [])
+        s.marking = Marking { path: s.deck.path.clone(), last_ms: s.deck.shown_ms(), bursts, burst_id: s.marking.burst_id }
+    }
+    let (open, mute) = (s.marking.open, s.marking.mute)
+    let at = s.deck.shown_ms()
+    let plays = s.deck.state is .Playing
+    if open is .Some(id) && s.deck_mark(id) is .None { s.marking.open = .None }
+    if mute is .Some(id) {
+        let over = match s.deck_mark(id) { .Some(c) => at < c.at_ms.to_u64() || at >= mark_end(c), .None => true }
+        if over && !(s.marking.open == .Some(id)) { s.marking.mute = .None }
+    }
+    let free = !s.is_marking() && s.marking.carried is .None && s.dialog is .None && s.settings.popups != "off" && s.settings.show_comments && !(s.deck.state is .Ended)
+    let want: Option<u64> = .None
+    if free { if s.playing_mark(true) is .Some((id, _)) { want = .Some(id) } }
+    if want != s.marking.shown {
+        s.marking.shown = want
+        if want is .Some(_) { s.marking.card_ns = now; s.marking.mode_ns = now }
+    }
+    if plays && s.hearts_fly() {
+        let before = s.marking.last_ms
+        for (id, c) in s.deck_marks() {
+            let from = c.at_ms.to_u64()
+            if !c.loved { continue }
+            if at >= from && at < from + REACHED_MS && (before < from || before > at) {
+                s.wish_hearts(.Mark { id, ms: from }, controls.HEARTS_MOST)
+                s.marking.drip_ns = now
+            } else if at > from && at < until_of(c) && now >= s.marking.drip_ns + DRIP_NS {
+                s.wish_hearts(.Line { ms: at }, 1)
+                s.marking.drip_ns = now
+            }
+        }
+    }
+    if s.marking.held is .Some(h) && s.held_long(h) && now >= h.drip_ns + HELD_DRIP_NS {
+        s.wish_hearts(.Button, 1)
+        s.marking.held = .Some(HeldHeart { at_ms: h.at_ms, since_ns: h.since_ns, drip_ns: now, mark: h.mark.clone() })
+    }
+    s.marking.last_ms = at
+    s.marking.bursts.retain(|b| now < b.1 + controls.HEARTS_LAST_MS * 1_000_000)
+    let card = s.card_id() is .Some(_) && now < s.marking.mode_ns + controls.COMMENT_COMES_MS * 1_000_000
+    card || !s.marking.bursts.is_empty() || !s.marking.wishes.is_empty() || s.marking.held is .Some(_)
+}
+
+// The number of the card that shows. A new comment has 0.
+priv fn App.card_id(s: App) -> Option<u64> {
+    let m = s.marking
+    if m.edit is .Some(e) { return .Some(if e.old is .Some(old) { s.number_of(old) ?? 0 } else { 0 }) }
+    if m.open is .Some(_) { m.open } else { m.shown }
+}
+
+/// Takes over where the parts are in the last picture, and lets the hearts go that waited for that.
+/// Says whether the window has to be drawn again.
+pub fn App.place_marks(mut s: App, at: MarkPlaces) -> bool {
+    let changed = at != s.marking.at
+    s.marking.at = at
+    let now = s.movement.now_ns
+    let waiting: Vec<HeartWish> = []
+    for wish in move std.mem.replace(mut s.marking.wishes, []) {
+        let from: Option<(f32, f32)> = match wish.place {
+            .Button => if at.heart is .Some(r) { .Some((r.x + r.w / 2.0, r.y + 6.0)) } else { .Some(s.mark_point(s.deck.shown_ms())) },
+            .Line { ms } => .Some(s.heart_line(ms)),
+            .Mark { id, ms } => {
+                let has = s.card_id() == .Some(id)
+                if has && at.card is .Some((shown, r)) && shown == id { .Some((r.x + r.w / 2.0, r.y + 4.0)) }
+                else if has && now < wish.since_ns + PLACE_WITHIN_NS { .None }
+                else { .Some(s.heart_line(ms)) }
+            }
+        }
+        if from is .Some((x, y)) {
+            s.marking.burst_id += 1
+            s.marking.bursts.push((controls.HeartBurst { id: s.marking.burst_id, x, y, count: wish.count }, now))
+        } else { waiting.push(wish) }
+    }
+    s.marking.wishes = move waiting
+    changed
+}
+
+// What a card at `ms` points at: that place of the line, above the player. While the player is small,
+// everything comes from its middle.
+priv fn App.mark_point(s: App, ms: u64) -> (f32, f32) {
+    let at = s.marking.at
+    let x = at.island.x + at.island.w / 2.0
+    if at.line is .Some(r) && s.deck.loaded_ms > 0 { x = r.x + r.w * std.num.min(ms, s.deck.loaded_ms).to_f32() / s.deck.loaded_ms.to_f32() }
+    (x, at.island.y - 5.0)
+}
+
+// Where hearts without a card rise from: the sign on the line.
+priv fn App.heart_line(s: App, ms: u64) -> (f32, f32) {
+    let (x, y) = s.mark_point(ms)
+    (x, if s.marking.at.line is .Some(r) { r.y + 14.0 } else { y })
+}
+
+priv fn App.age_ms(s: App, since_ns: u64) -> u64 { (s.movement.now_ns - std.num.min(since_ns, s.movement.now_ns)) / 1_000_000 }
+
+/// The card of the comment that shows, the menu of the eye, and the hearts, above the page and the
+/// player.
+pub fn marks_layer(mut v: ui.View<Msg>, s: App) {
+    let m = s.marking
+    if !s.can_mark() { return }
+    // Behind the card, so that none crosses what is read or written.
+    let bursts: Vec<controls.HeartBurst> = []
+    for (burst, since_ns) in m.bursts { bursts.push(controls.HeartBurst { age_ms: s.age_ms(since_ns), ..burst }) }
+    controls.rising_hearts(mut v, "hearts", bursts, s.look.controls_for("", s.less_motion), s.size)
+    let none = ui.TextField {}
+    let label = m.carried
+    if label is .Some((id, at_ms)) {
+        // Where the mark would land.
+        if s.deck_mark(id) is .Some(c) {
+            let until_ms: Option<u64> = if until_of(c) >= c.at_ms.to_u64() + PART_MS { .Some(at_ms + (until_of(c) - c.at_ms.to_u64())) } else { .None }
+            note_card(mut v, s, "carried", controls.CommentCard { at_ms, until_ms, entry: .Fade }, none, at_ms)
+        }
+    } else if m.edit is .Some(e) {
+        let (from, to) = m.stretch ?? e.part
+        let at_ms = std.num.min(from, to)
+        let end = std.num.max(from, to)
+        let card = controls.CommentCard {
+            at_ms, until_ms: if part_end(at_ms, end) is .Some(_) { .Some(end) } else { .None }
+            text: e.text.value.clone(), loved: e.loved, mode: .Edit, fresh: e.old is .None, can_save: e.can_save()
+            age_ms: s.age_ms(m.card_ns), mode_ms: s.age_ms(m.mode_ns)
+        }
+        note_card(mut v, s, "note${s.card_id() ?? 0}", card, e.text, (at_ms + end) / 2)
+    } else if s.card_id() is .Some(id) {
+        if s.deck_mark(id) is .Some(c) {
+            let card = controls.CommentCard {
+                at_ms: c.at_ms.to_u64(), until_ms: if until_of(c) >= c.at_ms.to_u64() + PART_MS { .Some(until_of(c)) } else { .None }
+                text: c.text.clone(), loved: c.loved && s.settings.show_hearts, mode: if m.open is .Some(_) { .Open } else { .Seen }
+                entry: if s.settings.popups == "subtle" { .Fade } else { .Words }
+                age_ms: s.age_ms(m.card_ns), mode_ms: s.age_ms(m.mode_ns)
+            }
+            note_card(mut v, s, "note$id", card, none, c.at_ms.to_u64())
+        }
+    }
+    if m.menu && m.at.eye is .Some(eye) {
+        let choices = s.mark_menu()
+        let all = ""
+        for choice in choices { all = "$all ${choice.label}" }
+        controls.choice_menu(mut v, "mark menu", s.say(.MarkLook), choices, s.look.controls_for(all, s.less_motion), eye, s.size) { move action => .MarkMenu { action } }
+        let scope = v.scope_id()
+        for ix in 0..MARK_MENU_LINES { mark(mut v, controls.choice_item_id(scope, "mark menu", ix), .MarkMenuItem { ix }, "") }
+    }
+}
+
+// The open face of a card, to name its parts.
+priv struct NoteFace {
+    scope: ui.Id
+    key: str
+    mode: controls.CommentMode
+}
+
+priv fn NoteFace.part(f: NoteFace, name: str) -> ui.Id { controls.comment_part_id(f.scope, f.key, f.mode, name) }
+
+// One card above the line at `ms`.
+priv fn note_card(mut v: ui.View<Msg>, s: App, key: str, card: controls.CommentCard, typed: ui.TextField, ms: u64) {
+    // Where the player is, is known only after a picture.
+    if s.marking.at.island.w <= 0.0 { return }
+    let words = controls.CommentWords {
+        comment: s.say(.CommentText), hint: s.say(.MarkHint), favourite: s.say(.MarkFavourite), play: s.say(.MarkPlay)
+        edit: s.say(.MarkEditName), love: s.say(.MarkLoveIt), save: s.say(.Save), remove: s.say(.CommentRemove), close: s.say(.WindowClose)
+    }
+    let look = s.look.controls_for("${card.text} ${typed.value}", s.less_motion)
+    controls.comment_card(mut v, key, card, typed, words, look, s.mark_point(ms), s.size) { move action => .Note { action } }
+    let scope = v.scope_id()
+    if key != "carried" { mark(mut v, scope.child(key).child("place").child("card"), .NoteCard { id: s.card_id() ?? 0 }, "") }
+    let face = NoteFace { scope, key: key.clone(), mode: card.mode }
+    match card.mode {
+        .Seen => (),
+        .Open => {
+            mark(mut v, face.part("play"), .NotePlay, "")
+            mark(mut v, face.part("edit"), .NoteEdit, s.say(.MarkEditName))
+        }
+        .Edit => {
+            mark(mut v, face.part("words"), .NoteWords, "")
+            if !card.fresh { mark(mut v, face.part("play"), .NotePlay, "") }
+            if card.can_save { mark(mut v, face.part("save"), .NoteSave, s.say(.Save)) }
+            mark(mut v, face.part("love"), .NoteLove, s.say(.MarkLoveIt))
+            if !card.fresh { mark(mut v, face.part("remove"), .NoteRemove, s.say(.CommentRemove)) }
+            mark(mut v, face.part("close"), .NoteClose, s.say(.WindowClose))
+        }
+    }
+}
+
+/// The stops of the card, in the order of its parts.
+pub fn App.note_stops(s: App) -> Vec<Spot> {
+    if s.marking.edit is .Some(e) {
+        let out: Vec<Spot> = [.NoteClose, .NoteWords]
+        if e.old is .Some(_) { out.push(.NotePlay) }
+        if e.can_save() { out.push(.NoteSave) }
+        out.push(.NoteLove)
+        if e.old is .Some(_) { out.push(.NoteRemove) }
+        return out
+    }
+    if s.marking.open is .Some(_) { [.NotePlay, .NoteEdit] } else { [] }
+}
+
+/// The stops of the line: its marks, and the ends of the part that is being written about.
+pub fn App.mark_stops(s: App) -> Vec<Spot> {
+    let out: Vec<Spot> = []
+    for (id, c) in s.deck_marks() { if s.shows_mark(c) { out.push(.MarkSign { id }) } }
+    if s.marking.edit is .Some(_) { out.push(.MarkStart); out.push(.MarkEnd) }
+    out
+}
