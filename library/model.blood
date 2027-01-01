@@ -172,6 +172,19 @@ pub struct Release {
     pub songs: Vec<str> = [],
 }
 
+/// What `reference.json` holds: a track to aim for a style, beside a song. It is not a version of
+/// the song. See docs/library.md for the file.
+@derive(Eq, Show, std.Json)
+pub struct Reference {
+    /// A name the user gave or the name of the added file, may be empty.
+    pub name: str,
+    /// An https address, empty for a reference with its own sound file.
+    @std.Json(omit_empty)
+    pub link: str = "",
+    /// When it was added, such as "2026-01-31T18:00:00Z", or empty. It is not checked.
+    pub added_at: str = "",
+}
+
 /// What the small file of a version holds. See docs/library.md for the file.
 ///
 /// A version from Suno has `suno_id` and no sound of its own. The others come with their sound,

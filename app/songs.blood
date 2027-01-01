@@ -19,6 +19,8 @@ pub struct ListedSong {
     pub id: str = "",
     /// The further artists of the song, by name.
     pub featured: Vec<str> = [],
+    /// How many reference tracks it has.
+    pub references: u64 = 0,
     /// Whether the user marked the song with the heart of its row.
     pub liked: bool = false,
 }

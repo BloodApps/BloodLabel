@@ -1,0 +1,63 @@
+namespace library
+
+// A song in a library in memory, with its artist.
+priv fn song_to_aim() -> (Library, Entry<Song>) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lib = Library.create("/label")?
+    let artist = lib.create_artist(Artist { name: "Night Owls" })?
+    let song = lib.create_song(artist, Song { title: "Paper Boats" })?
+    (move lib, move song)
+}
+
+test "a link and a file are kept beside the song, and are no versions" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let (lib, song) = song_to_aim()?
+        std.sys.Fs.write("/tide.wav", wav("tide"))?
+        let _ = lib.add_reference_link(song, "A mood", "https://example.com/listen?x=1")?
+        let _ = lib.add_reference_file(song, "Tide", "/tide.wav")?
+
+        let references = lib.references(song)?
+        assert references.entries.len() == 2 && references.problems.is_empty()
+        let link = references.entries.find({ one => !one.value.link.is_empty() })
+        assert link is .Some(found) && found.value.name == "A mood" && lib.reference_sound(found)? is .None
+        let file = references.entries.find({ one => one.value.link.is_empty() })
+        let .Some(found) = file else { assert false; return }
+        let .Some(sound) = lib.reference_sound(found)? else { assert false; return }
+        assert sound.ends_with("/sound.wav") && std.sys.Fs.read(sound)? == wav("tide")
+        // The original stays.
+        assert std.sys.Fs.read("/tide.wav")? == wav("tide")
+        assert lib.versions(song)?.entries.is_empty() && lib.about(song).sound is .None && lib.standing_version(song) is .None
+    }
+}
+
+test "only an https address is a reference, and only a sound is a file of one" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let (lib, song) = song_to_aim()?
+        for link in ["", "http://example.com/a", "example.com", "https://", "https:///a", "https://example.com/a b", "file:///etc/passwd"] {
+            assert try { let _ = lib.add_reference_link(song, "x", link)?; false } catch { Error.BadLink => true, _ => ? }
+        }
+        std.sys.Fs.write("/note.txt", bytes("no sound"))?
+        assert try { let _ = lib.add_reference_file(song, "Note", "/note.txt")?; false } catch { Error.UnknownSound => true, _ => ? }
+        assert lib.references(song)?.entries.is_empty()
+    }
+}
+
+test "a removed reference goes to the trash of the song and comes back with its sound" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let (lib, song) = song_to_aim()?
+        std.sys.Fs.write("/tide.wav", wav("tide"))?
+        let reference = lib.add_reference_file(song, "Tide", "/tide.wav")?
+        let gone = lib.delete_reference(reference)?
+        assert lib.references(song)?.entries.is_empty() && lib.deleted_references(song)?.len() == 1
+
+        lib.undo(gone)?
+        let references = lib.references(song)?.entries
+        assert references.len() == 1 && lib.reference_sound(references[0])? is .Some(_)
+    }
+}
+
+test "a browser is sent to https addresses with a host and nothing else" {
+    assert is_https("https://example.com/listen?x=1#two")
+    for link in ["https://", "https:///x", "https://?", "https://@", "http://example.com", "https://a b", "https://a\nb", "https://a\tb", "file:///etc/passwd"] {
+        assert !is_https(link)
+    }
+}

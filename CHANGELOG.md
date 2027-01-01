@@ -28,6 +28,7 @@ The first version that installs like any other program.
 
 ### Added
 
+- "References" below the versions of a song keeps tracks that the song should sound like: a copy of a sound file or an https link. A file plays in the app, a link opens in the browser. They are no versions, and a removed one is in the trash.
 - "Suno link" adds a song, or one more version of a song, by its link at Suno, without a file. Two links pasted at once become two versions. A song that is only at Suno plays there, in the browser, and has its download button in the column of the format.
 - A first version of an MCP server, `bloodlabel_mcp`, with which an AI assistant can make a song in FL Studio from one of your templates and render it. You still run each channel's notes in the piano roll with a key press. It was tried against a fake FL Studio only.
 - A song with several versions opens and shuts in the list. Each version has its own letter, colour, source and day, plays its own file and can be kept, deleted and brought back. "Add a version" adds your own files to a song.
