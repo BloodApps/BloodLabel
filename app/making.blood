@@ -91,6 +91,10 @@ pub struct Making {
     pub strength: Option<u64> = .None
     /// "More settings" is open.
     pub more: bool = false
+    /// The suggestion for a "[" that Up and Down moved to, and the bracket whose window of
+    /// suggestions Escape closed, see tags.blood.
+    pub tag_mark: Option<u64> = .None
+    pub tag_closed: Option<u64> = .None
     /// What the form held when it was filled.
     pub start: Sketch = Sketch {}
     /// What the disk holds, `.None` while the song has no folder.
@@ -336,8 +340,11 @@ pub fn App.edit_making(mut s: App, field: Spot, move edit: AreaEdit) {
             let _ = s.makings[m].idea.edit(move edit)
             if !s.makings[m].idea.text().trim().is_empty() { s.makings[m].idea_missing = false }
         }
-        // Enter behind an open bracket finishes the part, see tags.blood.
-        .MakingLyrics => if !s.finishes_part(edit) { let _ = s.makings[m].lyrics.edit(move edit) }
+        // Behind an open bracket, Up, Down and Enter choose a part, see tags.blood.
+        .MakingLyrics => if !s.steers_parts(edit) {
+            let _ = s.makings[m].lyrics.edit(move edit)
+            s.parts_changed()
+        }
         _ => { let _ = s.makings[m].style.edit(move edit) }
     }
 }

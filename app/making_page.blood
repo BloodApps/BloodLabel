@@ -185,17 +185,25 @@ priv fn words_left(mut v: ui.View<Msg>, s: App, form: Making, wide: f32) {
     }
     v.col("lyrics", ui.Box { gap: u }) { mut v =>
         part_label(mut v, s, .LyricsLabel)
-        tall_field(mut v, s, .MakingLyrics, form.lyrics, .LyricsHint, .LyricsLabel, if s.is_phone() { 8 } else { 12 })
-        part_row(mut v, s, wide)
+        tall_field(mut v, s, .MakingLyrics, form.lyrics, .LyricsHint, .LyricsLabel, s.lyrics_rows())
         if form.writes == .Writer { write_row(mut v, s, form, wide) }
     }
 }
 
-// The parts that can be put into the lyrics, such as "[Chorus]".
-priv fn part_row(mut v: ui.View<Msg>, s: App, wide: f32) {
-    let names = s.offered_parts().map(|name| "[$name]")
-    if names.is_empty() { return }
-    chip_rows(mut v, s, names, wide, |mut v, ix| button(mut v, s, .LyricsPart { ix }, "part$ix", names[ix], false))
+/// How many lines of the lyrics are in view.
+pub fn App.lyrics_rows(s: App) -> u64 { if s.is_phone() { 8 } else { 12 } }
+
+/// The window of suggestions for the "[" at the caret, over the page.
+pub fn parts_layer(mut v: ui.View<Msg>, s: App) {
+    // Where the caret is is known only after a picture.
+    if s.tags_at.h <= 0.0 { return }
+    let groups = s.part_groups().map(|g| controls.TagGroup { title: s.say(g.name), tags: g.parts.map(|part| "[$part]") })
+    let name = s.say(.PartsName)
+    let look = s.look.controls_for(name, s.less_motion)
+    controls.tag_menu(mut v, "parts", name, groups, s.marked_part(), look, s.tags_at, s.size) { ix => .Press { spot: .LyricsPart { ix } } }
+    let scope = v.scope_id()
+    mark(mut v, controls.tag_list_id(scope, "parts"), .LyricsParts, "")
+    for ix in 0..s.offered_parts().len() { mark(mut v, controls.tag_item_id(scope, "parts", ix), .LyricsPart { ix }, "") }
 }
 
 // The button that asks the writer, with what it costs and the yes to that below it.

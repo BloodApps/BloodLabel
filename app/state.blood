@@ -373,6 +373,10 @@ pub struct App {
     /// The open menu of the filter bar, and where its button is.
     pub open_filter: Option<u64> = .None
     pub filter_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    /// Where the caret of the lyrics is, while the window of suggestions for a "[" is open.
+    pub tags_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    /// The marked suggestion has to be scrolled into view.
+    pub tags_reveal: bool = false
     /// The song whose choice of a format is open, by its folder, and where its button is.
     pub format_menu: Option<str> = .None
     pub format_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
@@ -1741,7 +1745,8 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Escape => {
             s.by_key = true
-            if s.adding is .Some(a) && a.band_menu is .Some(_) { s.take_band_menu(.Close) }
+            if s.parts_shown() { s.close_parts() }
+            else if s.adding is .Some(a) && a.band_menu is .Some(_) { s.take_band_menu(.Close) }
             else if s.linking is .Some(l) && l.band_menu { s.take_link_bands(.Close) }
             else { match s.dialog {
                 .Some(.Discard) => s.act(.KeepWriting),

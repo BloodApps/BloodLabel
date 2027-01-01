@@ -17,12 +17,20 @@ test "a part is being typed behind an open bracket" {
     assert open_tag("[\ntwo", 5) is .None
 }
 
+// The suggestions for `typed`, without their headings.
+priv fn flat(lyrics: str, typed: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for group in offered_tags(lyrics, typed) { for part in group.parts { out.push(part.clone()) } }
+    out
+}
+
 test "the next verse is counted and the parts fit what is typed" {
-    assert offered_tags("", "") == ["Verse 1", "Chorus", "Bridge", "Intro", "Outro"]
-    assert offered_tags("[Verse 1]\nla\n[Verse 2]", "")[0] == "Verse 3"
-    assert offered_tags("", "ch") == ["Chorus"]
-    assert offered_tags("", "p") == ["Pre-Chorus"]
-    assert offered_tags("", "xyz").is_empty()
+    assert offered_tags("", "").len() == 4 && flat("", "")[0] == "Verse 1"
+    assert flat("[Verse 1]\nla\n[Verse 2]", "")[0] == "Verse 3"
+    assert flat("", "ch") == ["Chorus", "Pre-Chorus", "Post-Chorus", "Choir"]
+    assert flat("", "solo") == ["Guitar Solo", "Piano Solo"]
+    assert flat("", "pre-ch") == ["Pre-Chorus"]
+    assert flat("", "xyz").is_empty()
 }
 
 // A form on the words of a song, typed by the user.
@@ -35,22 +43,59 @@ priv fn writing() -> App needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fai
 
 priv fn typing(mut s: App, text: str) { say(mut s, .Edit { field: .MakingLyrics, edit: .Put { text: text.clone() } }) }
 
-test "a part is put on a line of its own, and Enter finishes a typed one" {
+test "a bracket opens the window of suggestions, and a press or Enter takes one" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let s = writing()?
         let d = shown_page(mut s)
-        d.click(mut s, .LyricsPart { ix: 0 })
-        assert s.makings[0].lyrics.text() == "[Verse 1]\n" && s.focus == .MakingLyrics
-        typing(mut s, "One by one")
-        say(mut s, .Press { spot: .LyricsPart { ix: 1 } })
-        assert s.makings[0].lyrics.text() == "[Verse 1]\nOne by one\n\n[Chorus]\n"
+        d.click(mut s, .MakingLyrics)
+        d.turn(mut s)
+        assert !s.parts_shown()
+        typing(mut s, "[")
+        d.turn(mut s)
+        // The keyboard stays in the field below the window.
+        assert s.focus == .MakingLyrics && s.parts_shown() && s.marked_part() == 0
+        d.click(mut s, .LyricsPart { ix: 1 })
+        assert s.makings[0].lyrics.text() == "[Chorus]\n" && s.focus == .MakingLyrics && !s.parts_shown()
+        // Enter takes the one that begins with what is typed.
         typing(mut s, "[br")
-        assert s.offered_parts() == ["Bridge", "Break"]
-        typing(mut s, "\n")
-        assert s.makings[0].lyrics.text() == "[Verse 1]\nOne by one\n\n[Chorus]\n[Bridge]\n"
+        assert s.offered_parts() == ["Bridge", "Drum Break", "Break"]
+        d.key(mut s, .Enter)
+        assert s.makings[0].lyrics.text() == "[Chorus]\n[Bridge]\n"
         // Enter is a line end everywhere else.
         typing(mut s, "la")
         typing(mut s, "\n")
         assert s.makings[0].lyrics.text().ends_with("[Bridge]\nla\n")
+        // In a line the part stays in it.
+        typing(mut s, "oh [hum")
+        typing(mut s, "\n")
+        assert s.makings[0].lyrics.text().ends_with("\noh [Humming]")
+    }
+}
+
+test "Up and Down move the mark, and Escape closes the window for that bracket" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = writing()?
+        let d = shown_page(mut s)
+        d.click(mut s, .MakingLyrics)
+        typing(mut s, "[so")
+        d.turn(mut s)
+        assert s.offered_parts() == ["Guitar Solo", "Piano Solo", "Soft"] && s.marked_part() == 2
+        d.key(mut s, .Down)
+        assert s.marked_part() == 0
+        d.key(mut s, .Up)
+        d.key(mut s, .Up)
+        assert s.marked_part() == 1
+        // The caret stays where it is while the mark moves.
+        assert s.makings[0].lyrics.selection.end() == 3
+        // Typing starts the mark over.
+        typing(mut s, "l")
+        assert s.marked_part() == 0
+        d.key(mut s, .Escape)
+        assert !s.parts_shown() && s.makings[0].lyrics.text() == "[sol" && s.focus == .MakingLyrics
+        typing(mut s, "o")
+        assert !s.parts_shown()
+        // Another bracket opens it again.
+        typing(mut s, "\n[")
+        assert s.parts_shown()
     }
 }

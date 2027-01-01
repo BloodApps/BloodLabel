@@ -1,10 +1,13 @@
 /// The parts of lyrics that stand in square brackets, such as "[Verse 1]": how they are found, and
-/// the ones that are offered while one is typed. Suno reads them in English, so they are not
-/// translated.
+/// the window of suggestions that opens at the caret while one is typed. Suno reads them in
+/// English, so they are not translated. Only the headings of the groups are.
 namespace app
 
-/// How many parts are offered at once.
-priv const OFFERED: u64 = 5
+/// One group of suggestions under its heading.
+pub struct PartGroup {
+    pub name: Text,
+    pub parts: Vec<str>,
+}
 
 /// Where the brackets of `line` open and close, as bytes of the line, the closing one counted.
 pub fn tag_spans(line: str) -> Vec<(u64, u64)> {
@@ -46,17 +49,27 @@ pub fn open_tag(text: str, caret: u64) -> Option<(u64, str)> {
     .Some((open, typed))
 }
 
-/// The parts that fit `typed`, the next verse counted from those in `lyrics`.
-pub fn offered_tags(lyrics: str, typed: str) -> Vec<str> {
+/// The parts that fit `typed`, in their groups, the next verse counted from those in `lyrics`. A
+/// part fits when one of its words begins with what is typed.
+pub fn offered_tags(lyrics: str, typed: str) -> Vec<PartGroup> {
     let verses = tag_spans_of(lyrics).filter(|t| std.text.ascii_lower_str(t).starts_with("[verse")).len()
-    let all: Vec<str> = ["Verse ${verses + 1}", "Chorus", "Bridge", "Intro", "Outro", "Pre-Chorus", "Hook", "Break", "Instrumental", "Guitar Solo"]
-    let wanted = std.text.ascii_lower_str(typed.trim().clone())
-    let out: Vec<str> = []
-    for one in all {
-        if out.len() < OFFERED && std.text.ascii_lower_str(one).starts_with(wanted) { out.push(one.clone()) }
+    let all: Vec<PartGroup> = [
+        PartGroup { name: .PartsStructure, parts: ["Verse ${verses + 1}", "Chorus", "Pre-Chorus", "Bridge", "Intro", "Outro", "Hook", "Post-Chorus"] }
+        PartGroup { name: .PartsVocals, parts: ["Whispered", "Spoken Word", "Shouted", "Harmonies", "Ad-libs", "Female Vocal", "Male Vocal", "Humming", "Choir"] }
+        PartGroup { name: .PartsInstrumental, parts: ["Instrumental", "Guitar Solo", "Piano Solo", "Drum Break", "Build-Up", "Drop", "Break", "Fade Out"] }
+        PartGroup { name: .PartsMood, parts: ["Soft", "Energetic", "Emotional", "Powerful"] }
+    ]
+    let wanted = spoken(typed.trim().clone())
+    let out: Vec<PartGroup> = []
+    for group in all {
+        let parts = group.parts.filter(|one| " ${spoken(one.clone())}".contains(" $wanted"))
+        if !parts.is_empty() { out.push(PartGroup { name: group.name, parts }) }
     }
     out
 }
+
+// A part as it is compared: small letters, and a dash counts as a space.
+priv fn spoken(part: str) -> str { std.text.ascii_lower_str(part).replace("-", " ") }
 
 // Every bracket of `lyrics`, line by line.
 priv fn tag_spans_of(lyrics: str) -> Vec<str> {
@@ -68,48 +81,102 @@ priv fn tag_spans_of(lyrics: str) -> Vec<str> {
     out
 }
 
-/// The parts that the open form offers, which depend on what is typed at the caret.
-pub fn App.offered_parts(s: App) -> Vec<str> {
-    let .Some(m) = s.making_ix() else { return [] }
-    let text = s.makings[m].lyrics.text().to_owned()
-    let typed = match s.typed_part() { .Some(found) => found.1.clone(), .None => "" }
-    offered_tags(text, typed)
-}
-
+// The bracket that the window of suggestions is for, unless Escape closed it for that one.
 priv fn App.typed_part(s: App) -> Option<(u64, str)> {
     let .Some(m) = s.making_ix() else { return .None }
-    let selection = s.makings[m].lyrics.selection
-    if !selection.is_empty() { return .None }
-    let text = s.makings[m].lyrics.text().to_owned()
-    open_tag(text, selection.end())
+    let form = s.makings[m]
+    if form.writes == .Nobody || !form.lyrics.selection.is_empty() { return .None }
+    let text = form.lyrics.text().to_owned()
+    let .Some(found) = open_tag(text, form.lyrics.selection.end()) else { return .None }
+    if form.tag_closed == .Some(found.0) { return .None }
+    .Some(found)
 }
 
-/// Puts the part at `ix` of `App.offered_parts` into the lyrics: it finishes what is typed in an
-/// open bracket, and otherwise goes on a line of its own where the caret is.
+/// What the open form suggests for the bracket at the caret, in its groups. Empty while there is
+/// none.
+pub fn App.part_groups(s: App) -> Vec<PartGroup> {
+    let .Some(m) = s.making_ix() else { return [] }
+    let .Some(found) = s.typed_part() else { return [] }
+    offered_tags(s.makings[m].lyrics.text().to_owned(), found.1)
+}
+
+/// `App.part_groups` in one list, as `.LyricsPart` counts them.
+pub fn App.offered_parts(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for group in s.part_groups() { for part in group.parts { out.push(part.clone()) } }
+    out
+}
+
+/// Whether the window of suggestions is open: the keyboard is in the lyrics, or on a suggestion,
+/// and the bracket at the caret fits some part.
+pub fn App.parts_shown(s: App) -> bool {
+    if !(s.focus == .MakingLyrics || s.focus is .LyricsPart) || s.dialog is .Some(_) { return false }
+    let .Some(m) = s.making_ix() else { return false }
+    !s.makings[m].saving && !s.offered_parts().is_empty()
+}
+
+/// The suggestion that Enter takes: the one that Up and Down moved to, and at first the one that
+/// begins with what is typed.
+pub fn App.marked_part(s: App) -> u64 {
+    let parts = s.offered_parts()
+    if parts.is_empty() { return 0 }
+    let .Some(m) = s.making_ix() else { return 0 }
+    if s.makings[m].tag_mark is .Some(ix) { return std.num.min(ix, parts.len() - 1) }
+    let wanted = match s.typed_part() { .Some(found) => spoken(found.1.trim().clone()), .None => "" }
+    for ix in 0..parts.len() { if spoken(parts[ix].clone()).starts_with(wanted) { return ix } }
+    0
+}
+
+/// Call it after the lyrics or their caret changed: the mark starts over, and a window that Escape
+/// closed stays closed only for the same bracket.
+pub fn App.parts_changed(mut s: App) {
+    let .Some(m) = s.making_ix() else { return }
+    s.makings[m].tag_mark = .None
+    let text = s.makings[m].lyrics.text().to_owned()
+    let bracket: Option<u64> = match open_tag(text, s.makings[m].lyrics.selection.end()) { .Some(found) => .Some(found.0), .None => .None }
+    if bracket != s.makings[m].tag_closed { s.makings[m].tag_closed = .None }
+    s.tags_reveal = true
+}
+
+/// Closes the window of suggestions until another bracket is typed.
+pub fn App.close_parts(mut s: App) {
+    let .Some(m) = s.making_ix() else { return }
+    let .Some(found) = s.typed_part() else { return }
+    s.makings[m].tag_closed = .Some(found.0)
+    s.go_to(.MakingLyrics)
+}
+
+/// Writes the part at `ix` of `App.offered_parts` in place of what is typed in the open bracket.
 pub fn App.take_part(mut s: App, ix: u64) {
     let .Some(m) = s.making_ix() else { return }
     if s.makings[m].saving { return }
     let parts = s.offered_parts()
+    let .Some(found) = s.typed_part() else { return }
     if ix >= parts.len() { return }
     let text = s.makings[m].lyrics.text().to_owned()
-    let selection = s.makings[m].lyrics.selection
-    let typed = s.typed_part()
-    let (from, to) = match typed { .Some(found) => (found.0, selection.end()), .None => (selection.start(), selection.end()) }
-    let before = text[0..from].clone()
-    let after = text[to..text.len()].clone()
-    let at_start = before.is_empty() || before.ends_with("\n")
-    // A blank line sets a new part apart. A bracket that was typed stays where it was typed.
-    let lead = if typed.is_some() || before.is_empty() || before.ends_with("\n\n") { "" } else if before.ends_with("\n") { "\n" } else { "\n\n" }
-    let tail = if (typed.is_none() || at_start) && !after.starts_with("\n") { "\n" } else { "" }
+    let from = found.0
+    let to = s.makings[m].lyrics.selection.end()
+    // A part on a line of its own ends that line, so that the words go below it.
+    let alone = from == 0 || text[0..from].clone().ends_with("\n")
+    let tail = if alone && !text[to..text.len()].clone().starts_with("\n") { "\n" } else { "" }
     let _ = s.makings[m].lyrics.edit(.Place { at: from, select: false })
     let _ = s.makings[m].lyrics.edit(.Place { at: to, select: true })
-    let _ = s.makings[m].lyrics.edit(.Put { text: "$lead[${parts[ix]}]$tail" })
+    let _ = s.makings[m].lyrics.edit(.Put { text: "[${parts[ix]}]$tail" })
+    s.parts_changed()
     s.go_to(.MakingLyrics)
 }
 
-/// Enter behind an open bracket takes the first part that fits. Says whether it did.
-pub fn App.finishes_part(mut s: App, edit: AreaEdit) -> bool {
-    if edit != (AreaEdit.Put { text: "\n" }) || s.typed_part().is_none() || s.offered_parts().is_empty() { return false }
-    s.take_part(0)
+/// What Up, Down and Enter do while the window of suggestions is open: they move the mark and take
+/// the marked part. Says whether `edit` was one of them.
+pub fn App.steers_parts(mut s: App, edit: AreaEdit) -> bool {
+    let count = s.offered_parts().len()
+    if count == 0 { return false }
+    let .Some(m) = s.making_ix() else { return false }
+    let at = s.marked_part()
+    if edit == (AreaEdit.Move { way: .Up, select: false }) { s.makings[m].tag_mark = .Some((at + count - 1) % count) }
+    else if edit == (AreaEdit.Move { way: .Down, select: false }) { s.makings[m].tag_mark = .Some((at + 1) % count) }
+    else if edit == (AreaEdit.Put { text: "\n" }) { s.take_part(at); return true }
+    else { return false }
+    s.tags_reveal = true
     true
 }
