@@ -1,0 +1,138 @@
+/// Further artists of a song, for "feat.": the dialog "Featured artists" adds them by name, or from
+/// the bands of the label, says what they do and takes them out again.
+namespace app
+
+/// The most further artists of one song.
+priv const MOST: u64 = 20
+
+/// The dialog "Featured artists" of one song.
+pub struct Featuring {
+    /// The folder of the song.
+    pub song: str
+    /// The name and the role to add. The role may stay empty.
+    pub name: ui.TextField = ui.TextField {}
+    pub role: ui.TextField = ui.TextField {}
+}
+
+/// "Lamps, Ada Example" of the further artists of a song.
+pub fn featured_names(people: Vec<library.Person>) -> str {
+    let names: Vec<str> = []
+    for person in people { names.push(person.name.clone()) }
+    std.text.join(names, ", ")
+}
+
+// The place of the song in `folder`: its band and its place in that.
+priv fn App.song_at(s: App, folder: str) -> Option<(u64, u64)> {
+    for b in 0..s.bands.len() {
+        for t in 0..s.bands[b].songs.len() {
+            if s.bands[b].songs[t].folder == folder { return .Some((b, t)) }
+        }
+    }
+    .None
+}
+
+/// The further artists of the song whose dialog is open.
+pub fn App.featured_list(s: App) -> Vec<library.Person> {
+    let .Some(f) = s.featuring else { return [] }
+    let .Some((b, t)) = s.song_at(f.song) else { return [] }
+    s.bands[b].songs[t].featured.clone()
+}
+
+/// The other bands of the label that the song does not name yet, by their names.
+pub fn App.featurable(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    let .Some(f) = s.featuring else { return out }
+    let .Some((b, t)) = s.song_at(f.song) else { return out }
+    let named = s.bands[b].songs[t].featured
+    for i in 0..s.bands.len() {
+        let name = s.bands[i].name.clone()
+        if i != b && !named.any(|p| p.name == name) { out.push(name) }
+    }
+    out
+}
+
+/// The button "Featured artists" below the versions of the song at the row `ix`.
+pub fn App.open_featuring(mut s: App, ix: u64) {
+    if !s.has(.AddFiles) || s.dialog is .Some(_) || s.switching > 0 { return }
+    let places = s.shown_rows()
+    if ix >= places.len() { return }
+    let song = s.bands[places[ix].band].songs[places[ix].song].folder.clone()
+    s.featuring = .Some(Featuring { song })
+    s.open_form(.Featuring, .FeaturedName)
+}
+
+/// "Close" and Escape.
+pub fn App.close_featuring(mut s: App) {
+    s.close_dialog()
+    s.featuring = .None
+}
+
+/// Typing into the field of the name, or with `role` into that of what the artist does.
+pub fn App.type_featured(mut s: App, role: bool, move change: ui.FieldChange) {
+    let .Some(f) = std.mem.replace(mut s.featuring, .None) else { return }
+    if role { let _ = f.role.apply_change(change) } else { let _ = f.name.apply_change(change) }
+    s.featuring = .Some(move f)
+}
+
+// Puts `after` in the place of the further artists of the open song, and has the label write it.
+priv fn App.change_featured(mut s: App, move after: Vec<library.Person>) {
+    // While another folder opens, the job would look into the old one.
+    if s.switching > 0 { return }
+    let .Some(f) = s.featuring else { return }
+    let .Some((b, t)) = s.song_at(f.song) else { return }
+    let before = s.bands[b].songs[t].featured.clone()
+    s.bands[b].songs[t].featured = after.clone()
+    let song = f.song.clone()
+    s.jobs.push(.Feature { folder: s.folder.clone(), song, before, after })
+}
+
+// Adds `name` with what they do. A name that is there already only gets the new role.
+priv fn App.feature(mut s: App, name: str, role: str) {
+    let list = s.featured_list()
+    for person in mut list {
+        if person.name == name {
+            if !role.is_empty() { person.role = role.clone() }
+            s.change_featured(move list)
+            return
+        }
+    }
+    if list.len() >= MOST { return }
+    list.push(library.Person { name: name.clone(), role: role.clone() })
+    s.change_featured(move list)
+}
+
+/// "Add", and Enter in a field. Without a name the keyboard goes to its field.
+pub fn App.add_featured(mut s: App) {
+    let .Some(f) = std.mem.replace(mut s.featuring, .None) else { return }
+    let name = f.name.value.trim().clone()
+    let role = f.role.value.trim().clone()
+    if !name.is_empty() {
+        f.name.set("")
+        f.role.set("")
+    }
+    s.featuring = .Some(move f)
+    s.go_to(.FeaturedName)
+    if !name.is_empty() { s.feature(name, role) }
+}
+
+/// The button of another band of the label: adds it at once, with the role that is typed.
+pub fn App.add_featured_band(mut s: App, ix: u64) {
+    let bands = s.featurable()
+    if ix >= bands.len() { return }
+    let .Some(f) = std.mem.replace(mut s.featuring, .None) else { return }
+    let role = f.role.value.trim().clone()
+    f.role.set("")
+    s.featuring = .Some(move f)
+    s.go_to(.FeaturedName)
+    s.feature(bands[ix], role)
+}
+
+/// "Remove" in the row of an artist.
+pub fn App.remove_featured(mut s: App, ix: u64) {
+    let list = s.featured_list()
+    if ix >= list.len() { return }
+    let rest: Vec<library.Person> = []
+    for i in 0..list.len() { if i != ix { rest.push(list[i].clone()) } }
+    s.go_to(.FeaturedName)
+    s.change_featured(move rest)
+}

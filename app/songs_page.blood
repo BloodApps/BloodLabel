@@ -270,7 +270,8 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
     let band = s.bands[p.band]
     let song = band.songs[p.song]
     let about = s.place_about(p)
-    let quiet = "${band.name} · ${s.say(state_text(song.state))}"
+    let by = if song.featured.is_empty() { band.name.clone() } else { "${band.name} feat. ${featured_names(song.featured)}" }
+    let quiet = "$by · ${s.say(state_text(song.state))}"
     let row = controls.MediaRow {
         title: s.song_title(song.title)
         subtitle: quiet.clone()
@@ -338,7 +339,7 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
             _ => (),
         }
     } else {
-        row.subtitle = "${if p.line is .Song { band.name.clone() } else { s.say(.VersionMark) }} · ${s.say(.NoSoundFile)}"
+        row.subtitle = "${if p.line is .Song { by.clone() } else { s.say(.VersionMark) }} · ${s.say(.NoSoundFile)}"
     }
     row.link = about.page.is_some()
     row
@@ -409,6 +410,9 @@ priv fn add_line(mut v: ui.View<Msg>, s: App, song: ListedSong, ix: u64, wide: f
         v.row("space 2", ui.Box { w: .Fixed(s.look.d.space.s.to_f32()) }) { mut _v => }
         let references = if song.references == 0 { s.say(.References) } else { "${s.say(.References)} (${song.references})" }
         named_button(mut v, s, .SongReferences { ix }, "references", references, "$references: ${s.song_title(song.title)}", std.f32.min(button_wide(mut v, s, references), room))
+        v.row("space 3", ui.Box { w: .Fixed(s.look.d.space.s.to_f32()) }) { mut _v => }
+        let featured = if song.featured.is_empty() { s.say(.Featuring) } else { "${s.say(.Featuring)} (${song.featured.len()})" }
+        named_button(mut v, s, .SongFeatured { ix }, "featured", featured, "$featured: ${s.song_title(song.title)}", std.f32.min(button_wide(mut v, s, featured), room))
     }
 }
 

@@ -324,6 +324,16 @@ Tracks that a song should sound like. They are kept beside the song and are no v
 - **Removing** asks nothing: the reference goes to the trash of the app, where it is listed under "References" and can be restored or deleted for good, with its song named.
 - Desktop only, like "Add files".
 
+### Featured artists
+
+Further artists of a song, shown behind its band as "feat.". The band of the song stays the one it belongs to.
+
+- **Button:** "Featured artists" / "Mitwirkende" below the versions, with the number once there is one.
+- **Dialog** (700 wide) with the same name: a line with the title of the song, one row per artist (the name, below it what they do, and [Remove] / [Entfernen]), then "From your label" / "Aus deinem Label" with one button per other band that the song does not name yet. Below, the fields "Name" and "What they do (optional)" / "Aufgabe (freiwillig)" and [Close] [Add] / [Schliessen] [Hinzufügen]. Enter in a field adds. With many artists only the list scrolls.
+- **Saved at once:** every change is written into the song, unless the file changed on the disk meanwhile. A name that is there already only gets the new role. At most 20.
+- **In the list** the second line reads "Band feat. A, B · …". Renaming or dropping a band of the label leaves the names in the songs as they were typed.
+- Desktop only, like "Add files".
+
 ### What a screen reader is told
 
 Told without moving the keyboard: every message at the bottom of the window, the number of songs after the search or a filter changes it (for the search once the typing rests), a download that is done ("“{title}” is downloaded." / "«{title}» ist heruntergeladen.", also shown as a message) and why a download failed. `ui` marks live regions but does not announce them, so these go to the window's own announcement. Other live regions in the app, such as errors in dialogs, are still silent.

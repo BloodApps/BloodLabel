@@ -91,7 +91,7 @@ priv fn App.uncover(mut s: App, mut w: ui.Scene<Msg>, spot: Spot) -> bool {
         .AddCard => (s.card_top_end(), s.scrolls.page),
         // A row below the view comes in at its bottom edge, so that no row is passed over on the way
         // there. On the page of a band the rows begin further down, and `reveal` does the rest.
-        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongLike { ix } | .SongComments { ix } | .SongFormat { ix } | .SongLink { ix } | .SongAdd { ix } | .SongAddLink { ix } | .SongReferences { ix } => {
+        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongLike { ix } | .SongComments { ix } | .SongFormat { ix } | .SongLink { ix } | .SongAdd { ix } | .SongAddLink { ix } | .SongReferences { ix } | .SongFeatured { ix } => {
             let y = song_top(ix) + s.rows_offset()
             let room = std.f32.max(s.page_high - controls.MEDIA_ROW_HEIGHT, 0.0)
             (if y > s.scrolls.page + room { y - room } else { y }, s.scrolls.page)
@@ -178,7 +178,14 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
     if s.adding is .Some(a) && a.band_menu is .Some(ix) { if s.id_of(.SongBand { ix }) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != a.band_at { if s.set_band_at(r) { changed = true } } } } }
     if s.id_of(.LanguageMenu) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != s.anchor { s.anchor = r; changed = true } } }
     let text = s.tip_of(over)
-    if !text.is_empty() { if s.id_of(over) is .Some(id) { if w.rect_of(id) is .Some(r) { tip = .Some((text, s.below_top(r))) } } }
+    if !text.is_empty() { if s.id_of(over) is .Some(id) { if w.rect_of(id) is .Some(r) {
+        // The two lines of the player lie one above the other, so their tooltip goes above both.
+        let at = match s.id_of(.Play) {
+            .Some(play) if over is .NowTitle || over is .NowArtist => match w.rect_of(play) { .Some(p) => ui.Rect { y: p.y, h: p.h, ..r }, .None => r }
+            _ => r
+        }
+        tip = .Some((text, s.below_top(at)))
+    } } }
     if tip != s.tip { s.tip = move tip; changed = true }
     let at = Scrolls { page: s.scrolled(w, .PageScroll), side: s.scrolled(w, .SideScroll), menu: s.scrolled(w, .MenuScroll), dialog: s.scrolled(w, .DialogScroll) }
     if at != s.scrolls { s.scrolls = at; changed = true }

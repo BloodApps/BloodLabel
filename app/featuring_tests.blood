@@ -1,0 +1,81 @@
+/// The dialog "Featured artists" and what it does. The harness is that of keys_tests.blood.
+namespace app
+
+priv const WITH: str = "/l/a/songs/Paper Boats"
+
+// Two bands and one song of the first one, unfolded, with the dialog open.
+priv fn with_dialog(language: Language) -> (App, Desk) {
+    let s = App.new(language, "/l", "/home/x", false, 0)
+    s.jobs = []
+    let song = ListedSong { folder: WITH.clone(), title: "Paper Boats" }
+    s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Copper Lanterns", songs: [move song] }, Band { folder: "/l/b", name: "Quiet Harbour" }], unreadable: 0, songs: 0 })
+    s.page = .Songs
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.click(mut s, .SongFold { ix: 0 })
+    d.click(mut s, .SongFeatured { ix: 1 })
+    (move s, move d)
+}
+
+priv fn listed_on(d: Desk, wanted: str) -> bool {
+    for (text, _) in texts_of(d.w) { if text == wanted { return true } }
+    false
+}
+
+priv fn write_artist(mut s: App, name: str, role: str) {
+    let .Some(f) = std.mem.replace(mut s.featuring, .None) else { assert false; return }
+    f.name.set(name)
+    f.role.set(role)
+    s.featuring = .Some(move f)
+}
+
+priv fn person(name: str, role: str) -> library.Person { library.Person { name: name.clone(), role: role.clone() } }
+
+test "a name is added with what the artist does, shown behind the band and removed again" {
+    let (s, d) = with_dialog(.English)
+    assert s.dialog == .Some(.Featuring) && s.focus == .FeaturedName
+    write_artist(mut s, " Ada Example ", "voice")
+    d.turn(mut s)
+    d.click(mut s, .FeaturedAdd)
+    assert s.jobs == [.Feature { folder: "/l", song: WITH.clone(), before: [], after: [person("Ada Example", "voice")] }]
+    assert (s.featuring is .Some(f) && f.name.value == "" && f.role.value == "")
+    d.turn(mut s)
+    assert listed_on(d, "Ada Example") && listed_on(d, "voice")
+    d.key(mut s, .Escape)
+    d.turn(mut s)
+    assert s.dialog == .None
+    assert s.featuring is .None
+    assert s.focus == .SongFeatured { ix: 1 }
+    assert s.song_row(s.shown_rows()[0]).subtitle == "Copper Lanterns feat. Ada Example · No sound file"
+    assert listed_on(d, "Featured artists (1)")
+    s.jobs = []
+    d.click(mut s, .SongFeatured { ix: 1 })
+    d.turn(mut s)
+    d.click(mut s, .FeaturedRemove { ix: 0 })
+    assert s.jobs == [.Feature { folder: "/l", song: WITH.clone(), before: [person("Ada Example", "voice")], after: [] }]
+    assert s.bands[0].songs[0].featured.is_empty()
+}
+
+test "another band of the label is added with one press and then no longer offered" {
+    let (s, d) = with_dialog(.German)
+    assert s.featurable() == ["Quiet Harbour"] && listed_on(d, "Aus deinem Label")
+    d.click(mut s, .FeaturedBand { ix: 0 })
+    assert s.jobs == [.Feature { folder: "/l", song: WITH.clone(), before: [], after: [person("Quiet Harbour", "")] }]
+    assert s.featurable().is_empty()
+}
+
+test "without a name nothing is written, and Enter in the field adds" {
+    let (s, d) = with_dialog(.English)
+    d.click(mut s, .FeaturedAdd)
+    assert s.jobs == [] && s.focus == .FeaturedName
+    write_artist(mut s, "Ada Example", "")
+    d.turn(mut s)
+    d.key(mut s, .Enter)
+    assert s.jobs == [.Feature { folder: "/l", song: WITH.clone(), before: [], after: [person("Ada Example", "")] }]
+    // The same name again only says what they do.
+    s.jobs = []
+    write_artist(mut s, "Ada Example", "drums")
+    d.turn(mut s)
+    d.key(mut s, .Enter)
+    assert s.bands[0].songs[0].featured == [person("Ada Example", "drums")]
+}
