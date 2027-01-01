@@ -633,8 +633,15 @@ pub fn App.is_phone(s: App) -> bool { s.size.w < PHONE_BELOW }
 /// How much room the player takes at the bottom, with the gap below it: none while nothing is loaded,
 /// and none at the first start on a phone.
 pub fn App.player_high(s: App) -> f32 {
-    if (s.is_phone() && s.setup) || s.deck.state is .Idle { 0.0 } else { s.island_high() + s.look.d.space.m.to_f32() }
+    if (s.is_phone() && s.setup) || s.deck.state is .Idle { 0.0 } else { s.island_high() + s.island_gap() }
 }
+
+/// The room between the player and the bottom of the window.
+pub fn App.island_gap(s: App) -> f32 { if s.is_phone() { s.look.d.space.m.to_f32() } else { s.look.d.space.xl.to_f32() } }
+
+/// How much of the bottom of the page lies under the player. The page leaves that much room after
+/// its last part, so that it can be scrolled clear. With messages below it the page ends above them.
+pub fn App.page_covered(s: App) -> f32 { if s.setup || s.notes.is_empty() { s.player_high() } else { 0.0 } }
 
 /// The room around the content of a page.
 pub fn App.page_pad(s: App) -> f32 { if s.is_phone() { s.look.d.space.m.to_f32() } else { s.look.d.space.xl.to_f32() } }

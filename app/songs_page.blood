@@ -537,7 +537,7 @@ pub fn songs_page(mut v: ui.View<Msg>, s: App, wide: f32) {
                 v.scroll("list", ui.Box { h: .Fill }) { mut v =>
                     mark(mut v, v.scope_id(), .PageScroll, "")
                     songs_list(mut v, s, inner, s.scrolls.page)
-                    v.rect("foot", ui.Box { h: .Fixed(pad) })
+                    v.rect("foot", ui.Box { h: .Fixed(pad + s.page_covered()) })
                 }
             }
         }
