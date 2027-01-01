@@ -81,6 +81,7 @@ pub fn App.add_files(mut s: App) {
         let _ = s.notify(.Warn, s.say(.NoBandForSong))
         return
     }
+    s.adding_version = .None
     s.picking = true
     s.folder_jobs.push(.PickFiles { title: s.say(.AddFiles) })
 }
@@ -256,20 +257,23 @@ pub fn App.take_band_menu(mut s: App, action: controls.ChoiceAction) {
 pub fn App.refusals(s: App) -> Vec<str> {
     let .Some(a) = s.adding else { return [] }
     let out: Vec<str> = []
-    for (name, why) in a.refused {
-        let text: Text = match why {
-            .Unknown => .NotAddedUnknown,
-            .Damaged => .NotAddedDamaged,
-            .TooLarge => .NotAddedLarge,
-            .TooLong => .NotAddedLong,
-            .Unreadable => .NotAddedUnreadable,
-            .NotWritten => .NotAddedWrite,
-            .Already { title: _ } => .NotAddedAlready,
-        }
-        let line = s.language.fill(text, "file", name)
-        out.push(if why is .Already { title } { line.replace("{title}", title) } else { line })
-    }
+    for (name, why) in a.refused { out.push(s.language.refusal(name, why)) }
     move out
+}
+
+/// The line that says why the file `name` was not added.
+pub fn Language.refusal(l: Language, name: str, why: Why) -> str {
+    let text: Text = match why {
+        .Unknown => .NotAddedUnknown,
+        .Damaged => .NotAddedDamaged,
+        .TooLarge => .NotAddedLarge,
+        .TooLong => .NotAddedLong,
+        .Unreadable => .NotAddedUnreadable,
+        .NotWritten => .NotAddedWrite,
+        .Already { title: _ } => .NotAddedAlready,
+    }
+    let line = l.fill(text, "file", name)
+    if why is .Already { title } { line.replace("{title}", title) } else { line }
 }
 
 priv fn not_added(path: str, why: Why) -> Looked {
@@ -312,6 +316,32 @@ pub fn add_all(folder: str, songs: Vec<NewSong>) -> Answer needs { std.sys.Clock
         }
     }
     .Added { added, failed }
+}
+
+/// `Job.AddVersions`: adds the files one by one as versions of the song in the folder `song`.
+pub fn add_versions(folder: str, song: str, paths: Vec<str>) -> Answer needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    let added: u64 = 0
+    let failed: Vec<Looked> = []
+    let found = find_song(folder, song)
+    for path in paths {
+        let done: Option<Why> = if found is .Some((lib, entry)) { add_one_version(lib, entry, path) } else { .Some(.NotWritten) }
+        match done {
+            .Some(why) => failed.push(not_added(path, why)),
+            .None => added += 1,
+        }
+    }
+    let now: Option<ListedSong> = if found is .Some((lib, entry)) { .Some(song_listed(lib, entry)) } else { .None }
+    .VersionsAdded { song: move now, added, failed }
+}
+
+// Why the file was not added as a version, if it was not.
+priv fn add_one_version(lib: library.Library, song: library.Entry<library.Song>, path: str) -> Option<Why> needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    if look_at_one(path) is .Bad { name: _, why } { return .Some(why.clone()) }
+    let held: Option<Option<str>> = try lib.holder_of(path)
+    let .Some(holder) = held else { return .Some(.Unreadable) }
+    if holder is .Some(title) { return .Some(.Already { title: title.clone() }) }
+    let made: Option<library.Entry<library.Version>> = try lib.add_version(song, library.Version { source: .File }, path)
+    if made is .Some(_) { .None } else { .Some(.NotWritten) }
 }
 
 // Why the song was not added, if it was not.

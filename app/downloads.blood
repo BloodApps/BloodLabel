@@ -16,6 +16,8 @@ pub struct Load {
     pub stale: bool = false
     /// The format that was asked for.
     pub format: suno.AudioFormat = .Wav
+    /// The id of the version whose row asked, empty for the row of the song.
+    pub target: str = ""
 }
 
 /// How far a download is.
@@ -69,11 +71,18 @@ pub fn App.load_of(s: App, song: str) -> Option<LoadState> {
     .None
 }
 
-// Also keeps the format that was asked for.
+// Also keeps the format that was asked for, and for which row.
 priv fn App.set_load(mut s: App, song: str, now: LoadState) {
     let format = s.asked_format(song)
+    let target = s.target_of(song)
     s.loads.retain(|load| load.song != song)
-    s.loads.push(Load { song: song.clone(), now, format })
+    s.loads.push(Load { song: song.clone(), now, format, target })
+}
+
+/// The version whose row asked for the download of the song, empty for the row of the song.
+pub fn App.target_of(s: App, song: str) -> str {
+    for load in s.loads { if load.song == song { return load.target.clone() } }
+    ""
 }
 
 /// The format of the download of the song, WAV if none was asked for.
@@ -87,26 +96,30 @@ priv fn App.has_song(s: App, song: str) -> bool {
     false
 }
 
-priv fn App.send_download(mut s: App, song: str, format: suno.AudioFormat, yes: bool, move version: str) {
+priv fn App.send_download(mut s: App, song: str, target: str, format: suno.AudioFormat, yes: bool, move version: str) {
     s.loads.retain(|load| load.song != song)
-    s.loads.push(Load { song: song.clone(), now: .Running { percent: 0 }, format })
-    s.suno_jobs.push(.Download { job: .Get { label: s.folder.clone(), song: song.clone(), format, yes, version } })
+    s.loads.push(Load { song: song.clone(), now: .Running { percent: 0 }, format, target: target.clone() })
+    s.suno_jobs.push(.Download { job: .Get { label: s.folder.clone(), song: song.clone(), format, yes, version, target: target.clone() } })
 }
 
-/// Asks Suno for the file of the song as `format`, without a yes to any cost. While a download of
-/// the song runs or its question waits, it does nothing.
-pub fn App.press_download(mut s: App, song: str, format: suno.AudioFormat) {
+/// Asks Suno for the file of the song as `format`, without a yes to any cost. `target` is the
+/// version whose row asks, empty for the row of the song. While a download of the song runs or its
+/// question waits, it does nothing. A song has one download at a time, so for another row of it
+/// this says to wait.
+pub fn App.press_download(mut s: App, song: str, target: str, format: suno.AudioFormat) {
     match s.load_of(song) {
-        .Some(.Running { percent: _ }) | .Some(.Asks { left: _, again: _, mp3: _ }) => (),
-        _ => if s.has_song(song) { s.send_download(song, format, false, "") },
+        .Some(.Running { percent: _ }) | .Some(.Asks { left: _, again: _, mp3: _ }) =>
+            if s.target_of(song) != target { let _ = s.notify(.Warn, s.say(.OneDownloadAtATime)) },
+        _ => if s.has_song(song) { s.send_download(song, target, format, false, "") },
     }
 }
 
 /// The link of a row: shows the page of the song in the browser.
-pub fn App.open_song_page(mut s: App, song: str) {
-    let page: Option<str> = .None
-    for b in s.bands { for t in b.songs { if t.folder == song { page = t.about.page.clone() } } }
-    if page is .Some(url) { s.suno_jobs.push(.Open { url: url.clone() }) }
+pub fn App.open_song_page(mut s: App, song: str) { s.open_version_page(song, "") }
+
+/// The link of the row of a version, or with `version` empty of the row of the song.
+pub fn App.open_version_page(mut s: App, song: str, version: str) {
+    if s.about_for(song, version) is .Some(about) && about.page is .Some(url) { s.suno_jobs.push(.Open { url: url.clone() }) }
 }
 
 /// Takes over how far a download is.
@@ -117,45 +130,42 @@ pub fn App.download_moved(mut s: App, song: str, percent: u32) {
 /// Suno wants a credit: the question comes as soon as nothing else is open.
 pub fn App.credit_needed(mut s: App, song: str, version: str, asks: LoadState) {
     let format = s.asked_format(song)
-    if s.loads.any({ load => load.song == song && load.stale }) { s.send_download(song, format, false, "") }
+    let target = s.target_of(song)
+    if s.loads.any({ load => load.song == song && load.stale }) { s.send_download(song, target, format, false, "") }
     else if s.load_of(song) is .Some(.Running { percent: _ }) {
         s.loads.retain(|load| load.song != song)
-        s.loads.push(Load { song: song.clone(), now: asks, version: version.clone(), format })
+        s.loads.push(Load { song: song.clone(), now: asks, version: version.clone(), format, target })
     }
 }
 
-// The song whose row the keyboard is on at `spot`.
-priv fn App.song_at(s: App, spot: Spot) -> Option<str> {
+// The row that the keyboard is on at `spot`: its song, and the version or the button below them.
+priv fn App.row_at(s: App, spot: Spot) -> Option<(str, str)> {
     let ix: u64 = match spot {
-        .Song { ix } | .SongFormat { ix } | .SongLink { ix } => ix,
+        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongFormat { ix } | .SongLink { ix } | .SongAdd { ix } => ix,
         _ => return .None,
     }
-    let places = s.shown_songs()
+    let places = s.shown_rows()
     if ix >= places.len() { return .None }
-    .Some(s.bands[places[ix].band].songs[places[ix].song].folder.clone())
+    .Some(s.row_name(places[ix]))
 }
 
-// Where the row of `song` is now, in the column of `spot`. A row that left the list passes the
-// keyboard to the filter that hid it, and never to another song.
-priv fn App.spot_after(s: App, spot: Spot, song: str) -> Spot {
-    let places = s.shown_songs()
-    for ix in 0..places.len() {
-        if s.bands[places[ix].band].songs[places[ix].song].folder == song {
-            return s.same_column_as(spot, places, ix)
-        }
-    }
+// Where `row` is now, in the column of `spot`. A row that left the list passes the keyboard to
+// the filter that hid it, and never to another song.
+priv fn App.spot_after(s: App, spot: Spot, row: (str, str)) -> Spot {
+    if s.row_of(row) is .Some(ix) { return s.same_column_as(spot, s.shown_rows(), ix) }
     if s.filter.missing { .Missing } else { .Search }
 }
 
 /// The sound of the song is in the label now, and its download is over.
 pub fn App.downloaded(mut s: App, song: str, about: library.About) {
     // The rows count from the top: the keyboard is put back on the song it was on.
-    let held = s.song_at(s.focus)
-    let back = s.song_at(s.back)
+    let held = s.row_at(s.focus)
+    let back = s.row_at(s.back)
     // Told only to somebody who asked for it, and only if what was asked for is there now: a sound
     // that waits because another version was chosen meanwhile is not.
     let wanted: library.SoundFormat = if s.asked_format(song) is .Mp3 { .Mp3 } else { .Wav }
-    let asked = s.load_of(song) is .Some(.Running { percent: _ }) && about.formats.contains(wanted)
+    // For another version `about` is not the one that got the file, and it came all the same.
+    let asked = s.load_of(song) is .Some(.Running { percent: _ }) && (about.formats.contains(wanted) || !s.target_of(song).is_empty())
     s.loads.retain(|load| load.song != song)
     s.take_about(song, about, held, back)
     if asked && s.has_song(song) { let _ = s.notify(.Ok, s.language.fill(.SongDownloaded, "title", s.song_title_of(song))) }
@@ -163,24 +173,48 @@ pub fn App.downloaded(mut s: App, song: str, about: library.About) {
 
 /// A file of the song is in the label now, and the download that was asked for goes on.
 pub fn App.sound_arrived(mut s: App, song: str, about: library.About) {
-    let held = s.song_at(s.focus)
-    let back = s.song_at(s.back)
+    let held = s.row_at(s.focus)
+    let back = s.row_at(s.back)
     s.take_about(song, about, held, back)
 }
 
-// Takes over how the song is now. `held` and `back` are the songs that the keyboard was on.
-priv fn App.take_about(mut s: App, song: str, about: library.About, held: Option<str>, back: Option<str>) {
+// Takes over how the song is now. `held` and `back` are the rows that the keyboard was on.
+priv fn App.take_about(mut s: App, song: str, about: library.About, held: Option<(str, str)>, back: Option<(str, str)>) {
+    let versions = false
     for b in 0..s.bands.len() {
         for t in 0..s.bands[b].songs.len() {
-            if s.bands[b].songs[t].folder == song { s.bands[b].songs[t].about = about.clone() }
+            if s.bands[b].songs[t].folder != song { continue }
+            s.bands[b].songs[t].about = about.clone()
+            versions = !s.bands[b].songs[t].versions.is_empty()
         }
     }
-    if held is .Some(folder) {
-        let spot = s.spot_after(s.focus, folder)
+    // The sound is with one version, whose row has to show it too.
+    if versions { s.jobs.push(.Relist { folder: s.folder.clone(), song: song.clone() }) }
+    s.keep_rows(held, back)
+    // A reading that is on its way was begun without this file.
+    if s.reads > 0 { s.read_again() }
+}
+
+// Puts the keyboard, and where it goes back to, on the rows they were on.
+priv fn App.keep_rows(mut s: App, held: Option<(str, str)>, back: Option<(str, str)>) {
+    if held is .Some(row) {
+        let spot = s.spot_after(s.focus, row)
         if spot != s.focus { s.go_to(spot) }
     }
-    if back is .Some(folder) { s.back = s.spot_after(s.back, folder) }
-    // A reading that is on its way was begun without this file.
+    if back is .Some(row) { s.back = s.spot_after(s.back, row) }
+}
+
+/// Takes over a song as it is read now, after its versions changed.
+pub fn App.song_changed(mut s: App, move song: ListedSong) {
+    let held = s.row_at(s.focus)
+    let back = s.row_at(s.back)
+    for b in 0..s.bands.len() {
+        for t in 0..s.bands[b].songs.len() {
+            if s.bands[b].songs[t].folder == song.folder { s.bands[b].songs[t] = song.clone() }
+        }
+    }
+    s.keep_rows(held, back)
+    // A reading that is on its way was begun before this change.
     if s.reads > 0 { s.read_again() }
 }
 
@@ -237,7 +271,7 @@ priv fn App.ask_anew(mut s: App, agreed: str) {
             .Failed { problem: _ } => (),
         }
     }
-    for song in waiting { s.send_download(song, s.asked_format(song), false, "") }
+    for song in waiting { s.send_download(song, s.target_of(song), s.asked_format(song), false, "") }
 }
 
 /// Closes the question. With `yes` the download goes on and may spend one credit. A yes to a
@@ -247,7 +281,7 @@ pub fn App.answer_question(mut s: App, yes: bool) {
     let question = std.mem.replace(mut s.question, .None)
     if question is .Some(q) {
         if yes {
-            s.send_download(q.song, if q.mp3 { .Mp3 } else { .Wav }, true, q.version.clone())
+            s.send_download(q.song, s.target_of(q.song), if q.mp3 { .Mp3 } else { .Wav }, true, q.version.clone())
             s.ask_anew(q.song)
         } else { s.loads.retain(|load| load.song != q.song) }
     }

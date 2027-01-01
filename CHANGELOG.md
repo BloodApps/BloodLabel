@@ -16,6 +16,7 @@
 
 ### Added
 
+- A song with several versions opens and shuts in the list. Each version has its own letter, colour, source and day, plays its own file and can be kept, deleted and brought back. "Add a version" adds your own files to a song.
 - A website for BloodLabel in English and German says what the app is, how far it is and how to build it.
 - The genre of a band can be any text, with the old genres as suggestions. A band also has a main style that new songs start with. "Suggest one" lets Claude or a local model write it. With Claude it asks first, because that costs money.
 - The roster can be searched by name, genre, words, voice, writing rules or a member. A page of a band or solo artist shows its bio, voice and writing rules, and has Edit, Copy and Drop. A copy keeps the words, members, colours and picture, without the songs.

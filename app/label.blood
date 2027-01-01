@@ -72,6 +72,14 @@ pub enum Job {
     LookInto { paths: Vec<str> },
     /// Create these songs in the label in `folder`.
     AddSongs { folder: str, songs: Vec<NewSong> },
+    /// Add each of these files as a further version of the song in the folder `song`.
+    AddVersions { folder: str, song: str, paths: Vec<str> },
+    /// Make the version `version` of the song the one to keep, or with `keep` false none.
+    KeepVersion { folder: str, song: str, version: str, keep: bool },
+    /// Move one version of the song to the trash.
+    DeleteVersion { folder: str, song: str, version: str },
+    /// Read one song again, after one of its versions got its sound.
+    Relist { folder: str, song: str },
     Quit,
 }
 
@@ -128,6 +136,12 @@ pub enum Answer {
     /// Suno wants a download credit for this song. `left` is how many there are, if Suno says it.
     /// `again`: an earlier yes may have cost one already.
     CreditNeeded { song: str, left: Option<u64>, again: bool, version: str, mp3: bool },
+    /// How the song is now, with its versions.
+    SongChanged { song: ListedSong },
+    /// The version to keep could not be changed, or the song could not be read again.
+    SongNotChanged,
+    /// Files were added as versions of one song. `song` is how it is now, if it can be read.
+    VersionsAdded { song: Option<ListedSong>, added: u64, failed: Vec<Looked> },
     /// The sound of the song is in the label now, and `about` is how the song is.
     Downloaded { song: str, about: library.About },
     /// A file that had been kept is in the label now, and `about` is how the song is. The download
@@ -193,8 +207,39 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Clock, std.sys.Fs, std.s
         .Purge { folder, items } => .Purged { failed: purge_all(folder, items) },
         .LookInto { paths } => look_into_all(paths),
         .AddSongs { folder, songs } => add_all(folder, songs),
+        .AddVersions { folder, song, paths } => add_versions(folder, song, paths),
+        .KeepVersion { folder, song, version, keep } => keep_version(folder, song, version, keep),
+        .DeleteVersion { folder, song, version } => delete_version(folder, song, version),
+        .Relist { folder, song } => relist(folder, song),
         .Quit => .NotSigned,
     }
+}
+
+priv fn relist(label: str, song: str) -> Answer needs { std.sys.Fs } {
+    let .Some((lib, entry)) = find_song(label, song) else { return .SongNotChanged }
+    .SongChanged { song: song_listed(lib, entry) }
+}
+
+priv fn keep_version(label: str, song: str, version: str, keep: bool) -> Answer needs { std.sys.Fs } {
+    let .Some((lib, entry)) = find_song(label, song) else { return .SongNotChanged }
+    try { if keep { lib.choose(mut entry, version, [])? } else { lib.unchoose(mut entry)? } } catch { e => { let _ = e; return .SongNotChanged } }
+    .SongChanged { song: song_listed(lib, entry) }
+}
+
+// Moves one version of the song to the trash. The version to keep is not the one any more then:
+// the song would go on naming it, and show no sound.
+priv fn delete_version(label: str, song: str, version: str) -> Answer needs { std.sys.Fs } {
+    let .Some((lib, entry)) = find_song(label, song) else { return .NotDeleted }
+    let .Ok(found) = try lib.versions(entry) else { return .NotDeleted }
+    for one in found.entries {
+        if one.value.key() != version { continue }
+        let kept = entry.value.chosen_version == .Some(version.clone())
+        if kept { try { lib.unchoose(mut entry)? } catch { e => { let _ = e; return .NotDeleted } } }
+        let deleted: Option<library.Deleted> = try lib.delete_version(one)
+        let .Some(item) = move deleted else { return .NotDeleted }
+        return .Deleted { undo: Undo { item, kind: .Version, folder: song.clone(), name: entry.value.title.clone(), rekeep: if kept { version.clone() } else { "" } } }
+    }
+    .NotDeleted
 }
 
 // Moves the band or the song in the folder `what` to the trash.
@@ -238,6 +283,17 @@ priv fn trash_of(label: str) -> Option<Vec<TrashItem>> needs { std.sys.Fs } {
             let format = if one.about.sound is .Some(sound) && sound.format is .Some(f) { format_name(f) } else { "" }
             out.push(TrashItem { item: one.item.clone(), kind: .Song, name: one.title.clone(), band: artist.value.name.clone(), colour: tint, format, suno: one.about.source == .Some(.Suno) })
         }
+        // Versions that were deleted from a song that is still there.
+        let .Ok(listed_songs) = try lib.songs(artist) else { return .None }
+        for song in listed_songs.entries {
+            let gone: Option<Vec<library.Deleted>> = try lib.deleted_versions(song)
+            let .Some(versions) = move gone else { return .None }
+            for item in versions {
+                // Suno keeps its own copy of what came from there.
+                let suno = !item.name.starts_with("file-") && !item.name.starts_with("fl-")
+                out.push(TrashItem { item: item.clone(), kind: .Version, name: song.value.title.clone(), band: artist.value.name.clone(), colour: tint, suno })
+            }
+        }
     }
     .Some(out)
 }
@@ -278,6 +334,26 @@ priv fn read(lib: library.Library) -> Answer needs { std.sys.Fs } {
     .Bands { bands, unreadable: found.problems.len(), songs }
 }
 
+/// What the lists show of `song`, with its versions.
+pub fn song_listed(lib: library.Library, song: library.Entry<library.Song>) -> ListedSong needs { std.sys.Fs } {
+    let versions: Vec<ListedVersion> = []
+    // A song whose versions cannot be read is still listed, without them.
+    let listing: Option<library.Listing<library.Version>> = try lib.versions(song)
+    if listing is .Some(found) {
+        for version in found.entries {
+            versions.push(ListedVersion { id: version.value.key(), about: lib.version_about(song, version.value), made_at: version.value.made_at.clone() })
+        }
+    }
+    ListedSong {
+        folder: song.folder()
+        title: song.value.title.clone()
+        state: song.value.state
+        about: lib.about(song)
+        versions: move versions
+        kept: song.value.chosen_version.clone() ?? ""
+    }
+}
+
 // The band, and how many of its songs cannot be read.
 priv fn band_of(lib: library.Library, entry: library.Entry<library.Artist>) -> (Band, u64) needs { std.sys.Fs } {
     let a = entry.value
@@ -286,7 +362,7 @@ priv fn band_of(lib: library.Library, entry: library.Entry<library.Artist>) -> (
     match try lib.songs(entry) {
         .Ok(found) => {
             for song in found.entries {
-                songs.push(ListedSong { folder: song.folder(), title: song.value.title.clone(), state: song.value.state, about: lib.about(song) })
+                songs.push(song_listed(lib, song))
             }
             damaged = found.problems.len()
         }

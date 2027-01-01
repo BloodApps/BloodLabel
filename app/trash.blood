@@ -6,7 +6,7 @@ namespace app
 
 /// What something in the trash is.
 @derive(Copy, Eq, Show)
-pub enum TrashKind { Band, Song }
+pub enum TrashKind { Band, Song, Version }
 
 /// One thing in the trash, as its page shows it.
 @derive(Eq, Show)
@@ -34,6 +34,8 @@ pub struct Undo {
     /// The folder it was in, so that the keyboard can go back to it.
     pub folder: str,
     pub name: str,
+    /// The id of a version that was the one to keep, so that it is that again. "" else.
+    pub rekeep: str = "",
 }
 
 /// How long a message with "Undo" stays.
@@ -43,9 +45,7 @@ pub const UNDO_MS: u64 = 10_000
 pub fn App.delete_song(mut s: App, folder: str) {
     // While another folder opens, the job would look into the old one.
     if s.switching > 0 { return }
-    let at = s.shown_songs()
-    let ix: u64 = 0
-    for i in 0..at.len() { if s.bands[at[i].band].songs[at[i].song].folder == folder { ix = i } }
+    let ix = s.row_of((folder.clone(), "")) ?? 0
     let found = false
     for b in 0..s.bands.len() {
         let kept: Vec<ListedSong> = []
@@ -57,7 +57,7 @@ pub fn App.delete_song(mut s: App, folder: str) {
     s.tidy_loads()
     s.jobs.push(.DeleteSong { folder: s.folder.clone(), song: folder.clone() })
     // The next row, else the one before, else what adds songs.
-    let left = s.shown_songs().len()
+    let left = s.shown_rows().len()
     if left > 0 { s.go_to(.SongBin { ix: std.num.min(ix, left - 1) }) }
     else if s.page is .Songs { s.go_to(if s.has(.AddFiles) && s.filter.is_on() == false { .AddFiles } else { .AllSongs }) }
     else { s.go_to(if s.is_phone() { .Back } else { .Roster }) }
@@ -86,7 +86,11 @@ pub fn App.drop_band(mut s: App) {
 
 /// The message after something went to the trash, with its "Undo".
 pub fn App.deleted(mut s: App, undo: Undo) {
-    let text = if undo.kind is .Song { s.language.fill(.SongInTrash, "title", s.song_title(undo.name)) } else { s.language.fill(.BandInTrash, "band", undo.name) }
+    let text = match undo.kind {
+        .Song => s.language.fill(.SongInTrash, "title", s.song_title(undo.name)),
+        .Version => s.language.fill(.VersionInTrash, "title", s.song_title(undo.name)),
+        .Band => s.language.fill(.BandInTrash, "band", undo.name),
+    }
     // Two songs can have the same title, and each keeps its own "Undo".
     s.notes.retain(|n| n.text != text)
     let id = s.notify(.Ok, text)
@@ -105,6 +109,8 @@ pub fn App.undo_delete(mut s: App, id: u64) {
     s.hide_note(id)
     s.find = .Some(undo.folder.clone())
     s.jobs.push(.Restore { folder: s.folder.clone(), item: undo.item.clone(), name: undo.name.clone() })
+    // Jobs run one after another, so the version is back by then.
+    if !undo.rekeep.is_empty() { s.jobs.push(.KeepVersion { folder: s.folder.clone(), song: undo.folder.clone(), version: undo.rekeep.clone(), keep: true }) }
 }
 
 /// Shows the trash and reads it.
@@ -202,7 +208,8 @@ pub fn App.restored(mut s: App, ok: bool, name: str) {
 /// Puts the keyboard on what came back with "Undo", once the label was read with it.
 pub fn App.go_to_found(mut s: App) {
     let .Some(folder) = s.find.clone() else { return }
-    let places = s.shown_songs()
+    // The row of the song comes before those of its versions.
+    let places = s.shown_rows()
     for ix in 0..places.len() {
         if s.bands[places[ix].band].songs[places[ix].song].folder == folder { s.find = .None; s.go_to(.SongBin { ix }); return }
     }
@@ -220,6 +227,7 @@ pub fn App.trash_line(s: App, one: TrashItem) -> str {
     match one.kind {
         .Band => s.language.count(.TrashBandOne, .TrashBandMany, one.songs),
         .Song => "${one.band} · ${if one.format.is_empty() { s.say(.TrashSong) } else { one.format.clone() }}",
+        .Version => one.band.clone(),
     }
 }
 
@@ -228,16 +236,25 @@ pub fn App.purge_words(s: App) -> (str, str) {
     if s.dialog is .Some(.EmptyTrash) {
         let bands: u64 = 0
         let songs: u64 = 0
-        for one in s.doomed { if one.kind is .Band { bands += 1 } else { songs += 1 } }
-        let what = if bands == 0 { s.language.count(.SongOne, .SongMany, songs) }
-            else if songs == 0 { s.language.count(.BandOne, .BandMany, bands) }
-            else { s.language.fill(.BothOf, "a", s.language.count(.BandOne, .BandMany, bands)).replace("{b}", s.language.count(.SongOne, .SongMany, songs)) }
+        let versions: u64 = 0
+        for one in s.doomed {
+            match one.kind { .Band => bands += 1, .Song => songs += 1, .Version => versions += 1 }
+        }
+        let parts: Vec<str> = []
+        if bands > 0 { parts.push(s.language.count(.BandOne, .BandMany, bands)) }
+        if songs > 0 { parts.push(s.language.count(.SongOne, .SongMany, songs)) }
+        if versions > 0 { parts.push(s.language.count(.VersionOne, .VersionMany, versions)) }
+        let what = ""
+        for part in parts {
+            what = if what.is_empty() { part.clone() } else { s.language.fill(.BothOf, "a", what).replace("{b}", part) }
+        }
         return (s.say(.EmptyTitleAsk), s.language.fill(if s.on_a_phone() { Text.on_phone(.EmptyAskLine) } else { .EmptyAskLine }, "what", what))
     }
     if s.doomed.is_empty() { return ("", "") }
     let one = s.doomed[0]
-    let name = if one.kind is .Song { s.song_title(one.name) } else { one.name.clone() }
-    let title = s.language.fill(if one.kind is .Song { .PurgeSongTitle } else { .PurgeBandTitle }, "name", name)
+    let name = if one.kind is .Band { one.name.clone() } else { s.song_title(one.name) }
+    let question: Text = match one.kind { .Song => .PurgeSongTitle, .Version => .PurgeVersionTitle, .Band => .PurgeBandTitle }
+    let title = s.language.fill(question, "name", name)
     let line: Text = if one.kind is .Band { .PurgeBandLine } else if one.suno { .PurgeSunoLine } else { .PurgeSongLine }
     (title, s.say(line))
 }
@@ -254,9 +271,9 @@ pub fn trash_page(mut v: ui.View<Msg>, s: App, wide: f32) {
         if s.trash_read { write(mut v, s, "empty", s.say(.TrashIsEmpty), .Text, l.p.quiet) }
         return
     }
-    for (kind, heading) in [(TrashKind.Band, Text.Bands), (.Song, .Songs)] {
+    for (kind, heading) in [(TrashKind.Band, Text.Bands), (.Song, .Songs), (.Version, .VersionsHeading)] {
         if !s.trash.any(|t| t.kind == kind) { continue }
-        let key = if kind is .Band { "bands" } else { "songs" }
+        let key = match kind { .Band => "bands", .Song => "songs", .Version => "versions" }
         v.col(key, ui.Box { gap: l.d.space.s.to_f32() }) { mut v =>
             write(mut v, s, "heading", s.say(heading), .Title, l.p.text)
             v.describe_heading()
@@ -272,7 +289,11 @@ priv fn trash_row(mut v: ui.View<Msg>, s: App, ix: u64, wide: f32) {
     let l = s.look
     let one = s.trash[ix]
     let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
-    let name = if one.kind is .Song { s.song_title(one.name) } else { one.name.clone() }
+    let name = match one.kind {
+        .Band => one.name.clone(),
+        .Song => s.song_title(one.name),
+        .Version => s.language.fill(.VersionOf, "title", s.song_title(one.name)),
+    }
     let restore = button_wide(mut v, s, s.say(.Restore))
     let purge = button_wide(mut v, s, s.say(.DeleteForGood))
     let inside = wide - m * 2.0 - l.d.line_width.to_f32() * 2.0
@@ -303,7 +324,7 @@ priv fn trash_row(mut v: ui.View<Msg>, s: App, ix: u64, wide: f32) {
 }
 
 // A button of a row, whose name for a screen reader says which row it belongs to.
-priv fn named_button(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, text: str, name: str, wide: f32) {
+pub fn named_button(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, text: str, name: str, wide: f32) {
     let l = s.look
     let b = Shape { w: .Fixed(wide), h: l.d.control_height.to_f32(), fill: .Some(l.p.panel), hover: .Some(l.p.raised), edge: .Some(l.p.quiet), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text }
     press_box(mut v, s, spot, key, name, "", b) { mut v => write(mut v, s, "text", text, .Label, l.p.text) }

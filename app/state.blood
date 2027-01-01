@@ -203,6 +203,8 @@ pub enum Msg {
     RosterFilter { action: controls.FilterAction },
     /// A button of the row of a song.
     Row { folder: str, action: controls.RowAction },
+    /// A button of the row of one version of a song.
+    VersionRow { folder: str, version: str, action: controls.RowAction },
     /// The choice between WAV and MP3 of a song.
     Formats { action: controls.ChoiceAction },
     /// Typing the title of a file that is added, and the menu of its band.
@@ -289,6 +291,12 @@ pub struct App {
     /// The song whose choice of a format is open, by its folder, and where its button is.
     pub format_menu: Option<str> = .None
     pub format_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    /// The version whose row that choice belongs to, empty for the row of the song.
+    pub format_target: str = ""
+    /// The songs whose versions show, by their folders.
+    pub unfolded: Vec<str> = []
+    /// The folder of the song that the file dialog is open for, to add a version to it.
+    pub adding_version: Option<str> = .None
     pub dialog: Option<Dialog> = .None
     /// The menu with the bands is open.
     pub menu: bool = false
@@ -883,6 +891,12 @@ pub fn App.answer(mut s: App, move a: Answer) {
             if s.page is .Trash { s.read_trash() }
         }
         .Added { added, failed } => s.songs_added(added, move failed),
+        .SongChanged { song } => s.song_changed(move song),
+        .SongNotChanged => {
+            let _ = s.notify(.Warn, s.say(.VersionNotChanged))
+            s.read_again()
+        }
+        .VersionsAdded { song, added, failed } => s.versions_added(move song, added, move failed),
         .Downloading { song, percent } => s.download_moved(song, percent),
         .CreditNeeded { song, left, again, version, mp3 } => s.credit_needed(song, version, .Asks { left, again, mp3 }),
         .Downloaded { song, about } => s.downloaded(song, about),
@@ -1069,9 +1083,9 @@ fn App.take_picked(mut s: App, move picked: Picked) {
         .Folder { path } => s.take_folder(move path),
         .Files { paths, left_out } => {
             if left_out > 0 { let _ = s.notify(.Warn, s.language.fill(.NamesLeftOut, "n", "$left_out")) }
-            s.take_files(move paths)
+            if s.adding_version is .None { s.take_files(move paths) } else { s.take_version_files(move paths) }
         }
-        .Nothing => (),
+        .Nothing => s.adding_version = .None,
         .NoFileDialog => {
             s.path = ui.TextField {}
             s.path_wrong = false
@@ -1139,7 +1153,10 @@ priv fn App.done(mut s: App) {
         .Some(.DropBand) => s.drop_band(),
         .Some(.Purge) | .Some(.EmptyTrash) => s.purge(),
         .Some(.FilePath) => match typed_folder(s.path.value, s.home) {
-            .Some(file) => { s.close_dialog(); s.take_files([file]) }
+            .Some(file) => {
+                s.close_dialog()
+                if s.adding_version is .None { s.take_files([file]) } else { s.take_version_files([file]) }
+            }
             .None => { s.path_wrong = true; s.go_to(.Path) }
         },
         _ => (),
@@ -1159,7 +1176,10 @@ priv fn App.cancel(mut s: App) {
         .Some(.FolderPath) | .Some(.FolderAsk) | .Some(.FolderCreate) => s.close_dialog(),
         .Some(.Credit) => s.answer_question(false),
         .Some(.AddSongs) => s.stop_adding(),
-        .Some(.FilePath) | .Some(.DropBand) => s.close_dialog(),
+        .Some(.FilePath) | .Some(.DropBand) => {
+            s.adding_version = .None
+            s.close_dialog()
+        }
         .Some(.Purge) | .Some(.EmptyTrash) => { s.doomed = []; s.close_dialog() }
         _ => (),
     }
@@ -1176,6 +1196,7 @@ priv fn App.act(mut s: App, spot: Spot) {
             if s.page is .Trash { s.show(.Settings); s.go_to(.Trash) } else { s.go_home() }
         },
         .Trash => if !s.setup && s.dialog is .None { s.show_trash() },
+        .SongAdd { ix } => if s.dialog is .None { s.add_version(ix) },
         .DropBand => s.ask_drop(),
         .TrashRestore { ix } => if s.dialog is .None { s.restore(ix) },
         .TrashPurge { ix } => s.ask_purge(.Some(ix)),
@@ -1368,6 +1389,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SongTitle { ix, change } => s.type_title(ix, move change),
         .BandMenu { action } => s.take_band_menu(action),
         .Row { folder, action } => s.take_row(folder, action),
+        .VersionRow { folder, version, action } => s.take_version_row(folder, version, action),
         .Here { part: _ } => (),
     }
     move cmds
@@ -1385,7 +1407,7 @@ priv fn App.drop_menu(mut s: App) {
 priv fn App.leave_gone_stops(mut s: App) {
     if s.focus is .Format { ix: _ } && s.question is .Some(q) && !s.asks_format(q.song) { s.go_to(.Cancel) }
     if s.focus is .SongFormat { ix } {
-        let places = s.shown_songs()
+        let places = s.shown_rows()
         if !(ix < places.len() && s.has_format(places[ix])) { s.go_to(.Song { ix }) }
     }
 }
@@ -1403,7 +1425,7 @@ pub fn App.forget_gone_band(mut s: App) {
 priv fn App.turn_songs(mut s: App, up: bool) -> bool {
     if s.dialog is .Some(_) { return false }
     let .Some(at) = s.focused_row() else { return false }
-    let places = s.shown_songs()
+    let places = s.shown_rows()
     if at >= places.len() { return false }
     let step = controls.MEDIA_ROW_HEIGHT
     let by = std.num.max((s.page_high / step).to_u64(), 2) - 1
@@ -1517,7 +1539,8 @@ priv fn App.take_row(mut s: App, folder: str, action: controls.RowAction) {
         }
         // The ring of a download that runs: there is nothing to do.
         .Wait => (),
-        // Only rows with versions send these, and no row shows versions yet.
-        .Fold | .Keep => (),
+        .Fold => s.fold(folder),
+        // Only the row of a version has this.
+        .Keep => (),
     }
 }

@@ -264,7 +264,19 @@ The button at the start of a row says what can be done with the sound:
 - **A file that came but cannot be saved** is kept beside the song and saved at the next try, without asking Suno again. Until the sound is in the label, a version that was added meanwhile is not switched back.
 - **Other reasons for a failed download** have their own line: not signed in, no credit left, not in the plan, Suno busy, the song is not at Suno, the file cannot be saved, and "Try again" for the rest.
 - **A sound that was deleted by hand** is noticed when All songs is opened, at the next start, or when playing it fails. Then the row offers the download again.
-- **Keyboard:** the list has four Tab stops in the row that has the keyboard: its button, its format (if that is a button), its link and its bin. Up and Down stay in the same column, past rows that have nothing there. The menu of formats starts on the format in use, Up and Down move in it, and Escape closes it. When the row with the keyboard leaves the list, for example with "Sound missing" on and its download done, the keyboard goes to that switch and not to the next song.
+- **Keyboard:** the list has the Tab stops of the row that has the keyboard: its button, the fold or the keeping of a version (below), its format (if that is a button), its link and its bin. Up and Down stay in the same column, past rows that have nothing there. The menu of formats starts on the format in use, Up and Down move in it, and Escape closes it. When the row with the keyboard leaves the list, for example with "Sound missing" on and its download done, the keyboard goes to that switch and not to the next song.
+
+### Versions of a song
+
+A song can have several versions, for example the two that Suno makes from one prompt. They share the title; they are told apart by their letter, the colour of their mark and the second line, never by the title. Every version has its own id and its own files (`docs/library.md`). The rows are BloodTheme's.
+
+- **Fold:** a song with two or more versions has a button with their number, which opens and shuts them: "Show versions" / "Versionen zeigen", "Hide versions" / "Versionen ausblenden". Which songs are open is not saved. A song with one version looks as before. The count of songs does not count versions.
+- **Row of a version:** indented under its song, with the letter A, B, C … (after Z: AA, AB …) in one of four colours, in the order the versions were made. The second line is "{source} · {day}", the day as `2027-01-01`, in German `01.01.2027`. Format, length, size, link, play, download and the bin work as in the row of a song, for this version alone.
+- **Keep:** one version can be kept, "Keep this version" / "Diese Version behalten". Its sound is then the sound of the song; pressing it again takes that back, and the newest version stands for the song again. A download never changes which version is kept.
+- **Bin:** the bin of a version moves only this version to the trash, with Undo. A kept version that comes back by Undo is kept again. The trash has a section "Versions" / "Versionen", which says the song of each.
+- **Add a version** / "Version hinzufügen": the button below the versions opens the file dialog. Each file becomes a version of this song, at most 100 at a time. A file that a song of the label holds already is named with the reason.
+- **One download at a time** for each song: pressing download on another of its rows says to wait.
+- **Keyboard:** the fold and the button that keeps a version are Tab stops of their row, between its button and its format. "Add a version" is a row of its own for Up and Down.
 
 ### What a screen reader is told
 
@@ -277,6 +289,7 @@ Told without moving the keyboard: every message at the bottom of the window, the
 Files come in with "Add files" or by dropping them onto the window (#114). Nothing goes to the internet, and the originals stay as they are.
 
 - **While files are dragged over the window:** the page is darkened, with a dashed edge in `text`, "Drop here" / "Hier ablegen" and "BloodLabel copies the files. The originals stay where they are, and nothing goes to the internet." / "BloodLabel kopiert die Dateien. Die Originale bleiben, wo sie sind, und nichts geht ins Internet."
+- **Versions of a song** are added below its versions (see Versions of a song), without this dialog.
 - **Dropped files** go the same way as chosen ones. While a dialog is open, nothing is darkened, and a drop says to close the dialog first. On Linux only: `ui` has no dropped files, so our patch adds them on Wayland and X11 (`ui-patch/files/linux/br_drop.h`), and `app/drop.c` hands them to the app.
 - **Dialog** (700 wide) "Add songs" / "Songs hinzufügen", "Check the title, the band and what the song was made with." / "Prüf Titel, Band und womit der Song gemacht ist." Per file: a title field (from the file, if it has one), format, length and size below it, menus "Band" and "Made with" / "Gemacht mit" ("Own file" / "Eigene Datei" preselected, or "FL Studio"), and a button that leaves the file out. [Cancel] [Add {n} songs] / [Abbrechen] [{n} Songs hinzufügen].
 - **A file that cannot be added** is named in the dialog with the reason, edge `bad`, for example "{file} is not added: the app cannot play this kind of file. Use WAV, MP3, FLAC, AIFF, OGG or Opus." The other reasons: damaged, over 256 MB (MP3: 64 MB), over 20 minutes, not readable, not written, and a sound that a song of the label holds already.
@@ -289,7 +302,7 @@ Nothing is deleted at Suno, and nothing leaves the label folder until the user d
 
 - **Song:** the bin at the end of its row, on All songs and on the page of its band. No question: the song goes to the trash and a message says "“{title}” is in the trash." / "«{title}» liegt im Papierkorb.", with [Undo] / [Rückgängig]. The message stays 10 seconds, and as long as the keyboard is on Undo. A song that plays stops. The keyboard goes to the bin of the next row, else of the one before, else to "Add files".
 - **Band:** "Drop band" / "Entlassen" on its page, beside the header. It asks first, with the number of songs, and the keyboard starts on "Keep band". Then the roster shows, with the same message and Undo.
-- **Trash:** below the bands in the side bar, above Settings. A narrow window has a bin in the top bar, a phone a card in Settings and an arrow back. Sections "Bands" and "Songs", newest first. A band says how many songs are inside, a song its band. Each row has [Restore] / [Wiederherstellen] and [Delete for good] / [Endgültig löschen]; "Empty trash" / "Papierkorb leeren" is in the header, on a phone below the list.
+- **Trash:** below the bands in the side bar, above Settings. A narrow window has a bin in the top bar, a phone a card in Settings and an arrow back. Sections "Bands", "Songs" and "Versions", newest first. A band says how many songs are inside, a song its band, a version its song. Each row has [Restore] / [Wiederherstellen] and [Delete for good] / [Endgültig löschen]; "Empty trash" / "Papierkorb leeren" is in the header, on a phone below the list.
 - **For good:** both ways ask first, say what is removed (for a Suno song, that it stays at Suno) and that it cannot be undone. The keyboard starts on Cancel.
 - **Undo and Restore** never bring back something else: if the trash holds a newer folder under the same name, nothing is moved and a message says so.
 - **After Restore or Delete for good** the keyboard stays at the same place in the list, else goes to the row before, else back to where the trash is reached from.
