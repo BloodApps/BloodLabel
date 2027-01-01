@@ -154,6 +154,8 @@ pub fn App.sent(mut s: App, song: str, move problem: Option<OrderProblem>, kept:
     // What is known of the song is from before the order, until the label is read again.
     if s.sending.contains(song) { s.answered.push(song.clone()) }
     s.note_order_problem(song, problem.clone())
+    // The order may have cost credits, and the settings show how many are left.
+    if s.page is .Settings { s.ask_credits() }
     match problem {
         .None => (),
         .Some(p) => {

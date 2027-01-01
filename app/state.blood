@@ -429,6 +429,10 @@ pub struct App {
     pub forgetting: bool = false
     /// What Suno last said.
     pub suno: suno.State = .SignedOut { keyring: .None }
+    /// The credits that are left at Suno, as far as it said so since the settings were opened.
+    pub credits: Option<u64> = .None
+    /// The number of the last `SunoJob.Credits`. An answer with another number is out of date.
+    pub credit_asks: u64 = 0
     /// A sign-in was asked for and has not ended.
     pub signing: bool = false
     /// The dialog of the system for a folder or for files is open.
@@ -755,6 +759,7 @@ pub fn App.show(mut s: App, move page: Page) {
     s.tongues = false
     s.open_filter = .None
     s.page = move page
+    if s.page is .Settings { s.ask_credits() }
     if s.open_band() is .Some(ix) { s.last_band = ix }
 }
 
@@ -1034,6 +1039,8 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .Drive { answer } => s.take_drive(move answer),
         .Suno { state } => {
             if state is .SignedOut { keyring: .Some(.Locked) } { let _ = s.notify(.Warn, s.say(.KeyringLocked)) }
+            // A sign-in that waited already when this window opened.
+            if state is .SigningIn { url: _, opened: _ } { s.signing = true }
             s.take_suno(move state)
         }
         .SignInEnded { state, problem } => {
@@ -1046,10 +1053,13 @@ pub fn App.answer(mut s: App, move a: Answer) {
                     .Other => .SignInFailed,
                 }
                 let _ = s.notify(.Bad, s.say(text))
+            } else if !(state is .SignedIn { kept: _ }) {
+                let _ = s.notify(.Ok, s.say(.SignInCancelled))
             }
             if state is .SignedIn { kept: .Memory { why: _ } } { let _ = s.notify(.Warn, s.say(.KeyringMemory)) }
             if state is .SignedOut { keyring: .Some(.Locked) } { let _ = s.notify(.Warn, s.say(.KeyringLocked)) }
             s.take_suno(move state)
+            if s.setup || s.page is .Settings { s.ask_credits() }
         }
         .SignedOut { state, stuck, unconfirmed } => {
             if unconfirmed { let _ = s.notify(.Warn, s.say(.SignOutUnconfirmed)) }
@@ -1077,6 +1087,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.read_again()
         }
         .VersionsAdded { song, added, failed } => s.versions_added(move song, added, move failed),
+        .Credits { number, left } => if number == s.credit_asks { s.credits = left },
         .LookedUp { number, found } => s.looked_up(number, move found),
         .LinksAdded { song, added, problem } => s.links_added(move song, added, move problem),
         .Downloading { song, percent } => s.download_moved(song, percent),
@@ -1190,10 +1201,27 @@ pub fn App.answer(mut s: App, move a: Answer) {
 priv fn App.take_suno(mut s: App, move state: suno.State) {
     let was_in = s.suno is .SignedIn { kept: _ }
     s.suno = move state
-    // A new sign-in: ask again about every song that Suno still makes.
-    if !was_in && s.suno is .SignedIn { kept: _ } { s.waited = []; s.order_problems = []; s.follow_all() }
+    if s.suno is .SignedIn { kept: _ } {
+        // A new sign-in: ask again about every song that Suno still makes.
+        if !was_in { s.waited = []; s.order_problems = []; s.follow_all() }
+        if !was_in && !s.setup && s.page is .Settings { s.ask_credits() }
+    } else {
+        // An answer that is still on its way is about the account from before.
+        s.credits = .None
+        s.credit_asks += 1
+    }
     if s.focus == .CopyAddress && s.address() is .None { s.go_to(.Suno) }
     if s.setup && s.focus == .Suno && s.suno is .SignedIn { kept: _ } { s.go_to(.Choice { ix: 0 }) }
+}
+
+/// Asks Suno how many credits are left. Not at the start of the app: Suno hears of it only when the
+/// user opens the settings, has just signed in, or an order ends while the settings are open.
+pub fn App.ask_credits(mut s: App) {
+    if !(s.suno is .SignedIn { kept: _ }) { return }
+    // One question is enough, and an older one would get an answer that nobody takes.
+    s.suno_jobs.retain { job => !(job is .Credits { number: _ }) }
+    s.credit_asks += 1
+    s.suno_jobs.push(.Credits { number: s.credit_asks })
 }
 
 /// Takes over what the player does. Says whether the player bar looks different.

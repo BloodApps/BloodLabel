@@ -87,7 +87,11 @@ pub fn download_work(jobs: std.sync.Channel<DownloadJob>, answers: std.sync.Chan
                 let signed_out = answer is .DownloadFailed { song: _, problem: .SignedOut }
                 let _ = answers.try_send(move answer)
                 // Suno may have ended the sign-in: the settings show what is so now.
-                if signed_out { let _ = answers.try_send(.Suno { state: suno.Suno.state() }) }
+                if signed_out {
+                    let now = suno.Suno.state()
+                    // While a sign-in waits, its own task says so, in the right order with its end.
+                    if now is .SignedOut { keyring: _ } { let _ = answers.try_send(.Suno { state: now.clone() }) }
+                }
             }
         }
     }
