@@ -95,6 +95,9 @@ clean
 printf 'RIFF....WAVEfmt ' >"$tmp/tree/usr/lib/bloodlabel/fonts/Song.ttf"
 expect fail "a song named like a font"
 clean
+echo "a list of songs" >"$tmp/tree/usr/lib/bloodlabel/fonts/Songs-OFL.txt"
+expect fail "a list of songs named like a font licence"
+clean
 mkdir -p "$tmp/tree/usr/lib/bloodlabel/Erika Musterfrau"
 expect fail "an empty folder with a name"
 clean

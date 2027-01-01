@@ -7,6 +7,11 @@ namespace app
 /// Everything below, the floating layers too, counts from there.
 pub fn App.above(s: App) -> f32 { s.top_inset + if s.own_frame { controls.WINDOW_BAR_HEIGHT } else { 0.0 } }
 
+/// The size a new window is opened with: the window bar is drawn inside the window, so it comes on
+/// top of `WINDOW`. The scene is opened with the same size, because a desktop that names none of its
+/// own, as Wayland, leaves the scene like that until the window is resized.
+pub fn opening_size() -> ui.Size { ui.Size { w: WINDOW.w, h: WINDOW.h + controls.WINDOW_BAR_HEIGHT } }
+
 /// Whether the name of the app stands in the window bar, above the side bar. On macOS the buttons of
 /// the system are there, so the name stays below them.
 pub fn App.name_in_bar(s: App) -> bool { s.own_frame && !s.system_buttons && s.is_wide() }

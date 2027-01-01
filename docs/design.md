@@ -109,6 +109,7 @@ Sizes are in points. **[app]** applies to all of them, unless a field is named.
 - **Page header:** tag (if any), title, one line in `quiet`, gaps `s`; buttons on the right at the bottom, wrapping below the text if there is no room. Then `m` and a line in `text`.
 - **Roster with bands:** below the header three numbers (`h1`, `accent_text`, a label under each, gaps 40), then "Roster" (`h2`) and a card per band: badge, name (`h3`), genre tag, about text, members, and the button "Open band". The last card adds a band.
 - **Edit band:** a button beside the header of the band page (on a phone below it) opens the form of "Sign a new band", filled in, with "Save". The folder of the band gets the new name, except while one of its songs is in the player, being downloaded or can still be brought back with "Undo". Closing asks first if a change would be lost.
+- **Badge colour:** the last part of both forms of a band: the badge as it will look, BloodTheme's `colour_swatches` with seven colours, and a field for any other one as `#rrggbb`. A second press on the chosen colour takes it off. A colour that is none is not saved. The arrows move among the samples and choose. The first colour in `artist.json` is the one shown and changed, further ones stay.
 - **Band page, line-up:** "Line-up" (`h2`), one line in `quiet`, then cards in the same columns as the roster: `controls.profile_card` with badge, name, role, up to three lines of the story, the voice in `accent_text` and the button "Edit". The last card adds a member.
 - **Add a member:** a dialog (700 wide, on a phone the whole window): name, the role as chips (Vocals preselected), for a singer "Female"/"Male", the tone as chips and a field for the voice, then a field for the story and the card as it will look. Vocals and tone can stay empty. "Edit" opens the same form filled in. Closing asks first if something written would be lost.
 - **Player bar:** BloodTheme's `controls.music_player`, at the commit that `ui.sh` names. It is 72 high, with `line` above, and always there. Idle: one sentence in `side_quiet`. Otherwise: round play or pause button in `accent`, title and band, position, progress, length. The progress follows the theme. It follows `Player.moment` by `State`: `Idle`, `Playing`, `Paused`, `Waiting` (the text "Loading"), `Ended` (play again, position 0), `Failed` (the reason in `bad`). The player's own sentences are English only, so `app` translates them by `Problem` case. Only songs with sound on disk can play. Others open in the browser at Suno and never show a play button. Without a speaker the song waits, and a message says so.
@@ -232,7 +233,7 @@ Changes apply at once, there is no Save button. The groups "Connections" / "Verb
 
 One list of every song, reached from the side bar and the top bar: "All songs" / "Alle Songs" below Label roster, with the number of songs. The row is the same on the page of a band (#9). Row, filter bar and icons that other apps can use come from BloodTheme (#109).
 
-- **Header:** tag "Songs", title "All your songs." / "Alle deine Songs.", one line with the count, and the main button "Add files" / "Dateien hinzufügen". The line reads "{n} songs, {m} with sound on this computer." / "{n} Songs, {m} davon mit Ton auf diesem Computer.", with filters on "{n} of {m} songs" / "{n} von {m} Songs" and the button "Clear filters" / "Filter zurücksetzen".
+- **Header:** tag "Songs", title "All your songs." / "Alle deine Songs.", one line with the count, the main button "Add files" / "Dateien hinzufügen" and beside it "Suno link" / "Suno-Link" (see Links to Suno). The line reads "{n} songs, {m} with sound on this computer." / "{n} Songs, {m} davon mit Ton auf diesem Computer.", with filters on "{n} of {m} songs" / "{n} von {m} Songs" and the button "Clear filters" / "Filter zurücksetzen".
 - **Filters:** a search field "Search title or band" / "Titel oder Band suchen" (230 wide), then menus "Source" / "Herkunft", "Format", "Band" and "Status", each with "All" / "Alle" first, and the chip "Sound missing" / "Ton fehlt". A menu that filters is drawn like a chip that is on and shows the chosen value. All of them work together with the search.
 - **Columns:** button 42, title and "{band} · {status}", source 128 (icon and name), format tag 56, length 64, size 68, link 42, gaps `m`; a column is wider if its text needs it. Length and size are in `code`, right-aligned. Rows are 56 high with `line` between them; the playing one is `raised`. Only the list scrolls; the names of the columns stay above it. Page Up and Page Down move the keyboard by the rows in view.
 - **A row narrower than 860:** the source is its icon only (its name is still read out), and the size is left out.
@@ -243,14 +244,14 @@ The button at the start of a row says what can be done with the sound:
 | Sound | Button | Second line |
 |---|---|---|
 | there | play or pause (`accent` while it is the current song). No download icon | band and status |
-| missing, from Suno | download icon, which opens the choice of WAV or MP3 | band and status |
+| missing, from Suno | link icon, which plays it at Suno, in the browser. The download icon stands in the column of the format | band and status |
 | loading | progress ring, not a button | Preparing the download / Download wird vorbereitet, and once there is a percent: Downloading, {p} % / Wird heruntergeladen, {p} % |
 | download failed | retry icon, edge `bad`, which opens the choice again | Download failed. Check your internet. / Download misslungen. Prüf dein Internet. (in `bad`; another reason gets its own sentence) |
 | missing, not from Suno | a dash, not a button | {band} · No sound file / {band} · Tondatei fehlt |
 
-- **Format and size** show only when the sound is there. An unknown length or size is a dash. A size below ten megabytes has one decimal place: "9.6 MB", in German "9,6 MB".
-- **Tooltips:** the button at the start of a row says what it does and the whole title ("Play: {title}"), which the row may have cut. The link says "Open at Suno" / "Bei Suno öffnen".
-- **WAV or MP3:** the download icon opens a menu under it, "Download WAV" / "WAV herunterladen" and "Download MP3" / "MP3 herunterladen". Once a Suno song has its sound, the format in the row is a button with a small arrow down ("Choose the format" / "Format wählen"). Its menu has both formats, with a check at the one in use; the one that is not there yet is offered as "Download {f}".
+- **Format and size** show only when the sound is there. While it is not, a Suno song has the download button in the place of its format. An unknown length or size is a dash. A size below ten megabytes has one decimal place: "9.6 MB", in German "9,6 MB".
+- **Tooltips:** the button at the start of a row says what it does and the whole title ("Play: {title}"), which the row may have cut. The button of a song that is only at Suno says "Play at Suno" / "Bei Suno abspielen", and the link "Open at Suno" / "Bei Suno öffnen".
+- **WAV or MP3:** the download icon in the column of the format opens a menu under it, "Download WAV" / "WAV herunterladen" and "Download MP3" / "MP3 herunterladen". Once a Suno song has its sound, the format in the row is a button with a small arrow down ("Choose the format" / "Format wählen"). Its menu has both formats, with a check at the one in use; the one that is not there yet is offered as "Download {f}".
   - Choosing a format that is there switches to it at once. Suno is not asked.
   - While the other format comes, the sound that is there stays usable, and the second line says "Preparing {f}" / "{f} wird vorbereitet", then "Downloading {f}, {p} %" / "{f} wird heruntergeladen, {p} %". If it does not come, the second line says why, in `warn`, and the format can be chosen again.
   - Both files stay beside the song, and the chosen one is the song's sound, also after a restart. A song that plays stays the current one when its format changes, and the new format is used from the next start.
@@ -277,9 +278,22 @@ A song can have several versions, for example the two that Suno makes from one p
 - **Play in the row of the song** plays the version that stands for the song. While another version of it is in the player, that button pauses and goes on with that one.
 - **Keep:** one version can be kept, "Keep this version" / "Diese Version behalten". Its sound is then the sound of the song; pressing it again takes that back, and the newest version stands for the song again. A download never changes which version is kept, and keeping one keeps its format.
 - **Bin:** the bin of a version moves only this version to the trash, with Undo. A kept version that comes back by Undo is kept again, unless another one was kept meanwhile. Each deleted version has its own Undo. The trash has a section "Versions" / "Versionen": each row says the song, and its band, source, day, length and size, which tell two versions apart. Deleting one for good removes only its sound.
-- **Add a version** / "Version hinzufügen": the button below the versions opens the file dialog. Each file becomes a version of this song, at most 100 at a time. A file that a song of the label holds already as its own file is named with the reason. One message names up to three refused files and counts the others.
+- **Below the versions:** "Add a version" / "Version hinzufügen" and "Suno link" / "Suno-Link" (see Links to Suno). "Add a version" opens the file dialog. Each file becomes a version of this song, at most 100 at a time. A file that a song of the label holds already as its own file is named with the reason. One message names up to three refused files and counts the others.
 - **One download at a time** for each song: pressing download on another of its rows says to wait.
-- **Keyboard:** the fold and the button that keeps a version are Tab stops of their row, between its button and its format. "Add a version" is a row of its own for Up and Down.
+- **Keyboard:** the fold and the button that keeps a version are Tab stops of their row, between its button and its format. The two buttons below the versions are a row of their own for Up and Down, with a Tab stop each.
+
+### Links to Suno
+
+A song that is made at Suno can be added by its link, without a file. It then plays at Suno until the user downloads it. Suno's embed player is a web page, and the app has no web view, so nothing plays it inside the app.
+
+- **Buttons:** "Suno link" / "Suno-Link" beside "Add files", for a new song, and below the versions of a song, for one more version.
+- **Dialog** (700 wide) "Add a Suno link" / "Suno-Link hinzufügen": a field "Link", and for a new song a field "Title" / "Titel" and the menu "Band". [Cancel] [Add] / [Abbrechen] [Hinzufügen]. Enter in a field adds.
+- **Accepted** are `suno.com/song/`, `/embed/` and the short `/s/` links, alone or in a shared message, at most 10. Two links pasted at once become two versions of one song.
+- **Title:** may stay empty. The app then asks Suno, which needs a sign-in. If Suno does not say it, the dialog asks for one and the keyboard goes to the field.
+- **A song of Suno that the label has already** is not added again. The dialog names the song that has it. For a new song nothing is added then; to an existing song the others are.
+- **A song that plays a file** keeps it: if no version was kept, the one with that file is kept before the link is added, so that the new version without a file does not take its place.
+- **A song of Suno that is in the trash** is not added again. The dialog says so, because the deleted one could not be restored afterwards.
+- **While the label is written,** Cancel waits. While Suno is asked, Cancel closes the dialog and the answer adds nothing.
 
 ### What a screen reader is told
 

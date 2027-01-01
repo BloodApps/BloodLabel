@@ -222,3 +222,16 @@ test "a sign-out that Suno did not confirm is told" {
     s.answer(.SignedOut { state: .SignedOut { keyring: .None }, stuck: false, unconfirmed: true })
     assert s.notes.len() == 1 && s.notes[0].kind is .Warn && s.notes[0].text.contains("Suno did not confirm")
 }
+
+test "a colour that is none is not saved, and one from the file may stay" {
+    let s = label(1)
+    s.open_dialog(.NewBand)
+    s.draft.name.set("Copper Lanterns")
+    s.draft.colour.set("teal")
+    say(mut s, .Press { spot: .Sign })
+    assert s.jobs.is_empty() && s.draft.colour_wrong && s.focus == .ColourName
+    s.draft.colour.set("#5FBF8A")
+    assert s.draft.colour_chip() == .Some(0)
+    say(mut s, .Press { spot: .Sign })
+    assert s.jobs.len() == 1
+}

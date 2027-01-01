@@ -93,7 +93,7 @@ test "a version that is downloaded from its row is the target of the download" {
     let s = versions_label(.English)
     let d = versions_page(mut s)
     d.open_versions(mut s)
-    d.click(mut s, .Song { ix: 2 })
+    d.click(mut s, .SongFormat { ix: 2 })
     assert s.format_menu == .Some(SONG.clone()) && s.format_target == "song-2"
     d.click(mut s, .FormatItem { ix: 0 })
     assert s.suno_jobs == [.Download { job: .Get { label: "/l", song: SONG.clone(), format: .Wav, yes: false, version: "", target: "song-2" } }]
@@ -136,6 +136,9 @@ test "the keyboard reaches the fold, the keeping and the button that adds a vers
     // Tab goes along the row that has the keyboard.
     d.key(mut s, .Tab)
     assert s.focus == .SongKeep { ix: 2 }
+    // It is only at Suno, so its download is next.
+    d.key(mut s, .Tab)
+    assert s.focus == .SongFormat { ix: 2 }
     // A version from Suno has its link there.
     d.key(mut s, .Tab)
     assert s.focus == .SongLink { ix: 2 }

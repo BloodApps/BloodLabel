@@ -297,6 +297,10 @@ pub fn settings_page(mut v: ui.View<Msg>, s: App, wide: f32) {
             divider(mut v, "one", l.d.line_width.to_f32(), l.p.line)
             updates_row(mut v, s, inner)
         }
+        if !s.notices.is_empty() {
+            divider(mut v, "two", l.d.line_width.to_f32(), l.p.line)
+            licences_row(mut v, s, inner)
+        }
     }
 }
 
@@ -313,6 +317,15 @@ priv fn updates_row(mut v: ui.View<Msg>, s: App, wide: f32) {
     } else {
         let reach = update_button_wide(mut v, s)
         row(mut v, s, "updates", s.say(.Updates), line, wide, reach) { mut v => update_button(mut v, s, reach) }
+    }
+}
+
+priv fn licences_row(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let show = s.say(.Show)
+    if s.is_phone() { stacked_row(mut v, s, .Licences, "licences", s.say(.Licences), s.say(.LicencesLine), show, wide) }
+    else {
+        let reach = button_wide(mut v, s, show)
+        row(mut v, s, "licences", s.say(.Licences), s.say(.LicencesLine), wide, reach) { mut v => button(mut v, s, .Licences, "button", show, false) }
     }
 }
 
@@ -617,6 +630,38 @@ pub fn writer_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
         v.col("in", ui.Box { pad: ui.Insets.xy(pad, room) }) { mut v => writers(mut v, s, wide) }
     }
     dialog_buttons(mut v, s, s.say(.Done), pad)
+}
+
+/// The content of the dialog with the licence notices: all lines in a part that scrolls, of which
+/// only those in view are drawn.
+pub fn licences_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let l = s.look
+    let font = l.font(.Time, "")
+    let step = font.line_height
+    let count = s.notices.len()
+    let high = list_high(s, step * count.to_f32())
+    let (from, to) = seen_rows(count, step, high, s.scrolls.dialog)
+    dialog_head(mut v, s, s.say(.Licences), s.say(.LicencesLine), wide, pad)
+    v.scroll("licences", ui.Box { h: .Fixed(high) }) { mut v =>
+        mark(mut v, v.scope_id(), .DialogScroll, "")
+        v.col("in", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+            v.rect("above", ui.Box { h: .Fixed(step * from.to_f32()) })
+            for ix in from..to {
+                let line = s.notices[ix]
+                v.row_ix(ix, ui.Box { h: .Fixed(step) }) { mut v =>
+                    if !line.text.is_empty() {
+                        let _ = write_cut(mut v, "text", line.text, font, if line.head { l.p.text } else { l.p.quiet }, wide)
+                        if line.head { v.describe_heading() }
+                    }
+                }
+            }
+            v.rect("below", ui.Box { h: .Fixed(step * (count - to).to_f32()) })
+        }
+    }
+    v.row("buttons", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        v.spacer("room", .Fill, .Hug)
+        button(mut v, s, .Cancel, "cancel", s.say(.WindowClose), false)
+    }
 }
 
 /// The content of the dialog for the path of a folder, where the system has no dialog for one.
