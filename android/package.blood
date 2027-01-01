@@ -18,7 +18,9 @@ Package {
         symbols: ["blood_android_open", "blood_android_close", "blood_android_event", "blood_android_snapshot", "bloodlabel_android_top"]
         common: Link {
             // Blood's own Android host. build.sh copies it here and applies host.patch.
+            // compat.c is BloodLabel's: what Android 9 lacks.
             c_sources: [
+                "compat.c",
                 "android/host/native_activity.c",
                 "android/host/vulkan_android.c",
                 "android/host/vulkan_text_android.c",

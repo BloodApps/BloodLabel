@@ -29,6 +29,8 @@ git init -q "$out/ui-src"
 )
 cp -R "$out/ui-src/pkg/ui/android" "$ws/build/deps/ui/android"
 rm -rf "$out/ui-src"
+# Its tests, which are not built here, ask for packages of Blood that this workspace does not list.
+sed -i '/^    test_deps: \[/,/^    \]/d' "$ws/build/deps/ui/android/package.blood"
 
 sed -i 's|"build/deps/controls"\]|"build/deps/controls", "build/deps/ui/android", "android"]|' "$ws/workspace.blood"
 grep -q '"build/deps/ui/android", "android"' "$ws/workspace.blood" || { echo "workspace.blood has changed; update android/build.sh" >&2; exit 1; }
