@@ -265,6 +265,8 @@ pub enum Msg {
     Row { folder: str, action: controls.RowAction },
     /// A button of the row of one version of a song.
     VersionRow { folder: str, version: str, action: controls.RowAction },
+    /// A star on the card of a version.
+    MadeRate { ix: u64, stars: u8 },
     /// The choice between WAV and MP3 of a song.
     Formats { action: controls.ChoiceAction },
     /// Typing the title of a file that is added, and the menu of its band.
@@ -1594,6 +1596,11 @@ priv fn App.act(mut s: App, spot: Spot) {
         .LoadVersions => if s.dialog is .None && s.page is .Ordered { band: _, song } { s.load_versions(song.clone()) },
         .MadePlay { ix } => if s.dialog is .None && s.page is .Ordered { band: _, song } { s.take_made_version(ix, if s.plays_made(song, ix) { .Pause } else { .Play }) },
         .MadeKeep { ix } => if s.dialog is .None { s.take_made_version(ix, .Keep) },
+        // A press on the last of the given stars takes the rating away, as with the mouse.
+        .MadeStar { ix, n } => if s.dialog is .None && s.page is .Ordered { band: _, song } {
+            let given = if s.listed_song(song) is .Some(one) && ix < one.versions.len() { one.versions[ix].rating } else { 0 }
+            s.rate_made(ix, if given == n { 0 } else { n })
+        },
         .MadeOpen { ix } => if s.dialog is .None { s.take_made_version(ix, .Open) },
         .LyricsPart { ix } => if s.dialog is .None { s.take_part(ix) },
         .MakingWrite => if s.dialog is .None { s.write_lyrics() },
@@ -1857,6 +1864,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .FeatureTyped { role, change } => s.type_featured(role, move change),
         .Row { folder, action } => s.take_row(folder, action),
         .VersionRow { folder, version, action } => s.take_version_row(folder, version, action),
+        .MadeRate { ix, stars } => s.rate_made(ix, stars),
         .Here { part: _ } => (),
     }
     move cmds
