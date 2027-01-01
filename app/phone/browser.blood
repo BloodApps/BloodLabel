@@ -1,0 +1,8 @@
+namespace app.phone
+
+/// Shows addresses in the browser of the phone: `web.Browser` for Android. It opens only what
+/// `web.parse_address` takes as HTTPS, so no other app can be started with an address of its own
+/// kind, and no file can be shown.
+pub layer Browser: web.Browser needs { Phone } {
+    fn open(url: str) -> bool { (try web.parse_address(url, false)).is_ok() && Phone.open_url(url) }
+}

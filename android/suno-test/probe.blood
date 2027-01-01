@@ -1,0 +1,250 @@
+// What the test on a phone does. It needs Android, so it runs outside `blood test`:
+// android/suno-test/run.sh starts the app once for each step and reads the lines that it logs. No
+// line holds an address, a code or a token, and the fake Suno makes only invented ones.
+namespace phone.probe
+
+/// The host in C, host.c.
+priv shareable extern service Device {
+    /// Logs one line `name=value`.
+    fn say(line: [u8]) = "bl_probe_say"
+    /// The step to do: one of the numbers below.
+    fn step() -> u32 = "bl_probe_step"
+    /// Keeps the port of the fake Suno for the worker.
+    fn keep_port(port: u16) = "bl_probe_keep_port"
+    fn port() -> u16 = "bl_probe_port"
+    /// Writes the address that the browser would come back to into the file `callback` and stops the
+    /// whole process, as Android may freeze an app while the browser is in front. Returns when the
+    /// test lets the process go on.
+    fn sleep(callback: [u8]) = "bl_probe_sleep"
+}
+
+/// Sign-ins that end in every way, one of them while the app sleeps.
+const WORK: u32 = 1
+/// No server, and then a worker that traps.
+const BROKEN: u32 = 2
+/// Addresses for the browser.
+const LINKS: u32 = 3
+/// A trap in a task of the worker while a sign-in waits for the browser.
+const FAULT: u32 = 4
+/// A trap in the task that signs in.
+const FAULT_SIGN_IN: u32 = 5
+
+/// A public address that answers 204, as in web/tls/probe.
+const PUBLIC: str = "https://www.google.com/generate_204"
+/// Stands for the secret part of an address. It must be in no log, see run.sh.
+const MARKER: str = "fake-state-of-the-browser-test"
+/// Nothing listens here.
+const NO_SERVER: u16 = 1
+
+/// What phone.c calls on the worker's thread, as the app's own export will, but with the fake Suno.
+/// In the step `WORK` it then asks fresh `Suno` layers whether the sign-in was kept.
+///
+/// From C this is `void bloodlabel_phone_work(uint64_t work)`. A trap ends it, and
+/// `blood_last_trap_code()` says so at once on the same thread.
+@export("bloodlabel_phone_work")
+pub fn work(handle: u64) {
+    provide { Device, app.phone.Host, std.tasks.PoolTasks } {
+        let site = suno.Site.local(Device.port())
+        if Device.step() == WORK { say("https", ask(PUBLIC)) }
+        if Device.step() == FAULT_SIGN_IN {
+            provide { Broken } { provide { suno.Suno.Live(site) } { phone.suno.serve(handle) } }
+        } else {
+            provide { suno.Suno.Live(site) } { phone.suno.serve(handle) }
+        }
+        if Device.step() == WORK {
+            provide { suno.Suno.Live(site) } {
+                say("fresh", name_of(suno.Suno.state()))
+                say("credits", try { "${suno.Suno.account()?.credits ?? 0}" } catch { e => "$e" })
+                let gone = suno.Suno.sign_out()
+                say("sign_out", if gone.revoked && gone.keyring.is_none() { "done" } else { "failed" })
+            }
+            provide { suno.Suno.Live(site) } { say("fresh_after", name_of(suno.Suno.state())) }
+        }
+        if Device.step() == BROKEN {
+            // On purpose: an index that is not there.
+            let none: Vec<str> = []
+            say("trap", none[handle])
+        }
+    }
+}
+
+/// Does the step of this start of the app, in the place of Android's main thread, and logs what came
+/// of it. It waits, which the app must never do on the main thread.
+///
+/// From C this is `void bloodlabel_phone_probe(void)`. After a trap it returns, too: check
+/// `blood_last_trap_code()` at once on the same thread.
+@export("bloodlabel_phone_probe")
+pub fn probe() {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks, app.phone.Main, Device } {
+        if Device.step() == WORK || Device.step() == FAULT || Device.step() == FAULT_SIGN_IN {
+            try {
+                provide { suno_fake.Fake.Live } {
+                    Device.keep_port(suno_fake.Fake.port())
+                    scope {
+                        let server = fork { suno_fake.serve() }
+                        defer suno_fake.finish(move server)
+                        if Device.step() == WORK { sign_ins() } else { fault() }
+                    }
+                }
+            } catch { std.sys.IoError { .. } => say("server", "failed") }
+        } else {
+            Device.keep_port(NO_SERVER)
+            if Device.step() == BROKEN { broken() } else { links() }
+        }
+    }
+}
+
+priv fn sign_ins() needs { app.phone.Phone, Device, suno_fake.Fake, std.sys.Clock } {
+    let s = new_app()
+    phone.suno.begin()
+
+    let _ = address(mut s)
+    s.suno_jobs.push(.Cancel)
+    wait_for_end(mut s)
+    say("cancelled", told(s))
+
+    suno_fake.Fake.visit(address(mut s), .Deny)
+    wait_for_end(mut s)
+    say("refused", told(s))
+
+    // The browser of the phone takes no http address, so the app shows it instead.
+    let url = address(mut s)
+    say("fake_page", if s.suno is .SigningIn { url: _, opened: true } { "opened" } else { "not_opened" })
+    let callback = suno_fake.Fake.authorize(url) ?? ""
+    // The server names itself, as `suno_fake.Visitor` does.
+    callback.push("&iss=")
+    std.enc.push_percent(mut callback, "http://127.0.0.1:${suno_fake.Fake.port()}/auth", .Component)
+    Device.sleep(std.bytes.of_str(callback))
+    wait_for_end(mut s)
+    say("slept", told(s))
+
+    // Android ended the activity and made another one.
+    phone.suno.begin()
+    let next = new_app()
+    next.suno_jobs.push(.Check)
+    wait(mut next, { a => a.suno is .SignedIn { kept: _ } })
+    say("next_activity", name_of(next.suno))
+
+    next.suno_jobs.push(.Quit)
+    wait_for_worker(mut next)
+}
+
+/// A browser with a fault: an index that is not there, on purpose.
+priv layer Broken: web.Browser {
+    fn open(url: str) -> bool {
+        let none: Vec<str> = []
+        none[url.len()] == ""
+    }
+}
+
+/// A trap in a task that the worker forked must end the worker, and the app must hear of it.
+priv fn fault() needs { app.phone.Phone, Device, std.sys.Clock } {
+    let s = new_app()
+    phone.suno.begin()
+    if Device.step() == FAULT {
+        say("waits", if address(mut s).is_empty() { "no" } else { "yes" })
+        // The dialog never asks for the title of no link, and the task has no answer to it but a trap.
+        s.suno_jobs.push(.Lookup { number: 1, links: [], title: true })
+    } else { sign_in(mut s) }
+    wait_for_end(mut s)
+    say("fault", told(s))
+    say("worker", if app.phone.Phone.ended() { "ended" } else { "runs" })
+}
+
+priv fn broken() needs { app.phone.Phone, Device, std.sys.Clock } {
+    let s = new_app()
+    phone.suno.begin()
+    sign_in(mut s)
+    wait_for_end(mut s)
+    say("no_server", told(s))
+    s.suno_jobs.push(.Quit)
+    wait_for_worker(mut s)
+    sign_in(mut s)
+    wait_for_end(mut s)
+    say("no_worker", told(s))
+}
+
+priv fn links() needs { app.phone.Phone, Device, std.sys.Clock } {
+    let s = new_app()
+    phone.suno.begin()
+    for bad in ["http://example.com/", "intent://example.com/#Intent;end", "file:///sdcard/example", "https://example.com/\n"] {
+        say("link", open(mut s, bad))
+    }
+    // Whether the emulator has a browser does not matter: Android logs what it was asked to start.
+    say("note", open(mut s, "https://example.com/bloodlabel?state=$MARKER"))
+    say("link", "asked")
+}
+
+/// Opens an address on the worker, as the app does for the page of a song.
+priv fn open(mut s: app.App, url: str) -> str needs { app.phone.Phone, std.sys.Clock } {
+    s.notes = []
+    // The worker takes one job after the other. The answer to the check comes after the address.
+    s.suno = .SignedIn { kept: .Keyring }
+    s.suno_jobs.push(.Open { url: url.clone() })
+    s.suno_jobs.push(.Check)
+    wait(mut s, { a => a.suno is .SignedOut { keyring: _ } })
+    if s.notes.any({ n => n.text == s.say(.BrowserNotOpened) }) { "not_opened" } else { "opened" }
+}
+
+priv fn new_app() -> app.App { app.App.new(.English, "", "", false, 0) }
+
+priv fn sign_in(mut s: app.App) {
+    s.notes = []
+    s.signing = true
+    s.suno_jobs.push(.SignIn)
+}
+
+/// Starts a sign-in and waits for its address.
+priv fn address(mut s: app.App) -> str needs { app.phone.Phone, std.sys.Clock } {
+    sign_in(mut s)
+    wait(mut s, { a => a.suno is .SigningIn { url: _, opened: _ } || !a.signing })
+    if s.suno is .SigningIn { url, opened: _ } { url.clone() } else { "" }
+}
+
+priv fn wait_for_end(mut s: app.App) needs { app.phone.Phone, std.sys.Clock } { wait(mut s, { a => !a.signing }) }
+
+/// Lets the app and the worker talk until `done`, for at most a minute.
+priv fn wait(mut s: app.App, done: (app.App) -> bool) needs { app.phone.Phone, std.sys.Clock } {
+    for _ in 0..3000 {
+        let _ = phone.suno.exchange(mut s)
+        if done(s) { return }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+}
+
+priv fn wait_for_worker(mut s: app.App) needs { app.phone.Phone, std.sys.Clock } {
+    for _ in 0..3000 {
+        let _ = phone.suno.exchange(mut s)
+        if app.phone.Phone.ended() { return }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+}
+
+priv fn say(name: str, value: str) needs { Device } { Device.say(std.bytes.of_str("$name=$value")) }
+
+priv fn name_of(state: suno.State) -> str {
+    match state {
+        .SignedIn { kept: .Keyring } => "signed_in",
+        .SignedIn { kept: .Memory { why } } => "in_memory $why",
+        .SignedOut { keyring: .None } => "signed_out",
+        .SignedOut { keyring: .Some(why) } => "signed_out $why",
+        .SigningIn { url: _, opened: _ } => "signing_in",
+    }
+}
+
+/// The state of Suno and the message that the app shows for it.
+priv fn told(s: app.App) -> str {
+    if s.signing { return "still_waiting" }
+    let message = if s.notes.is_empty() { "no_message" } else { "another_message" }
+    for known in [(app.Text.SunoOffline, "offline"), (.SignInTooLong, "too_long"), (.SignInRefused, "refused"), (.SignInFailed, "failed"), (.SignInCancelled, "cancelled")] {
+        if s.notes.any({ n => n.text == s.say(known.0) }) { message = known.1.clone() }
+    }
+    "${name_of(s.suno)} $message"
+}
+
+/// The status of a GET, or that it failed.
+priv fn ask(url: str) -> str needs { web.Transport } {
+    let request = web.Request { url: url.clone(), method: .Get, connect_ms: 20000, total_ms: 40000 }
+    let answer: Option<web.Answer> = try web.exchange(request, 65536)
+    if answer is .Some(a) { "${a.status}" } else { "failed" }
+}

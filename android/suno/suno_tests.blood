@@ -1,0 +1,74 @@
+namespace phone.suno
+
+// What `take_in` does to the app. The worker itself is tested in app/phone/.
+
+priv fn empty_app() -> app.App { app.App.new(.English, "/l", "", false, 0) }
+
+test "answers of the worker reach the app" {
+    let s = empty_app()
+    s.signing = true
+    assert take_in(mut s, [.SignInEnded { state: .SignedIn { kept: .Keyring }, problem: .None }], .None)
+    assert !s.signing && s.suno == .SignedIn { kept: .Keyring } && s.notes.is_empty()
+    assert !take_in(mut s, [], .None)
+}
+
+test "a sign-in goes on waiting while there is a worker, and fails without one" {
+    let s = empty_app()
+    s.signing = true
+    assert !take_in(mut s, [], .None) && s.signing
+    assert take_in(mut s, [], .Some([.SignIn]))
+    assert !s.signing && s.notes.len() == 1 && s.notes[0].text == s.say(.SignInFailed)
+    assert !take_in(mut s, [], .Some([]))
+}
+
+test "the last answer of a worker that is gone counts" {
+    let s = empty_app()
+    s.signing = true
+    assert take_in(mut s, [.SignInEnded { state: .SignedIn { kept: .Keyring }, problem: .None }], .Some([]))
+    assert !s.signing && s.suno is .SignedIn { kept: _ } && s.notes.is_empty()
+}
+
+test "without a worker nothing else waits either" {
+    let s = empty_app()
+    let song = "/l/a/s"
+    s.loads.push(app.Load { song: song.clone(), now: .Running { percent: 0 } })
+    s.lookups = 1
+    s.linking = .Some(app.Linking { step: .Asking })
+    assert take_in(mut s, [], .Some([.Lookup { number: 1, links: [], title: false }]))
+    assert s.load_of(song) == .Some(.Failed { problem: .Other })
+    assert s.linking is .Some(l) && l.step is .Typing && l.problem == .Some(.NotAdded)
+    assert s.notes.is_empty()
+
+    assert take_in(mut s, [], .Some([.Open { url: "https://suno.com/song/song-1" }]))
+    assert s.notes.len() == 1 && s.notes[0].text == s.say(.BrowserNotOpened)
+
+    s.notes = []
+    assert take_in(mut s, [], .Some([.SignOut]))
+    assert s.notes.any { n => n.text == s.say(.KeyringStuck) }
+}
+
+test "without a worker no order waits, and one that may have been sent is in doubt" {
+    let s = empty_app()
+    s.sending = ["/l/a/new", "/l/a/asked", "/l/a/again"]
+    let jobs: Vec<app.SunoJob> = [
+        .Order { job: .Send { label: "/l", song: "/l/a/new" } },
+        .Order { job: .Again { label: "/l", song: "/l/a/again" } },
+        .Order { job: .Balance { number: 7 } },
+        .Order { job: .Wait { label: "/l", song: "/l/a/made" } },
+        .Order { job: .Forget { label: "/l", song: "/l/a/old" } },
+    ]
+    let answers = missed_orders(s, jobs)
+    assert answers == [
+        // This one never left the app, so its draft goes on.
+        .Sent { song: "/l/a/new", problem: .Some(.Other), kept: false },
+        .Sent { song: "/l/a/again", problem: .Some(.Unclear), kept: true },
+        .Balanced { number: 7, credits: .Err(.Other), models: [] },
+        .Waited { song: "/l/a/made", done: true, problem: .Some(.Other) },
+        .Sent { song: "/l/a/old", problem: .Some(.Other), kept: true },
+        .Sent { song: "/l/a/asked", problem: .Some(.Unclear), kept: true },
+    ]
+    assert take_in(mut s, [], .Some(move jobs))
+    assert s.sending.all { one => s.answered.contains(one) }
+    // Said once.
+    assert missed_orders(s, []) == []
+}

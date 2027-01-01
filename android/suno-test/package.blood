@@ -1,0 +1,26 @@
+/// Signs in to the fake Suno on a real Android, on the thread that the app uses for it. build.sh
+/// builds it into an app, and run.sh runs that in the emulator. The real Suno is never asked. Like
+/// android/suno/ it is not a member of the workspace.
+Package {
+    name: "phone.probe"
+    // What its dependencies need. Its own code uses `.Net` for the fake server, `.Clock` to wait,
+    // and `.Scheduler` for the server's task.
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    ffi: Ffi {
+        symbols: ["bl_probe_*", "bloodlabel_phone_*"]
+        // The host of the app is part of the library, as in the app: Blood exports nothing else of
+        // C than the entry of Android. build.sh copies the other two files here.
+        common: Link { c_sources: ["host.c", "translated.c", "compat.c"], c_flags: ["-D_GNU_SOURCE"], libs: ["android", "log", "dl"] }
+    }
+    deps: [
+        Dep { name: "app", allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "app.phone", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "phone.suno", allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "secrets", allow_ffi: true, caps: [] }
+        Dep { name: "secrets.phone", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "suno", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }
+        Dep { name: "suno_fake", allow_ffi: true, caps: [.Clock, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "web", caps: [.Clock, .Net, .Process, .Random] }
+        Dep { name: "web.tls", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

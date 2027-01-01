@@ -1,0 +1,81 @@
+/// The app and the worker that talks to Suno for it, see `app.phone`.
+namespace phone.suno
+
+/// Call this on Android's main thread for each new activity, see `app.phone.begin`. Then ask with
+/// `SunoJob.Check` whether somebody is signed in.
+pub fn begin() needs { app.phone.Phone } { app.phone.begin<app.SunoJob, app.Answer>() }
+
+/// Gives the worker what the app wrote into `suno_jobs`, and the app what the worker answered. Call
+/// it on the main thread after each event. It never waits. Says whether the picture has to be drawn
+/// again.
+///
+/// When there is no worker any more, or none could start, everything the app waits for from Suno
+/// fails, also what was asked for earlier: a sign-in with the problem `.Other`, downloads, links and
+/// orders in the same way.
+pub fn exchange(mut s: app.App) -> bool needs { app.phone.Phone } {
+    let talk = app.phone.exchange<app.SunoJob, app.Answer>(std.mem.replace(mut s.suno_jobs, []))
+    let app.phone.Talk { answers, refused } = move talk
+    take_in(mut s, move answers, move refused)
+}
+
+/// Does the jobs until `SunoJob.Quit`, which the app never sends on a phone. Call it on the thread of
+/// the worker with the handle that `bloodlabel_phone_work` got.
+pub fn serve(work: u64) needs { suno.Suno, suno.Browser, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let .Some(w) = app.phone.take<app.SunoJob, app.Answer>(work) else { return }
+    app.suno_work(w.jobs, w.answers)
+    app.phone.Work.release(move w)
+}
+
+/// Gives the app its answers, and fails what waits when `refused` says that there is no worker.
+priv fn take_in(mut s: app.App, move answers: Vec<app.Answer>, move refused: Option<Vec<app.SunoJob>>) -> bool {
+    let told = !answers.is_empty()
+    for answer in move answers { s.answer(move answer) }
+    let .Some(jobs) = move refused else { return told }
+    for answer in move missed_orders(s, jobs) { s.answer(move answer); told = true }
+    for job in jobs {
+        if job is .Open { url: _ } { s.answer(.NotOpened); told = true }
+        // The sign-in lies in its file as before, so nobody may believe that it is gone.
+        if job is .SignOut { s.answer(.SignedOut { state: .SignedOut { keyring: .None }, stuck: true, unconfirmed: true }); told = true }
+    }
+    if s.signing {
+        s.answer(.SignInEnded { state: .SignedOut { keyring: .None }, problem: .Some(.Other) })
+        told = true
+    }
+    let songs: Vec<str> = []
+    for load in s.loads { if load.now is .Running { percent: _ } { songs.push(load.song.clone()) } }
+    for song in songs { s.answer(.DownloadFailed { song: song.clone(), problem: .Other }); told = true }
+    if s.linking is .Some(l) && l.step is .Asking {
+        s.answer(.LookedUp { number: s.lookups, found: .Err(.NotAdded) })
+        told = true
+    }
+    told
+}
+
+/// The answers that no worker gives any more to what the app asked about orders: to `jobs`, which
+/// nobody took, and to the orders that were on their way before.
+priv fn missed_orders(s: app.App, jobs: Vec<app.SunoJob>) -> Vec<app.Answer> {
+    let all: Vec<app.Answer> = []
+    let asked: Vec<str> = []
+    for job in jobs {
+        let .Order { job: order } = job else { continue }
+        match order {
+            // It was not sent, and nothing lies beside the song yet.
+            .Send { label: _, song } => { asked.push(song.clone()); all.push(.Sent { song: song.clone(), problem: .Some(.Other), kept: false }) }
+            .Again { label: _, song } => { asked.push(song.clone()); all.push(.Sent { song: song.clone(), problem: .Some(.Unclear), kept: true }) }
+            .Forget { label: _, song } => all.push(.Sent { song: song.clone(), problem: .Some(.Other), kept: true }),
+            .Balance { number } => all.push(.Balanced { number, credits: .Err(.Other), models: [] }),
+            .Wait { label: _, song } => all.push(.Waited { song: song.clone(), done: true, problem: .Some(.Other) }),
+            .Quit => (),
+        }
+    }
+    for m in s.makings {
+        if m.pricing != 0 && !jobs.any({ j => j == .Order { job: .Balance { number: m.pricing } } }) {
+            all.push(.Balanced { number: m.pricing, credits: .Err(.Other), models: [] })
+        }
+    }
+    // Nobody knows how far these came.
+    for song in s.sending {
+        if !asked.contains(song) && !s.answered.contains(song) { all.push(.Sent { song: song.clone(), problem: .Some(.Unclear), kept: true }) }
+    }
+    all
+}

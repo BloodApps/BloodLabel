@@ -1,0 +1,156 @@
+/// Work that waits, on a phone. Android calls the app on its main thread and ends an app that does
+/// not answer there, so what waits gets a thread of its own, the worker. There is one for the life
+/// of the process. It is never waited for, and it goes on when Android ends the activity and makes
+/// another one, as it may do while the browser is in front.
+///
+/// What goes where:
+/// - Android's main thread calls `begin` for each activity and `exchange` after each event.
+/// - The program exports `bloodlabel_phone_work(work: u64)`, which phone.c calls on the new thread.
+///   It provides `Host`, calls `take(work)` and does the jobs. Only an entry of a program can
+///   provide the layers of TLS, so this package cannot export it itself. After a trap in it the app
+///   goes on, and `exchange` says that the worker is gone. A trap in a task that it forked only gets
+///   that far when somebody joins one of its tasks: Blood cancels the scopes around it, so no loop
+///   may wait for a word of a task without looking at `std.tasks.scope_token()`.
+///
+/// `Job` and `Answer` are the types of the app, such as `app.SunoJob` and `app.Answer`. Every call
+/// must name the same two.
+namespace app.phone
+
+/// The C side, phone.c.
+priv shareable extern service Native {
+    fn start(work: u64) -> i32 = "bl_phone_start"
+    fn ended() -> i32 = "bl_phone_ended"
+    fn keep(link: u64) = "bl_phone_keep"
+    fn kept() -> u64 = "bl_phone_kept"
+    fn open_url(url: [u8]) -> i32 = "bl_phone_open_url"
+}
+
+/// What this package needs of the phone.
+pub shareable service Phone {
+    /// Starts the worker with the handle `work`, which goes to `take`. False when no thread
+    /// starts, when there was one before, and on any system but Android.
+    fn start(work: u64) -> bool
+    /// Whether the worker has ended. After a trap, what it answered before is in the queue then.
+    fn ended() -> bool
+    /// Keeps a number for the life of the process: the handle that `begin` makes. Only for the main
+    /// thread.
+    fn keep(link: u64)
+    /// The number of the last `keep`, 0 before. Only for the main thread.
+    fn kept() -> u64
+    /// Shows an address in the browser, and does not wait for it. False when nothing can open it. True
+    /// does not say that a page is open: Android drops this without a word while the app is not in
+    /// front. So on a phone the app always offers the address as well. C takes only HTTPS, as a second
+    /// check behind `Browser`.
+    fn open_url(url: str) -> bool
+}
+
+/// The phone itself, through phone.c. On any system but Android no thread starts and no address is
+/// opened. The host of the app must have called `bl_phone_attach` before the first address.
+pub layer Phone.Android: Phone needs { Native } {
+    fn start(work: u64) -> bool { Native.start(work) == 1 }
+    fn ended() -> bool { Native.ended() != 0 }
+    fn keep(link: u64) { Native.keep(link) }
+    fn kept() -> u64 { Native.kept() }
+    fn open_url(url: str) -> bool { Native.open_url(url) == 1 }
+}
+
+/// What the main thread provides for `begin` and `exchange`.
+pub bundle Main = { Native, Phone.Android }
+
+/// What the thread of the worker provides besides `std.tasks.PoolTasks` and the layers of the work
+/// itself, such as `suno.Suno.Live`: files, HTTPS, the sealed secrets and the browser. Provide it
+/// only once in a program, see `secrets.phone.Live`.
+pub bundle Host = { std.sys.SystemFs, web.tls.Blood, secrets.phone.Host, Main, Browser }
+
+/// The worker's ends of the two queues. It takes the jobs from `jobs` and puts answers into `answers`.
+pub linear struct Work<Job: std.Portable, Answer: std.Portable> { pub jobs: std.sync.Channel<Job>, pub answers: std.sync.Channel<Answer> }
+
+/// The app's ends. They stay in a box that only the main thread can open, whose handle `Phone` keeps.
+priv linear struct Link<Job: std.Portable, Answer: std.Portable> { jobs: std.sync.Sink<Job>, answers: std.sync.Receiver<Answer> }
+
+/// What `exchange` brings back.
+pub struct Talk<Job, Answer> {
+    /// What the worker answered since the last time, the oldest first.
+    pub answers: Vec<Answer>
+    /// The jobs that were not taken, because there is no worker any more or none could start. Nothing
+    /// that was asked for earlier will be answered then, either. `None` while there is a worker.
+    pub refused: Option<Vec<Job>>
+}
+
+/// Call this on the main thread for each new activity, before `exchange`. The first call starts the
+/// worker. A later one keeps it, with a sign-in that waits for the browser, and drops what it
+/// answered to the app of the last activity: ask again how things are now. When no thread starts,
+/// `exchange` refuses the jobs, and the next call tries again.
+pub fn begin<Job: std.Portable, Answer: std.Portable>() needs { Phone } {
+    if Phone.kept() != 0 {
+        let _ = waiting<Job, Answer>()
+        return
+    }
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded()
+    let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+    let link = Link { jobs: jobs.sink(), answers: answers.with_receiver() { r => r.share() } }
+    match move std.hot.try_box_new_shared(Work { jobs: move jobs, answers: move answers }) {
+        .Err(work) => { Work.release(move work); drop_link(move link) }
+        .Ok(handle) => {
+            if Phone.start(handle) {
+                match move std.hot.try_box_new(move link) {
+                    .Ok(kept) => Phone.keep(kept),
+                    // Without the link the worker gets no jobs, and the app is told so.
+                    .Err(back) => drop_link(move back),
+                }
+            } else {
+                drop_link(move link)
+                if move std.hot.try_box_into_inner<Work<Job, Answer>>(handle) is .Some(work) { Work.release(move work) }
+            }
+        }
+    }
+}
+
+/// Gives the worker new jobs and brings back what it answered. Call it on the main thread after each
+/// event, also without jobs. It never waits.
+///
+/// The worker only ends after a fault of the program. It is not started again then: what it did may
+/// be half done.
+pub fn exchange<Job: std.Portable, Answer: std.Portable>(move jobs: Vec<Job>) -> Talk<Job, Answer> needs { Phone } {
+    // First, because what it answered before its end is in the queue once this says yes.
+    let over = Phone.kept() == 0 || Phone.ended()
+    let answers = waiting<Job, Answer>()
+    if over { return Talk { answers: move answers, refused: .Some(move jobs) } }
+    // Gone from its box for a moment, because the jobs move out of this function.
+    let .Some(link) = std.hot.try_box_take<Link<Job, Answer>>(Phone.kept()) else {
+        return Talk { answers: move answers, refused: .Some(move jobs) }
+    }
+    for job in move jobs { let _ = link.jobs.try_send(move job) }
+    if std.hot.try_box_put(Phone.kept(), move link) is .Some(back) { drop_link(move back) }
+    Talk { answers: move answers, refused: .None }
+}
+
+/// The ends of the worker, for the thread that was started with the handle `work`. Give them back
+/// with `Work.release` when the work is over. `None` when somebody has taken them already, or when
+/// `work` is no such handle.
+pub fn take<Job: std.Portable, Answer: std.Portable>(work: u64) -> Option<Work<Job, Answer>> {
+    std.hot.try_box_into_inner<Work<Job, Answer>>(work)
+}
+
+/// Ends both queues. Jobs that nobody has done and answers that the app has not taken are lost.
+pub fn Work.release<Job: std.Portable, Answer: std.Portable>(move w: Work<Job, Answer>) {
+    let Work { jobs, answers } = move w
+    std.sync.Channel.release(move jobs)
+    std.sync.Channel.release(move answers)
+}
+
+/// Takes every answer that is there.
+priv fn waiting<Job: std.Portable, Answer: std.Portable>() -> Vec<Answer> needs { Phone } {
+    let found: Option<Vec<Answer>> = std.hot.try_with_box<Link<Job, Answer>, Vec<Answer>>(Phone.kept()) { link =>
+        let all: Vec<Answer> = []
+        while link.answers.try_recv() is .Ok(answer) { all.push(move answer) }
+        all
+    }
+    found ?? []
+}
+
+priv fn drop_link<Job: std.Portable, Answer: std.Portable>(move link: Link<Job, Answer>) {
+    let Link { jobs, answers } = move link
+    std.sync.Sink.release(move jobs)
+    std.sync.Receiver.release(move answers)
+}

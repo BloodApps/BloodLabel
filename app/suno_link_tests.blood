@@ -373,3 +373,33 @@ test "a sign-in that waits tells its state again when asked" {
         }
     }
 }
+
+test "a fault in one of its tasks ends the whole work, also while a sign-in waits" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.NoBrowser) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                let jobs: std.sync.Channel<SunoJob> = std.sync.Channel.unbounded()
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                defer std.sync.Channel.release(move answers)
+                for signs_in in [false, true] {
+                    scope {
+                        let worker = fork { suno_work(jobs, answers) }
+                        let _ = jobs.try_send(if signs_in { .SignIn } else { .Check })
+                        let _ = try answers.recv()
+                        // A trap would end the test. Blood cancels the scopes around a task that
+                        // trapped, in a library, and this is what the other tasks see of it.
+                        std.tasks.CancelToken.cancel(std.tasks.scope_token())
+                        let began = std.sys.Clock.now()
+                        std.tasks.Task.join_ok(move worker)
+                        assert std.sys.Clock.now() - began < 5000000000
+                    }
+                    // It was not the user who ended the sign-in, so nobody may say so.
+                    while answers.try_recv() is .Ok(a) { assert !(a is .SignInEnded { state: _, problem: _ }) }
+                }
+            }
+        }
+    }
+}

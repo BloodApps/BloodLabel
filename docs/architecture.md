@@ -35,6 +35,9 @@ The caps of planned packages are a first proposal. The task that creates a packa
 | `visuals_suno` | exists, not yet used by `app` | #229 | Suno as a provider of `visuals`, not tried with a paid order | `[.Clock, .Fs, .Net, .Process, .Random]`, all only because it depends on `suno`; tests also `[.Env, .Scheduler]` |
 | `writer` | exists | #7 | Suggests artists, lyrics and style prompts, through Claude or a local model, see [writer.md](writer.md) | `[.Clock, .Net, .Process, .Random]`, only because it sends its requests through `web.Transport`; tests also `[.Scheduler]` |
 | `app` | exists | #8 | The app itself: frame, pages, texts, first start and settings, see [design.md](design.md). Connects the other packages | `[.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]`, `.Net`, `.Process` and `.Random` for Suno and the writer, `.Process` also for the updater ([version.md](version.md)); reaches the desktop portal through C |
+| `app.phone` | exists, not used yet | #343 | Runs work that waits, such as the one with Suno, on a thread of its own on Android, where the app must answer at all times, and opens the browser there. It must not depend on `app`: Blood would then refuse the `main` of `app` | `[.Clock, .Fs, .Net, .Process, .Random, .Scheduler]`, only because it depends on `web.tls` and `secrets.phone`; reaches threads and Android through C; tests also `[.Env, .Stdio]` |
+| `phone.suno` | exists, not used yet | #343 | In `android/suno/`, only in the workspaces that the scripts of `android/` make: hands the Suno jobs of the app to the worker of `app.phone` and its answers back | `[.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]`, because it depends on `app` |
+| `phone.probe` | exists | #343 | In `android/suno-test/`: signs in at a fake Suno on a real Android, for the emulator | `[.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]` |
 | `landr` | only if built | #13 | Mastering through LANDR's API | `[.Net]` |
 
 The other tasks add no package:
@@ -50,7 +53,7 @@ The other tasks add no package:
 
 ## Rules
 
-- `caps` does not limit C code, or access that a caller passes in. `secrets`, `secrets.phone`, `sound`, `scene`, `web` and `flstudio` can do more through C than their `caps` say.
+- `caps` does not limit C code, or access that a caller passes in. `secrets`, `secrets.phone`, `app.phone`, `sound`, `scene`, `web` and `flstudio` can do more through C than their `caps` say.
 - A package without a `caps` line may access everything. `check.sh` fails in that case.
 - A package that uses another one must itself have the caps that the other one passes on.
 - No package uses raw memory (`std.Unsafe`). `check.sh` refuses it.

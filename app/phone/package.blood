@@ -1,0 +1,28 @@
+/// What the app needs on a phone for work that waits, such as Suno: a thread of its own, and the
+/// browser.
+///
+/// It does not depend on `app`: in a workspace where a package does, Blood takes `app` for a library
+/// and refuses its `main`. So it does not know the jobs, and the desktop build has none of its C code.
+Package {
+    name: "app.phone"
+    // All of it only for `web.tls`, `secrets.phone` and `web`. Its own code uses none of these
+    // rights. Threads and Java are reached through C, which `caps` does not limit.
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    // The tests sign in at the fake Suno with the app itself.
+    test_caps: [.Env, .Stdio]
+    test_deps: [
+        Dep { name: "app", allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "suno", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }
+        Dep { name: "suno_fake", allow_ffi: true, caps: [.Clock, .Net, .Process, .Random, .Scheduler] }
+    ]
+    deps: [
+        Dep { name: "secrets", allow_ffi: true, caps: [] }
+        Dep { name: "secrets.phone", allow_ffi: true, caps: [.Fs] }
+        Dep { name: "web", caps: [.Clock, .Net, .Process, .Random] }
+        Dep { name: "web.tls", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+    ffi: Ffi {
+        symbols: ["bl_phone_*"]
+        common: Link { c_sources: ["phone.c"] }
+    }
+}
