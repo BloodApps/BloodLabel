@@ -307,6 +307,7 @@ A moment of a song can be marked with a comment. A comment belongs to one versio
 The same comments stand on the line of the player, where they can be written, loved, moved and removed while the song plays. A comment and its heart are one mark with one card.
 
 - **Pop-up:** when the song comes to a comment, its card comes up word by word above its sign. If the place is loved, hearts leap up from it, and while a loved part plays on, single hearts follow. The eye in the player chooses animated (at first), subtle (a fade, no hearts) or off, and whether comments and hearts show at all. "Less motion" leaves the card and no flying hearts.
+- **View:** the same menu changes between "View: own lane" / "Ansicht: Eigene Spur" (at first) and "View: waveform" / "Ansicht: Wellenform", where the loudness of the song takes the place of the progress bar and the marks stand above it. The waveform is flat until the song is loaded.
 - **Open:** a press on a sign shows the same card with "Play from here" / "Ab hier abspielen" and a pen; a second press closes it. Only one card is there at a time.
 - **Write:** the pen, the bubble button or C turns the card into a field with save, heart and, for a comment that exists, the bin, which removes at once. The cross, Escape and a press elsewhere close it without saving. Play and pause stay allowed meanwhile.
 - **Heart:** a press on the heart button or H loves the place that plays, or the comment there. Holding the button loves the part that plays meanwhile.

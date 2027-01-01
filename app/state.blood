@@ -167,6 +167,8 @@ pub struct Deck {
     pub loaded_ms: u64 = 0
     pub complete: bool = false
     pub problem: Option<player.Problem> = .None
+    /// How loud the song is over its length, once it is loaded.
+    pub wave: Option<Vec<f32>> = .None
 }
 
 /// Whether the button for play and pause works.

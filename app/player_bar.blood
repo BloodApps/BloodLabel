@@ -113,7 +113,7 @@ priv fn App.island_wide(s: App, room: f32) -> f32 {
 pub fn App.island_high(s: App) -> f32 {
     if s.player_compact() || !s.can_mark() { return PLAYER_HIGH }
     let room = s.size.w - if s.is_wide() { s.side_wide() } else { 0.0 }
-    controls.player_island_height(controls.MusicPlayer { state: .Playing, marking: .Some(controls.PlayerMarks {}) }, s.island_wide(room))
+    controls.player_island_height(controls.MusicPlayer { state: .Playing, marking: .Some(controls.PlayerMarks { loudness: s.wave_shown() }) }, s.island_wide(room))
 }
 
 // The row of the island's card, under the scope that draws it.

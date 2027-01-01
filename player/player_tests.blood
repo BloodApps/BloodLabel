@@ -110,8 +110,11 @@ test "files load in the background, and a bad one has a message" {
         let p = Player.new("br_no_such_device")
         scope {
             let running = fork { p.run() }
-            let good = wait_for(p, p.load_file("${dir.path()}/tone.mp3"))
+            let tone = p.load_file("${dir.path()}/tone.mp3")
+            let good = wait_for(p, tone)
             assert good.problem is .None && good.loaded_ms == 500
+            let wave = p.waveform(tone, 4)
+            assert wave.len() == 4 && wave.contains(1.0)
             let cut = wait_for(p, p.load_file("${dir.path()}/cut.mp3"))
             assert cut.problem == .Some(.CutOff) && cut.loaded_ms > 200
             assert wait_for(p, p.load_file("${dir.path()}/words.mp3")).problem == .Some(.NotASong)
@@ -382,4 +385,11 @@ test "a speaker that is unplugged and comes back goes on playing" {
             unload(move module)
         }
     } }
+}
+
+test "a waveform has the loudest of each part, and the loudest of all is 1" {
+    assert in_parts([0.1, 0.4, 0.2, 0.0], 2) == [1.0, 0.5]
+    assert in_parts([0.2, 0.1], 8) == [1.0, 0.5]
+    assert in_parts([0.0, 0.0], 2).is_empty() && in_parts([], 4).is_empty()
+    assert loudness_of([16384, -16384]) == 0.5 && loudness_of([]) == 0.0
 }
