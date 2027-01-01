@@ -103,8 +103,10 @@ pub struct Artist {
     pub kind: Kind = .Solo,
     pub bio: str = "",
     pub members: Vec<Member> = [],
-    /// How the music sounds.
+    /// The genre, any text, for example "Dark Folk".
     pub style: str = "",
+    /// How the music sounds, in a few sentences. New songs start with it.
+    pub main_style: str = "",
     /// How the voice sounds.
     pub voice: str = "",
     /// The id of a voice in the user's Suno account.

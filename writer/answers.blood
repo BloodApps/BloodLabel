@@ -179,5 +179,11 @@ priv fn judge(ask: Ask, answer: str) -> Option<(Output, Vec<Problem>)> {
             }
             .Some((.Text(text), problems))
         }
+        .MainStyle { .. } => {
+            let text = visible(answer)
+            if text.is_empty() { return .None }
+            let problems = check_style(text)
+            .Some((.Text(text), problems))
+        }
     }
 }

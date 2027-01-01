@@ -1,0 +1,52 @@
+/// The button "Suggest one" under the main style in the form of a band.
+namespace app
+
+/// Asks the writer of the settings for a main style. Claude costs money, so it takes a second press
+/// after the user was told. A model on this computer is asked at once.
+pub fn App.suggest_style(mut s: App) {
+    if s.draft.saving || s.draft.asked != 0 { return }
+    let way: writer.Way = if s.settings.writer == "claude" {
+        writer.Way.Claude { model: "" }
+    } else if s.settings.writer == "local" {
+        writer.Way.Local { address: s.settings.local_address.clone(), model: "" }
+    } else {
+        let _ = s.notify(.Warn, s.say(.SuggestNoWriter))
+        return
+    }
+    if way is .Claude { .. } && !s.draft.sure {
+        s.draft.sure = true
+        return
+    }
+    s.draft.sure = false
+    s.style_asks += 1
+    s.draft.asked = s.style_asks
+    let artist = writer.ArtistIdea {
+        name: s.draft.name.value.trim().clone()
+        bio: s.draft.about.text().trim().clone()
+        style: s.draft.main_style.text().trim().clone()
+    }
+    s.style_jobs.push(.Suggest { number: s.style_asks, way, ask: .MainStyle { genre: s.draft.genre.value.trim().clone(), artist } })
+}
+
+/// Takes what the writer suggested into the field, where Undo brings back what stood there. An
+/// answer for a form that is gone is dropped.
+pub fn App.style_suggested(mut s: App, number: u64, style: Result<str, NoStyle>) {
+    if s.draft.asked != number || s.draft.saving { return }
+    s.draft.asked = 0
+    match style {
+        .Ok(text) => {
+            let _ = s.draft.main_style.edit(.SelectAll)
+            let _ = s.draft.main_style.edit(.Put { text: text.clone() })
+        }
+        .Err(why) => {
+            let words: Text = match why { .Key => .SuggestNoKey, .Offline => .SuggestOffline, .Failed => .SuggestFailed }
+            let _ = s.notify(.Bad, s.say(words))
+        }
+    }
+}
+
+/// The chip of the genre that is typed, if there is one.
+pub fn Draft.genre_chip(d: Draft) -> Option<u64> {
+    for i in 0..GENRES.len() { if GENRES[i] == d.genre.value { return .Some(i) } }
+    .None
+}

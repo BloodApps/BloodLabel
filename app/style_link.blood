@@ -1,0 +1,66 @@
+/// The suggestion for the main style of a band, on a task of its own.
+///
+/// A model can take minutes to answer, and the key for Claude must not wait for it, so this is not
+/// part of `writer_work`. Nothing is sent before the user asked for it.
+namespace app
+
+/// Something to ask the writer.
+@derive(Eq, Show)
+pub enum StyleJob {
+    /// `number` comes back with the answer, so that a late one finds nobody.
+    Suggest { number: u64, way: writer.Way, ask: writer.Ask },
+    Quit,
+}
+
+/// Why there is no suggestion.
+@derive(Copy, Eq, Show)
+pub enum NoStyle {
+    /// No key for Claude is stored, or it was refused.
+    Key,
+    /// Nothing answers.
+    Offline,
+    Failed,
+}
+
+/// What an error of the writer means for the user.
+pub fn no_style_of(why: writer.Error) -> NoStyle {
+    match why {
+        .NoKey | .KeyRefused | .BadKey => .Key,
+        .Offline | .TimedOut | .Lost => .Offline,
+        _ => .Failed,
+    }
+}
+
+/// Does jobs until `StyleJob.Quit`. `current` holds the job of the writer that is waited for, so
+/// that the end of the app can stop it. Once `closing` is true, nothing more is asked.
+pub fn style_work(jobs: std.sync.Channel<StyleJob>, answers: std.sync.Channel<Answer>, current: std.sync.Atomic<u64>, closing: std.sync.Atomic<bool>) needs { writer.Writer } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { return }
+        match move job {
+            .Suggest { number, way, ask } => {
+                if closing.load(.SeqCst) { continue }
+                let style: Result<str, NoStyle> = .Err(.Failed)
+                try { style = .Ok(suggested(way, move ask, current, closing)?) } catch { e => style = .Err(no_style_of(e)) }
+                let _ = answers.try_send(.StyleSuggested { number, style })
+            }
+            .Quit => return,
+        }
+    }
+}
+
+// Runs one job of the writer to its end.
+priv fn suggested(way: writer.Way, move ask: writer.Ask, current: std.sync.Atomic<u64>, closing: std.sync.Atomic<bool>) -> str needs { writer.Writer } fails { writer.Error } {
+    let job = writer.Writer.begin(way, ask)?
+    current.store(job, .SeqCst)
+    defer {
+        current.store(0u64, .SeqCst)
+        writer.Writer.close(job)
+    }
+    loop {
+        if closing.load(.SeqCst) { fail .Stopped }
+        if writer.Writer.next(job)? is .Done(done) {
+            if done.output is .Text(text) { return text.clone() }
+            fail .BadAnswer
+        }
+    }
+}

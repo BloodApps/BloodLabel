@@ -112,8 +112,8 @@ priv fn new_band(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     for genre in GENRES { widths.push(button_wide(mut v, s, genre)) }
     let rows = rows_of(widths, wide, u)
     let small = l.font(.Small, "").line_height
-    let fields = label.line_height * 3.0 + u * 3.0 + high + (if d.name_missing { small + u } else { 0.0 })
-        + (high + u) * rows.len().to_f32() - u + s.about_high() + m * 2.0
+    let fields = label.line_height * 4.0 + u * 7.0 + high * 3.0 + small + (if d.name_missing { small + u } else { 0.0 })
+        + (high + u) * rows.len().to_f32() - u + s.about_high() * 2.0 + m * 3.0
     let line = label.line_height
     let around = pad * 2.0 + l.font(.Title, "").line_height + line + m * 2.0 + high + (if d.failed { m + small * 2.0 } else { 0.0 }) + 2.0
     // The ring of the first and last field needs room inside the part that scrolls.
@@ -137,12 +137,21 @@ priv fn new_band(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
             }
             v.col("genre", ui.Box { gap: u }) { mut v =>
                 write(mut v, s, "label", s.say(.MainGenre), .Label, l.p.text)
+                genre_field(mut v, s, wide, high)
                 for r in 0..rows.len() {
                     let end = if r + 1 < rows.len() { rows[r + 1] } else { GENRES.len() }
                     v.row_ix(r, ui.Box { gap: u }) { mut v =>
-                        for ix in rows[r]..end { chip(mut v, s, .Genre { ix }, GENRES[ix], GENRES[ix], d.genre == .Some(ix)) }
+                        for ix in rows[r]..end { chip(mut v, s, .Genre { ix }, GENRES[ix], GENRES[ix], d.genre.value == GENRES[ix]) }
                     }
                 }
+            }
+            v.col("style", ui.Box { gap: u }) { mut v =>
+                write(mut v, s, "label", s.say(.MainStyle), .Label, l.p.text)
+                long_field(mut v, s, .MainStyle, s.draft.main_style, .MainStyleHint, .MainStyle)
+                let cost = d.sure && d.asked == 0
+                write(mut v, s, "line", s.say(if cost { .SuggestCost } else { .MainStyleLine }), .Small, l.p.quiet)
+                if cost { v.describe_live_polite() }
+                button(mut v, s, .Suggest, "suggest", s.say(if d.asked != 0 { .Suggesting } else if d.sure { .SuggestSure } else { .Suggest }), false)
             }
             v.col("about", ui.Box { gap: u }) { mut v =>
                 write(mut v, s, "label", s.say(.AboutBand), .Label, l.p.text)
@@ -186,6 +195,23 @@ priv fn name_field(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
         v.on_key(.Enter, ui.Mods {}, .Press { spot: .Sign })
         v.describe_label(s.say(.BandName))
         mark(mut v, v.last_id(), .Name, "")
+    }
+}
+
+// The genre, any text. The chips under it are suggestions.
+priv fn genre_field(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
+    let l = s.look
+    let d = s.draft
+    let empty = d.genre.value.is_empty()
+    v.stack("field", ui.Box { h: .Fixed(high) }) { mut v =>
+        v.rect("back", ui.Box { h: .Fill, style: v.style(field_style(s, .GenreName, false)) })
+        v.decorative()
+        focus_ring(mut v, s, .GenreName, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
+        let text = v.style(ui.Style { font: l.font(.Text, d.genre.value), color: .Some(ink(if empty { l.p.quiet } else { l.p.text })), caret_ink: .Some(ink(l.p.text)), pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+        v.text_field("input", s.say(.GenreHint), d.genre, ui.FieldSpec { w: .Fixed(wide), h: .Fixed(high), font: .Some(l.font(.Text, d.genre.value)), style: text }, |move change| Msg.GenreTyped { change })
+        v.on_key(.Enter, ui.Mods {}, .Press { spot: .Sign })
+        v.describe_label(s.say(.MainGenre))
+        mark(mut v, v.last_id(), .GenreName, "")
     }
 }
 
@@ -314,7 +340,7 @@ priv fn long_key(a: Area, spot: Spot, key: ui.KeyIn, select: bool, word: bool) -
         .Backspace => .Erase { way: if word { .WordLeft } else { .Left } },
         .Delete => .Erase { way: if word { .WordRight } else { .Right } },
         .Space => .Put { text: " " },
-        .Enter => if word { return .Send(.Press { spot: if spot is .About { .Sign } else { .SaveMember } }) } else { .Put { text: "\n" } },
+        .Enter => if word { return .Send(.Press { spot: if spot is .About || spot is .MainStyle { .Sign } else { .SaveMember } }) } else { .Put { text: "\n" } },
         .Char { ch } => {
             if !word { return .Pass }
             match ch {

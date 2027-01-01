@@ -12,6 +12,8 @@ pub struct Band {
     pub name: str,
     pub solo: bool = false,
     pub genre: str = "",
+    /// How the music sounds, from `artist.json`.
+    pub main_style: str = "",
     pub about: str = "",
     /// How the voice sounds, from `artist.json`.
     pub voice: str = "",
@@ -27,6 +29,7 @@ pub struct Band {
 pub struct BandWords {
     pub name: str,
     pub genre: str = "",
+    pub main_style: str = "",
     pub about: str = "",
 }
 
@@ -115,6 +118,8 @@ pub enum Answer {
     KeyKept { kept: Option<secrets.Kept> },
     /// The key was removed, or the keyring says why not.
     KeyForgotten { failed: Option<secrets.Error> },
+    /// The writer suggested a main style, or says why not. `number` is the one of the `StyleJob`.
+    StyleSuggested { number: u64, style: Result<str, NoStyle> },
     /// The dialog for a folder was closed, or there is none.
     Picked { picked: Picked },
     /// How far the download of the song in the folder `song` is, from 0 to 100.
@@ -292,6 +297,7 @@ priv fn band_of(lib: library.Library, entry: library.Entry<library.Artist>) -> (
         name: a.name.clone()
         solo: a.kind is .Solo
         genre: a.style.clone()
+        main_style: a.main_style.clone()
         about: a.bio.clone()
         voice: a.voice.clone()
         writing_rules: a.writing_rules.clone()
@@ -310,10 +316,11 @@ fn edit_band(folder: str, band: str, before: BandWords, move after: BandWords, r
     for entry in found.entries {
         if entry.folder() != band { continue }
         let a = entry.value
-        if a.name != before.name || a.style != before.genre || a.bio != before.about { return .BandNotSaved }
+        if a.name != before.name || a.style != before.genre || a.main_style != before.main_style || a.bio != before.about { return .BandNotSaved }
         let changed = entry.clone()
         changed.value.name = after.name.clone()
         changed.value.style = after.genre.clone()
+        changed.value.main_style = after.main_style.clone()
         changed.value.bio = after.about.clone()
         let done: Option<()> = if rename { try lib.rename_artist(mut changed) } else { try lib.save(mut changed) }
         if done is .Some(_) { return .BandSaved { was: band.clone(), band: band_of(lib, changed).0 } }
@@ -322,7 +329,7 @@ fn edit_band(folder: str, band: str, before: BandWords, move after: BandWords, r
         let moved = changed.folder()
         let .Ok(again) = try lib.artists() else { return .BandNotSaved }
         for other in again.entries {
-            if (other.folder() == band || other.folder() == moved) && other.value.name == after.name && other.value.style == after.genre && other.value.bio == after.about {
+            if (other.folder() == band || other.folder() == moved) && other.value.name == after.name && other.value.style == after.genre && other.value.main_style == after.main_style && other.value.bio == after.about {
                 return .BandSaved { was: band.clone(), band: band_of(lib, other.clone()).0 }
             }
         }
@@ -345,6 +352,7 @@ fn copy_band(folder: str, band: str, name: str) -> Answer needs { std.sys.Fs } {
             bio: a.bio.clone()
             members: a.members.clone()
             style: a.style.clone()
+            main_style: a.main_style.clone()
             voice: a.voice.clone()
             voice_id: a.voice_id.clone()
             writing_rules: a.writing_rules.clone()
@@ -370,6 +378,7 @@ pub fn band_fits(band: Band, want: str) -> bool {
     if want.is_empty() { return true }
     if std.text.lower(band.name).contains(want) { return true }
     if std.text.lower(band.genre).contains(want) { return true }
+    if std.text.lower(band.main_style).contains(want) { return true }
     if std.text.lower(band.about).contains(want) { return true }
     if std.text.lower(band.voice).contains(want) { return true }
     for rule in band.writing_rules { if std.text.lower(rule).contains(want) { return true } }

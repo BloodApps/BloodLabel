@@ -380,3 +380,24 @@ test "stop ends a job while the list of models loads, and a finished job sends n
         }
     }
 }
+
+test "a main style is suggested for a genre" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.Curl, secrets.Secrets.Test(.None) } {
+        let listener = listen()?
+        defer std.sys.Net.close_quiet(move listener)
+        let port = std.sys.Net.local_port(listener)?
+        let replies: Vec<str> = [model_list(), claude_answer(["slow folk, fiddle, two voices"], "end_turn")]
+        scope {
+            let server = fork { try serve(listener, replies) }
+            provide { Writer.Live(Site.local(port)) } {
+                keep()
+                let r = run(begin(.Claude { model: "" }, .MainStyle { genre: "Dark Folk", artist: ArtistIdea { name: "The Tin Gulls" } }))
+                assert r.error == .None
+                let .Some(done) = r.done else { assert false; return }
+                assert done.output == .Text("slow folk, fiddle, two voices") && done.problems == []
+            }
+            let seen = (std.tasks.Task.join(move server)?)?
+            assert seen[1].contains("Dark Folk") && seen[1].contains("The Tin Gulls")
+        }
+    }
+}

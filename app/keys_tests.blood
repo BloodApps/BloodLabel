@@ -203,14 +203,20 @@ test "a band is signed with the keyboard alone" {
     d.send(mut s, .Commit { text: "Copper Lanterns" })
     assert s.draft.name.value == "Copper Lanterns" && !s.draft.name_missing
     d.key(mut s, .Tab)
+    assert s.focus == .GenreName
+    d.key(mut s, .Tab)
     assert s.focus == .Genre { ix: 0 }
     d.key(mut s, .Right)
     d.key(mut s, .Right)
     d.key(mut s, .Right)
-    assert s.draft.genre == .Some(3) && s.focus == .Genre { ix: 3 }
+    assert s.draft.genre.value == GENRES[3] && s.focus == .Genre { ix: 3 }
     d.key(mut s, .Space)
-    assert s.draft.genre is .None
+    assert s.draft.genre.value == ""
     d.key(mut s, .Space)
+    d.key(mut s, .Tab)
+    assert s.focus == .MainStyle
+    d.key(mut s, .Tab)
+    assert s.focus == .Suggest
     d.key(mut s, .Tab)
     assert s.focus == .About
     d.send(mut s, .Commit { text: "Two voices" })
@@ -245,6 +251,9 @@ test "Ctrl and Enter sign from the long field" {
     d.send(mut s, .Commit { text: "A" })
     d.key(mut s, .Tab)
     d.key(mut s, .Tab)
+    d.key(mut s, .Tab)
+    d.key(mut s, .Tab)
+    d.key(mut s, .Tab)
     d.ctrl(mut s, .Enter)
     assert s.draft.saving && s.draft.about.text().is_empty()
 }
@@ -265,7 +274,7 @@ test "Escape asks before text is lost, and the focus goes back" {
     assert s.dialog == .Some(.Discard) && s.focus == .KeepWriting
     // Escape, like "Keep writing", goes back to where the focus was.
     d.key(mut s, .Escape)
-    assert s.dialog == .Some(.NewBand) && s.focus == .Genre { ix: 0 } && s.draft.name.value == "A"
+    assert s.dialog == .Some(.NewBand) && s.focus == .GenreName && s.draft.name.value == "A"
     d.click(mut s, .Cancel)
     d.key(mut s, .Tab)
     d.key(mut s, .Enter)
@@ -285,8 +294,8 @@ test "a dialog keeps the keyboard and the mouse from the page" {
     d.ctrl(mut s, .Char { ch: ',' })
     assert s.dialog == .Some(.NewBand) && s.page == .Roster
     let inside = round(mut d, mut s, false)
-    for spot in inside { assert spot is .Name || spot is .Genre { ix: _ } || spot is .About || spot is .Cancel || spot is .Sign }
-    assert inside.len() == 5
+    for spot in inside { assert spot is .Name || spot is .GenreName || spot is .Genre { ix: _ } || spot is .MainStyle || spot is .Suggest || spot is .About || spot is .Cancel || spot is .Sign }
+    assert inside.len() == 8
 }
 
 test "the dialog fits the smallest window in both languages, with every message" {
@@ -299,7 +308,7 @@ test "the dialog fits the smallest window in both languages, with every message"
         s.draft.failed = true
         s.draft.name_missing = true
         d.turn(mut s)
-        for spot in [Spot.Name, .Genre { ix: 5 }, .About, .Cancel, .Sign] {
+        for spot in [Spot.Name, .GenreName, .Genre { ix: 5 }, .MainStyle, .Suggest, .About, .Cancel, .Sign] {
             let .Some(id) = s.id_of(spot) else { assert false; continue }
             let .Some(r) = d.w.rect_of(id) else { assert false; continue }
             assert r.y >= DIALOG_ROOM && r.y + r.h <= s.size.h - DIALOG_ROOM && r.x >= 150.0 && r.x + r.w <= 850.0
@@ -1035,6 +1044,9 @@ test "what is typed about the band shows without anything else asking for a pict
     d.ctrl(mut s, .Char { ch: 'n' })
     d.key(mut s, .Tab)
     d.key(mut s, .Tab)
+    d.key(mut s, .Tab)
+    d.key(mut s, .Tab)
+    d.key(mut s, .Tab)
     assert s.focus == .About
     for text in ["Two", "Two voices", "Two voices, one fire"] {
         d.ctrl(mut s, .Char { ch: 'a' })
@@ -1050,6 +1062,9 @@ test "the lines of the long field never lie on each other, and scrolled ones are
     let d = desk(WINDOW_MIN)
     d.turn(mut s)
     d.ctrl(mut s, .Char { ch: 'n' })
+    d.key(mut s, .Tab)
+    d.key(mut s, .Tab)
+    d.key(mut s, .Tab)
     d.key(mut s, .Tab)
     d.key(mut s, .Tab)
     for i in 0..7u64 {

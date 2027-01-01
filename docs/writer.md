@@ -29,7 +29,7 @@ Writer.close(job)                     // always
 
 `stop(job)` can be called from another task and ends a `next` that is waiting.
 
-`ask` is one of: an artist from a few words, a song from an idea and an artist, a change to lyrics, or a new version of one title, style, bio or voice.
+`ask` is one of: an artist from a few words, a song from an idea and an artist, a change to lyrics, a main style for an artist and its genre, or a new version of one title, style, bio or voice.
 
 A change never touches what it was not asked to: the lyrics are cut into parts at lines such as `[Chorus]`, the model returns only the parts it changes, and every other part stays byte for byte.
 

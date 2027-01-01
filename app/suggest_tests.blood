@@ -1,0 +1,58 @@
+namespace app
+
+// The main style of a band: what is asked of the writer, and what comes back.
+
+priv fn form(writer_name: str) -> App {
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    s.jobs = []
+    s.answer(.Missing)
+    s.settings.writer = writer_name.clone()
+    s.open_dialog(.NewBand)
+    s.draft.genre.set("Dark Folk")
+    s
+}
+
+test "a suggestion is not asked for without a writer" {
+    let s = form("me")
+    s.suggest_style()
+    assert s.style_jobs.is_empty() && s.notes.len() == 1 && s.draft.asked == 0
+}
+
+test "Claude is asked only after the second press" {
+    let s = form("claude")
+    s.suggest_style()
+    assert s.style_jobs.is_empty() && s.draft.sure
+    s.suggest_style()
+    assert s.style_jobs.len() == 1 && !s.draft.sure && s.draft.asked == 1
+    // Only one at a time.
+    s.suggest_style()
+    s.suggest_style()
+    assert s.style_jobs.len() == 1
+    let .Suggest { number, way, ask } = s.style_jobs[0] else { assert false; return }
+    assert number == 1 && way == .Claude { model: "" } && ask == .MainStyle { genre: "Dark Folk", artist: writer.ArtistIdea {} }
+    s.answer(.StyleSuggested { number: 1, style: .Ok("slow folk, fiddle") })
+    assert s.draft.main_style.text() == "slow folk, fiddle" && s.draft.asked == 0 && !s.draft.is_untouched()
+}
+
+test "a model on this computer is asked at once, and what stood there can be brought back" {
+    let s = form("local")
+    let _ = s.draft.main_style.edit(.Put { text: "warm" })
+    s.suggest_style()
+    assert s.style_jobs.len() == 1
+    s.answer(.StyleSuggested { number: 1, style: .Ok("slow folk") })
+    assert s.draft.main_style.text() == "slow folk"
+    let _ = s.draft.main_style.edit(.Undo)
+    assert s.draft.main_style.text() == "warm"
+}
+
+test "a late answer finds nobody, and a failure says so" {
+    let s = form("local")
+    s.suggest_style()
+    // The form is closed and a new one opened.
+    s.draft = Draft { about: Area.new(), main_style: Area.new() }
+    s.answer(.StyleSuggested { number: 1, style: .Ok("slow folk") })
+    assert s.draft.main_style.text().is_empty() && s.notes.is_empty()
+    s.suggest_style()
+    s.answer(.StyleSuggested { number: 2, style: .Err(.Offline) })
+    assert s.draft.asked == 0 && s.notes.len() == 1 && s.draft.main_style.text().is_empty()
+}
