@@ -26,6 +26,8 @@ Until 2027-01-01 the desktop app sent its requests with the system's libcurl. Th
 
 ## Certificates on Android
 
+The app uses this connection for Suno there, on the worker of `app.phone`, see [suno.md](suno.md#on-a-phone).
+
 The system's certificates are read from `/apex/com.android.conscrypt/cacerts` (Android 14 and newer) or `/system/etc/security/cacerts`.
 
 - A certificate that the user **added** in Android's settings is **not** trusted by this connection.

@@ -145,6 +145,11 @@ A window narrower than 600 points has its own layout, approved by the owner on 2
 | All songs, line | {n} songs, {m} with sound on this phone. | {n} Songs, {m} davon mit Ton auf diesem Handy. |
 | Who writes the lyrics | You, or Claude with your own key. | Du oder Claude mit deinem eigenen Schlüssel. |
 | Claude key | Kept in the keyring of this phone. Your request goes to Anthropic, which bills it. | Liegt im Schlüsselbund dieses Handys. Deine Anfrage geht an Anthropic und wird dort verrechnet. |
+| Signing in to Suno [app] | Agree in your browser, then come back here, even if the page there keeps loading. | Stimm im Browser zu und komm dann hierher zurück, auch wenn die Seite dort noch lädt. |
+| The sign-in cannot be kept [app] | This phone cannot keep the sign-in. You sign in again after each start. | Dieses Handy kann die Anmeldung nicht behalten. Du meldest dich nach jedem Start neu an. |
+| The sign-in was not removed [app] | The sign-in could not be removed from this phone. Try to sign out again. | Die Anmeldung liess sich nicht von diesem Handy entfernen. Versuch nochmal, dich abzumelden. |
+
+The last three depend on the system and not on the width: a narrow window on a computer keeps the texts of a computer. The address of a sign-in is always shown on a phone, with "Open browser" * / "Browser öffnen" instead of "Copy", see [suno.md](suno.md#on-a-phone).
 
 ## Systems
 

@@ -24,6 +24,7 @@ The first version that installs like any other program.
 - The side bar folds to a narrow column of signs and unfolds again, with the button beside it in the window bar or with Ctrl+B. The choice is kept.
 - A window menu, opened by the button at the top left or with F10: a search on top, the groups on the left and their entries on the right.
 - Ctrl+Q closes the window.
+- The Android test build can sign in to Suno, show the credits, look up links to songs and open their pages in the browser. Downloading and making songs are not in it yet.
 - Settings show how many Suno credits are left, and a sign-in that you cancel says so.
 - Singles, EPs and albums: the page of a band lists its releases, and a form puts the songs in order, by dragging or with the keyboard. A deleted release goes to the trash, and its songs stay.
 

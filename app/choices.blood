@@ -150,10 +150,10 @@ priv fn credits_line(s: App) -> Option<str> {
     .Some(s.language.count(.SunoCreditsOne, .SunoCredits, left))
 }
 
-// The address to open by hand, with a button that copies it.
+// The address to open by hand, with a button that copies it. On a phone the button opens it instead.
 priv fn address(mut v: ui.View<Msg>, s: App, url: str, width: f32) {
     let l = s.look
-    let copy = s.say(.Copy)
+    let copy = s.say(if s.system is .Desktop { .Copy } else { .OpenBrowserPhone })
     let reach = button_wide(mut v, s, copy)
     v.row("address", ui.Box { align: .Center, gap: l.d.space.s.to_f32() }) { mut v =>
         v.col("url", ui.Box { w: .Fixed(std.f32.max(width - reach - l.d.space.s.to_f32(), 1.0)) }) { mut v =>

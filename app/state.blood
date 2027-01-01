@@ -605,11 +605,12 @@ pub fn App.start_setup(mut s: App) {
     s.label = .Ready
 }
 
-/// The address to show because no browser started.
+/// The address to show because no browser started. A phone always shows it: Android can drop the page
+/// without telling the app.
 pub fn App.address(s: App) -> Option<str> {
     if !s.signing { return .None }
     let .SigningIn { url, opened } = s.suno else { return .None }
-    if opened { .None } else { .Some(url.clone()) }
+    if opened && s.system is .Desktop { .None } else { .Some(url.clone()) }
 }
 
 /// The place of the chosen theme among all themes.
@@ -620,7 +621,9 @@ pub fn App.theme_place(s: App) -> u64 {
 }
 
 /// The text `t` in the language of the app.
-pub fn App.say(s: App, t: Text) -> str { s.language.say(if s.is_phone() || !(s.system is .Desktop) { t.on_phone() } else { t }) }
+pub fn App.say(s: App, t: Text) -> str {
+    if s.system is .Desktop { s.language.say(if s.is_phone() { t.on_phone() } else { t }) } else { s.language.say(t.on_phone_system().on_phone()) }
+}
 
 /// Whether the window has a side bar and not a top bar.
 pub fn App.is_wide(s: App) -> bool { s.size.w >= SIDE_FROM }
@@ -1656,7 +1659,10 @@ priv fn App.act(mut s: App, spot: Spot) {
         .Suno => if s.dialog is .None { s.press_suno() },
         .Drive => if s.dialog is .None { s.press_drive() },
         .DriveLeave => if s.dialog is .None { s.press_drive_leave() },
-        .CopyAddress => if s.address() is .Some(url) { s.clip = .Some(.Copy { text: url }) },
+        // A phone has no way to copy yet: there the button asks the browser for the page again.
+        .CopyAddress => if s.address() is .Some(url) {
+            if s.system is .Desktop { s.clip = .Some(.Copy { text: url }) } else { s.suno_jobs.push(.Open { url }) }
+        },
         .ChangeFolder => if s.dialog is .None && !s.picking {
             s.picking = true
             s.folder_jobs.push(.Pick { title: s.say(.PickFolder) })

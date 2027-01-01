@@ -72,3 +72,78 @@ test "without a worker no order waits, and one that may have been sent is in dou
     // Said once.
     assert missed_orders(s, []) == []
 }
+
+priv const SECOND: u64 = 1_000_000_000
+
+test "pictures are asked for while a sign-in waits, but not for ever" {
+    let s = empty_app()
+    let w = Waits {}
+    assert !w.wants_frames(s, 1 * SECOND, true)
+    s.signing = true
+    assert w.wants_frames(s, 2 * SECOND, true)
+    // The app slept for an hour while the browser was in front. That time does not count.
+    assert w.wants_frames(s, 3602 * SECOND, false)
+    let now = 3602 * SECOND
+    let frames: u64 = 0
+    while frames < 10000 && w.wants_frames(s, now, false) { frames += 1; now += SECOND / 10 }
+    // More than the 5 minutes that a sign-in may take.
+    assert frames > 3000 && frames < 4000
+    // The user touched the app.
+    assert w.wants_frames(s, now, true)
+    s.signing = false
+    assert !w.wants_frames(s, now, true)
+}
+
+test "pictures are asked for until the answer is there" {
+    let s = empty_app()
+    for (job, answer) in [
+        (app.SunoJob.Check, app.Answer.Suno { state: .SignedOut { keyring: .None } }),
+        (.SignOut, .SignedOut { state: .SignedOut { keyring: .None }, stuck: false, unconfirmed: false }),
+        (.Credits { number: 3 }, .Credits { number: 3, left: .None }),
+    ] {
+        let w = Waits {}
+        w.sent([job.clone()])
+        assert w.wants_frames(s, SECOND, true)
+        w.got([answer.clone()])
+        assert !w.wants_frames(s, SECOND, true)
+        // An answer that never comes does not keep the phone awake.
+        w.sent([job.clone()])
+        let now = SECOND
+        let frames: u64 = 0
+        let _ = w.wants_frames(s, now, true)
+        while frames < 10000 && w.wants_frames(s, now, false) { frames += 1; now += SECOND / 10 }
+        assert frames < 1300
+    }
+    s.linking = .Some(app.Linking { step: .Asking })
+    let asking = Waits {}
+    assert asking.wants_frames(s, SECOND, true)
+}
+
+test "an older answer about the credits is not the one that is awaited" {
+    let w = Waits {}
+    w.sent([.Credits { number: 3 }, .Credits { number: 4 }])
+    w.got([.Credits { number: 3, left: .None }])
+    assert w.wants_frames(empty_app(), SECOND, true)
+    w.got([.Credits { number: 4, left: .None }])
+    assert !w.wants_frames(empty_app(), SECOND, true)
+}
+
+test "what the phone test does not have never reaches the worker" {
+    let s = empty_app()
+    let song = "/l/a/s"
+    s.loads.push(app.Load { song: song.clone(), now: .Running { percent: 0 } })
+    s.makings.push(app.Making { band: "/l/a", pricing: 7 })
+    s.sending = ["/l/a/new"]
+    s.suno_jobs = [
+        .Check,
+        .Download { job: .Get { label: "/l", song: song.clone(), format: .Mp3, yes: true, version: "1", target: "" } },
+        .Order { job: .Balance { number: 7 } },
+        .Order { job: .Send { label: "/l", song: "/l/a/new" } },
+        .Credits { number: 1 },
+    ]
+    assert keep_back(mut s) == [.Download, .Making]
+    assert s.suno_jobs == [.Check, .Credits { number: 1 }]
+    assert s.load_of(song) == .Some(.Failed { problem: .Other })
+    assert s.makings[0].pricing == 0 && !s.sending.contains("/l/a/new")
+    assert keep_back(mut s) == [] && s.suno_jobs.len() == 2
+}
