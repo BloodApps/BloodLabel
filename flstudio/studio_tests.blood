@@ -683,3 +683,99 @@ test "the copy is not handed over again while a dialog is open" {
         }
     }
 }
+
+// --- Notes for the piano roll ---
+
+priv const SETTINGS: str = "/home/a/Mein Präfix/drive_c/users/example/Documents/Image-Line/FL Studio/Settings"
+priv const ROLL: str = "/home/a/Mein Präfix/drive_c/users/example/Documents/Image-Line/FL Studio/Settings/Piano roll scripts/BloodLabel notes.pyscript"
+
+priv fn channel(name: str) -> flstudio_fake.Channel { flstudio_fake.Channel { name: name.clone() } }
+
+test "writing notes picks the channel and shows its piano roll" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        flstudio_fake.Fake.set(.Channel { channel: channel("Kick") })
+        flstudio_fake.Fake.set(.Channel { channel: channel("Snare") })
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            let written = Studio.write_notes(1, two_notes())?
+            assert written.name == "Snare"
+            assert std.sys.Fs.read_text(ROLL)? == roll_script(two_notes())
+            let world = flstudio_fake.Fake.world()
+            assert world.selected_channel == .Some(1)
+            assert world.piano_roll == .Some(1)
+            // Neither picking nor showing is a change of the project.
+            assert !world.changed
+            assert Studio.state() == .Ready { changed: false }
+            // A piano roll that is open keeps its channel, so it is closed first.
+            let _ = Studio.write_notes(0, two_notes())?
+            assert flstudio_fake.Fake.world().piano_roll == .Some(0)
+        }
+    }
+}
+
+test "a channel of a group that is not shown gets no script" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        flstudio_fake.Fake.set(.Channel { channel: channel("Kick") })
+        flstudio_fake.Fake.set(.Channel { channel: flstudio_fake.Channel { name: "Away", hidden: true } })
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            assert (try Studio.write_notes(1, two_notes())) is .Err(.NotDone { .. })
+            // No script, which would go into the piano roll of another channel.
+            assert !std.sys.Fs.exists(ROLL)?
+            assert flstudio_fake.Fake.world().piano_roll == .None
+        }
+    }
+}
+
+test "a channel that is not there gets no script" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        flstudio_fake.Fake.set(.Channel { channel: channel("Kick") })
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            assert (try Studio.write_notes(1, two_notes())) is .Err(.BadValue { field: "index" })
+            assert !std.sys.Fs.exists(ROLL)?
+        }
+    }
+}
+
+test "a file of the user with the name of our script stays" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        flstudio_fake.Fake.set(.Channel { channel: channel("Kick") })
+        std.sys.Fs.make_dir_all("$SETTINGS/Piano roll scripts")?
+        std.sys.write_text(ROLL, "# my own script")?
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            assert (try Studio.write_notes(0, two_notes())) is .Err(.System { .. })
+            assert std.sys.Fs.read_text(ROLL)? == "# my own script"
+        }
+    }
+}
+
+test "remove takes the piano roll script away" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        flstudio_fake.Fake.set(.Channel { channel: channel("Kick") })
+        provide { Studio.Live(place, FOLDER, Limits.short()) } {
+            let _ = Studio.start(TEMPLATE)?
+            let _ = Studio.write_notes(0, two_notes())?
+            Studio.close()?
+        }
+        let changes = remove(place, FOLDER)?
+        assert !std.sys.Fs.exists(ROLL)?
+        assert changes.find_index({ c => c.place == ROLL }).is_some()
+    }
+}
+
+test "remove leaves a file of the user with that name" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        std.sys.Fs.make_dir_all("$SETTINGS/Piano roll scripts")?
+        std.sys.write_text(ROLL, "# my own script")?
+        let _ = remove(place, FOLDER)?
+        assert std.sys.Fs.read_text(ROLL)? == "# my own script"
+    }
+}

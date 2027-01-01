@@ -2,10 +2,10 @@ namespace flstudio_try
 
 // Tries `flstudio` on this computer. Without arguments: a tour through everything it can do, against
 // the fake FL Studio, so check.sh runs it. `midi` lets two clients of this program send each other
-// messages through the ALSA sequencer. `script` prints the script that runs inside FL Studio, so that
+// messages through the ALSA sequencer. `script` prints the script that runs inside FL Studio and `roll` a piano roll script, so that
 // check.sh can compile it. `real` works with the FL Studio of the user, see docs/flstudio.md.
 
-priv const USAGE: str = "Usage: flstudio_try           a tour against a fake FL Studio, touches nothing\n       flstudio_try midi      sends messages there and back through the ALSA sequencer\n       flstudio_try script    prints the script for FL Studio\n       flstudio_try real find|plan|install|remove [PLACE]\n           works with your FL Studio. PLACE is a Wine prefix or an FL64.exe, needed if there are several\n       flstudio_try real tour TEMPLATE [PLACE]\n           the tour with your FL Studio and a copy of TEMPLATE, a project file. Asks before each big step"
+priv const USAGE: str = "Usage: flstudio_try           a tour against a fake FL Studio, touches nothing\n       flstudio_try midi      sends messages there and back through the ALSA sequencer\n       flstudio_try script    prints the script for FL Studio\n       flstudio_try roll      prints a piano roll script with one note\n       flstudio_try real find|plan|install|remove [PLACE]\n           works with your FL Studio. PLACE is a Wine prefix or an FL64.exe, needed if there are several\n       flstudio_try real tour TEMPLATE [PLACE]\n           the tour with your FL Studio and a copy of TEMPLATE, a project file. Asks before each big step"
 
 /// Returns 0 when all went well or was skipped, 1 when something was wrong and 2 for wrong arguments.
 pub fn main() -> u8 {
@@ -31,6 +31,10 @@ pub fn main() -> u8 {
         }
         if words.len() == 1 && words[0] == "script" {
             return try { std.sys.Stdio.write_out(flstudio.SCRIPT)?; 0 } catch { std.sys.IoError { .. } => 1 }
+        }
+        if words.len() == 1 && words[0] == "roll" {
+            let sample: Vec<flstudio.RollNote> = [flstudio.RollNote { at: 0.0, len: 0.5, key: 60, vel: 0.8 }]
+            return try { std.sys.Stdio.write_out(flstudio.roll_script(sample))?; 0 } catch { std.sys.IoError { .. } => 1 }
         }
         if (words.len() == 2 || words.len() == 3) && words[0] == "real" && STEPS.contains(words[1]) {
             provide { flstudio.Machine.System } { return real(words[1], if words.len() == 3 { words[2].clone() } else { "" }) }
