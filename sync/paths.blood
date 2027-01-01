@@ -11,16 +11,28 @@ priv const MAX_NAME: u64 = 255
 /// send it again, and that costs credits.
 priv const ORDER_FILE: str = "suno-order.json"
 
+/// The same goes for the orders for images and videos, which have a folder of their own in an
+/// artist, a song or a release.
+priv const VISUAL_ORDERS: str = "visual-orders"
+
 /// Whether the file at `path` is synced. It has to lie in a folder (of an artist), no part of the
 /// path may start with a dot, which also leaves out the trash folders, the staging folder and the
 /// lock file, and no part may be a name that a disk cannot hold.
 pub fn is_synced(path: str) -> bool {
     let parts = path.split("/")
-    if parts.len() < 2 || parts[parts.len() - 1] == ORDER_FILE { return false }
+    if parts.len() < 2 || parts[parts.len() - 1] == ORDER_FILE || is_visual_order(parts) { return false }
     for part in parts {
         if !is_name(part) { return false }
     }
     true
+}
+
+/// Whether the parts name a file in a `visual-orders` folder. Only its place in the library counts:
+/// an artist, a song or a release may have that name.
+priv fn is_visual_order(parts: [str]) -> bool {
+    let len = parts.len()
+    if len == 3 { return parts[1] == VISUAL_ORDERS }
+    len == 5 && (parts[1] == "songs" || parts[1] == "releases") && parts[3] == VISUAL_ORDERS
 }
 
 /// Whether `name` can be the name of one file or folder.

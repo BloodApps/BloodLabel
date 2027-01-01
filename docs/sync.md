@@ -13,6 +13,7 @@ Left out:
 - names that start with a dot: the trash folders, `.bloodlabel-tmp`, `.bloodlabel.lock` and what the sync itself writes
 - symbolic links and anything else that is no regular file or folder
 - `suno-order.json`: an open order at Suno stays on the device that made it. A second device could send it again, and that costs credits
+- `visual-orders/`: the orders for images and videos stay on the device for the same reason
 - files directly in the library folder or in the app folder of Drive
 - names from Drive that a disk cannot hold, or that could lead out of the library: empty, longer than 255 bytes, starting with a dot, or with `/`, `\` or a control character
 

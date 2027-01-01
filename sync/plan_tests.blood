@@ -67,6 +67,17 @@ test "dot names, the trash and orders at Suno stay on the device" {
     }
 }
 
+test "orders for images and videos stay on the device" {
+    for path in ["Mira Muster/visual-orders/a.json", "Mira Muster/songs/Paper Boats/visual-orders/a.json",
+            "Mira Muster/releases/Small Fires/visual-orders/a.json"] {
+        assert !is_synced(path)
+    }
+    // An artist, a song or a release may be called like that.
+    for path in ["visual-orders/artist.json", "Mira Muster/songs/visual-orders/song.json", "Mira Muster/releases/visual-orders/release.json"] {
+        assert is_synced(path)
+    }
+}
+
 test "a path that a disk could misread is not synced" {
     let long = Vec.filled<u8>(256, 'a')
     let name = std.text.from_utf8(long)?
