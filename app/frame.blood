@@ -3,6 +3,14 @@ namespace app
 
 /// Draws the whole window.
 pub fn draw(s: App, mut v: ui.View<Msg>) {
+    if s.name_in_bar() {
+        // The side bar reaches the top. The window bar lies over the page and above every layer.
+        v.stack("window", ui.Box { h: .Fill }) { mut v =>
+            v.col("below", ui.Box { h: .Fill }) { mut v => screen(mut v, s) }
+            window_strip(mut v, s)
+        }
+        return
+    }
     if s.above() <= 0.0 { screen(mut v, s); return }
     v.col("window", ui.Box { h: .Fill }) { mut v =>
         // The strip beside the camera has the colour of the bar below it, and nothing lies in it.
@@ -23,6 +31,8 @@ priv fn screen(mut v: ui.View<Msg>, s: App) {
                 v.row("over", ui.Box { h: .Fill }) { mut v =>
                     side_bar(mut v, s)
                     v.col("main", ui.Box { h: .Fill }) { mut v =>
+                        // The window bar lies here.
+                        if s.name_in_bar() { v.rect("under bar", ui.Box { h: .Fixed(controls.WINDOW_BAR_HEIGHT) }) }
                         main_part(mut v, s, s.size.w - s.side_wide())
                         player_bar(mut v, s, s.size.w - s.side_wide())
                     }
@@ -114,6 +124,12 @@ pub fn second_line(s: App, b: Band) -> str {
     if b.genre.is_empty() { more } else { s.language.fill(.GenreAnd, "more", more).replace("{genre}", b.genre) }
 }
 
+// How large the picture of a band is in the side bar.
+priv const SIDE_BADGE: f32 = 28.0
+
+// The space between the parts of an item.
+priv const ITEM_GAP: f32 = 10.0
+
 // The shape of an item in the side bar or top bar.
 priv fn nav_shape(s: App, high: f32, on: bool) -> Shape {
     let l = s.look
@@ -121,13 +137,14 @@ priv fn nav_shape(s: App, high: f32, on: bool) -> Shape {
         h: high
         fill: if on { .Some(l.p.raised) } else { .None }
         hover: .Some(l.p.raised)
-        edge: if on { .Some(l.p.side_text) } else { .None }
+        // The chosen item is filled and has no frame.
+        edge: .None
         edge_wide: l.d.line_width.to_f32()
         radius: l.d.corners.medium.to_f32()
         ring: l.p.side_text
         pad: ui.Insets.all(l.d.space.s.to_f32())
         justify: .Start
-        gap: 10.0
+        gap: ITEM_GAP
     }
 }
 
@@ -172,23 +189,43 @@ pub fn add_text(mut v: ui.View<Msg>, s: App, room: f32) -> str {
     if v.measure_text(long, s.look.font(.Label, long)) + 2.0 <= room { long } else { s.say(.AddBandShort) }
 }
 
-priv fn two_lines(mut v: ui.View<Msg>, s: App, first: str, second: str, width: f32, colours: (u32, u32)) -> bool {
+// The label of an item in one line, with `note` at the right edge where there is one.
+priv fn one_line(mut v: ui.View<Msg>, s: App, label: str, note: str, width: f32, colours: (u32, u32)) {
     let l = s.look
-    let cut = false
-    v.col("lines", ui.Box { w: .Fixed(width) }) { mut v =>
-        cut = write_cut(mut v, "first", first, l.tight(.Label, first), colours.0, width)
-        if !second.is_empty() { cut = write_cut(mut v, "second", second, l.tight(.Small, second), colours.1, width) || cut }
+    let small = l.tight(.Small, note)
+    let aside = if note.is_empty() { 0.0 } else { std.f32.min(std.f32.ceil(v.measure_text(note, small)) + 1.0, width * 0.45) }
+    let room = std.f32.max(width - aside - if note.is_empty() { 0.0 } else { ITEM_GAP }, 1.0)
+    v.row("line", ui.Box { w: .Fixed(width), align: .Center }) { mut v =>
+        let _ = write_cut(mut v, "first", label, l.tight(.Label, label), colours.0, room)
+        if !note.is_empty() {
+            v.spacer("between", .Fill, .Hug)
+            let _ = write_cut(mut v, "second", note, small, colours.1, aside)
+        }
     }
-    cut
 }
+
+// How high an item of the side bar is.
+priv fn App.item_high(s: App) -> f32 { s.look.d.control_height.to_f32() }
+
+// The sign before the text of an item of the side bar. It lies where the pictures of the bands do,
+// so that it stays there when the bar folds. The items of the top bar have none.
+priv fn item_sign(mut v: ui.View<Msg>, w: ui.Sizing, kind: controls.Icon, colour: u32) {
+    if !(w is .Fill) { return }
+    v.row("mark", ui.Box { w: .Fixed(BADGE_SIDE), align: .Center, justify: .Center }) { mut v => controls.icon(mut v, "sign", kind, SIGN, ink(colour)) }
+}
+
+// How wide the text of an item is that has `inner` for its sign and its text.
+priv fn beside_sign(w: ui.Sizing, inner: f32) -> f32 { if w is .Fill { inner - BADGE_SIDE - ITEM_GAP } else { inner } }
 
 priv fn roster_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing, inner: f32) {
     let off = s.setup
     let on = !off && s.page is .Roster
     let count = count_line(s)
-    let b = Shape { w, off, hover: .Some(if off { s.look.p.side } else { s.look.p.raised }), ..nav_shape(s, TWO_LINES, on) }
+    let b = Shape { w, off, hover: .Some(if off { s.look.p.side } else { s.look.p.raised }), pad: ui.Insets.xy(s.look.d.space.s.to_f32(), 0.0), ..nav_shape(s, s.item_high(), on) }
     press_box(mut v, s, .Roster, "roster", "${s.say(.LabelRoster)}, $count", "", b) { mut v =>
-        let _ = two_lines(mut v, s, s.say(.LabelRoster), count, inner, nav_texts(s, .Roster, on, off))
+        let colours = nav_texts(s, .Roster, on, off)
+        item_sign(mut v, w, .Home, colours.0)
+        one_line(mut v, s, s.say(.LabelRoster), if w is .Fill { count } else { "" }, beside_sign(w, inner), colours)
     }
     if on { v.describe(ui.SELECTED, "") }
 }
@@ -204,9 +241,11 @@ priv fn songs_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing, inner: f32) {
     let off = s.setup
     let on = !off && s.page is .Songs
     let count = song_count_line(s)
-    let b = Shape { w, off, hover: .Some(if off { s.look.p.side } else { s.look.p.raised }), ..nav_shape(s, TWO_LINES, on) }
+    let b = Shape { w, off, hover: .Some(if off { s.look.p.side } else { s.look.p.raised }), pad: ui.Insets.xy(s.look.d.space.s.to_f32(), 0.0), ..nav_shape(s, s.item_high(), on) }
     press_box(mut v, s, .AllSongs, "all songs", "${s.say(.AllSongs)}, $count", "", b) { mut v =>
-        let _ = two_lines(mut v, s, s.say(.AllSongs), count, inner, nav_texts(s, .AllSongs, on, off))
+        let colours = nav_texts(s, .AllSongs, on, off)
+        item_sign(mut v, w, .Note, colours.0)
+        one_line(mut v, s, s.say(.AllSongs), if w is .Fill { count } else { "" }, beside_sign(w, inner), colours)
     }
     if on { v.describe(ui.SELECTED, "") }
 }
@@ -223,7 +262,11 @@ priv fn settings_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing) {
     let on = !off && s.page is .Settings
     let l = s.look
     let b = Shape { w, off, hover: .Some(if off { l.p.side } else { l.p.raised }), pad: ui.Insets.xy(if w is .Fill { l.d.space.s.to_f32() } else { l.d.space.m.to_f32() }, 0.0), ..nav_shape(s, l.d.control_height.to_f32(), on) }
-    press_box(mut v, s, .Settings, "settings", s.say(.Settings), "", b) { mut v => write(mut v, s, "text", s.say(.Settings), .Label, nav_texts(s, .Settings, on, off).0) }
+    press_box(mut v, s, .Settings, "settings", s.say(.Settings), "", b) { mut v =>
+        let colour = nav_texts(s, .Settings, on, off).0
+        item_sign(mut v, w, .Gear, colour)
+        write(mut v, s, "text", s.say(.Settings), .Label, colour)
+    }
     if on { v.describe(ui.SELECTED, "") }
 }
 
@@ -232,7 +275,11 @@ priv fn trash_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing) {
     let on = !off && s.page is .Trash
     let l = s.look
     let b = Shape { w, off, hover: .Some(if off { l.p.side } else { l.p.raised }), pad: ui.Insets.xy(if w is .Fill { l.d.space.s.to_f32() } else { l.d.space.m.to_f32() }, 0.0), ..nav_shape(s, l.d.control_height.to_f32(), on) }
-    press_box(mut v, s, .Trash, "trash", s.say(.TrashTitle), "", b) { mut v => write(mut v, s, "text", s.say(.TrashTitle), .Label, nav_texts(s, .Trash, on, off).0) }
+    press_box(mut v, s, .Trash, "trash", s.say(.TrashTitle), "", b) { mut v =>
+        let colour = nav_texts(s, .Trash, on, off).0
+        item_sign(mut v, w, .Bin, colour)
+        write(mut v, s, "text", s.say(.TrashTitle), .Label, colour)
+    }
     if on { v.describe(ui.SELECTED, "") }
 }
 
@@ -257,14 +304,14 @@ pub fn App.version_text(s: App) -> str {
 }
 
 /// How high one band in the side bar is, with the gap below it.
-pub fn App.side_step(s: App) -> f32 { TWO_LINES + s.look.d.space.s.to_f32() }
+pub fn App.side_step(s: App) -> f32 { s.item_high() + s.look.d.space.s.to_f32() }
 
 /// How high the list of bands in the side bar is.
 pub fn App.side_list_high(s: App) -> f32 {
     let u = s.look.d.space.s.to_f32()
     // The name stands here or, higher, in the window bar, which `size` does not count.
     let name = if s.name_in_bar() { 0.0 } else { s.look.font(.Title, "").line_height + u * 2.0 + u }
-    let around = s.look.d.space.m.to_f32() * 2.0 + name + TWO_LINES * 2.0 + u * 2.0
+    let around = s.look.d.space.m.to_f32() * 2.0 + name + s.item_high() * 2.0 + u * 2.0
         + s.look.font(.SmallLabel, "").line_height + u + u + s.look.d.control_height.to_f32() * 3.0 + u * 3.0 + s.look.font(.Small, "").line_height + u + RING_ROOM
         + if s.new_version() { s.update_card_high() + u } else { 0.0 }
     std.f32.max(std.f32.min(s.side_step() * s.bands.len().to_f32(), s.size.h - around), s.side_step())
@@ -282,7 +329,9 @@ priv fn side_bar(mut v: ui.View<Msg>, s: App) {
     let across = s.side_across(mut v)
     v.row("side", ui.Box { w: .Fixed(across), h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
         v.col("window", ui.Box { w: .Fixed(across - line), h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
-            v.col("items", ui.Box { w: .Fixed(items), h: .Fill, gap: u, pad: ui.Insets.xy(0.0, m) }) { mut v =>
+            // At the top of the window, the room above the first item moves the window.
+            let pad = ui.Insets { left: 0.0, top: if s.name_in_bar() { 0.0 } else { m }, right: 0.0, bottom: m }
+            v.col("items", ui.Box { w: .Fixed(items), h: .Fill, gap: u, pad }) { mut v =>
                 if !s.name_in_bar() {
                     if folded {
                         v.row("top", ui.Box { w: .Fill, justify: .Center, pad: ui.Insets.xy(0.0, u) }) { mut v => logo(mut v, "logo", l.font(.Title, title()).size_pt) }
@@ -290,7 +339,16 @@ priv fn side_bar(mut v: ui.View<Msg>, s: App) {
                         v.row("top", ui.Box { pad: ui.Insets.xy(m + u, u) }) { mut v => brand(mut v, s, brand_font(mut v, s, inner - u * 2.0)) }
                     }
                 }
-                v.row("first", ui.Box { pad: side }) { mut v => if folded { roster_sign(mut v, s) } else { roster_item(mut v, s, .Fill, inner - u * 2.0) } }
+                v.col("head", ui.Box { w: .Fill }) { mut v =>
+                    if s.name_in_bar() {
+                        // macOS has its buttons here, so they keep their room.
+                        let high = if s.system_buttons { controls.WINDOW_BAR_HEIGHT } else { m }
+                        v.row("move", ui.Box { w: .Fill, h: .Fixed(high) }) { mut v =>
+                            v.on_drag({ ev => if ev.kind == .Start { .Some(.Window { action: .Drag }) } else { .None } })
+                        }
+                    }
+                    v.row("first", ui.Box { pad: side }) { mut v => if folded { roster_sign(mut v, s) } else { roster_item(mut v, s, .Fill, inner - u * 2.0) } }
+                }
                 v.row("songs", ui.Box { pad: side }) { mut v => if folded { songs_sign(mut v, s) } else { songs_item(mut v, s, .Fill, inner - u * 2.0) } }
                 if !s.bands.is_empty() {
                     if folded {
@@ -360,13 +418,13 @@ priv fn sign_item(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, name: str, 
 priv fn roster_sign(mut v: ui.View<Msg>, s: App) {
     let off = s.setup
     let name = "${s.say(.LabelRoster)}, ${count_line(s)}"
-    sign_item(mut v, s, .Roster, "roster", name, TWO_LINES, !off && s.page is .Roster, off) { mut v, colour => controls.icon(mut v, "sign", .Home, SIGN, ink(colour)) }
+    sign_item(mut v, s, .Roster, "roster", name, s.item_high(), !off && s.page is .Roster, off) { mut v, colour => controls.icon(mut v, "sign", .Home, SIGN, ink(colour)) }
 }
 
 priv fn songs_sign(mut v: ui.View<Msg>, s: App) {
     let off = s.setup
     let name = "${s.say(.AllSongs)}, ${song_count_line(s)}"
-    sign_item(mut v, s, .AllSongs, "all songs", name, TWO_LINES, !off && s.page is .Songs, off) { mut v, colour => controls.icon(mut v, "sign", .Note, SIGN, ink(colour)) }
+    sign_item(mut v, s, .AllSongs, "all songs", name, s.item_high(), !off && s.page is .Songs, off) { mut v, colour => controls.icon(mut v, "sign", .Note, SIGN, ink(colour)) }
 }
 
 priv fn add_sign(mut v: ui.View<Msg>, s: App) {
@@ -409,14 +467,16 @@ priv fn band_list(mut v: ui.View<Msg>, s: App, inner: f32) {
 
 priv fn band_item(mut v: ui.View<Msg>, s: App, ix: u64, on: bool, inner: f32) {
     let b = s.bands[ix]
-    let width = inner - s.look.d.space.s.to_f32() * 2.0 - BADGE_SIDE - 10.0
+    let width = inner - s.look.d.space.s.to_f32() * 2.0 - BADGE_SIDE - ITEM_GAP
+    // What kind of band it is shows only on hover, so that an item is one line.
     let second = second_line(s, b)
-    let cut = v.measure_text(b.name, s.look.tight(.Label, b.name)) > width || v.measure_text(second, s.look.tight(.Small, second)) > width
     let folded = s.side_folded()
-    let tip = if folded || cut { "${b.name}\n$second" } else { "" }
-    press_box(mut v, s, .Band { ix }, "band", "${b.name}, $second", tip, nav_shape(s, TWO_LINES, on)) { mut v =>
-        badge(mut v, s, "badge", b.name, b.colour, s.logo_of(b.folder), BADGE_SIDE)
-        if !folded { let _ = two_lines(mut v, s, b.name, second, width, nav_texts(s, .Band { ix }, on, false)) }
+    let shape = Shape { pad: ui.Insets.xy(s.look.d.space.s.to_f32(), 0.0), ..nav_shape(s, s.item_high(), on) }
+    press_box(mut v, s, .Band { ix }, "band", "${b.name}, $second", "${b.name}\n$second", shape) { mut v =>
+        v.row("mark", ui.Box { w: .Fixed(BADGE_SIDE), align: .Center, justify: .Center }) { mut v =>
+            badge(mut v, s, "badge", b.name, b.colour, s.logo_of(b.folder), SIDE_BADGE)
+        }
+        if !folded { let _ = write_cut(mut v, "name", b.name, s.look.tight(.Label, b.name), nav_texts(s, .Band { ix }, on, false).0, width) }
     }
     if on { v.describe(ui.SELECTED, "") }
 }

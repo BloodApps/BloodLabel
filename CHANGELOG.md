@@ -22,6 +22,13 @@ The first version that installs like any other program.
 - The side bar folds to a narrow column of signs and unfolds again, with the button beside it in the window bar or with Ctrl+B. The choice is kept.
 - Singles, EPs and albums: the page of a band lists its releases, and a form puts the songs in order, by dragging or with the keyboard. A deleted release goes to the trash, and its songs stay.
 
+### Changed
+
+- The side bar reaches the top of the window, and the name of the app stands in the middle at the top without the logo.
+- The open side bar shows a sign before "Overview", "All songs", the trash and "Settings".
+- An item of the side bar is one line, and the chosen one is filled and has no frame. What kind a band is
+  shows on hover.
+
 ### Fixed
 
 - A new window no longer shows an empty strip below the player.
