@@ -1,0 +1,136 @@
+namespace score
+
+// Every song here is invented.
+
+priv const SECTIONS: str = r#"[{"name": "intro", "bars": 1}, {"name": "verse", "bars": 2}]"#
+
+priv fn song(tracks: str) -> str { document("96", SECTIONS, tracks) }
+
+priv fn document(tempo: str, sections: str, tracks: str) -> str {
+    "{\"title\": \"Paper Lanterns\", \"tempo\": $tempo, \"beats_per_bar\": 4, \"sections\": $sections, \"tracks\": $tracks}"
+}
+
+priv fn one(notes: str) -> str {
+    "[{\"channel\": \"Kick\", \"parts\": [{\"section\": \"verse\", \"notes\": $notes}]}]"
+}
+
+priv const KICK: str = r#"[{"at": 0, "len": 0.5, "key": 36}]"#
+
+/// What is wrong with `text`, as "where: what", or "" if nothing is.
+priv fn trouble(text: str) -> str {
+    match try parse(text) {
+        .Ok(_) => ""
+        .Err(e) => e.message()
+    }
+}
+
+test "a score is read with its sections and tracks" {
+    let read = parse(song(one(KICK)))?
+    assert read.title == "Paper Lanterns"
+    assert read.beats() == 12
+    assert read.sections.len() == 2
+    assert read.tracks[0].channel == "Kick"
+}
+
+test "the length in seconds follows the tempo" {
+    assert parse(document("120", SECTIONS, one(KICK)))?.seconds() == 6.0
+}
+
+test "notes are placed where their section begins" {
+    let read = parse(song(one(r#"[{"at": 1, "len": 1, "key": 40, "vel": 0.5}, {"at": 0, "len": 0.5, "key": 36}]"#)))?
+    assert read.placed(0) == [
+        Placed { at: 4.0, len: 0.5, key: 36, vel: DEFAULT_VEL },
+        Placed { at: 5.0, len: 1.0, key: 40, vel: 0.5 },
+    ]
+}
+
+test "a part repeats every so many beats up to the end of its section" {
+    let parts = r#"[{"channel": "Kick", "parts": [{"section": "verse", "every": 3, "notes": [{"at": 0, "len": 1, "key": 36}, {"at": 1.5, "len": 1.5, "key": 38}]}]}]"#
+    let read = parse(song(parts))?
+    // The verse has 8 beats, from beat 4 on. The third round is cut off at its end.
+    let places = [(p.at, p.len) for p in read.placed(0)]
+    assert places == [(4.0, 1.0), (5.5, 1.5), (7.0, 1.0), (8.5, 1.5), (10.0, 1.0), (11.5, 0.5)]
+}
+
+test "text that is no score is refused" {
+    assert trouble("not json").starts_with("score: ")
+    assert trouble(r#"{"title": "x"}"#).starts_with("score: ")
+}
+
+test "a key that the format does not have is refused" {
+    let typo = r#"[{"channel": "Kick", "volumes": 1, "parts": []}]"#
+    assert trouble(song(typo)).contains("volumes")
+}
+
+test "a tempo outside of FL Studio's range is refused" {
+    assert trouble(document("9", SECTIONS, one(KICK))) == "tempo: must be from 10 to 999"
+    assert trouble(document("1000", SECTIONS, one(KICK))) == "tempo: must be from 10 to 999"
+}
+
+test "two sections of the same name are refused" {
+    let twice = r#"[{"name": "verse", "bars": 1}, {"name": "verse", "bars": 1}]"#
+    assert trouble(document("96", twice, one(KICK))) == "sections[1].name: `verse` is there twice"
+}
+
+test "a song that is too long is refused" {
+    let long = r#"[{"name": "verse", "bars": 256}, {"name": "outro", "bars": 1}]"#
+    assert trouble(document("96", long, one(KICK))) == "sections: together more than 1024 beats"
+}
+
+test "a part of a section that is not there is refused" {
+    let parts = r#"[{"channel": "Kick", "parts": [{"section": "bridge", "notes": []}]}]"#
+    assert trouble(song(parts)) == "tracks[0].parts[0].section: there is no section `bridge`"
+}
+
+test "two tracks for one channel are refused" {
+    let twice = r#"[{"channel": "Kick", "parts": []}, {"channel": "Kick", "parts": []}]"#
+    assert trouble(song(twice)) == "tracks[1].channel: `Kick` is there twice"
+}
+
+test "a note that ends after its section is refused" {
+    assert trouble(song(one(r#"[{"at": 7.5, "len": 1, "key": 36}]"#))) == "tracks[0].parts[0].notes[0]: ends after beat 8"
+}
+
+test "a note that ends after the repeated part is refused" {
+    let parts = r#"[{"channel": "Kick", "parts": [{"section": "verse", "every": 2, "notes": [{"at": 1.5, "len": 1, "key": 36}]}]}]"#
+    assert trouble(song(parts)) == "tracks[0].parts[0].notes[0]: ends after beat 2"
+}
+
+test "notes with wrong values are refused" {
+    let where = "tracks[0].parts[0].notes[0]"
+    assert trouble(song(one(r#"[{"at": -1, "len": 1, "key": 36}]"#))) == "$where.at: must be 0 or more"
+    assert trouble(song(one(r#"[{"at": 0, "len": 0, "key": 36}]"#))) == "$where.len: must be at least 0.03125"
+    assert trouble(song(one(r#"[{"at": 0, "len": 1, "key": 132}]"#))) == "$where.key: must be from 0 to 131"
+    assert trouble(song(one(r#"[{"at": 0, "len": 1, "key": 36, "vel": 1.5}]"#))) == "$where.vel: must be from 0 to 1"
+}
+
+test "volume and pan have the ranges of FL Studio" {
+    let loud = r#"[{"channel": "Kick", "volume": 1.5, "parts": []}]"#
+    assert trouble(song(loud)) == "tracks[0].volume: must be from 0 to 1"
+    let left = r#"[{"channel": "Kick", "pan": -2, "parts": []}]"#
+    assert trouble(song(left)) == "tracks[0].pan: must be from -1 to 1"
+}
+
+/// A track that plays 200 notes every quarter beat of the verse, which makes 6400 of them.
+priv fn busy(channel: str) -> str {
+    let notes: Vec<str> = []
+    for _ in 0..200 { notes.push(r#"{"at": 0, "len": 0.25, "key": 36}"#) }
+    "{\"channel\": \"$channel\", \"parts\": [{\"section\": \"verse\", \"every\": 0.25, \"notes\": [${std.text.join(notes, ",")}]}]}"
+}
+
+test "more notes than fit are refused before they are repeated" {
+    assert trouble(song("[${busy("A")}, ${busy("B")}, ${busy("C")}]")) == ""
+    assert trouble(song("[${busy("A")}, ${busy("B")}, ${busy("C")}, ${busy("D")}]")) == "tracks: together more than 20000 notes"
+}
+
+test "a text that is too long is not even read" {
+    let length: u64 = 1_100_000
+    let spaces = Vec.filled<u8>(length, 32)
+    assert trouble(std.text.from_utf8(spaces)?) == "score: more than 1048576 bytes"
+}
+
+test "the example of the documentation is a score" {
+    let example = parse(EXAMPLE)?
+    assert example.beats() == 48
+    assert example.tracks.len() >= 3
+}

@@ -1,6 +1,6 @@
 # The design of the app
 
-How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Add a member" and editing a member, "Sign a new band" and "Edit band", the first start and Settings, with the choice of who writes the lyrics, and [All songs](#all-songs) with the Suno link and the download. Nothing writes lyrics yet; the writer only suggests the main style of a band. Adding files has the button, dropping files onto the window and the dialog, and [deleting](#deleting-and-the-trash) has Undo and the trash. Not built yet: the song page, "Create music", removing a member and "Hear the voice".
+How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Add a member" and editing a member, "Sign a new band" and "Edit band", the first start and Settings, with the choice of who writes the lyrics, and [All songs](#all-songs) with the Suno link and the download. Nothing writes lyrics yet; the writer only suggests the main style of a band. Adding files has the button, dropping files onto the window and the dialog, [releases](#releases) have their list and their form, and [deleting](#deleting-and-the-trash) has Undo and the trash. Not built yet: the song page, "Create music", removing a member and "Hear the voice".
 
 The owner approved the screens on 2026-12-30: roster, empty roster, new band, band page and song page in the [mockups](https://claude.ai/artifact/MMQU17NHLmFcXBWW6aHCzi), and "Create music", "Add a member", Settings and first start in [BloodLabel app screens](https://canva.link/zgy8wk7fzu3ikwv) (both private). The list of all songs and adding files were approved the same day in [the song list screens](https://claude.ai/artifact/NRKV5MuXrjgdRVncfMZLW3) (private), see [All songs](#all-songs). Where they and this page differ, this page wins, see [Differences](#differences-from-the-approved-pictures). Every band, person and song in the pictures is a placeholder: **the app never shows sample data**.
 
@@ -299,13 +299,23 @@ Files come in with "Add files" or by dropping them onto the window (#114). Nothi
 - **No band yet:** a message says to sign one first. **No file dialog** (no portal): a dialog asks for the path of one file.
 - A phone has no "Add files" yet.
 
+### Releases
+
+A release puts songs of one band in an order, as a single, EP or album.
+
+- **On the page of a band**, between the line-up and the songs: "Releases" / "Veröffentlichungen", one row for each ("EP · 4 songs · 2027-03-01") and "New album or EP" / "Neues Album oder EP".
+- **The form** is a page of its own: the choice Single, EP or Album with a hint on the usual number of songs, which never stops anything, the title, a planned date as free text, and the songs in BloodTheme's `order_list`. A song is taken out with its cross and put in with "+ Add a song", which lists the songs of the band that are not in yet. The order changes by dragging a handle, or with the arrow keys on it. From 860 wide the fields stand left of the songs, and a phone stacks the buttons.
+- **Saving** needs a title. A release that was changed on disk meanwhile is not overwritten.
+- **Nothing typed is lost:** the form of a release is kept while other pages are open, and Cancel and closing the window ask before changes are dropped.
+- **Delete** moves the release to the trash, with Undo. Its songs stay where they are.
+
 ### Deleting and the trash
 
 Nothing is deleted at Suno, and nothing leaves the label folder until the user deletes it for good (`docs/library.md`, Trash). The bin is BloodTheme's, on a song row.
 
 - **Song:** the bin at the end of its row, on All songs and on the page of its band. No question: the song goes to the trash and a message says "“{title}” is in the trash." / "«{title}» liegt im Papierkorb.", with [Undo] / [Rückgängig]. The message stays 10 seconds, and as long as the keyboard is on Undo. A song that plays stops. The keyboard goes to the bin of the next row, else of the one before, else to "Add files".
 - **Band:** "Drop band" / "Entlassen" on its page, beside the header. It asks first, with the number of songs, and the keyboard starts on "Keep band". Then the roster shows, with the same message and Undo.
-- **Trash:** below the bands in the side bar, above Settings. A narrow window has a bin in the top bar, a phone a card in Settings and an arrow back. Sections "Bands", "Songs" and "Versions", newest first. A band says how many songs are inside, a song its band, a version its song. Each row has [Restore] / [Wiederherstellen] and [Delete for good] / [Endgültig löschen]; "Empty trash" / "Papierkorb leeren" is in the header, on a phone below the list.
+- **Trash:** below the bands in the side bar, above Settings. A narrow window has a bin in the top bar, a phone a card in Settings and an arrow back. Sections "Bands", "Songs", "Versions" and "Releases", newest first. A band says how many songs are inside, a song and a release their band, a version its song. Each row has [Restore] / [Wiederherstellen] and [Delete for good] / [Endgültig löschen]; "Empty trash" / "Papierkorb leeren" is in the header, on a phone below the list.
 - **For good:** both ways ask first, say what is removed (for a Suno song, that it stays at Suno) and that it cannot be undone. The keyboard starts on Cancel.
 - **Undo and Restore** never bring back something else: if the trash holds a newer folder under the same name, nothing is moved and a message says so.
 - **After Restore or Delete for good** the keyboard stays at the same place in the list, else goes to the row before, else back to where the trash is reached from.

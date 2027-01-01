@@ -15,6 +15,9 @@ pub const GENRES: [str; 6] = ["Pop", "Rock", "Electronic", "Folk", "Jazz", "Synt
 pub enum Page {
     Roster,
     Band { folder: str },
+    /// The form of a release of a band, see releases.blood. `release` is its folder, empty for a
+    /// new one.
+    Release { band: str, release: str },
     /// Every song of the label.
     Songs,
     /// What was deleted.
@@ -53,6 +56,8 @@ pub enum Dialog {
     EmptyTrash,
     /// The licence notices, see `App.notices`.
     Licences,
+    /// Asks before the changes to a release are thrown away.
+    LeaveRelease,
 }
 
 /// Whether the bands were read.
@@ -203,6 +208,12 @@ pub enum Msg {
     Filter { action: controls.FilterAction },
     /// The search of the roster.
     RosterFilter { action: controls.FilterAction },
+    /// Typing the title of a release, or with `planned` its date.
+    ReleaseTyped { planned: bool, change: ui.FieldChange },
+    /// Moving and removing the songs of a release.
+    Reorder { action: controls.OrderAction },
+    /// The menu that adds a song to a release.
+    SongMenu { action: controls.ChoiceAction },
     /// A button of the row of a song.
     Row { folder: str, action: controls.RowAction },
     /// A button of the row of one version of a song.
@@ -286,6 +297,12 @@ pub struct App {
     pub told_unreadable: u64 = 0
     pub told_songs: u64 = 0
     /// What the trash holds, and whether it was read since its page was opened.
+    /// The forms of releases that were opened and not saved or cancelled.
+    pub drafts: Vec<ReleaseDraft> = []
+    /// The row of a release that is dragged, and where it would land.
+    pub dragged: Option<controls.Dragged> = .None
+    /// The menu that adds a song to a release is open, and where its button is.
+    pub song_menu: Option<ui.Rect> = .None
     pub trash: Vec<TrashItem> = []
     pub trash_read: bool = false
     /// What the question about deleting for good is about.
@@ -639,6 +656,8 @@ priv fn App.go_back(mut s: App) {
 }
 
 pub fn App.show(mut s: App, move page: Page) {
+    s.song_menu = .None
+    s.dragged = .None
     s.menu = false
     s.tongues = false
     s.open_filter = .None
@@ -652,7 +671,7 @@ pub fn App.can_go_back(s: App) -> bool { s.is_phone() && !s.setup && !(s.page is
 
 // Back to the roster on a phone. From the page of a band, its card gets the focus.
 priv fn App.go_home(mut s: App) {
-    let from = s.open_band()
+    let from = s.nav_band()
     s.show(.Roster)
     s.go_to(if from is .Some(ix) { .OpenBand { ix } } else { .Roster })
 }
@@ -711,18 +730,34 @@ pub fn App.close_dialog(mut s: App) {
 pub fn App.may_close(mut s: App) -> bool {
     // Whoever closes the window wants no restart, see `App.restart`.
     s.restarting = false
-    let .Some(dialog) = s.dialog else { return true }
+    let .Some(dialog) = s.dialog else { return s.releases_may_go() }
+    // The question about a release is already open.
+    if dialog == .LeaveRelease { s.closing = true; return false }
     let form: Dialog = if dialog == .Discard { s.discarding } else { dialog }
     let (saving, untouched) = match form {
         .NewBand => (s.draft.saving, s.draft.is_untouched()),
         .Member => (s.member.saving, s.member.is_untouched()),
-        _ => return true,
+        _ => return s.releases_may_go(),
     }
-    if !saving && untouched { return true }
+    if !saving && untouched { return s.releases_may_go() }
     s.closing = true
     if dialog != .Discard { s.leave_form() }
     false
 }
+
+// Whether no release has changes. If one has, its form shows with the question.
+priv fn App.releases_may_go(mut s: App) -> bool {
+    let .Some((band, release)) = s.unsaved_release() else { return true }
+    s.dialog = .None
+    s.show(.Release { band, release })
+    s.open_dialog(.LeaveRelease)
+    s.closing = true
+    s.go_to(.Cancel)
+    false
+}
+
+/// Whether the user closed the window and it waits for a question.
+pub fn App.closing_asked(s: App) -> bool { s.closing }
 
 /// Whether nothing is written that could be lost.
 pub fn Draft.is_untouched(d: Draft) -> bool {
@@ -805,6 +840,7 @@ fn App.band_saved(mut s: App, was: str, move band: Band) {
         }
     }
     s.bands.sort_by_key(|b| std.text.lower(b.name))
+    if folder != was { s.move_drafts(was, folder) }
     if s.page is .Band { folder: shown } && shown == was {
         s.page = .Band { folder: folder.clone() }
         if s.open_band() is .Some(ix) { s.last_band = ix }
@@ -850,6 +886,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .Bands { bands, unreadable, songs } => {
             s.was_read()
             s.bands = move bands
+            s.tidy_drafts()
             s.forget_gone_band()
             s.tidy_loads()
             s.leave_gone_stops()
@@ -979,7 +1016,8 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.drop_menu()
             s.filter = Filter {}
             s.roster_search = ""
-            if s.page is .Band { folder: _ } { s.show(.Roster) }
+            if s.page is .Band { folder: _ } || s.page is .Release { band: _, release: _ } { s.show(.Roster) }
+            s.drafts = []
             // The buttons of the page for a missing folder are gone with it.
             if s.has_lost_folder() { s.go_to(.Roster) }
             s.read()
@@ -996,6 +1034,8 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .MemberNotSaved => { s.member_not_saved(); s.read_again() }
         .BandSaved { was, band } => s.band_saved(was, move band),
         .BandNotSaved => s.band_not_saved(),
+        .ReleaseSaved { was, title, band } => s.release_saved(was, title, move band),
+        .ReleaseNotSaved => s.release_not_saved(),
         .Copied { band } => s.band_copied(move band),
         .NotCopied => { let _ = s.notify(.Bad, s.say(.NotCopied)) },
         .NotSigned => {
@@ -1181,6 +1221,7 @@ priv fn App.done(mut s: App) {
         .Some(.AddSongs) => s.write_songs(),
         .Some(.DropBand) => s.drop_band(),
         .Some(.Purge) | .Some(.EmptyTrash) => s.purge(),
+        .Some(.LeaveRelease) => s.discard_release(),
         .Some(.FilePath) => match typed_folder(s.path.value, s.home) {
             .Some(file) => {
                 s.close_dialog()
@@ -1212,6 +1253,7 @@ priv fn App.cancel(mut s: App) {
         // The file dialog can still be open behind this one, so what it was asked for stays.
         .Some(.DropBand) | .Some(.Licences) => s.close_dialog(),
         .Some(.Purge) | .Some(.EmptyTrash) => { s.doomed = []; s.close_dialog() }
+        .Some(.LeaveRelease) => { s.closing = false; s.close_dialog() }
         _ => (),
     }
 }
@@ -1224,8 +1266,22 @@ priv fn App.act(mut s: App, spot: Spot) {
         .Update => if !s.setup && s.dialog is .None && s.page is .Settings { s.press_update() },
         // The arrow above the page of a band on a phone. The focus goes to the card of that band.
         .Back => if !s.setup {
-            if s.page is .Trash { s.show(.Settings); s.go_to(.Trash) } else { s.go_home() }
+            if s.page is .Trash { s.show(.Settings); s.go_to(.Trash) }
+            // From a release to its band. The form keeps what was typed.
+            else if s.page is .Release { band, release: _ } { s.show(.Band { folder: band.clone() }); s.go_to(.ReleaseNew) }
+            else { s.go_home() }
         },
+        .ReleaseNew => if s.dialog is .None { s.new_release() },
+        .ReleaseOpen { ix } => if s.dialog is .None { s.open_release(ix) },
+        .ReleaseKind { ix } => if ix < 3 { s.choose_kind(ix) },
+        // A press on the handle is a move to where the row is, which `ui` sends by itself.
+        .ReleaseMove { ix: _ } => (),
+        .ReleaseRemove { ix } => s.take_out(ix),
+        .ReleaseAdd => if s.song_menu is .Some(_) { s.take_song_menu(.Close) } else { s.open_song_menu() },
+        .ReleaseSong { ix } => s.take_song_menu(.Pick { choice: ix }),
+        .ReleaseDelete => s.delete_release(),
+        .ReleaseCancel => s.cancel_release(),
+        .ReleaseSave => if s.dialog is .None { s.save_release() },
         .Trash => if !s.setup && s.dialog is .None { s.show_trash() },
         .SongAdd { ix } => if s.dialog is .None { s.add_version(ix) },
         .DropBand => s.ask_drop(),
@@ -1354,7 +1410,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Window { action } => s.window_action(action),
         .Press { spot } => s.act(spot),
         .Step { back } => { s.by_key = true; s.go_to(s.next_stop(back)) }
-        .Zones { back } => if s.dialog is .None && !s.menu && !s.tongues { s.by_key = true; s.go_to(s.next_zone(back)) },
+        .Zones { back } => if s.dialog is .None && !s.menu && !s.tongues && s.song_menu is .None { s.by_key = true; s.go_to(s.next_zone(back)) },
         .Rove { to } => {
             s.by_key = true
             let next = s.roved(to)
@@ -1362,7 +1418,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if next is .Genre { ix } && s.draft.genre.value != GENRES[ix] && (s.draft.genre.value.is_empty() || s.draft.genre_chip() is .Some(_)) { s.act(next) }
             // Arrows choose only what is not on: a second choice would take it off again.
             if (next is .Role { ix: _ } || next is .Sex { ix: _ } || next is .ToneChip { ix: _ }) && !s.member_chips().contains(next) { s.act(next) }
-            if next is .ThemeCard { ix: _ } || next is .Mode { ix: _ } { s.act(next) }
+            if next is .ThemeCard { ix: _ } || next is .Mode { ix: _ } || next is .ReleaseKind { ix: _ } { s.act(next) }
             if next is .Choice { ix } && s.pen.way != ix { s.act(next) }
             if next is .Format { ix: _ } { s.act(next) }
             s.go_to(next)
@@ -1420,6 +1476,9 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .RosterFilter { action } => s.take_roster_filter(action),
         .Formats { action } => s.take_format(action),
         .SongTitle { ix, change } => s.type_title(ix, move change),
+        .ReleaseTyped { planned, change } => s.type_release(planned, move change),
+        .Reorder { action } => s.take_order(action),
+        .SongMenu { action } => s.take_song_menu(action),
         .BandMenu { action } => s.take_band_menu(action),
         .Row { folder, action } => s.take_row(folder, action),
         .VersionRow { folder, version, action } => s.take_version_row(folder, version, action),
@@ -1547,7 +1606,7 @@ fn App.band_copied(mut s: App, move band: Band) {
 }
 
 // A list that changed starts at its top again.
-priv fn App.turn_to_top(mut s: App) {
+fn App.turn_to_top(mut s: App) {
     if s.scrolls.page > 0.0 { s.turn_by = -s.scrolls.page }
 }
 
