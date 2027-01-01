@@ -1,0 +1,223 @@
+/// Comments and hearts in the player: the signs on the line, the card of a comment, what pops up while
+/// the song plays, and the menu of the eye. The harness is that of keys_tests.blood, and the songs are
+/// those of moments_tests.blood.
+namespace app
+
+// A song of three minutes with one comment at 1:02, at `ms`.
+priv fn marked_song(ms: u64) -> (Desk, App) {
+    let s = commented(.English)
+    let d = desk(WINDOW)
+    s.deck = Deck { state: .Playing, title: "Paper Boats", band: "Copper Lanterns", path: "$NOTED/versions/file-1.wav", position_ms: ms, loaded_ms: 189_000, complete: true }
+    s.jobs = []
+    d.turn(mut s)
+    (d, s)
+}
+
+// The number of the only mark.
+priv fn App.only_mark(s: App) -> u64 {
+    let all = s.deck_marks()
+    assert all.len() == 1
+    all[0].0
+}
+
+priv fn kept_mark(old: library.Comment, new: library.Comment) -> Vec<Job> { [comment_job(.Some(old.clone()), .Some(new.clone()))] }
+
+test "a sign on the line opens its comment, and only its pen leads to writing" {
+    let (d, s) = marked_song(5_000)
+    let id = s.only_mark()
+    assert !seen_in(d, "bridge")
+    d.click(mut s, .MarkSign { id })
+    assert s.marking.open == .Some(id) && s.marking.edit is .None && seen_in(d, "bridge")
+    d.click(mut s, .NoteEdit)
+    assert s.marking.open is .None && s.focus == .NoteWords
+    d.send(mut s, .Commit { text: "!" })
+    d.key(mut s, .Enter)
+    let old = library.Comment { at_ms: 62_000, text: "the bridge" }
+    assert s.jobs == kept_mark(old, library.Comment { text: "the bridge!", ..old.clone() })
+    assert !s.is_marking()
+}
+
+test "a second press on the sign, a press beside the card and Escape close it without saving" {
+    let (d, s) = marked_song(5_000)
+    let id = s.only_mark()
+    d.click(mut s, .MarkSign { id })
+    d.click(mut s, .MarkSign { id })
+    assert !s.is_marking()
+    d.click(mut s, .MarkSign { id })
+    d.click(mut s, .NoteEdit)
+    d.send(mut s, .Commit { text: " again" })
+    let (x, y): (f32, f32) = (s.side_wide() + 200.0, 200.0)
+    for input in [ui.Input.Move { x, y }, ui.Input.Down { x, y }, ui.Input.Up { x, y }] { d.send(mut s, input.clone()) }
+    assert !s.is_marking() && s.jobs.is_empty() && s.page is .Songs
+    d.click(mut s, .MarkSign { id })
+    d.key(mut s, .Escape)
+    assert !s.is_marking() && s.focus == (Spot.MarkSign { id })
+}
+
+test "C writes a comment where the song is, and H gives that place a heart" {
+    let (d, s) = marked_song(5_400)
+    d.key(mut s, .Char { ch: 'c' })
+    assert s.focus == .NoteWords
+    // There is nothing to save yet, and the letter is typed now and no longer a shortcut.
+    d.key(mut s, .Enter)
+    assert s.jobs.is_empty() && s.is_marking()
+    d.send(mut s, .Commit { text: "chorus" })
+    d.click(mut s, .NoteLove)
+    d.click(mut s, .NoteSave)
+    assert s.jobs == [comment_job(.None, .Some(library.Comment { at_ms: 5_000, text: "chorus", loved: true }))]
+    s.jobs = []
+    s.deck.position_ms = 30_000
+    d.turn(mut s)
+    d.click(mut s, .Progress)
+    d.key(mut s, .Char { ch: 'h' })
+    let loved = library.Comment { at_ms: 30_000, text: "", loved: true }
+    assert s.jobs == [comment_job(.None, .Some(loved.clone()))] && s.deck_marks().len() == 3
+    // Once more takes it away. A held key that repeats does not.
+    d.now += 1_000_000_000
+    d.turn(mut s)
+    d.key(mut s, .Char { ch: 'h' })
+    assert s.jobs.len() == 2 && s.jobs[1] == comment_job(.Some(loved), .None)
+}
+
+test "holding the heart marks the part that plays meanwhile" {
+    let (d, s) = marked_song(20_000)
+    s.take_mark(.Hold)
+    d.turn(mut s)
+    s.deck.position_ms = 24_000
+    d.turn(mut s)
+    s.take_mark(.Release)
+    assert s.jobs == [comment_job(.None, .Some(library.Comment { at_ms: 20_000, until_ms: .Some(24_000), text: "", loved: true }))]
+}
+
+test "a comment pops up at its place, and not again after it was closed there" {
+    let (d, s) = marked_song(61_000)
+    let id = s.only_mark()
+    assert s.marking.shown is .None
+    s.deck.position_ms = 62_100
+    d.turn(mut s)
+    assert s.marking.shown == .Some(id) && seen_in(d, "bridge")
+    // A press makes it stay, and closing it lasts until its place is over.
+    d.click(mut s, .MarkSign { id })
+    d.click(mut s, .MarkSign { id })
+    assert s.marking.shown is .None
+    s.deck.position_ms = 80_000
+    d.turn(mut s)
+    s.deck.position_ms = 62_100
+    d.turn(mut s)
+    assert s.marking.shown == .Some(id)
+    s.settings.popups = "off"
+    d.turn(mut s)
+    assert s.marking.shown is .None
+}
+
+test "a loved part sends hearts up when it begins and while it plays on" {
+    let (d, s) = marked_song(9_000)
+    s.put_comment((0, 0, 0), .None, .Some(library.Comment { at_ms: 10_000, until_ms: .Some(20_000), text: "", loved: true }))
+    d.turn(mut s)
+    assert s.marking.bursts.is_empty()
+    s.deck.position_ms = 10_050
+    d.turn(mut s)
+    assert s.marking.bursts.len() == 1 && s.marking.bursts[0].0.count == controls.HEARTS_MOST
+    d.now += 2_000_000_000
+    s.deck.position_ms = 13_000
+    d.run(mut s)
+    assert !s.marking.bursts.is_empty() && s.marking.bursts[0].0.count == 1
+    s.less_motion = true
+    d.now += 2_000_000_000
+    d.run(mut s)
+    assert s.marking.bursts.is_empty()
+}
+
+test "a mark is moved with the arrow keys and with the mouse, and a part keeps its length" {
+    let (d, s) = marked_song(5_000)
+    let old = library.Comment { at_ms: 62_000, text: "the bridge" }
+    let part = library.Comment { until_ms: .Some(70_000), ..old.clone() }
+    s.put_comment((0, 0, 0), .Some(old), .Some(part))
+    s.jobs = []
+    d.turn(mut s)
+    s.go_to(.MarkSign { id: s.only_mark() })
+    d.turn(mut s)
+    d.key(mut s, .Right)
+    assert s.jobs.len() == 1
+    let (_, c) = s.deck_marks()[0].clone()
+    assert c.at_ms >= 62_900 && c.at_ms <= 63_100 && (c.until_ms ?? 0) - c.at_ms == 8_000
+    // The keyboard stays on it, also under its new number.
+    assert s.focus == (Spot.MarkSign { id: s.only_mark() })
+    let .Some(r) = d.w.rect_of(s.id_of(s.focus) ?? ui.Id.none()) else { assert false; return }
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    d.send(mut s, .Move { x, y })
+    // Escape lets go of it, and the button that comes up later moves nothing.
+    d.send(mut s, .Down { x, y })
+    d.send(mut s, .Move { x: x + 60.0, y })
+    assert s.marking.carried is .Some(_)
+    d.key(mut s, .Escape)
+    d.send(mut s, .Move { x: x + 50.0, y })
+    assert s.marking.carried is .None
+    d.send(mut s, .Up { x: x + 50.0, y })
+    assert s.jobs.len() == 1 && s.deck_marks()[0].1.at_ms == c.at_ms
+    d.send(mut s, .Move { x, y })
+    d.send(mut s, .Down { x, y })
+    d.send(mut s, .Move { x: x + 60.0, y })
+    assert s.marking.carried is .Some(_) && s.jobs.len() == 1
+    d.send(mut s, .Up { x: x + 60.0, y })
+    assert s.marking.carried is .None && s.jobs.len() == 2 && s.deck_marks()[0].1.at_ms > c.at_ms
+}
+
+test "every part of an open card and of the line takes the keyboard" {
+    for size in [WINDOW, WINDOW_MIN] {
+        let (_, s) = marked_song(5_000)
+        let d = desk(size)
+        d.turn(mut s)
+        let id = s.only_mark()
+        d.click(mut s, .MarkSign { id })
+        let open = round(mut d, mut s, false)
+        for spot in [Spot.NotePlay, Spot.NoteEdit, Spot.MarkSign { id }, Spot.Progress, Spot.MarkComment, Spot.MarkLove, Spot.MarkLook] { assert open.contains(spot) }
+        d.click(mut s, .NoteEdit)
+        let edit = round(mut d, mut s, true)
+        for spot in [Spot.NoteClose, Spot.NoteWords, Spot.NotePlay, Spot.NoteLove, Spot.NoteRemove, Spot.MarkStart, Spot.MarkEnd] { assert edit.contains(spot) }
+    }
+}
+
+test "the eye chooses what the player shows, and that is kept" {
+    let (d, s) = marked_song(5_000)
+    d.click(mut s, .MarkLook)
+    assert s.marking.menu && s.focus == (Spot.MarkMenuItem { ix: 0 })
+    d.key(mut s, .Down)
+    d.key(mut s, .Enter)
+    assert s.settings.popups == "subtle" && s.marking.menu
+    d.click(mut s, .MarkMenuItem { ix: 3 })
+    assert !s.settings.show_comments
+    d.key(mut s, .Escape)
+    assert !s.marking.menu && s.focus == .MarkLook
+    // The only mark is a comment, so the line is empty.
+    assert s.mark_stops().is_empty() && s.id_of(.MarkSign { id: s.only_mark() }) is .None
+    assert read_settings(s.settings.to_text(), Settings {}) == .Some(s.settings.clone())
+}
+
+test "play from here jumps to the comment, and the bin removes it" {
+    let (d, s) = marked_song(5_000)
+    let id = s.only_mark()
+    s.deck.state = .Paused
+    s.bar_peek = true
+    d.turn(mut s)
+    d.click(mut s, .MarkSign { id })
+    d.click(mut s, .NotePlay)
+    assert s.orders == [Order.Resume, Order.Jump { ms: 62_000 }] && !s.is_marking()
+    d.turn(mut s)
+    d.click(mut s, .MarkSign { id })
+    d.click(mut s, .NoteEdit)
+    d.click(mut s, .NoteRemove)
+    assert s.jobs == [comment_job(.Some(library.Comment { at_ms: 62_000, text: "the bridge" }), .None)] && s.deck_marks().is_empty()
+}
+
+test "while the player is small, writing a comment shows the line" {
+    let (d, s) = marked_song(5_000)
+    s.deck.state = .Paused
+    d.turn(mut s)
+    assert s.player_compact() && s.player_high() < PLAYER_HIGH + 30.0
+    s.take_mark(.Comment)
+    d.turn(mut s)
+    assert !s.player_compact() && s.id_of(.MarkLine) is .Some(_)
+    d.key(mut s, .Escape)
+    assert s.player_compact()
+}

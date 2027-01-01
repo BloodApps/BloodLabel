@@ -150,6 +150,23 @@ pub enum Spot {
     PlayerFold,
     NowArtist,
     Progress,
+    /// A comment or a heart on the line, by its number, and the ends of the part being written about.
+    MarkSign { id: u64 },
+    MarkStart,
+    MarkEnd,
+    /// The comment, the heart and the eye at the end of the player, and a line of the eye's menu.
+    MarkComment,
+    MarkLove,
+    MarkLook,
+    MarkMenuItem { ix: u64 },
+    // The card of a comment above the player.
+    NoteWords,
+    NotePlay,
+    NoteEdit,
+    NoteSave,
+    NoteLove,
+    NoteRemove,
+    NoteClose,
     // The open menu.
     MenuBand { ix: u64 },
     // The line-up of a band.
@@ -231,6 +248,10 @@ pub enum Spot {
     /// WAV or MP3 in the question about a download credit.
     Format { ix: u64 },
     // Parts that only move or scroll.
+    /// The player, the line of its song, and the card of a comment: other parts are placed by them.
+    Island,
+    MarkLine,
+    NoteCard { id: u64 },
     /// The fields below the chosen writer, which scroll into view with it.
     WriterFields,
     /// The rows of the list of songs, and the column of the page of a band around them.
@@ -301,7 +322,7 @@ pub fn Spot.place(spot: Spot) -> Option<u64> {
         .FeaturedRemove { ix } | .FeaturedBand { ix } => .Some(ix),
         .TrashRestore { ix } => .Some(ix),
         .TrashPurge { ix } => .Some(ix),
-        .ReleaseKind { ix } | .ReleaseSong { ix } => .Some(ix),
+        .ReleaseKind { ix } | .ReleaseSong { ix } | .MarkMenuItem { ix } => .Some(ix),
         .MakingMood { ix } | .MakingSinger { ix } | .MakingWrites { ix } => .Some(ix),
         .MakingModel { ix } | .MakingWeird { ix } | .MakingStrength { ix } => .Some(ix),
         .FormatItem { ix } => .Some(ix),
@@ -345,6 +366,7 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
         .TrashPurge { ix: _ } => .TrashPurge { ix },
         .ReleaseKind { ix: _ } => .ReleaseKind { ix },
         .ReleaseSong { ix: _ } => .ReleaseSong { ix },
+        .MarkMenuItem { ix: _ } => .MarkMenuItem { ix },
         .MakingMood { ix: _ } => .MakingMood { ix },
         .MakingSinger { ix: _ } => .MakingSinger { ix },
         .MakingWrites { ix: _ } => .MakingWrites { ix },
@@ -363,7 +385,7 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
 pub fn Spot.same_stop(a: Spot, b: Spot) -> bool { a.neighbour(0) == b.neighbour(0) }
 
 /// Whether the part is a field for typing, which always shows its focus.
-pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .GenreName || spot is .ColourName || spot is .MainStyle || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } || spot is .LinkField || spot is .LinkTitle || spot is .FeaturedName || spot is .FeaturedRole || spot is .ReferenceLink || spot is .ReferenceName || spot is .MomentTime || spot is .MomentText || spot is .ReleaseTitle || spot is .ReleasePlanned || spot is .MakingIdea || spot is .MakingTitle || spot is .MakingLyrics || spot is .MakingStyle || spot is .MakingAvoid }
+pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .GenreName || spot is .ColourName || spot is .MainStyle || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } || spot is .LinkField || spot is .LinkTitle || spot is .FeaturedName || spot is .FeaturedRole || spot is .ReferenceLink || spot is .ReferenceName || spot is .MomentTime || spot is .MomentText || spot is .NoteWords || spot is .ReleaseTitle || spot is .ReleasePlanned || spot is .MakingIdea || spot is .MakingTitle || spot is .MakingLyrics || spot is .MakingStyle || spot is .MakingAvoid }
 
 /// The part that scrolls `spot`, if any.
 pub fn Spot.scroller(spot: Spot) -> Spot {
@@ -544,6 +566,13 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         out.push(Halt { zone: .Above, spot: .ReleaseSong { ix } })
         return out
     }
+    if s.marking.menu {
+        let ix = if s.focus is .MarkMenuItem { ix } { ix } else { 0 }
+        out.push(Halt { zone: .Above, spot: .MarkMenuItem { ix } })
+        return out
+    }
+    // The card of a comment covers the page, and a press beside it closes it.
+    if s.marking.open is .Some(_) || s.marking.edit is .Some(_) { s.player_stops(mut out); return out }
     if s.setup {
         if s.has(.LabelFolder) { out.push(Halt { zone: .Page, spot: .ChangeFolder }) }
         for spot in s.drive_stops() { out.push(Halt { zone: .Page, spot }) }
@@ -783,9 +812,19 @@ priv fn App.last_stops(s: App, mut out: Vec<Halt>) {
         if note.stays() { out.push(Halt { zone: .Notes, spot: .Hide { id: note.id } }) }
         else if note.undo.is_some() { out.push(Halt { zone: .Notes, spot: .Undo { id: note.id } }) }
     }
+    s.player_stops(mut out)
+}
+
+// The card of a comment and the player below it.
+priv fn App.player_stops(s: App, mut out: Vec<Halt>) {
+    for spot in s.note_stops() { out.push(Halt { zone: .Player, spot }) }
     if s.deck.can_play() { out.push(Halt { zone: .Player, spot: .Play }) }
     if s.playing_song() is .Some(_) { for spot in [Spot.NowTitle, Spot.NowArtist] { out.push(Halt { zone: .Player, spot }) } }
-    if s.deck.can_jump() && !s.player_compact() { out.push(Halt { zone: .Player, spot: .Progress }) }
+    if s.deck.can_jump() && !s.player_compact() {
+        for spot in s.mark_stops() { out.push(Halt { zone: .Player, spot }) }
+        out.push(Halt { zone: .Player, spot: .Progress })
+        if s.can_mark() { for spot in [Spot.MarkComment, Spot.MarkLove, Spot.MarkLook] { out.push(Halt { zone: .Player, spot }) } }
+    }
     if s.deck.can_play() && !(s.deck.state is .Idle || s.deck.state is .Failed) { out.push(Halt { zone: .Player, spot: .PlayerFold }) }
 }
 
@@ -852,6 +891,7 @@ pub fn App.roved(s: App, to: Rove) -> Spot {
         .MakingWeird { ix: _ } => s.weirdness_choices().len(),
         .MakingStrength { ix: _ } => s.strength_choices().len(),
         .ReleaseSong { ix: _ } => s.songs_to_add().len(),
+        .MarkMenuItem { ix: _ } => MARK_MENU_LINES,
         .TrashRestore { ix: _ } | .TrashPurge { ix: _ } => s.trash.len(),
         _ => s.bands.len(),
     }
