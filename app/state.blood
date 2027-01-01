@@ -63,6 +63,8 @@ pub enum Dialog {
     EmptyTrash,
     /// The licence notices, see `App.notices`.
     Licences,
+    /// The comments of one version of a song, see `App.moments`.
+    Moments,
     /// Asks before the changes to a release are thrown away.
     LeaveRelease,
     /// How the sign-in at Google goes, see `App.drive`.
@@ -221,6 +223,8 @@ pub enum Msg {
     PathTyped { change: ui.FieldChange },
     /// Typing the link, or with `title` the title, in the dialog that adds links.
     LinkTyped { title: bool, change: ui.FieldChange },
+    /// Typing into the dialog of the comments: the comment, or with `text` false its time.
+    MomentTyped { text: bool, change: ui.FieldChange },
     /// Typing into the field of a reference link, or with `name` into that of its name.
     RefTyped { name: bool, change: ui.FieldChange },
     /// The search, a menu or a switch of the list of songs.
@@ -425,6 +429,8 @@ pub struct App {
     pub suno_jobs: Vec<SunoJob> = []
     /// The dialog that adds links, while it is open.
     pub linking: Option<Linking> = .None
+    /// The dialog of the comments, while it is open.
+    pub moments: Option<Moments> = .None
     /// The dialog "Reference tracks", while it is open.
     pub references: Option<References> = .None
     /// The folder of the song that gets the files that are being chosen as references.
@@ -1290,6 +1296,7 @@ priv fn App.done(mut s: App) {
         .Some(.Credit) => s.answer_question(true),
         .Some(.AddSongs) => s.write_songs(),
         .Some(.SunoLink) => s.link_done(),
+        .Some(.Moments) => s.save_moment(),
         .Some(.DropBand) => s.drop_band(),
         .Some(.Purge) | .Some(.EmptyTrash) => s.purge(),
         .Some(.LeaveRelease) => s.discard_release(),
@@ -1330,6 +1337,7 @@ priv fn App.cancel(mut s: App) {
         }
         // The file dialog can still be open behind this one, so what it was asked for stays.
         .Some(.DropBand) | .Some(.Licences) => s.close_dialog(),
+        .Some(.Moments) => { s.moments = .None; s.close_dialog() }
         .Some(.Purge) | .Some(.EmptyTrash) => { s.doomed = []; s.close_dialog() }
         .Some(.LeaveRelease) => { s.closing = false; s.close_dialog() }
         .Some(.DriveSignIn) => s.leave_drive_sign_in(),
@@ -1392,6 +1400,9 @@ priv fn App.act(mut s: App, spot: Spot) {
         .Settings => if !s.setup { s.show(.Settings) },
         .AddFiles => s.add_files(),
         .AddLink => s.add_link(""),
+        .MomentPlay { ix } => if s.dialog is .Some(.Moments) { s.play_moment(ix) },
+        .MomentEdit { ix } => if s.dialog is .Some(.Moments) { s.edit_moment(ix) },
+        .MomentRemove { ix } => if s.dialog is .Some(.Moments) { s.remove_moment(ix) },
         .SongAddLink { ix } => if s.dialog is .None { s.add_version_link(ix) },
         .SongReferences { ix } => s.open_references(ix),
         .ReferenceAdd => s.add_reference_link(),
@@ -1581,6 +1592,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .SongMenu { action } => s.take_song_menu(action),
         .BandMenu { action } => if s.dialog is .Some(.SunoLink) { s.take_link_bands(action) } else { s.take_band_menu(action) },
         .LinkTyped { title, change } => s.type_link(title, move change),
+        .MomentTyped { text, change } => s.type_moment(text, move change),
         .RefTyped { name, change } => s.type_reference(name, move change),
         .Row { folder, action } => s.take_row(folder, action),
         .VersionRow { folder, version, action } => s.take_version_row(folder, version, action),
@@ -1758,6 +1770,7 @@ priv fn App.take_row(mut s: App, folder: str, action: controls.RowAction) {
         .Wait => (),
         .Fold => s.fold(folder),
         .Like => s.like_song(folder),
+        .Comments => s.open_moments(folder, ""),
         // Only the row of a version has this.
         .Keep => (),
     }

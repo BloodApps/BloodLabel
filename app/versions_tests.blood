@@ -166,6 +166,8 @@ test "the keyboard reaches the fold, the keeping and the button that adds a vers
     // Tab goes along the row that has the keyboard.
     d.key(mut s, .Tab)
     assert s.focus == .SongKeep { ix: 2 }
+    d.key(mut s, .Tab)
+    assert s.focus == .SongComments { ix: 2 }
     // It is only at Suno, so its download is next.
     d.key(mut s, .Tab)
     assert s.focus == .SongFormat { ix: 2 }
@@ -245,6 +247,19 @@ test "versions are added, kept, deleted and brought back in the label" {
         let kept = perform(.KeepVersion { folder: root.clone(), song: song.clone(), version: id.clone(), keep: true })
         let .SongChanged { song: after } = move kept else { assert false; return }
         assert after.kept == id && after.about.sound is .Some(sound) && sound.path.contains(id)
+
+        // A comment goes to its version, is changed and taken out again.
+        let first = library.Comment { at_ms: 1_500, text: "the start" }
+        let noted = perform(.Comment { folder: root.clone(), song: song.clone(), version: id.clone(), old: .None, new: .Some(first.clone()) })
+        let .SongChanged { song: with } = move noted else { assert false; return }
+        assert with.versions[0].comments == [first.clone()] && with.kept == id
+        let second = library.Comment { at_ms: 900, text: "earlier" }
+        let changed = perform(.Comment { folder: root.clone(), song: song.clone(), version: id.clone(), old: .Some(first), new: .Some(second.clone()) })
+        let .SongChanged { song: then } = move changed else { assert false; return }
+        assert then.versions[0].comments == [second.clone()]
+        let taken = perform(.Comment { folder: root.clone(), song: song.clone(), version: id.clone(), old: .Some(second), new: .None })
+        let .SongChanged { song: without } = move taken else { assert false; return }
+        assert without.versions[0].comments.is_empty()
 
         // A like is written to the song and comes back with it, and the version to keep stays.
         assert !after.liked

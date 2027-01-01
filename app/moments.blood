@@ -1,0 +1,293 @@
+/// Comments at moments of a song: the dialog that the speech bubble of a row opens, and what its
+/// buttons do. A comment belongs to one version, because the same second is another place in another
+/// take. The library keeps them, see `library.Comment`.
+namespace app
+
+// The field of the time is wide enough for "1:02:03".
+priv const TIME_WIDE: f32 = 96.0
+// How many lines of a comment the list shows.
+priv const LINES: u64 = 2
+
+/// The open dialog of the comments of one version.
+pub struct Moments {
+    /// The folder of the song.
+    pub song: str
+    /// The id of the version.
+    pub version: str
+    /// The moment of the comment that is written, as "1:23".
+    pub time: ui.TextField = ui.TextField {}
+    pub text: ui.TextField = ui.TextField {}
+    /// The comment that is being changed, which saving replaces.
+    pub editing: Option<library.Comment> = .None
+    /// Whether the time could not be read at the last save.
+    pub bad_time: bool = false
+}
+
+/// A moment as the user writes it: "83", "1:23" or "1:02:03". `.None` for anything else.
+pub fn parse_moment(text: str) -> Option<u32> {
+    let parts: Vec<str> = []
+    for part in text.trim().split(":") { parts.push("$part") }
+    if parts.is_empty() || parts.len() > 3 { return .None }
+    let seconds: u64 = 0
+    for i in 0..parts.len() {
+        let read: Option<u64> = try std.num.parse_u64(parts[i].clone())
+        let .Some(n) = read else { return .None }
+        // Behind a colon there are minutes or seconds, which stop below 60.
+        if n > 359_999 || (i > 0 && n >= 60) { return .None }
+        seconds = seconds * 60 + n
+    }
+    if seconds > 359_999 { return .None }
+    .Some((seconds * 1000).to_u32())
+}
+
+/// The version that the row of a song stands for: the one the player has, else the kept one, else
+/// the newest. `.None` for a song without versions.
+pub fn App.commented_version(s: App, song: ListedSong) -> Option<u64> {
+    if song.versions.is_empty() { return .None }
+    for i in 0..song.versions.len() {
+        if song.versions[i].about.sound is .Some(sound) && sound.path == s.deck.path { return .Some(i) }
+    }
+    for i in 0..song.versions.len() { if song.versions[i].id == song.kept { return .Some(i) } }
+    .Some(song.versions.len() - 1)
+}
+
+// The song and the version of the open dialog, with their places.
+priv fn App.moment_of(s: App) -> Option<(u64, u64, u64)> {
+    let .Some(m) = s.moments else { return .None }
+    for b in 0..s.bands.len() {
+        for t in 0..s.bands[b].songs.len() {
+            let song = s.bands[b].songs[t]
+            if song.folder != m.song { continue }
+            for v in 0..song.versions.len() { if song.versions[v].id == m.version { return .Some((b, t, v)) } }
+        }
+    }
+    .None
+}
+
+/// The comments that the dialog lists, in the order of their time.
+pub fn App.moment_list(s: App) -> Vec<library.Comment> {
+    let .Some((b, t, v)) = s.moment_of() else { return [] }
+    s.bands[b].songs[t].versions[v].comments.clone()
+}
+
+/// Opens the dialog for the version `version` of the song in `folder`, or for the one its row stands
+/// for with `version` "". The time is the one that is playing, if this version is in the player.
+pub fn App.open_moments(mut s: App, folder: str, version: str) {
+    if s.dialog is .Some(_) { return }
+    let found: Option<(str, Option<str>)> = .None
+    for b in s.bands {
+        for song in b.songs {
+            if song.folder != folder { continue }
+            let at: Option<u64> = if version.is_empty() { s.commented_version(song) } else {
+                let hit: Option<u64> = .None
+                for i in 0..song.versions.len() { if song.versions[i].id == version { hit = .Some(i) } }
+                hit
+            }
+            let .Some(i) = at else { return }
+            let one = song.versions[i]
+            let path: Option<str> = if one.about.sound is .Some(sound) { .Some(sound.path.clone()) } else { .None }
+            found = .Some((one.id.clone(), path))
+        }
+    }
+    let .Some((id, path)) = found else { return }
+    let at = if path == .Some(s.deck.path.clone()) { s.deck.shown_ms() } else { 0 }
+    let m = Moments { song: folder.clone(), version: id.clone() }
+    m.time.set(clock_text(at))
+    s.moments = .Some(move m)
+    s.open_form(.Moments, .MomentText)
+}
+
+/// Typing into the field of the comment, or with `text` false into that of the time.
+pub fn App.type_moment(mut s: App, text: bool, move change: ui.FieldChange) {
+    let .Some(m) = std.mem.replace(mut s.moments, .None) else { return }
+    if text { let _ = m.text.apply_change(change) } else { let _ = m.time.apply_change(change); m.bad_time = false }
+    s.moments = .Some(move m)
+}
+
+// Puts `new` in the place of `old` in the list that is shown, and writes that to the version.
+priv fn App.change_comment(mut s: App, move old: Option<library.Comment>, move new: Option<library.Comment>) {
+    let .Some((b, t, v)) = s.moment_of() else { return }
+    let list: Vec<library.Comment> = []
+    let gone = false
+    let placed = false
+    for c in s.bands[b].songs[t].versions[v].comments {
+        if !gone && old == .Some(c.clone()) { gone = true; continue }
+        if new is .Some(n) && !placed && c.at_ms > n.at_ms { list.push(n.clone()); placed = true }
+        list.push(c.clone())
+    }
+    if new is .Some(n) && !placed { list.push(n.clone()) }
+    s.bands[b].songs[t].versions[v].comments = move list
+    let song = s.bands[b].songs[t].folder.clone()
+    let version = s.bands[b].songs[t].versions[v].id.clone()
+    s.jobs.push(.Comment { folder: s.folder.clone(), song, version, old, new })
+}
+
+/// "Add" or "Save", and Enter in a field: writes the comment of the fields.
+pub fn App.save_moment(mut s: App) {
+    // While another folder opens, the job would look into the old one.
+    if s.switching > 0 { return }
+    let .Some(m) = std.mem.replace(mut s.moments, .None) else { return }
+    let words = m.text.value.trim().clone()
+    if words.is_empty() {
+        s.moments = .Some(move m)
+        s.go_to(.MomentText)
+        return
+    }
+    let .Some(at_ms) = parse_moment(m.time.value) else {
+        m.bad_time = true
+        s.moments = .Some(move m)
+        s.go_to(.MomentTime)
+        return
+    }
+    let old = std.mem.replace(mut m.editing, .None)
+    m.bad_time = false
+    m.text.set("")
+    s.moments = .Some(move m)
+    s.change_comment(old, .Some(library.Comment { at_ms, text: move words }))
+    s.go_to(.MomentText)
+}
+
+/// "Edit": takes the comment at `ix` into the fields.
+pub fn App.edit_moment(mut s: App, ix: u64) {
+    let list = s.moment_list()
+    if ix >= list.len() { return }
+    let .Some(m) = std.mem.replace(mut s.moments, .None) else { return }
+    m.time.set(clock_text(list[ix].at_ms.to_u64()))
+    m.text.set(list[ix].text.clone())
+    m.editing = .Some(list[ix].clone())
+    m.bad_time = false
+    s.moments = .Some(move m)
+    s.go_to(.MomentText)
+}
+
+/// The bin of the comment at `ix`.
+pub fn App.remove_moment(mut s: App, ix: u64) {
+    if s.switching > 0 { return }
+    let list = s.moment_list()
+    if ix >= list.len() { return }
+    let one = list[ix].clone()
+    if s.moments is .Some(m) && m.editing == .Some(one.clone()) {
+        let .Some(open) = std.mem.replace(mut s.moments, .None) else { return }
+        open.editing = .None
+        open.text.set("")
+        s.moments = .Some(move open)
+    }
+    s.change_comment(.Some(move one), .None)
+    // The bin of the comment that moved up, else of the last one, else the field.
+    let left = list.len() - 1
+    s.go_to(if left == 0 { Spot.MomentText } else { Spot.MomentRemove { ix: std.num.min(ix, left - 1) } })
+}
+
+/// A press on the time of the comment at `ix`: plays the version from there.
+pub fn App.play_moment(mut s: App, ix: u64) {
+    let list = s.moment_list()
+    if ix >= list.len() { return }
+    let .Some((b, t, v)) = s.moment_of() else { return }
+    let song = s.bands[b].songs[t]
+    let .Some(sound) = song.versions[v].about.sound else { return }
+    let ms = list[ix].at_ms.to_u64()
+    if s.deck.path == sound.path && s.deck.can_play() {
+        // Going on first: at the end of a song it starts over, and then jumps.
+        if s.deck.state is .Paused || s.deck.state is .Ended { s.orders.push(.Resume) }
+        s.orders.push(.Jump { ms })
+    } else {
+        s.orders.push(.Play { path: sound.path.clone(), title: s.song_title(song.title), band: s.bands[b].name.clone() })
+        s.orders.push(.Jump { ms })
+    }
+}
+
+/// The dialog, `wide` points inside its edges.
+pub fn moments_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let .Some(m) = s.moments else { return }
+    let .Some((b, t, ver)) = s.moment_of() else { return }
+    let l = s.look
+    let song = s.bands[b].songs[t]
+    let one = song.versions[ver]
+    let list = one.comments.clone()
+    let line = if song.versions.len() > 1 { "${s.song_title(song.title)} · ${s.say(.VersionMark)} ${version_letters(ver)}" } else { s.song_title(song.title) }
+    dialog_head(mut v, s, s.say(.Comments), line, wide, pad)
+    let small = l.font(.Small, "")
+    let high = std.f32.max(l.d.control_height.to_f32(), small.line_height * LINES.to_f32()) + l.d.space.s.to_f32()
+    if list.is_empty() {
+        v.col("none", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+            let empty = s.say(.CommentsEmpty)
+            let _ = write_lines(mut v, "text", empty, l.font(.Small, empty), l.p.quiet, wide, 3)
+        }
+    } else {
+        // What the title, the fields and the buttons leave of the window.
+        let around = l.d.space.l.to_f32() * 2.0 + l.font(.Title, "").line_height + l.font(.Text, "").line_height * 2.0
+            + l.font(.Label, "").line_height + l.d.space.m.to_f32() * 4.0 + l.d.control_height.to_f32() * 2.0 + small.line_height
+        let room = std.f32.max(s.size.h - DIALOG_ROOM * 2.0 - around, high * 2.0)
+        v.scroll("list", ui.Box { h: .Fixed(std.f32.min(high * list.len().to_f32(), room)) }) { mut v =>
+            mark(mut v, v.scope_id(), .DialogScroll, "")
+            v.col("in", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+                for ix in 0..list.len() { moment_row(mut v, s, list[ix], ix, one.about.sound.is_some(), wide, high) }
+            }
+        }
+    }
+    v.row("new", ui.Box { pad: ui.Insets.xy(pad, 0.0), gap: l.d.space.m.to_f32() }) { mut v =>
+        v.col("time", ui.Box { w: .Fixed(TIME_WIDE), gap: l.d.space.s.to_f32() }) { mut v =>
+            write(mut v, s, "label", s.say(.CommentTime), .Label, l.p.text)
+            moment_field(mut v, s, .MomentTime, s.say(.CommentTime), m.time, false, TIME_WIDE)
+        }
+        let rest = std.f32.max(wide - TIME_WIDE - l.d.space.m.to_f32(), 80.0)
+        v.col("text", ui.Box { w: .Fixed(rest), gap: l.d.space.s.to_f32() }) { mut v =>
+            write(mut v, s, "label", s.say(.CommentText), .Label, l.p.text)
+            moment_field(mut v, s, .MomentText, s.say(.CommentText), m.text, true, rest)
+        }
+    }
+    if m.bad_time {
+        v.col("wrong", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+            let wrong = s.say(.CommentTimeWrong)
+            let _ = write_lines(mut v, "text", wrong, l.font(.Small, wrong), l.p.bad, wide, 3)
+            v.describe_live_polite()
+        }
+    }
+    v.row("buttons", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        button(mut v, s, .Cancel, "cancel", s.say(.WindowClose), false)
+        v.spacer("room", .Fill, .Hug)
+        button(mut v, s, .Done, "done", s.say(if m.editing.is_some() { .Save } else { .CommentAdd }), true)
+    }
+}
+
+// One comment: its time, which plays from there, its text, and the buttons that change and remove it.
+priv fn moment_row(mut v: ui.View<Msg>, s: App, c: library.Comment, ix: u64, playable: bool, wide: f32, high: f32) {
+    let l = s.look
+    let gap = l.d.space.s.to_f32()
+    let time = clock_text(c.at_ms.to_u64())
+    let edit = s.say(.CommentEdit)
+    let edit_wide = button_wide(mut v, s, edit)
+    let bin = l.d.control_height.to_f32()
+    let time_wide = button_wide(mut v, s, "0:00:00")
+    let text_wide = std.f32.max(wide - time_wide - edit_wide - bin - gap * 3.0, 40.0)
+    v.row_ix(ix, ui.Box { h: .Fixed(high), gap, align: .Center }) { mut v =>
+        let name = "${s.say(.CommentPlay).replace("{t}", time)}: ${c.text}"
+        let b = Shape { w: .Fixed(time_wide), h: l.d.control_height.to_f32(), hover: .Some(l.p.raised), edge: .Some(l.p.quiet), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, justify: .Center, off: !playable, pad: ui.Insets.zero() }
+        press_box(mut v, s, .MomentPlay { ix }, "play", name, "", b) { mut v => write(mut v, s, "text", time, .Label, if playable { l.p.text } else { l.p.quiet }) }
+        v.col("text", ui.Box { w: .Fixed(text_wide) }) { mut v =>
+            let _ = write_lines(mut v, "lines", c.text, l.font(.Small, c.text), l.p.text, text_wide, LINES)
+        }
+        button_sized(mut v, s, .MomentEdit { ix }, "edit", edit, false, edit_wide)
+        let away = Shape { w: .Fixed(bin), h: bin, hover: .Some(l.p.raised), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, justify: .Center, pad: ui.Insets.zero() }
+        press_box(mut v, s, .MomentRemove { ix }, "remove", "${s.say(.CommentRemove)}: ${c.text}", s.say(.CommentRemove), away) { mut v =>
+            controls.icon(mut v, "bin", .Bin, 18.0, ink(l.p.quiet))
+        }
+    }
+}
+
+// A field of one line. Enter in it saves the comment.
+priv fn moment_field(mut v: ui.View<Msg>, s: App, spot: Spot, name: str, field: ui.TextField, text: bool, wide: f32) {
+    let l = s.look
+    let high = l.d.control_height.to_f32()
+    let bad = !text && s.moments is .Some(m) && m.bad_time
+    v.stack("field", ui.Box { h: .Fixed(high) }) { mut v =>
+        v.rect("back", ui.Box { h: .Fill, style: v.style(field_style(s, spot, bad)) })
+        v.decorative()
+        focus_ring(mut v, s, spot, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
+        let style = v.style(ui.Style { font: l.font(.Text, field.value), color: .Some(ink(l.p.text)), caret_ink: .Some(ink(l.p.text)), pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+        v.text_field("input", "", field, ui.FieldSpec { w: .Fixed(wide), h: .Fixed(high), font: .Some(l.font(.Text, field.value)), style }, |move change| Msg.MomentTyped { text, change })
+        v.on_key(.Enter, ui.Mods {}, .Press { spot: .Done })
+        v.describe_label(name)
+        mark(mut v, v.last_id(), spot, "")
+    }
+}
