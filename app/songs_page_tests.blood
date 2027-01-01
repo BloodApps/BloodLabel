@@ -542,7 +542,7 @@ test "the question about a credit is used with the keyboard alone, and speaks Ge
     assert on_screen(d, "Download für 1 Credit?")
     assert said(d, "«Slow Morning» herunterzuladen kostet 1 Download-Credit.")
     let way = round(mut d, mut s, false)
-    assert way == [Spot.Done, .Format { ix: 0 }, .Cancel]
+    assert way == [Spot.Done, .CloseDialog, .Format { ix: 0 }, .Cancel]
     d.focus_on(mut s, .Format { ix: 0 })
     d.key(mut s, .Right)
     assert s.focus == .Format { ix: 1 }
@@ -1035,9 +1035,11 @@ test "the question offers no format whose file is here already" {
     assert s.id_of(.Format { ix: 0 }) is .None && s.id_of(.Format { ix: 1 }) is .None
     // Without the chips the question still says which file the credit is for.
     assert said(d, "As MP3") && s.credit_words().ends_with("As MP3")
-    // Tab goes between the two answers only.
+    // Tab goes between the two answers and the cross.
     d.key(mut s, .Tab)
     assert s.focus == .Done
+    d.key(mut s, .Tab)
+    assert s.focus == .CloseDialog
     d.key(mut s, .Tab)
     assert s.focus == .Cancel
 }

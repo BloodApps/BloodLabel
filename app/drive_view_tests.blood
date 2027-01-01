@@ -239,3 +239,12 @@ test "a sync with no time of day says what was left out" {
     drive_tell(mut s, .Synced { report: drive_report(0, [sync.Left { path: "Ada/artist.json", why: .Disk }]), at: "" })
     assert s.drive_line() == "Connected as ada@example.org. Synced, 1 file left out: Ada/artist.json"
 }
+
+test "Tab in the sign-in reaches only its own buttons" {
+    let s = drive_signing()
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    assert round(mut d, mut s, false) == [.Cancel]
+    // It has a frame of its own, without the cross of the other dialogs.
+    for halt in s.stops() { assert halt.spot != .CloseDialog }
+}

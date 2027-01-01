@@ -237,6 +237,9 @@ test "a band is signed with the keyboard alone" {
     assert s.focus == .Cancel
     d.key(mut s, .Tab)
     d.key(mut s, .Tab)
+    // After the last button comes the cross at the top.
+    assert s.focus == .CloseDialog
+    d.key(mut s, .Tab)
     assert s.focus == .Name
     d.key(mut s, .Enter)
     let .Sign { folder, create, artist } = s.jobs.pop()? else { assert false; return }
@@ -304,8 +307,8 @@ test "a dialog keeps the keyboard and the mouse from the page" {
     d.ctrl(mut s, .Char { ch: ',' })
     assert s.dialog == .Some(.NewBand) && s.page == .Roster
     let inside = round(mut d, mut s, false)
-    for spot in inside { assert spot is .Name || spot is .GenreName || spot is .Genre { ix: _ } || spot is .MainStyle || spot is .Suggest || spot is .About || spot is .Swatch { ix: _ } || spot is .ColourName || spot is .Cancel || spot is .Sign }
-    assert inside.len() == 10
+    for spot in inside { assert spot is .Name || spot is .GenreName || spot is .Genre { ix: _ } || spot is .MainStyle || spot is .Suggest || spot is .About || spot is .Swatch { ix: _ } || spot is .ColourName || spot is .Cancel || spot is .Sign || spot is .CloseDialog }
+    assert inside.len() == 11
 }
 
 test "the dialog fits the smallest window in both languages, with every message" {
@@ -566,7 +569,7 @@ test "a theme shows at once, and Cancel or Escape go back" {
     d.key(mut s, .End)
     assert s.settings.theme == "rescue" && s.focus == .ThemeCard { ix: 6 }
     let inside = round(mut d, mut s, false)
-    assert inside.len() == 4
+    assert inside.len() == 5
     s.go_to(.Done)
     d.turn(mut s)
     d.key(mut s, .Enter)
@@ -626,7 +629,7 @@ test "Claude is chosen and its key saved with the keyboard alone, and the key is
         s.answer(.KeyFound { found: .Missing })
         d.turn(mut s)
         assert shows(d, s, .KeyNone)
-        assert round(mut d, mut s, false).len() == 4
+        assert round(mut d, mut s, false).len() == 5
         // Without a key it does not go on.
         d.click(mut s, .Done)
         assert s.dialog == .Some(.Writer) && s.pen.wrong is .Missing && s.focus == .Key && shows(d, s, .KeyMissing)
@@ -1584,4 +1587,33 @@ test "a solo artist can be edited and copied" {
     assert s.id_of(.EditBand) is .Some(_) && s.id_of(.CopyBand) is .Some(_) && s.id_of(.AddMember) is .None
     d.click(mut s, .EditBand)
     assert s.dialog == .Some(.NewBand) && s.draft.name.value == "Mira Muster"
+}
+
+test "every dialog has a cross at its top right, which closes it" {
+    for which in [Dialog.NewBand, .Theme, .Writer, .FolderPath, .FolderAsk, .FolderCreate, .FilePath, .Purge, .EmptyTrash] {
+        let s = label(3)
+        let d = desk(WINDOW)
+        d.turn(mut s)
+        s.open_dialog(which)
+        d.turn(mut s)
+        let .Some(id) = s.id_of(.CloseDialog) else { assert false; break }
+        let .Some(cross) = d.w.rect_of(id) else { assert false; break }
+        // In the upper right quarter of the window, where the panel ends.
+        assert cross.x > WINDOW.w / 2.0 && cross.y < WINDOW.h / 2.0
+        d.click(mut s, .CloseDialog)
+        assert s.dialog is .None
+    }
+}
+
+test "the cross asks before text is lost, and on that question it keeps the writing" {
+    let s = label(3)
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    say(mut s, .Press { spot: .AddBand })
+    s.draft.name.set("A")
+    d.turn(mut s)
+    d.click(mut s, .CloseDialog)
+    assert s.dialog is .Some(.Discard)
+    d.click(mut s, .CloseDialog)
+    assert s.dialog is .Some(.NewBand) && s.draft.name.value == "A"
 }

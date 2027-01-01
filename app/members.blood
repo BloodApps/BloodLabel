@@ -236,8 +236,8 @@ pub fn member_form(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     // More than the form needs at most: it scrolls where the window is lower.
     let list = std.f32.max(s.size.h - DIALOG_ROOM * 2.0 - around, 80.0)
     let title = s.member_title()
-    v.col("title", ui.Box { pad: side }) { mut v =>
-        let _ = write_lines(mut v, "title", title, l.font(.Title, title), l.p.text, wide, 3)
+    v.col("title", ui.Box { pad: s.head_pad(pad) }) { mut v =>
+        let _ = write_lines(mut v, "title", title, l.font(.Title, title), l.p.text, s.head_wide(wide), 3)
         v.describe_heading()
         write(mut v, s, "line", s.say(.MemberLine), .Text, l.p.quiet)
     }

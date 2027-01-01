@@ -161,7 +161,7 @@ test "the keyboard goes through the dialog, and Escape shuts the menu of bands f
     let d = link_desk(mut s)
     d.click(mut s, .AddLink)
     assert s.focus == .LinkField
-    for spot in [Spot.LinkTitle, .LinkBand, .Cancel, .Done, .LinkField, .LinkTitle, .LinkBand] {
+    for spot in [Spot.LinkTitle, .LinkBand, .Cancel, .Done, .CloseDialog, .LinkField, .LinkTitle, .LinkBand] {
         d.key(mut s, .Tab)
         assert s.focus == spot
     }
@@ -176,6 +176,10 @@ test "the keyboard goes through the dialog, and Escape shuts the menu of bands f
     assert s.dialog == .Some(.SunoLink) && s.focus == .LinkBand
     d.key(mut s, .Escape)
     assert s.dialog == .None
+    // The cross at the top right does the same.
+    d.click(mut s, .AddLink)
+    d.click(mut s, .CloseDialog)
+    assert s.dialog == .None && s.linking is .None
 }
 
 test "after the dialog the keyboard is back at the row it came from, also further down" {

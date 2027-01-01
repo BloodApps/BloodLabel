@@ -20,11 +20,11 @@ pub fn adding_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     let full = each * a.files.len().to_f32() + (small * 2.0 + u + m) * refusals.len().to_f32() + room * 2.0
     let around = pad * 2.0 + l.font(.Title, "").line_height + l.font(.Text, "").line_height * 2.0 + m * 3.0 + high + small + 2.0
     let list = std.f32.max(std.f32.min(full, s.size.h - DIALOG_ROOM * 2.0 - around), 80.0)
-    v.col("title", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+    v.col("title", ui.Box { pad: s.head_pad(pad) }) { mut v =>
         write(mut v, s, "title", s.say(.AddTitle), .Title, l.p.text)
         v.describe_heading()
         let line = s.say(.AddLine)
-        let _ = write_lines(mut v, "line", line, l.font(.Text, line), l.p.quiet, wide, 3)
+        let _ = write_lines(mut v, "line", line, l.font(.Text, line), l.p.quiet, s.head_wide(wide), 3)
     }
     if a.looking || a.writing {
         v.row("busy", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
@@ -105,11 +105,11 @@ pub fn about_file(format: library.SoundFormat, seconds: u32, bytes: u64) -> str 
 /// The dialog for the path of a sound file, where the system has no dialog for files.
 pub fn file_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     let l = s.look
-    v.col("title", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+    v.col("title", ui.Box { pad: s.head_pad(pad) }) { mut v =>
         write(mut v, s, "title", s.say(.FilePathTitle), .Title, l.p.text)
         v.describe_heading()
         let line = s.say(.FilePathLine)
-        let _ = write_lines(mut v, "line", line, l.font(.Text, line), l.p.quiet, wide, 6)
+        let _ = write_lines(mut v, "line", line, l.font(.Text, line), l.p.quiet, s.head_wide(wide), 6)
     }
     v.col("path", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
         write(mut v, s, "label", s.say(.FilePathName), .Label, l.p.text)
