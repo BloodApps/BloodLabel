@@ -18,6 +18,7 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
         .Ended => .Ended,
         .Failed => .Failed,
     }
+    let song_compact = s.player_compact()
     let song = controls.MusicPlayer {
         state
         title: title.clone()
@@ -29,6 +30,8 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
         can_seek: d.can_jump()
         title_opens: s.playing_song() is .Some(_)
         subtitle_opens: s.playing_song() is .Some(_)
+        compact: song_compact
+        folds: d.can_play()
     }
     let words = controls.PlayerWords {
         idle: s.say(.PlayerIdle)
@@ -38,6 +41,8 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
         position: s.say(.Position)
         of: s.say(.PlayerOf)
         loading: s.say(.Loading)
+        show_progress: s.say(.ShowProgress)
+        hide_progress: s.say(.HideProgress)
     }
     let look = s.look.controls_for(title, s.less_motion)
     let gap = s.look.d.space.m.to_f32()
@@ -49,6 +54,7 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
                 .Seek { ms } => .Seek { ms },
                 .Title => .Press { spot: .NowTitle },
                 .Subtitle => .Press { spot: .NowArtist },
+                .Fold => .Press { spot: .PlayerFold },
             }
         }
         let scope = v.scope_id()
@@ -60,7 +66,8 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
             }
             mark(mut v, player_part(scope).child("play").child("action"), .Play, s.say(what))
         }
-        if d.can_jump() { mark(mut v, player_part(scope).child("progress").child("seek"), .Progress, "") }
+        if d.can_jump() && !song_compact { mark(mut v, player_part(scope).child("progress").child("seek"), .Progress, "") }
+        if d.can_play() { mark(mut v, player_part(scope).child("fold").child("action"), .PlayerFold, s.say(if song_compact { .ShowProgress } else { .HideProgress })) }
         if s.playing_song() is .Some(_) {
             let lines = player_part(scope).child("what")
             mark(mut v, lines.child("title").child("action"), .NowTitle, s.say(.ShowPlayingSong))

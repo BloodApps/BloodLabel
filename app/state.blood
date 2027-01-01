@@ -483,6 +483,8 @@ pub struct App {
     priv count_due: Option<(u64, u64)> = .None
     priv next_note: u64 = 1
     pub deck: Deck = Deck {}
+    /// The progress was opened by hand while nothing plays.
+    pub bar_peek: bool = false
     priv speaker_note: Option<u64> = .None
     /// Until when cards and messages slide to their new places.
     pub room_until_ns: u64 = 0
@@ -1195,6 +1197,8 @@ pub fn App.follow(mut s: App, m: player.Moment, info: Option<player.SongInfo>) -
 
 /// Play, pause or play again.
 priv fn App.play_or_pause(mut s: App) {
+    // Starting or stopping shows the player as usual again.
+    s.bar_peek = false
     match s.deck.state {
         .Playing | .Waiting => s.orders.push(.Pause),
         .Paused | .Ended => s.orders.push(.Resume),
@@ -1204,6 +1208,27 @@ priv fn App.play_or_pause(mut s: App) {
 
 priv fn App.seek(mut s: App, ms: u64) {
     if s.deck.can_jump() { s.orders.push(.Jump { ms: std.num.min(ms, s.deck.loaded_ms) }) }
+}
+
+/// Whether the player is small, without the progress: while nothing plays, unless it was opened by
+/// hand, and while a song plays, if the progress was hidden.
+pub fn App.player_compact(s: App) -> bool {
+    match s.deck.state {
+        .Playing | .Waiting => s.settings.bar_hidden,
+        .Idle | .Paused | .Ended | .Failed => !s.bar_peek,
+    }
+}
+
+/// Hides or shows the progress of the player by hand. Hiding it while a song plays is kept for the
+/// next start, showing it while nothing plays lasts until the song goes on.
+pub fn App.fold_player(mut s: App) {
+    match s.deck.state {
+        .Playing | .Waiting => {
+            s.settings.bar_hidden = !s.settings.bar_hidden
+            s.keep()
+        },
+        .Idle | .Paused | .Ended | .Failed => s.bar_peek = !s.bar_peek,
+    }
 }
 
 /// Folds or unfolds the side bar and keeps that for the next start.
@@ -1571,6 +1596,7 @@ priv fn App.act(mut s: App, spot: Spot) {
         .Hide { id } => s.hide_note(id),
         .Play => s.play_or_pause(),
         .NowTitle => s.show_playing_song(),
+        .PlayerFold => s.fold_player(),
         .NowArtist => s.show_playing_band(),
         .Genre { ix } => if ix < GENRES.len() && !s.draft.saving {
             let ms = s.look.d.motion.switch_ms

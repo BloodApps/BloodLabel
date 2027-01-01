@@ -133,6 +133,7 @@ pub enum Spot {
     Play,
     /// The name and the band of the song in the player, which lead to it.
     NowTitle,
+    PlayerFold,
     NowArtist,
     Progress,
     // The open menu.
@@ -729,7 +730,8 @@ priv fn App.last_stops(s: App, mut out: Vec<Halt>) {
     }
     if s.deck.can_play() { out.push(Halt { zone: .Player, spot: .Play }) }
     if s.playing_song() is .Some(_) { for spot in [Spot.NowTitle, Spot.NowArtist] { out.push(Halt { zone: .Player, spot }) } }
-    if s.deck.can_jump() { out.push(Halt { zone: .Player, spot: .Progress }) }
+    if s.deck.can_jump() && !s.player_compact() { out.push(Halt { zone: .Player, spot: .Progress }) }
+    if s.deck.can_play() && !(s.deck.state is .Idle || s.deck.state is .Failed) { out.push(Halt { zone: .Player, spot: .PlayerFold }) }
 }
 
 /// Where Tab leads from the focus, or Shift+Tab with `back`. After the last stop comes the first.
