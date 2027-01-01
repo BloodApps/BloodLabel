@@ -118,8 +118,8 @@ test "Tab goes through the comments, the fields and the buttons of the dialog" {
     let d = desk(WINDOW)
     d.opened(mut s)
     let way: Vec<Spot> = []
-    for _i in 0..7u64 { d.key(mut s, .Tab); way.push(s.focus) }
-    assert way == [Spot.Cancel, .Done, .MomentPlay { ix: 0 }, .MomentEdit { ix: 0 }, .MomentRemove { ix: 0 }, .MomentTime, .MomentText]
+    for _i in 0..8u64 { d.key(mut s, .Tab); way.push(s.focus) }
+    assert way == [Spot.Cancel, .Done, .CloseDialog, .MomentPlay { ix: 0 }, .MomentEdit { ix: 0 }, .MomentRemove { ix: 0 }, .MomentTime, .MomentText]
 }
 
 priv fn seen_in(d: Desk, wanted: str) -> bool {
