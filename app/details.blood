@@ -1,12 +1,16 @@
-/// The details of a song: its title, and who made its lyrics, music and voice, a person, a generator
-/// or both. They are written into `song.json`, see docs/library.md.
+/// The details of a song: its title, who made its lyrics, music and voice, a person, a generator or
+/// both, and its credits. They are written into `song.json`, see docs/library.md.
 namespace app
+
+/// The most names in the credits of one song.
+priv const MOST_CREDITS: u64 = 50
 
 /// What the dialog "Details" changes.
 @derive(Eq, Show)
 pub struct SongDetails {
     pub title: str
     pub ai: library.AiUse
+    pub credits: Vec<library.Person> = []
 }
 
 /// The dialog "Details" of one song, while it is open.
@@ -18,6 +22,10 @@ pub struct Details {
     pub before: SongDetails
     pub title: ui.TextField = ui.TextField {}
     pub ai: library.AiUse
+    pub credits: Vec<library.Person> = []
+    /// The name and the role to add to the credits. The role may stay empty.
+    pub name: ui.TextField = ui.TextField {}
+    pub role: ui.TextField = ui.TextField {}
 }
 
 /// Who can have made a part, in the order of the chips.
@@ -44,8 +52,8 @@ pub fn App.open_details_row(mut s: App, ix: u64) {
 pub fn App.open_details(mut s: App, folder: str) {
     if !s.has(.AddFiles) || s.dialog is .Some(_) || s.switching > 0 { return }
     let .Some(one) = s.listed_song(folder) else { return }
-    let before = SongDetails { title: one.title.clone(), ai: one.ai }
-    let form = Details { song: folder.clone(), before, ai: one.ai }
+    let before = SongDetails { title: one.title.clone(), ai: one.ai, credits: one.credits.clone() }
+    let form = Details { song: folder.clone(), before, ai: one.ai, credits: one.credits.clone() }
     form.title.set(one.title.clone())
     s.details = .Some(move form)
     s.open_form(.Details, .DetailsTitle)
@@ -57,10 +65,14 @@ pub fn App.close_details(mut s: App) {
     s.details = .None
 }
 
-/// Typing into the field of the title.
-pub fn App.type_detail(mut s: App, move change: ui.FieldChange) {
+/// Typing into a field of the dialog: the title, or the name or role to add to the credits.
+pub fn App.type_detail(mut s: App, spot: Spot, move change: ui.FieldChange) {
     let .Some(f) = std.mem.replace(mut s.details, .None) else { return }
-    let _ = f.title.apply_change(change)
+    match spot {
+        .CreditName => { let _ = f.name.apply_change(change) },
+        .CreditRole => { let _ = f.role.apply_change(change) },
+        _ => { let _ = f.title.apply_change(change) },
+    }
     s.details = .Some(move f)
 }
 
@@ -79,14 +91,49 @@ pub fn App.pick_maker(mut s: App, part: u64, ix: u64) {
     s.details = .Some(move f)
 }
 
+// Puts the typed name with its role into the credits of `f` and empties the fields. The same name
+// with the same role stays once. With no name, or with a full list, nothing happens.
+priv fn take_credit(mut f: Details) {
+    let name = f.name.value.trim().clone()
+    if name.is_empty() { return }
+    let role = f.role.value.trim().clone()
+    let there = f.credits.any(|p| p.name == name && p.role == role)
+    if !there && f.credits.len() >= MOST_CREDITS { return }
+    f.name.set("")
+    f.role.set("")
+    if !there { f.credits.push(library.Person { name, role }) }
+}
+
+/// "Add a name", and Enter in its fields. The keyboard goes back to the name.
+pub fn App.add_credit(mut s: App) {
+    let .Some(f) = std.mem.replace(mut s.details, .None) else { return }
+    take_credit(mut f)
+    s.details = .Some(move f)
+    s.go_to(.CreditName)
+}
+
+/// "Remove" in the row of a name.
+pub fn App.remove_credit(mut s: App, ix: u64) {
+    let .Some(f) = std.mem.replace(mut s.details, .None) else { return }
+    if ix < f.credits.len() {
+        let rest: Vec<library.Person> = []
+        for i in 0..f.credits.len() { if i != ix { rest.push(f.credits[i].clone()) } }
+        f.credits = move rest
+    }
+    s.details = .Some(move f)
+    s.go_to(.CreditName)
+}
+
 /// "Save", and Enter in the title.
 pub fn App.save_details(mut s: App) {
     // While another folder opens, the job would look into the old one.
     if s.switching > 0 { return }
-    let .Some(f) = s.details else { return }
+    let .Some(f) = std.mem.replace(mut s.details, .None) else { return }
+    // A name that is typed but not added yet counts too.
+    take_credit(mut f)
     let song = f.song.clone()
     let before = f.before.clone()
-    let after = SongDetails { title: f.title.value.trim().clone(), ai: f.ai }
+    let after = SongDetails { title: f.title.value.trim().clone(), ai: f.ai, credits: f.credits.clone() }
     s.close_details()
     if after == before { return }
     for b in mut s.bands {
@@ -94,6 +141,7 @@ pub fn App.save_details(mut s: App) {
             if t.folder != song { continue }
             t.title = after.title.clone()
             t.ai = after.ai
+            t.credits = after.credits.clone()
         }
     }
     s.jobs.push(.Detail { folder: s.folder.clone(), song, before, after })

@@ -4,25 +4,20 @@ namespace app
 // The widest the name of a part is before its chips.
 priv const PART_WIDE: f32 = 96.0
 
+// From this width on, the fields for a name and a role stand side by side.
+priv const BESIDE_FROM: f32 = 480.0
+
+// The room that the ring of the first and last button needs inside the part that scrolls.
+priv const NAMES_RING: f32 = 5.0
+
 /// The dialog, `wide` points inside its edges.
 pub fn details_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     let .Some(form) = s.details else { return }
     let l = s.look
     let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
-    let high = l.d.control_height.to_f32()
     dialog_head(mut v, s, s.say(.Details), s.song_title_of(form.song), wide, pad)
-    v.col("name", ui.Box { gap: l.d.space.xs.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
-        write(mut v, s, "label", s.say(.ColumnTitle), .Label, l.p.text)
-        v.stack("field", ui.Box { h: .Fixed(high) }) { mut v =>
-            v.rect("back", ui.Box { h: .Fill, style: v.style(field_style(s, .DetailsTitle, false)) })
-            v.decorative()
-            focus_ring(mut v, s, .DetailsTitle, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
-            let text = v.style(ui.Style { font: l.font(.Text, form.title.value), color: .Some(ink(l.p.text)), caret_ink: .Some(ink(l.p.text)), pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
-            v.text_field("input", "", form.title, ui.FieldSpec { w: .Fixed(wide), h: .Fixed(high), font: .Some(l.font(.Text, form.title.value)), style: text }, |move change| Msg.DetailTyped { change })
-            v.on_key(.Enter, ui.Mods {}, .Press { spot: .DetailsSave })
-            v.describe_label(s.say(.ColumnTitle))
-            mark(mut v, v.last_id(), .DetailsTitle, "")
-        }
+    v.col("name", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        detail_field(mut v, s, .DetailsTitle, s.say(.ColumnTitle), form.title, wide, .DetailsSave)
     }
     v.col("who", ui.Box { gap: u, pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
         write(mut v, s, "label", s.say(.WhoMadeWhat), .Label, l.p.text)
@@ -40,9 +35,86 @@ pub fn details_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
             }
         }
     }
+    // Only the names scroll, so that the fields and the buttons stay in the window.
+    let high = l.d.control_height.to_f32()
+    if !form.credits.is_empty() {
+        v.col("credits", ui.Box { gap: u, pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+            write(mut v, s, "label", s.say(.SongCreditsTitle), .Label, l.p.text)
+            v.describe_heading()
+        }
+        let around = pad * 2.0 + l.font(.Title, "").line_height + l.font(.Text, "").line_height + l.font(.Label, "").line_height * 5.0 + high * 7.0 + m * 6.0
+        let full = (high + u) * form.credits.len().to_f32() + NAMES_RING * 2.0
+        let shown = std.f32.max(std.f32.min(full, s.size.h - DIALOG_ROOM * 2.0 - around), high + NAMES_RING * 2.0)
+        v.scroll("names", ui.Box { h: .Fixed(shown) }) { mut v =>
+            mark(mut v, v.scope_id(), .DialogScroll, "")
+            v.col("in", ui.Box { gap: u, pad: ui.Insets.xy(pad, NAMES_RING) }) { mut v =>
+                for ix in 0..form.credits.len() { credit_row(mut v, s, form.credits[ix], ix, wide) }
+            }
+        }
+    }
+    // Side by side where there is room for both fields.
+    let beside = wide >= BESIDE_FROM
+    let half = if beside { (wide - u) / 2.0 } else { wide }
+    let add = "+ ${s.say(.SongCreditAdd)}"
+    v.col("add", ui.Box { gap: u, pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        if form.credits.is_empty() {
+            write(mut v, s, "label", s.say(.SongCreditsTitle), .Label, l.p.text)
+            v.describe_heading()
+        }
+        if beside {
+            v.row("fields", ui.Box { gap: u }) { mut v => credit_fields(mut v, s, form, half) }
+        } else {
+            v.col("fields", ui.Box { gap: u }) { mut v => credit_fields(mut v, s, form, half) }
+        }
+        v.row("more", ui.Box {}) { mut v => button(mut v, s, .CreditAdd, "add name", add, false) }
+    }
     v.row("buttons", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
         button(mut v, s, .Cancel, "cancel", s.say(.Cancel), false)
         v.spacer("room", .Fill, .Hug)
         button(mut v, s, .DetailsSave, "save", s.say(.Save), true)
+    }
+}
+
+// The fields for the name and the role to add.
+priv fn credit_fields(mut v: ui.View<Msg>, s: App, form: Details, wide: f32) {
+    detail_field(mut v, s, .CreditName, s.say(.FeaturedName), form.name, wide, .CreditAdd)
+    detail_field(mut v, s, .CreditRole, s.say(.FeaturedRole), form.role, wide, .CreditAdd)
+}
+
+priv fn credit_row(mut v: ui.View<Msg>, s: App, one: library.Person, ix: u64, wide: f32) {
+    let l = s.look
+    v.row_ix(ix, ui.Box { gap: l.d.space.s.to_f32(), align: .Center }) { mut v =>
+        let remove = s.say(.FeaturedRemove)
+        let last = button_wide(mut v, s, remove)
+        let text = std.f32.max(wide - last - l.d.space.s.to_f32(), 60.0)
+        v.col("words", ui.Box { w: .Fixed(text) }) { mut v =>
+            let _ = write_cut(mut v, "name", one.name, l.font(.Label, one.name), l.p.text, text)
+            if !one.role.is_empty() { let _ = write_cut(mut v, "role", one.role, l.font(.Small, one.role), l.p.quiet, text) }
+        }
+        named_button(mut v, s, .CreditRemove { ix }, "remove", remove, "$remove: ${one.name}", last)
+    }
+}
+
+// A field of one line under its name. Enter in it presses `enter`.
+priv fn detail_field(mut v: ui.View<Msg>, s: App, spot: Spot, name: str, field: ui.TextField, wide: f32, enter: Spot) {
+    let l = s.look
+    let high = l.d.control_height.to_f32()
+    let key = match spot {
+        .CreditName => "who",
+        .CreditRole => "role",
+        _ => "title",
+    }
+    v.col(key, ui.Box { gap: l.d.space.xs.to_f32(), w: .Fixed(wide) }) { mut v =>
+        write(mut v, s, "label", name, .Label, l.p.text)
+        v.stack("field", ui.Box { h: .Fixed(high) }) { mut v =>
+            v.rect("back", ui.Box { h: .Fill, style: v.style(field_style(s, spot, false)) })
+            v.decorative()
+            focus_ring(mut v, s, spot, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
+            let text = v.style(ui.Style { font: l.font(.Text, field.value), color: .Some(ink(l.p.text)), caret_ink: .Some(ink(l.p.text)), pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+            v.text_field("input", "", field, ui.FieldSpec { w: .Fixed(wide), h: .Fixed(high), font: .Some(l.font(.Text, field.value)), style: text }, |move change| Msg.DetailTyped { spot, change })
+            v.on_key(.Enter, ui.Mods {}, .Press { spot: enter })
+            v.describe_label(name)
+            mark(mut v, v.last_id(), spot, "")
+        }
     }
 }

@@ -245,10 +245,14 @@ pub enum Spot {
     SongDetails { ix: u64 },
     /// "Details" on the page of a song that Suno made.
     MadeDetails,
-    /// The dialog "Details": the title, the chips of who made a part, and "Save".
+    /// The dialog "Details": the title, the chips of who made a part, the credits, and "Save".
     DetailsTitle,
     DetailsMaker { part: u64, ix: u64 },
     DetailsSave,
+    CreditRemove { ix: u64 },
+    CreditName,
+    CreditRole,
+    CreditAdd,
     SongCover { ix: u64 },
     CoverPick,
     CoverRemove,
@@ -340,7 +344,7 @@ pub fn Spot.place(spot: Spot) -> Option<u64> {
         .SongAdd { ix } => .Some(ix),
         .SongAddLink { ix } => .Some(ix),
         .SongReferences { ix } | .SongFeatured { ix } | .SongDetails { ix } | .SongCover { ix } => .Some(ix),
-        .FeaturedRemove { ix } | .FeaturedBand { ix } => .Some(ix),
+        .FeaturedRemove { ix } | .FeaturedBand { ix } | .CreditRemove { ix } => .Some(ix),
         .TrashRestore { ix } => .Some(ix),
         .TrashPurge { ix } => .Some(ix),
         .ReleaseKind { ix } | .ReleaseSong { ix } | .MarkMenuItem { ix } => .Some(ix),
@@ -384,6 +388,7 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
         .SongCover { ix: _ } => .SongCover { ix },
         .FeaturedRemove { ix: _ } => .FeaturedRemove { ix },
         .FeaturedBand { ix: _ } => .FeaturedBand { ix },
+        .CreditRemove { ix: _ } => .CreditRemove { ix },
         .TrashRestore { ix: _ } => .TrashRestore { ix },
         .TrashPurge { ix: _ } => .TrashPurge { ix },
         .ReleaseKind { ix: _ } => .ReleaseKind { ix },
@@ -407,7 +412,7 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
 pub fn Spot.same_stop(a: Spot, b: Spot) -> bool { a.neighbour(0) == b.neighbour(0) }
 
 /// Whether the part is a field for typing, which always shows its focus.
-pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .GenreName || spot is .ColourName || spot is .MainStyle || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } || spot is .LinkField || spot is .LinkTitle || spot is .FeaturedName || spot is .FeaturedRole || spot is .DetailsTitle || spot is .ReferenceLink || spot is .ReferenceName || spot is .MomentTime || spot is .MomentText || spot is .NoteWords || spot is .ReleaseTitle || spot is .ReleasePlanned || spot is .MakingIdea || spot is .MakingTitle || spot is .MakingLyrics || spot is .MakingStyle || spot is .MakingAvoid }
+pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .GenreName || spot is .ColourName || spot is .MainStyle || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } || spot is .LinkField || spot is .LinkTitle || spot is .FeaturedName || spot is .FeaturedRole || spot is .DetailsTitle || spot is .CreditName || spot is .CreditRole || spot is .ReferenceLink || spot is .ReferenceName || spot is .MomentTime || spot is .MomentText || spot is .NoteWords || spot is .ReleaseTitle || spot is .ReleasePlanned || spot is .MakingIdea || spot is .MakingTitle || spot is .MakingLyrics || spot is .MakingStyle || spot is .MakingAvoid }
 
 /// The part that scrolls `spot`, if any.
 pub fn Spot.scroller(spot: Spot) -> Spot {
@@ -419,7 +424,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
         .MakeMusic | .ContinueDraft { ix: _ } | .MakingIdea | .MakingMood { ix: _ } | .MakingSinger { ix: _ } | .MakingWrites { ix: _ } | .MakingCancel | .MakingGo | .MakingTitle | .MakingLyrics | .MakingStyle | .MakingAvoid | .MakingBack | .MakingSave | .MakingMake | .CheckAgain | .ForgetTry | .TryWaiting | .OrderedBack | .LoadVersions | .MadePlay { ix: _ } | .MadeKeep { ix: _ } | .MadeStar { ix: _, n: _ } | .MadeOpen { ix: _ } | .MadeDetails | .MakingWrite | .MakingWriteYes | .LyricsPart { ix: _ } | .LyricsParts | .MakingMore | .MakingModel { ix: _ } | .MakingWeird { ix: _ } | .MakingStrength { ix: _ } => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Drive | .DriveLeave | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Update | .Licences | .Key | .KeyButton | .Address => .PageScroll,
-        .Name | .GenreName | .Swatch { ix: _ } | .ColourName | .LogoPick | .LogoRemove | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story | .LinkField | .LinkTitle | .LinkBand | .MomentPlay { ix: _ } | .MomentEdit { ix: _ } | .MomentRemove { ix: _ } | .ReferenceUse { ix: _ } | .ReferenceRemove { ix: _ } | .FeaturedRemove { ix: _ } | .FeaturedBand { ix: _ } => .DialogScroll,
+        .Name | .GenreName | .Swatch { ix: _ } | .ColourName | .LogoPick | .LogoRemove | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story | .LinkField | .LinkTitle | .LinkBand | .MomentPlay { ix: _ } | .MomentEdit { ix: _ } | .MomentRemove { ix: _ } | .ReferenceUse { ix: _ } | .ReferenceRemove { ix: _ } | .FeaturedRemove { ix: _ } | .FeaturedBand { ix: _ } | .CreditRemove { ix: _ } => .DialogScroll,
         _ => .Nothing,
     }
 }
@@ -535,7 +540,9 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         .Some(.Details) => {
             out.push(Halt { zone: .Above, spot: .DetailsTitle })
             for part in 0..3u64 { for ix in 0..3u64 { out.push(Halt { zone: .Above, spot: .DetailsMaker { part, ix } }) } }
-            for spot in [Spot.Cancel, Spot.DetailsSave] { out.push(Halt { zone: .Above, spot }) }
+            let names = if s.details is .Some(form) { form.credits.len() } else { 0 }
+            for ix in 0..names { out.push(Halt { zone: .Above, spot: .CreditRemove { ix } }) }
+            for spot in [Spot.CreditName, Spot.CreditRole, Spot.CreditAdd, Spot.Cancel, Spot.DetailsSave] { out.push(Halt { zone: .Above, spot }) }
             return out
         }
         .Some(.SunoLink) => {
