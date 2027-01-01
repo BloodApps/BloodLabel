@@ -1,0 +1,77 @@
+/// The picture of the dialog "Reference tracks", see references.blood.
+namespace app
+
+/// The dialog, `wide` points inside its edges.
+pub fn references_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let .Some(form) = s.references else { return }
+    let l = s.look
+    v.col("title", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        write(mut v, s, "title", s.say(.References), .Title, l.p.text)
+        v.describe_heading()
+        let line = s.language.fill(.ReferenceLine, "title", s.song_title(form.title))
+        let _ = write_lines(mut v, "line", line, l.font(.Text, line), l.p.quiet, wide, 4)
+    }
+    for ix in 0..form.items.len() {
+        let one = form.items[ix]
+        v.row("reference ${one.folder}", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0), align: .Center }) { mut v =>
+            let playing = !one.sound.is_empty() && s.deck.path == one.sound && s.deck.state is .Playing
+            let word = s.say(if !one.link.is_empty() { .ReferenceOpen } else if playing { .Pause } else { .Play })
+            let first = button_wide(mut v, s, word)
+            let remove = s.say(.ReferenceRemove)
+            let last = button_wide(mut v, s, remove)
+            let middle = std.f32.max(wide - first - last - l.d.space.s.to_f32() * 2.0, 60.0)
+            named_button(mut v, s, .ReferenceUse { ix }, "use", word, "$word: ${one.name}", first)
+            v.col("words", ui.Box { w: .Fixed(middle) }) { mut v =>
+                let _ = write_lines(mut v, "name", s.song_title(one.name), l.font(.Text, one.name), l.p.text, middle, 1)
+                let what = if !one.link.is_empty() { one.link.clone() }
+                    else if one.sound.is_empty() { s.say(.NoSoundFile) }
+                    else { s.say(.ReferenceFileWord) }
+                let _ = write_lines(mut v, "what", what, l.font(.Small, what), l.p.quiet, middle, 1)
+            }
+            named_button(mut v, s, .ReferenceRemove { ix }, "remove", remove, "$remove: ${one.name}", last)
+        }
+    }
+    v.col("link", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        write(mut v, s, "label", s.say(.LinkName), .Label, l.p.text)
+        reference_field(mut v, s, .ReferenceLink, s.say(.LinkName), "https://", form.link, false, wide)
+        write(mut v, s, "name label", s.say(.ReferenceName), .Label, l.p.text)
+        reference_field(mut v, s, .ReferenceName, s.say(.ReferenceName), "", form.name, true, wide)
+    }
+    v.row("add", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        button(mut v, s, .ReferenceAdd, "link", s.say(.ReferenceAddLink), false)
+        button(mut v, s, .ReferenceFile, "file", s.say(.ReferenceAddFile), false)
+    }
+    // What is going on, or why nothing was added. A screen reader hears it.
+    let state = match form.state {
+        .Failed { problem } => s.say(match problem { .NotHttps => .ReferenceNotHttps, .NotASound => .ReferenceNotASound, .NotDone => .ReferenceNotDone }),
+        .Reading | .Writing => s.say(.ReferenceWorking),
+        .Ready => if form.items.is_empty() { s.say(.ReferenceNone) } else { "" },
+    }
+    if !state.is_empty() {
+        v.col("state", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+            let colour = if form.state is .Failed { problem: _ } { l.p.bad } else { l.p.quiet }
+            let _ = write_lines(mut v, "text", state, l.font(.Small, state), colour, wide, 3)
+            v.describe_live_polite()
+        }
+    }
+    v.row("buttons", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        v.spacer("room", .Fill, .Hug)
+        button(mut v, s, .Cancel, "cancel", s.say(.ReferenceClose), true)
+    }
+}
+
+// A field of one line. Enter in it adds the link.
+priv fn reference_field(mut v: ui.View<Msg>, s: App, spot: Spot, name: str, hint: str, field: ui.TextField, second: bool, wide: f32) {
+    let l = s.look
+    let high = l.d.control_height.to_f32()
+    v.stack("field ${if second { "name" } else { "link" }}", ui.Box { h: .Fixed(high) }) { mut v =>
+        v.rect("back", ui.Box { h: .Fill, style: v.style(field_style(s, spot, false)) })
+        v.decorative()
+        focus_ring(mut v, s, spot, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
+        let text = v.style(ui.Style { font: l.font(.Text, field.value), color: .Some(ink(l.p.text)), caret_ink: .Some(ink(l.p.text)), pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+        v.text_field("input", hint, field, ui.FieldSpec { w: .Fixed(wide), h: .Fixed(high), font: .Some(l.font(.Text, field.value)), style: text }, |move change| Msg.RefTyped { name: second, change })
+        v.on_key(.Enter, ui.Mods {}, .Press { spot: .ReferenceAdd })
+        v.describe_label(name)
+        mark(mut v, v.last_id(), spot, "")
+    }
+}

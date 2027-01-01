@@ -1,0 +1,145 @@
+/// The dialog "Reference tracks" and what it does. The harness is that of keys_tests.blood.
+namespace app
+
+priv const AIMED: str = "/l/a/songs/Paper Boats"
+
+// One band with one song that has no sound yet, unfolded, with the dialog open.
+priv fn aiming(language: Language) -> (App, Desk) {
+    let s = App.new(language, "/l", "/home/x", false, 0)
+    s.jobs = []
+    let song = ListedSong { folder: AIMED.clone(), title: "Paper Boats" }
+    s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Copper Lanterns", songs: [move song] }], unreadable: 0, songs: 0 })
+    s.page = .Songs
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.click(mut s, .SongFold { ix: 0 })
+    d.click(mut s, .SongReferences { ix: 1 })
+    (move s, move d)
+}
+
+priv fn two_references() -> Vec<ListedReference> {
+    [
+        ListedReference { folder: "$AIMED/references/Mood", name: "Mood", link: "https://example.com/listen" },
+        ListedReference { folder: "$AIMED/references/Tide", name: "Tide", sound: "$AIMED/references/Tide/sound.wav" },
+    ]
+}
+
+priv fn says(d: Desk, wanted: str) -> bool {
+    for (text, _) in texts_of(d.w) { if text == wanted { return true } }
+    false
+}
+
+priv fn write_link(mut s: App, link: str, name: str) {
+    let .Some(r) = std.mem.replace(mut s.references, .None) else { assert false; return }
+    r.link.set(link)
+    r.name.set(name)
+    s.references = .Some(move r)
+}
+
+test "the button below the versions opens the references of the song and reads them" {
+    let (s, d) = aiming(.English)
+    assert s.dialog == .Some(.References) && s.focus == .ReferenceLink
+    assert s.jobs == [.ChangeReferences { folder: "/l", song: AIMED.clone(), change: .Read }]
+    s.answer(.References { song: AIMED.clone(), items: .Some(two_references()), problem: .None })
+    d.turn(mut s)
+    assert says(d, "Mood") && says(d, "https://example.com/listen") && says(d, "Tide") && says(d, "Sound file")
+    assert s.bands[0].songs[0].references == 2
+    d.key(mut s, .Escape)
+    d.turn(mut s)
+    assert s.dialog == .None && s.references is .None && s.focus == .SongReferences { ix: 1 }
+    assert says(d, "References (2)")
+}
+
+test "only an https address is sent, named after its host if no name is typed" {
+    let (s, d) = aiming(.German)
+    s.answer(.References { song: AIMED.clone(), items: .Some([]), problem: .None })
+    d.turn(mut s)
+    assert says(d, "Noch keine Referenzen.")
+    s.jobs = []
+    write_link(mut s, "example.com/x", "")
+    d.turn(mut s)
+    d.click(mut s, .ReferenceAdd)
+    d.turn(mut s)
+    assert s.jobs == [] && says(d, "Gib eine Adresse ein, die mit https:// beginnt.")
+
+    write_link(mut s, " https://example.com/x ", "")
+    d.turn(mut s)
+    d.click(mut s, .ReferenceAdd)
+    assert s.jobs == [.ChangeReferences { folder: "/l", song: AIMED.clone(), change: .AddLink { name: "example.com", link: "https://example.com/x" } }]
+    // A second press while it is written sends nothing.
+    d.turn(mut s)
+    d.click(mut s, .ReferenceAdd)
+    assert s.jobs.len() == 1
+    s.answer(.References { song: AIMED.clone(), items: .Some(two_references()), problem: .None })
+    assert (s.references is .Some(r) && r.link.value == "" && r.state == .Ready)
+}
+
+test "a link opens in the browser, a file plays, and the bin removes" {
+    let (s, d) = aiming(.English)
+    s.answer(.References { song: AIMED.clone(), items: .Some(two_references()), problem: .None })
+    d.turn(mut s)
+    s.jobs = []
+    d.click(mut s, .ReferenceUse { ix: 0 })
+    assert s.suno_jobs == [.Open { url: "https://example.com/listen" }]
+    d.click(mut s, .ReferenceUse { ix: 1 })
+    assert s.orders == [.Play { path: "$AIMED/references/Tide/sound.wav", title: "Tide", band: "Reference" }]
+    d.click(mut s, .ReferenceRemove { ix: 0 })
+    assert s.jobs == [.ChangeReferences { folder: "/l", song: AIMED.clone(), change: .Remove { reference: "$AIMED/references/Mood" } }]
+}
+
+test "chosen files are added while the dialog stays, also through the field for a path" {
+    let (s, d) = aiming(.English)
+    s.answer(.References { song: AIMED.clone(), items: .Some([]), problem: .None })
+    d.turn(mut s)
+    s.jobs = []
+    d.click(mut s, .ReferenceFile)
+    assert s.picking
+    s.answer(.Picked { picked: .Files { paths: ["/in/tide.wav"], left_out: 0 } })
+    assert s.dialog == .Some(.References) && !s.picking
+    assert s.jobs == [.ChangeReferences { folder: "/l", song: AIMED.clone(), change: .AddFiles { paths: ["/in/tide.wav"] } }]
+
+    s.answer(.References { song: AIMED.clone(), items: .Some(two_references()), problem: .None })
+    d.turn(mut s)
+    s.jobs = []
+    d.click(mut s, .ReferenceFile)
+    s.answer(.Picked { picked: .NoFileDialog })
+    assert s.dialog == .Some(.FilePath)
+    s.path.set("/in/other.wav")
+    d.turn(mut s)
+    d.click(mut s, .Done)
+    assert s.dialog == .Some(.References)
+    assert s.jobs == [.ChangeReferences { folder: "/l", song: AIMED.clone(), change: .AddFiles { paths: ["/in/other.wav"] } }]
+}
+
+priv fn close_aim(move dir: std.r#test.TempDir) needs { std.sys.Fs } { std.r#test.TempDir.close_quiet(move dir) }
+
+test "references are written to the song, and a removed one is in the trash of the app" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("references")?
+        defer close_aim(move temp)
+        let root = temp.join("label")?
+        let file = temp.join("tide.wav")?
+        std.sys.Fs.write(file, tiny_wav())?
+        let lib = library.Library.create(root)?
+        let band = lib.create_artist(library.Artist { name: "Copper Lanterns", kind: .Band })?
+        let song = lib.create_song(band, library.Song { title: "Paper Boats" })?
+
+        let folder = song.folder()
+        let _ = perform(.ChangeReferences { folder: root.clone(), song: folder.clone(), change: .AddFiles { paths: [file.clone()] } })
+        let added = perform(.ChangeReferences { folder: root.clone(), song: folder.clone(), change: .AddLink { name: "Mood", link: "https://example.com/a" } })
+        let .References { song: _, items: .Some(items), problem } = move added else { assert false; return }
+        assert problem is .None && items.len() == 2
+        assert items[0].name == "tide" && items[0].sound.ends_with("/sound.wav") && items[1].link == "https://example.com/a"
+        assert song_listed(lib, song).references == 2 && lib.about(song).sound is .None
+
+        let bad = perform(.ChangeReferences { folder: root.clone(), song: folder.clone(), change: .AddFiles { paths: [temp.join("none.wav")?] } })
+        assert bad is .References { song: _, items: .Some(_), problem: .Some(_) }
+
+        let _ = perform(.ChangeReferences { folder: root.clone(), song: folder.clone(), change: .Remove { reference: items[0].folder.clone() } })
+        let .Trash { items: gone } = perform(.ReadTrash { folder: root.clone() }) else { assert false; return }
+        let .Some(trashed) = move gone else { assert false; return }
+        assert trashed.len() == 1 && trashed[0].kind == .Reference && trashed[0].name == "tide"
+        let _ = lib.undo(trashed[0].item.clone())?
+        assert lib.references(song)?.entries.len() == 2
+    }
+}

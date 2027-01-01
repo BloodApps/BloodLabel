@@ -6,7 +6,7 @@ namespace app
 
 /// What something in the trash is.
 @derive(Copy, Eq, Show)
-pub enum TrashKind { Band, Song, Version, Release }
+pub enum TrashKind { Band, Song, Version, Release, Reference }
 
 /// One thing in the trash, as its page shows it.
 @derive(Eq, Show)
@@ -97,6 +97,7 @@ pub fn App.deleted(mut s: App, undo: Undo) {
         .Version => s.language.fill(.VersionInTrash, "title", s.song_title(undo.name)),
         .Band => s.language.fill(.BandInTrash, "band", undo.name),
         .Release => s.language.fill(.ReleaseInTrash, "title", s.song_title(undo.name)),
+        .Reference => s.language.fill(.ReferenceInTrash, "name", s.song_title(undo.name)),
     }
     // Two songs can have the same title, and each keeps its own "Undo". The versions of one song
     // always share it, so the message of one does not take the place of the other.
@@ -246,6 +247,7 @@ pub fn App.trash_line(s: App, one: TrashItem) -> str {
         .Band => s.language.count(.TrashBandOne, .TrashBandMany, one.songs),
         .Song => "${one.band} · ${if one.format.is_empty() { s.say(.TrashSong) } else { one.format.clone() }}",
         .Release => "${one.band} · ${s.say(.TrashRelease)}",
+        .Reference => "${one.band} · ${s.say(.ReferenceWord)}",
         .Version => {
             let parts: Vec<str> = [one.band.clone()]
             if one.source is .Some(source) { parts.push(s.say(source_text(source))) }
@@ -267,14 +269,16 @@ pub fn App.purge_words(s: App) -> (str, str) {
         let songs: u64 = 0
         let versions: u64 = 0
         let releases: u64 = 0
+        let references: u64 = 0
         for one in s.doomed {
-            match one.kind { .Band => bands += 1, .Song => songs += 1, .Version => versions += 1, .Release => releases += 1 }
+            match one.kind { .Band => bands += 1, .Song => songs += 1, .Version => versions += 1, .Release => releases += 1, .Reference => references += 1 }
         }
         let parts: Vec<str> = []
         if bands > 0 { parts.push(s.language.count(.BandOne, .BandMany, bands)) }
         if songs > 0 { parts.push(s.language.count(.SongOne, .SongMany, songs)) }
         if versions > 0 { parts.push(s.language.count(.VersionOne, .VersionMany, versions)) }
         if releases > 0 { parts.push(s.language.count(.ReleaseOne, .ReleaseMany, releases)) }
+        if references > 0 { parts.push(s.language.count(.ReferenceSingle, .ReferenceManyWord, references)) }
         let what = ""
         for part in parts {
             what = if what.is_empty() { part.clone() } else { s.language.fill(.BothOf, "a", what).replace("{b}", part) }
@@ -284,11 +288,12 @@ pub fn App.purge_words(s: App) -> (str, str) {
     if s.doomed.is_empty() { return ("", "") }
     let one = s.doomed[0]
     let name = if one.kind is .Band { one.name.clone() } else { s.song_title(one.name) }
-    let question: Text = match one.kind { .Song | .Release => .PurgeSongTitle, .Version => .PurgeVersionTitle, .Band => .PurgeBandTitle }
+    let question: Text = match one.kind { .Song | .Release | .Reference => .PurgeSongTitle, .Version => .PurgeVersionTitle, .Band => .PurgeBandTitle }
     let title = s.language.fill(question, "name", name)
     let line: Text = match one.kind {
         .Band => .PurgeBandLine,
         .Release => .PurgeReleaseLine,
+        .Reference => .PurgeReferenceLine,
         .Song => if one.suno { .PurgeSunoLine } else { .PurgeSongLine },
         // Only its sound goes: the song keeps its words and its cover.
         .Version => if one.suno { .PurgeSunoVersionLine } else { .PurgeVersionLine },
@@ -308,9 +313,9 @@ pub fn trash_page(mut v: ui.View<Msg>, s: App, wide: f32) {
         if s.trash_read { write(mut v, s, "empty", s.say(.TrashIsEmpty), .Text, l.p.quiet) }
         return
     }
-    for (kind, heading) in [(TrashKind.Band, Text.Bands), (.Song, .Songs), (.Version, .VersionsHeading), (.Release, .Releases)] {
+    for (kind, heading) in [(TrashKind.Band, Text.Bands), (.Song, .Songs), (.Version, .VersionsHeading), (.Release, .Releases), (.Reference, .References)] {
         if !s.trash.any(|t| t.kind == kind) { continue }
-        let key = match kind { .Band => "bands", .Song => "songs", .Version => "versions", .Release => "releases" }
+        let key = match kind { .Band => "bands", .Song => "songs", .Version => "versions", .Release => "releases", .Reference => "references" }
         v.col(key, ui.Box { gap: l.d.space.s.to_f32() }) { mut v =>
             write(mut v, s, "heading", s.say(heading), .Title, l.p.text)
             v.describe_heading()
@@ -328,7 +333,7 @@ priv fn trash_row(mut v: ui.View<Msg>, s: App, ix: u64, wide: f32) {
     let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
     let name = match one.kind {
         .Band => one.name.clone(),
-        .Song | .Release => s.song_title(one.name),
+        .Song | .Release | .Reference => s.song_title(one.name),
         .Version => s.language.fill(.VersionOf, "title", s.song_title(one.name)),
     }
     let restore = button_wide(mut v, s, s.say(.Restore))

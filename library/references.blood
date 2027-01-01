@@ -65,6 +65,24 @@ pub fn Library.deleted_references(_lib: Library, song: Entry<Song>) -> Vec<Delet
     deleted_in(references_folder(song))?
 }
 
+/// A deleted reference of a song that is still there, as a list shows it.
+pub struct TrashedReference {
+    pub item: Deleted,
+    /// The name of the reference, or of its folder if `reference.json` cannot be read.
+    pub name: str,
+}
+
+/// Like `Library.deleted_references`, with the names.
+pub fn Library.trashed_references(lib: Library, song: Entry<Song>) -> Vec<TrashedReference> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let found: Vec<TrashedReference> = []
+    for item in lib.deleted_references(song)? {
+        let read: Option<Entry<Reference>> = try read_entry<Reference>("${item.path}/reference.json")
+        let name = if read is .Some(entry) { entry.value.name.clone() } else { item.name.clone() }
+        found.push(TrashedReference { item: item.clone(), name: move name })
+    }
+    found
+}
+
 priv fn references_folder(song: Entry<Song>) -> str { "${song.folder()}/references" }
 
 // The folder for the references of `song`, made when the first one is added.

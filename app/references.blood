@@ -1,0 +1,248 @@
+/// Reference tracks of a song: what it should sound like. The dialog "Reference tracks" lists them,
+/// adds a file or a link, plays or opens one and puts one into the trash. They are no versions.
+namespace app
+
+/// One reference, as the dialog shows it.
+@derive(Eq, Show)
+pub struct ListedReference {
+    /// The folder of the reference, which is its name for the app.
+    pub folder: str,
+    pub name: str,
+    /// An https address, "" for a file.
+    pub link: str = "",
+    /// The sound file, "" for a link or if the file is gone.
+    pub sound: str = "",
+}
+
+/// The dialog "Reference tracks" of one song.
+pub struct References {
+    /// The folder of the song.
+    pub song: str
+    /// The title of the song.
+    pub title: str = ""
+    pub items: Vec<ListedReference> = []
+    /// The link to add, and its name, which may stay empty.
+    pub link: ui.TextField = ui.TextField {}
+    pub name: ui.TextField = ui.TextField {}
+    /// What is going on, or why nothing happened.
+    pub state: ReferenceState = .Reading
+}
+
+/// How far the dialog is.
+@derive(Eq, Show)
+pub enum ReferenceState {
+    /// The list is read, or a change is written.
+    Reading,
+    Ready,
+    Writing,
+    Failed { problem: ReferenceProblem },
+}
+
+/// Why a reference was not added or removed.
+@derive(Copy, Eq, Show)
+pub enum ReferenceProblem {
+    /// Not an https address.
+    NotHttps,
+    /// A file that is no sound the app can play.
+    NotASound,
+    NotDone,
+}
+
+/// What to do with the references of a song.
+@derive(Eq, Show)
+pub enum ReferenceChange {
+    Read,
+    AddLink { name: str, link: str },
+    AddFiles { paths: Vec<str> },
+    Remove { reference: str },
+}
+
+/// The button "References" below the versions of the song at the row `ix`.
+pub fn App.open_references(mut s: App, ix: u64) {
+    if !s.has(.AddFiles) || s.dialog is .Some(_) || s.picking || s.switching > 0 { return }
+    let places = s.shown_rows()
+    if ix >= places.len() { return }
+    let song = s.bands[places[ix].band].songs[places[ix].song]
+    let folder = song.folder.clone()
+    s.references = .Some(References { song: folder.clone(), title: song.title.clone() })
+    s.open_form(.References, .ReferenceLink)
+    s.jobs.push(.ChangeReferences { folder: s.folder.clone(), song: folder, change: .Read })
+}
+
+/// "Close" and Escape.
+pub fn App.close_references(mut s: App) {
+    s.close_dialog()
+    s.references = .None
+}
+
+/// Typing into the field of the link, or into that of the name.
+pub fn App.type_reference(mut s: App, name: bool, move change: ui.FieldChange) {
+    let .Some(r) = std.mem.replace(mut s.references, .None) else { return }
+    if name { let _ = r.name.apply_change(change) } else { let _ = r.link.apply_change(change) }
+    if r.state is .Failed { problem: _ } { r.state = .Ready }
+    s.references = .Some(move r)
+}
+
+// Sends `change` to the label, unless something is being written already.
+priv fn App.change_references(mut s: App, move change: ReferenceChange) {
+    let .Some(r) = std.mem.replace(mut s.references, .None) else { return }
+    if r.state is .Reading || r.state is .Writing { s.references = .Some(move r); return }
+    r.state = .Writing
+    let song = r.song.clone()
+    s.references = .Some(move r)
+    s.jobs.push(.ChangeReferences { folder: s.folder.clone(), song, change: move change })
+}
+
+/// The button "Add link", and Enter in a field.
+pub fn App.add_reference_link(mut s: App) {
+    let .Some(r) = std.mem.replace(mut s.references, .None) else { return }
+    let link = "${r.link.value.trim()}"
+    let typed = "${r.name.value.trim()}"
+    if !link.starts_with("https://") || link.len() <= "https://".len() || link.contains(" ") {
+        r.state = .Failed { problem: .NotHttps }
+        s.references = .Some(move r)
+        s.go_to(.ReferenceLink)
+        return
+    }
+    s.references = .Some(move r)
+    let name = if typed.is_empty() { host_of(link) } else { move typed }
+    s.change_references(.AddLink { name, link: move link })
+}
+
+// "example.com" of "https://example.com/listen".
+priv fn host_of(link: str) -> str {
+    let rest = std.text.strip_prefix(link, "https://") catch { std.NotFound => link.clone() }
+    for part in rest.split("/") { return "$part" }
+    link.clone()
+}
+
+/// The button "Add file": asks for sound files.
+pub fn App.pick_reference_files(mut s: App) {
+    let .Some(r) = s.references else { return }
+    if s.picking || r.state is .Reading || r.state is .Writing { return }
+    s.adding_reference = .Some(r.song.clone())
+    s.picking = true
+    s.folder_jobs.push(.PickFiles { title: s.say(.ReferenceAddFile) })
+}
+
+/// Takes the files that were chosen or typed for `pick_reference_files`. Opens the dialog of the
+/// song again if it was left for the field of a path.
+pub fn App.take_reference_files(mut s: App, move paths: Vec<str>) {
+    let .Some(song) = std.mem.replace(mut s.adding_reference, .None) else { return }
+    if s.references is .None {
+        let title = ""
+        for b in s.bands { for t in b.songs { if t.folder == song { title = t.title.clone() } } }
+        s.references = .Some(References { song: song.clone(), title, state: .Ready })
+        s.open_form(.References, .ReferenceFile)
+    }
+    let open = s.references is .Some(r) && r.song == song
+    if paths.is_empty() || !open { s.change_references(.Read); return }
+    let kept: Vec<str> = []
+    for i in 0..std.num.min(paths.len(), FILES_MOST) { kept.push(paths[i].clone()) }
+    s.change_references(.AddFiles { paths: move kept })
+}
+
+/// The bin of the reference at `ix`.
+pub fn App.remove_reference(mut s: App, ix: u64) {
+    let .Some(r) = s.references else { return }
+    if ix >= r.items.len() { return }
+    let one = r.items[ix].clone()
+    // What plays is moved away with it.
+    if !one.sound.is_empty() && s.deck.path == one.sound { s.orders.push(.Stop) }
+    s.change_references(.Remove { reference: one.folder })
+    s.go_to(.ReferenceLink)
+}
+
+/// The button of the reference at `ix`: plays or pauses a file, opens a link in the browser.
+pub fn App.use_reference(mut s: App, ix: u64) {
+    let .Some(r) = s.references else { return }
+    if ix >= r.items.len() { return }
+    let one = r.items[ix].clone()
+    if !one.link.is_empty() {
+        // A file of the label that was edited by hand must not send the browser anywhere else.
+        if one.link.starts_with("https://") { s.suno_jobs.push(.Open { url: one.link }) }
+        return
+    }
+    if one.sound.is_empty() { return }
+    if s.deck.path == one.sound && s.deck.state is .Playing { s.orders.push(.Pause) }
+    else if s.deck.path == one.sound && s.deck.state is .Paused { s.orders.push(.Resume) }
+    else { s.orders.push(.Play { path: one.sound, title: one.name, band: s.say(.ReferenceWord) }) }
+}
+
+/// Takes the references of the song `song` as they are now, after a change or for the list.
+pub fn App.references_read(mut s: App, song: str, move items: Option<Vec<ListedReference>>, problem: Option<ReferenceProblem>) {
+    if items is .Some(found) {
+        let count = found.len()
+        for b in 0..s.bands.len() {
+            for t in 0..s.bands[b].songs.len() {
+                if s.bands[b].songs[t].folder == song { s.bands[b].songs[t].references = count }
+            }
+        }
+    }
+    let .Some(r) = std.mem.replace(mut s.references, .None) else { return }
+    if r.song != song { s.references = .Some(move r); return }
+    let added = r.state is .Writing && problem is .None && items is .Some(found) && found.len() > r.items.len()
+    if items is .Some(found) { r.items = found.clone() }
+    // What was typed stays after a failure, to be corrected.
+    if added { r.link = ui.TextField {}; r.name = ui.TextField {} }
+    r.state = match problem {
+        .Some(why) => .Failed { problem: why },
+        .None => if items is .None { .Failed { problem: .NotDone } } else { .Ready },
+    }
+    s.references = .Some(move r)
+}
+
+/// `Job.ChangeReferences`: does `change` and reads the references of the song in the folder `song`.
+pub fn change_references(folder: str, song: str, change: ReferenceChange) -> Answer needs { std.sys.Clock, std.sys.Fs } {
+    let unread: Answer = .References { song: song.clone(), items: .None, problem: .Some(.NotDone) }
+    let .Some((lib, entry)) = find_song(folder, song) else { return unread }
+    let problem: Option<ReferenceProblem> = .None
+    match change {
+        .Read => (),
+        .AddLink { name, link } => {
+            try { let _ = lib.add_reference_link(entry, name.clone(), link)? } catch {
+                library.Error.BadLink => problem = .Some(.NotHttps),
+                _ => problem = .Some(.NotDone),
+            }
+        }
+        .AddFiles { paths } => for path in paths {
+            let name = file_stem(path)
+            try { let _ = lib.add_reference_file(entry, move name, path)? } catch {
+                library.Error.UnknownSound => problem = .Some(.NotASound),
+                _ => problem = .Some(.NotDone),
+            }
+        },
+        .Remove { reference } => {
+            let removed = false
+            let listing: Option<library.Listing<library.Reference>> = try lib.references(entry)
+            if listing is .Some(found) {
+                for one in found.entries {
+                    if one.folder() != reference { continue }
+                    let gone: Option<library.Deleted> = try lib.delete_reference(one)
+                    removed = gone is .Some(_)
+                }
+            }
+            if !removed { problem = .Some(.NotDone) }
+        }
+    }
+    let listing: Option<library.Listing<library.Reference>> = try lib.references(entry)
+    let .Some(found) = listing else { return .References { song: song.clone(), items: .None, problem: .Some(.NotDone) } }
+    let items: Vec<ListedReference> = []
+    for one in found.entries {
+        let path: Option<Option<str>> = try lib.reference_sound(one)
+        let sound = if path is .Some(at) && at is .Some(file) { file.clone() } else { "" }
+        items.push(ListedReference { folder: one.folder(), name: one.value.name.clone(), link: one.value.link.clone(), sound })
+    }
+    .References { song: song.clone(), items: .Some(move items), problem }
+}
+
+// "tide" of "/in/tide.wav".
+priv fn file_stem(path: str) -> str {
+    let file = ""
+    for part in path.split("/") { file = "$part" }
+    let parts = file.split(".")
+    if parts.len() < 2 { return move file }
+    let stem = ""
+    for i in 0..parts.len() - 1 { stem = if i == 0 { "${parts[i]}" } else { "$stem.${parts[i]}" } }
+    move stem
+}
