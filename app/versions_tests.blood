@@ -231,3 +231,178 @@ test "versions are added, kept, deleted and brought back in the label" {
         assert again.versions.len() == 2 && again.kept == id
     }
 }
+
+// A song with a second version beside `versions_label`'s, both here.
+priv fn two_here() -> App {
+    let s = versions_label(.English)
+    s.bands[0].songs[0].versions[1] = version_entry("file-2", true)
+    s
+}
+
+test "a deleted version keeps its own \"Undo\" beside the one of the next" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("undo-versions")?
+        let dir = temp.path()
+        defer close(move temp)
+        let (root, song) = versions_on_disk(dir)?
+        let other = tiny_wav()
+        let at = other.len() - 2
+        other[at] = 5u8
+        std.sys.Fs.write("$dir/two.wav", other)?
+        let added = perform(.AddVersions { folder: root.clone(), song: song.clone(), paths: ["$dir/two.wav"] })
+        let .VersionsAdded { song: .Some(listed), added: _, failed: _ } = move added else { assert false; return }
+        let s = two_here()
+        for one in listed.versions {
+            let deleted = perform(.DeleteVersion { folder: root.clone(), song: song.clone(), version: one.id.clone() })
+            let .Deleted { undo } = move deleted else { assert false; return }
+            s.deleted(undo)
+        }
+        assert s.notes.len() == 2 && s.notes[0].undo is .Some(_) && s.notes[1].undo is .Some(_)
+    }
+}
+
+test "what a forgotten download answers is not taken for the next one" {
+    let s = versions_label(.English)
+    s.bands[0].songs[0].kept = ""
+    // The newest version, which is only at Suno, is asked for, then goes, and the other one is asked for.
+    s.page = .Songs
+    s.unfolded = [SONG.clone()]
+    s.press_download(SONG, "song-2", .Wav)
+    s.delete_version(SONG, "song-2")
+    assert s.load_of(SONG) is .None
+    s.press_download(SONG, "file-1", .Mp3)
+    let about = s.bands[0].songs[0].about.clone()
+    s.download_moved(SONG, 80)
+    assert s.load_of(SONG) is .Some(.Running { percent: 0 })
+    s.answer(.Downloaded { song: SONG.clone(), about })
+    // Still the second download, and nothing was said about the first.
+    assert s.load_of(SONG) is .Some(.Running { percent: 0 }) && s.target_of(SONG) == "file-1" && s.notes.is_empty()
+    s.download_moved(SONG, 40)
+    assert s.load_of(SONG) is .Some(.Running { percent: 40 })
+    // The same for a question about a credit.
+    s.delete_version(SONG, "file-1")
+    s.press_download(SONG, "", .Wav)
+    s.credit_needed(SONG, "file-1", .Asks { left: .Some(3), again: false, mp3: true })
+    assert s.load_of(SONG) is .Some(.Running { percent: 0 }) && s.orphans.is_empty()
+}
+
+test "the player stops for a deleted version in either of its formats" {
+    let s = versions_label(.English)
+    s.page = .Songs
+    s.unfolded = [SONG.clone()]
+    s.deck = Deck { state: .Playing, title: "Paper Boats", path: "$SONG/versions/file-1.mp3" }
+    s.delete_version(SONG, "file-1")
+    assert s.orders == [.Stop]
+}
+
+test "many refused files are said in one message, beside what was added" {
+    let s = versions_label(.English)
+    let failed: Vec<Looked> = []
+    for i in 0..5u64 { failed.push(Looked.Bad { name: "n$i.txt", why: .Unknown }) }
+    s.versions_added(.None, 2, move failed)
+    assert s.notes.len() == 2
+    assert s.notes[0].text.contains("n0.txt") && s.notes[0].text.contains("n2.txt") && s.notes[0].text.contains("2 more files are not added.")
+    assert s.notes[1].text == "2 versions added."
+}
+
+test "leaving the question about a band keeps what the open file dialog was asked for" {
+    let s = versions_label(.English)
+    let d = versions_page(mut s)
+    d.open_versions(mut s)
+    d.click(mut s, .SongAdd { ix: 3 })
+    s.open_form(.DropBand, .Cancel)
+    d.turn(mut s)
+    d.key(mut s, .Escape)
+    assert s.dialog is .None
+    assert s.adding_version is .Some(_)
+    // And the band keeps its folder while files are chosen for one of its songs.
+    assert s.in_use("/l/a")
+}
+
+test "a song that lost its last version can get a new one" {
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    s.jobs = []
+    let song = ListedSong { folder: SONG.clone(), title: "Paper Boats" }
+    s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Copper Lanterns", songs: [move song] }], unreadable: 0, songs: 0 })
+    let d = versions_page(mut s)
+    d.click(mut s, .SongFold { ix: 0 })
+    assert s.shown_rows().len() == 2 && seen_text(d, "Add a version")
+}
+
+test "the trash tells two versions of a song apart, and \"Undo\" keeps only what is back" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("trash-versions")?
+        let dir = temp.path()
+        defer close(move temp)
+        let (root, song) = versions_on_disk(dir)?
+        let other = tiny_wav()
+        let at = other.len() - 2
+        other[at] = 5u8
+        std.sys.Fs.write("$dir/two.wav", other)?
+        let added = perform(.AddVersions { folder: root.clone(), song: song.clone(), paths: ["$dir/two.wav"] })
+        let .VersionsAdded { song: .Some(listed), added: _, failed: _ } = move added else { assert false; return }
+        let first = listed.versions[0].id.clone()
+        let second = listed.versions[1].id.clone()
+        let _ = perform(.KeepVersion { folder: root.clone(), song: song.clone(), version: first.clone(), keep: true })
+        let deleted = perform(.DeleteVersion { folder: root.clone(), song: song.clone(), version: first.clone() })
+        let .Deleted { undo } = move deleted else { assert false; return }
+
+        let trash = perform(.ReadTrash { folder: root.clone() })
+        let .Trash { items: .Some(items) } = move trash else { assert false; return }
+        assert items.len() == 1 && items[0].source == .Some(.File)
+        assert items[0].seconds == .Some(1) && items[0].bytes > 0 && !items[0].made_at.is_empty()
+        let s = App.new(.English, "/l", "/home/x", false, 0)
+        let line = s.trash_line(items[0])
+        assert line.starts_with("Copper Lanterns · Own file · ") && line.contains("0:01") && line.ends_with("KB")
+
+        // Gone for good: "Undo" that comes after keeps nothing.
+        assert perform(.Purge { folder: root.clone(), items: [undo.item.clone()] }) is .Purged { failed: 0 }
+        let after = perform(.Rekeep { folder: root.clone(), song: song.clone(), version: first.clone() })
+        let .SongChanged { song: left } = move after else { assert false; return }
+        assert left.kept.is_empty() && left.about.sound is .Some(_)
+
+        // Nor does it take the place of a version that was kept meanwhile.
+        let _ = perform(.AddVersions { folder: root.clone(), song: song.clone(), paths: ["$dir/one.wav"] })
+        let _ = perform(.KeepVersion { folder: root.clone(), song: song.clone(), version: second.clone(), keep: true })
+        let relisted = perform(.Relist { folder: root.clone(), song: song.clone() })
+        let .SongChanged { song: now } = move relisted else { assert false; return }
+        let third = now.versions[now.versions.len() - 1].id.clone()
+        let late = perform(.Rekeep { folder: root.clone(), song: song.clone(), version: third })
+        let .SongChanged { song: still } = move late else { assert false; return }
+        assert still.kept == second
+
+        // A file that comes for a version in the trash is kept aside, not put among the versions.
+        let gone = "0a0b0c0d-1111-2222-3333-444455556666"
+        std.sys.Fs.write("$dir/came.wav", tiny_wav())?
+        let put = put_sound(Version { label: root.clone(), song: song.clone(), id: gone.clone() }, "$dir/came.wav")
+        assert put is .DownloadFailed { song: _, problem: .Disk }
+        assert std.sys.Fs.exists("$song/.unsaved-$gone")?
+        assert !std.sys.Fs.exists("$song/versions/$gone.wav")?
+    }
+}
+
+test "keeping a version leaves the format that was chosen for it" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("keep-format")?
+        let dir = temp.path()
+        defer close(move temp)
+        let root = "$dir/label"
+        let lib = library.Library.create(root)?
+        let band = lib.create_artist(library.Artist { name: "Copper Lanterns", kind: .Band })?
+        let song = lib.create_song(band, library.Song { title: "Paper Boats" })?
+        let id = "0a0b0c0d-1111-2222-3333-444455556666"
+        let _ = lib.add_suno_version(song, id)?
+        std.sys.Fs.write("${song.folder()}/versions/$id.wav", tiny_wav())?
+        let mp3: Vec<u8> = []
+        mp3.push_str("ID3")
+        for b in [4u8, 0, 0, 0, 0, 0, 0] { mp3.push(b) }
+        std.sys.Fs.write("${song.folder()}/versions/$id.mp3", mp3)?
+        let folder = song.folder()
+        assert switch_sound(root, folder, .Mp3) is .Downloaded { song: _, about: _ }
+        for keep in [true, false] {
+            let changed = perform(.KeepVersion { folder: root.clone(), song: folder.clone(), version: id.clone(), keep })
+            let .SongChanged { song: now } = move changed else { assert false; return }
+            assert now.about.sound is .Some(sound) && sound.path.ends_with(".mp3")
+        }
+    }
+}

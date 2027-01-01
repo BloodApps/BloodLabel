@@ -122,13 +122,33 @@ pub fn App.open_version_page(mut s: App, song: str, version: str) {
     if s.about_for(song, version) is .Some(about) && about.page is .Some(url) { s.suno_jobs.push(.Open { url: url.clone() }) }
 }
 
+/// Forgets the download of the song. One that is on its way still answers, before any download
+/// asked for later, because they run one after another. `orphans` notes that answer as nobody's.
+pub fn App.forget_load(mut s: App, song: str) {
+    if s.load_of(song) is .Some(.Running { percent: _ }) { s.orphans.push(song.clone()) }
+    s.loads.retain(|load| load.song != song)
+    s.tidy_loads()
+}
+
+// Whether the answer that just came is for a forgotten download. The last answer of a download
+// takes its note away.
+priv fn App.was_orphan(mut s: App, song: str) -> bool {
+    let found = false
+    let left: Vec<str> = []
+    for one in s.orphans { if !found && one == song { found = true } else { left.push(one.clone()) } }
+    s.orphans = move left
+    found
+}
+
 /// Takes over how far a download is.
 pub fn App.download_moved(mut s: App, song: str, percent: u32) {
+    if s.orphans.contains(song) { return }
     if s.load_of(song) is .Some(.Running { percent: _ }) { s.set_load(song, .Running { percent }) }
 }
 
 /// Suno wants a credit: the question comes as soon as nothing else is open.
 pub fn App.credit_needed(mut s: App, song: str, version: str, asks: LoadState) {
+    if s.was_orphan(song) { return }
     let format = s.asked_format(song)
     let target = s.target_of(song)
     if s.loads.any({ load => load.song == song && load.stale }) { s.send_download(song, target, format, false, "") }
@@ -141,7 +161,7 @@ pub fn App.credit_needed(mut s: App, song: str, version: str, asks: LoadState) {
 // The row that the keyboard is on at `spot`: its song, and the version or the button below them.
 priv fn App.row_at(s: App, spot: Spot) -> Option<(str, str)> {
     let ix: u64 = match spot {
-        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongFormat { ix } | .SongLink { ix } | .SongAdd { ix } => ix,
+        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongFormat { ix } | .SongLink { ix } | .SongBin { ix } | .SongAdd { ix } => ix,
         _ => return .None,
     }
     let places = s.shown_rows()
@@ -158,6 +178,8 @@ priv fn App.spot_after(s: App, spot: Spot, row: (str, str)) -> Spot {
 
 /// The sound of the song is in the label now, and its download is over.
 pub fn App.downloaded(mut s: App, song: str, about: library.About) {
+    // The file is there and the list shows it, but nothing is said about a download that is gone.
+    if s.was_orphan(song) { s.sound_arrived(song, about); return }
     // The rows count from the top: the keyboard is put back on the song it was on.
     let held = s.row_at(s.focus)
     let back = s.row_at(s.back)
@@ -219,6 +241,7 @@ pub fn App.song_changed(mut s: App, move song: ListedSong) {
 }
 
 pub fn App.download_failed(mut s: App, song: str, problem: DownloadProblem) {
+    if s.was_orphan(song) { return }
     let running = s.load_of(song) is .Some(.Running { percent: _ })
     if s.load_of(song) is .Some(_) { s.set_load(song, .Failed { problem }) }
     // The row says why. A screen reader that is elsewhere hears it, too.

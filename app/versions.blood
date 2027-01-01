@@ -2,6 +2,9 @@
 /// deleted on its own, and a file can be added as one more.
 namespace app
 
+// How many refused files a message names. The others are counted.
+priv const REFUSALS_NAMED: u64 = 3
+
 /// The button of a row that shows or hides the versions of the song in `folder`.
 pub fn App.fold(mut s: App, folder: str) {
     if s.unfolded.contains(folder) { s.unfolded.retain(|f| f != folder) }
@@ -34,6 +37,18 @@ priv fn App.play_version(mut s: App, folder: str, version: str) {
     if found is .Some((title, band)) { s.orders.push(.Play { path: sound.path.clone(), title: title.clone(), band: band.clone() }) }
 }
 
+// The id of the version that stands for the song: the kept one, else the newest. "" for none.
+priv fn App.standing_of(s: App, folder: str) -> str {
+    for b in s.bands {
+        for t in b.songs {
+            if t.folder != folder { continue }
+            if !t.kept.is_empty() { return t.kept.clone() }
+            return if t.versions.is_empty() { "" } else { t.versions[t.versions.len() - 1].id.clone() }
+        }
+    }
+    ""
+}
+
 // Makes the version the one to keep, or, if it is that already, keeps none.
 priv fn App.keep_version(mut s: App, folder: str, version: str) {
     // While another folder opens, the job would look into the old one.
@@ -46,11 +61,13 @@ priv fn App.keep_version(mut s: App, folder: str, version: str) {
 pub fn App.delete_version(mut s: App, folder: str, version: str) {
     if s.switching > 0 { return }
     let .Some(ix) = s.row_of((folder.clone(), version.clone())) else { return }
-    if s.about_for(folder, version) is .Some(about) && about.sound is .Some(sound) && s.deck.path == sound.path { s.orders.push(.Stop) }
-    // A download that was asked for at this row has nowhere to go.
-    if s.target_of(folder) == version {
-        s.loads.retain(|load| load.song != folder)
-        s.tidy_loads()
+    // Either format of its sound can be the one that plays.
+    if s.deck.path.starts_with("$folder/versions/$version.") { s.orders.push(.Stop) }
+    else if s.about_for(folder, version) is .Some(about) && about.sound is .Some(sound) && s.deck.path == sound.path { s.orders.push(.Stop) }
+    // A download that was asked for at this row, or for this version at the row of the song, has
+    // nowhere to go.
+    if s.target_of(folder) == version || (s.target_of(folder).is_empty() && s.standing_of(folder) == version) {
+        s.forget_load(folder)
     }
     for b in 0..s.bands.len() {
         for t in 0..s.bands[b].songs.len() {
@@ -90,10 +107,21 @@ pub fn App.take_version_files(mut s: App, move paths: Vec<str>) {
 
 /// Says how adding versions went, and shows the song as it is now.
 pub fn App.versions_added(mut s: App, move song: Option<ListedSong>, added: u64, move failed: Vec<Looked>) {
-    if added > 0 { let _ = s.notify(.Ok, s.language.count(.VersionAdded, .VersionsAdded, added)) }
+    // At most three messages are there at once, so all that was refused goes into one.
+    let refused = ""
+    let more: u64 = 0
+    let named: u64 = 0
     for file in failed {
-        if file.clone() is .Bad { name, why } { let _ = s.notify(.Warn, s.language.refusal(name, why)) }
+        if file.clone() is .Bad { name, why } {
+            if named == REFUSALS_NAMED { more += 1; continue }
+            named += 1
+            let line = s.language.refusal(name, why)
+            refused = if refused.is_empty() { move line } else { "$refused $line" }
+        }
     }
+    if more > 0 { refused = "$refused ${s.language.count(.MoreNotAddedOne, .MoreNotAddedMany, more)}" }
+    if !refused.is_empty() { let _ = s.notify(.Warn, move refused) }
+    if added > 0 { let _ = s.notify(.Ok, s.language.count(.VersionAdded, .VersionsAdded, added)) }
     if song is .Some(now) { s.song_changed(now.clone()) }
     else { s.read_again() }
 }

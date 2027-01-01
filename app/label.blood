@@ -78,6 +78,9 @@ pub enum Job {
     KeepVersion { folder: str, song: str, version: str, keep: bool },
     /// Move one version of the song to the trash.
     DeleteVersion { folder: str, song: str, version: str },
+    /// "Undo" of a deleted version that was the one to keep: it is that again, if it is back and
+    /// no other one was chosen meanwhile.
+    Rekeep { folder: str, song: str, version: str },
     /// Read one song again, after one of its versions got its sound.
     Relist { folder: str, song: str },
     Quit,
@@ -210,6 +213,7 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Clock, std.sys.Fs, std.s
         .AddVersions { folder, song, paths } => add_versions(folder, song, paths),
         .KeepVersion { folder, song, version, keep } => keep_version(folder, song, version, keep),
         .DeleteVersion { folder, song, version } => delete_version(folder, song, version),
+        .Rekeep { folder, song, version } => rekeep(folder, song, version),
         .Relist { folder, song } => relist(folder, song),
         .Quit => .NotSigned,
     }
@@ -222,7 +226,21 @@ priv fn relist(label: str, song: str) -> Answer needs { std.sys.Fs } {
 
 priv fn keep_version(label: str, song: str, version: str, keep: bool) -> Answer needs { std.sys.Fs } {
     let .Some((lib, entry)) = find_song(label, song) else { return .SongNotChanged }
+    // Choosing forgets the format. If the song goes on with the same version, it stays.
+    let before = lib.standing_version(entry)
+    let format = entry.value.sound_format
     try { if keep { lib.choose(mut entry, version, [])? } else { lib.unchoose(mut entry)? } } catch { e => { let _ = e; return .SongNotChanged } }
+    if format.is_some() && lib.standing_version(entry) == before {
+        entry.value.sound_format = format
+        try { lib.save(mut entry)? } catch { e => { let _ = e; return .SongNotChanged } }
+    }
+    .SongChanged { song: song_listed(lib, entry) }
+}
+
+priv fn rekeep(label: str, song: str, version: str) -> Answer needs { std.sys.Fs } {
+    let .Some((lib, entry)) = find_song(label, song) else { return .SongNotChanged }
+    let there = about_version(lib, entry, version).is_some()
+    if there && entry.value.chosen_version.is_none() { return keep_version(label, song, version, true) }
     .SongChanged { song: song_listed(lib, entry) }
 }
 
@@ -286,12 +304,16 @@ priv fn trash_of(label: str) -> Option<Vec<TrashItem>> needs { std.sys.Fs } {
         // Versions that were deleted from a song that is still there.
         let .Ok(listed_songs) = try lib.songs(artist) else { return .None }
         for song in listed_songs.entries {
-            let gone: Option<Vec<library.Deleted>> = try lib.deleted_versions(song)
+            let gone: Option<Vec<library.TrashedVersion>> = try lib.trashed_versions(song)
             let .Some(versions) = move gone else { return .None }
-            for item in versions {
+            for one in versions {
                 // Suno keeps its own copy of what came from there.
-                let suno = !item.name.starts_with("file-") && !item.name.starts_with("fl-")
-                out.push(TrashItem { item: item.clone(), kind: .Version, name: song.value.title.clone(), band: artist.value.name.clone(), colour: tint, suno })
+                let suno = !one.item.name.starts_with("file-") && !one.item.name.starts_with("fl-")
+                let source: library.Source = if one.item.name.starts_with("file-") { .File } else if suno { .Suno } else { .FlStudio }
+                let bytes = if one.sound is .Some(sound) { sound.bytes } else { 0 }
+                let measured: Option<u32> = if one.sound is .Some(sound) { sound.seconds } else { .None }
+                let seconds: Option<u32> = if measured.is_some() { measured } else { one.version.seconds }
+                out.push(TrashItem { item: one.item.clone(), kind: .Version, name: song.value.title.clone(), band: artist.value.name.clone(), colour: tint, suno, source: .Some(source), made_at: one.version.made_at.clone(), seconds, bytes })
             }
         }
     }

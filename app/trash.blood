@@ -24,6 +24,12 @@ pub struct TrashItem {
     pub format: str = "",
     /// A song from Suno, which stays there.
     pub suno: bool = false,
+    /// Of a version: where it is from, when it was made, and how long and large its sound is.
+    /// Nothing else tells two versions of one song apart.
+    pub source: Option<library.Source> = .None,
+    pub made_at: str = "",
+    pub seconds: Option<u32> = .None,
+    pub bytes: u64 = 0,
 }
 
 /// What a message with "Undo" brings back.
@@ -91,9 +97,14 @@ pub fn App.deleted(mut s: App, undo: Undo) {
         .Version => s.language.fill(.VersionInTrash, "title", s.song_title(undo.name)),
         .Band => s.language.fill(.BandInTrash, "band", undo.name),
     }
-    // Two songs can have the same title, and each keeps its own "Undo".
-    s.notes.retain(|n| n.text != text)
-    let id = s.notify(.Ok, text)
+    // Two songs can have the same title, and each keeps its own "Undo". The versions of one song
+    // always share it, so the message of one does not take the place of the other.
+    let id = if undo.kind is .Version {
+        s.add_note(.Ok, text)
+    } else {
+        s.notes.retain(|n| n.text != text)
+        s.notify(.Ok, text)
+    }
     for i in 0..s.notes.len() {
         if s.notes[i].id != id { continue }
         s.notes[i].left_ns = UNDO_MS * 1_000_000
@@ -109,8 +120,8 @@ pub fn App.undo_delete(mut s: App, id: u64) {
     s.hide_note(id)
     s.find = .Some(undo.folder.clone())
     s.jobs.push(.Restore { folder: s.folder.clone(), item: undo.item.clone(), name: undo.name.clone() })
-    // Jobs run one after another, so the version is back by then.
-    if !undo.rekeep.is_empty() { s.jobs.push(.KeepVersion { folder: s.folder.clone(), song: undo.folder.clone(), version: undo.rekeep.clone(), keep: true }) }
+    // Jobs run one after another, so the version is back by then, if it came back at all.
+    if !undo.rekeep.is_empty() { s.jobs.push(.Rekeep { folder: s.folder.clone(), song: undo.folder.clone(), version: undo.rekeep.clone() }) }
 }
 
 /// Shows the trash and reads it.
@@ -227,7 +238,17 @@ pub fn App.trash_line(s: App, one: TrashItem) -> str {
     match one.kind {
         .Band => s.language.count(.TrashBandOne, .TrashBandMany, one.songs),
         .Song => "${one.band} · ${if one.format.is_empty() { s.say(.TrashSong) } else { one.format.clone() }}",
-        .Version => one.band.clone(),
+        .Version => {
+            let parts: Vec<str> = [one.band.clone()]
+            if one.source is .Some(source) { parts.push(s.say(source_text(source))) }
+            let day = day_text(one.made_at, s.language)
+            if !day.is_empty() { parts.push(move day) }
+            if one.seconds is .Some(seconds) { parts.push(clock_text(seconds.to_u64() * 1000)) }
+            if one.bytes > 0 { parts.push(size_text(one.bytes, s.language)) }
+            let line = ""
+            for part in parts { line = if line.is_empty() { part.clone() } else { "$line · $part" } }
+            move line
+        }
     }
 }
 
@@ -255,7 +276,12 @@ pub fn App.purge_words(s: App) -> (str, str) {
     let name = if one.kind is .Band { one.name.clone() } else { s.song_title(one.name) }
     let question: Text = match one.kind { .Song => .PurgeSongTitle, .Version => .PurgeVersionTitle, .Band => .PurgeBandTitle }
     let title = s.language.fill(question, "name", name)
-    let line: Text = if one.kind is .Band { .PurgeBandLine } else if one.suno { .PurgeSunoLine } else { .PurgeSongLine }
+    let line: Text = match one.kind {
+        .Band => .PurgeBandLine,
+        .Song => if one.suno { .PurgeSunoLine } else { .PurgeSongLine },
+        // Only its sound goes: the song keeps its words and its cover.
+        .Version => if one.suno { .PurgeSunoVersionLine } else { .PurgeVersionLine },
+    }
     (title, s.say(line))
 }
 

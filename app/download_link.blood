@@ -101,7 +101,7 @@ priv enum Got {
 }
 
 // How the version `id` of the song is, if the song has it.
-priv fn about_version(lib: library.Library, entry: library.Entry<library.Song>, id: str) -> Option<library.About> needs { std.sys.Fs } {
+pub fn about_version(lib: library.Library, entry: library.Entry<library.Song>, id: str) -> Option<library.About> needs { std.sys.Fs } {
     let .Ok(found) = try lib.versions(entry) else { return .None }
     for one in found.entries { if one.value.key() == id { return .Some(lib.version_about(entry, one.value)) } }
     .None
@@ -350,6 +350,9 @@ priv fn save_sound(of: Version, file: str) -> Put needs { std.sys.Fs } {
     if sound.len() == 0 { return .NoSound }
     // Read again: the song can have changed while the file came.
     let .Some((lib, entry)) = find_song(of.label, of.song) else { return .NotSaved }
+    // The version can be in the trash by now. Its file is kept aside then, for the next download
+    // after it came back, which asks Suno for nothing.
+    if about_version(lib, entry, of.id).is_none() { return .NotSaved }
     // Each version keeps its own sound, and getting one chooses nothing.
     try { lib.keep_download(mut entry, of.id, sound.view_of())? } catch {
         library.Error.UnknownSound => return .NoSound,

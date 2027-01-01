@@ -37,7 +37,7 @@ pub fn App.shown_rows(s: App) -> Vec<Place> {
     for p in songs {
         out.push(p)
         let song = s.bands[p.band].songs[p.song]
-        if song.versions.is_empty() || !s.unfolded.contains(song.folder) { continue }
+        if !s.has_fold(p) || !s.unfolded.contains(song.folder) { continue }
         for v in 0..song.versions.len() { out.push(Place { band: p.band, song: p.song, line: .Version { v } }) }
         if add { out.push(Place { band: p.band, song: p.song, line: .Add }) }
     }
@@ -101,7 +101,11 @@ pub fn App.can_use(s: App, p: Place) -> bool {
 pub fn App.has_link(s: App, p: Place) -> bool { !(p.line is .Add) && s.place_about(p).page.is_some() }
 
 /// Whether the row at `p` opens and shuts versions.
-pub fn App.has_fold(s: App, p: Place) -> bool { p.line is .Song && !s.bands[p.band].songs[p.song].versions.is_empty() }
+pub fn App.has_fold(s: App, p: Place) -> bool {
+    let song = s.bands[p.band].songs[p.song]
+    // A song that lost its last version has no sound, and opens to add one.
+    p.line is .Song && (!song.versions.is_empty() || (song.about.sound is .None && song.about.source is .None))
+}
 
 /// Whether the row at `p` is a version, which can be kept.
 pub fn App.has_keep(s: App, p: Place) -> bool { p.line is .Version { v: _ } }
@@ -152,7 +156,7 @@ pub fn App.next_usable(s: App, places: Vec<Place>, from: u64, back: bool) -> Opt
     }
 }
 
-priv fn source_text(source: library.Source) -> Text {
+pub fn source_text(source: library.Source) -> Text {
     match source { .Suno => .SourceSuno, .FlStudio => .SourceFl, .File => .SourceFile }
 }
 
@@ -210,8 +214,8 @@ pub fn version_letters(v: u64) -> str {
 
 priv fn letter(n: u64) -> str { "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[n..n + 1].clone() }
 
-// The day of "2026-01-31T18:00:00Z", as the language writes it, or "" for something else.
-priv fn day_text(made_at: str, language: Language) -> str {
+/// The day of "2026-01-31T18:00:00Z", as the language writes it, or "" for something else.
+pub fn day_text(made_at: str, language: Language) -> str {
     if made_at.len() < 10 { return "" }
     let parts = made_at.split("T")
     let day: Vec<str> = []

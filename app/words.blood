@@ -403,6 +403,10 @@ pub enum Text {
     VersionOf,
     VersionOne,
     VersionMany,
+    PurgeVersionLine,
+    PurgeSunoVersionLine,
+    MoreNotAddedOne,
+    MoreNotAddedMany,
     PurgeBandTitle,
     PurgeSongLine,
     PurgeSunoLine,
@@ -421,6 +425,8 @@ pub enum Text {
     KeyNotePhone,
     PurgeSongLinePhone,
     PurgeSunoLinePhone,
+    PurgeVersionLinePhone,
+    PurgeSunoVersionLinePhone,
     PurgeBandLinePhone,
     EmptyAskLinePhone,
     // Updating the app.
@@ -449,6 +455,8 @@ pub fn Text.on_phone(t: Text) -> Text {
         .KeyNote => .KeyNotePhone,
         .PurgeSongLine => .PurgeSongLinePhone,
         .PurgeSunoLine => .PurgeSunoLinePhone,
+        .PurgeVersionLine => .PurgeVersionLinePhone,
+        .PurgeSunoVersionLine => .PurgeSunoVersionLinePhone,
         .PurgeBandLine => .PurgeBandLinePhone,
         .EmptyAskLine => .EmptyAskLinePhone,
         _ => t,
@@ -947,6 +955,16 @@ pub fn Text.both(t: Text) -> (str, str) {
         .VersionOf => ("Version of {title}", "Version von {title}"),
         .VersionOne => ("1 version", "1 Version"),
         .VersionMany => ("{n} versions", "{n} Versionen"),
+        .PurgeVersionLine => (
+            "Its sound is removed from this computer. This cannot be undone.",
+            "Ihr Ton wird von diesem Computer entfernt. Das lässt sich nicht rückgängig machen.",
+        ),
+        .PurgeSunoVersionLine => (
+            "Its sound is removed from this computer. This cannot be undone. It stays at Suno.",
+            "Ihr Ton wird von diesem Computer entfernt. Das lässt sich nicht rückgängig machen. Bei Suno bleibt sie.",
+        ),
+        .MoreNotAddedOne => ("1 more file is not added.", "1 weitere Datei wurde nicht hinzugefügt."),
+        .MoreNotAddedMany => ("{n} more files are not added.", "{n} weitere Dateien wurden nicht hinzugefügt."),
         .PurgeBandTitle => ("Delete {name} for good?", "{name} endgültig löschen?"),
         .PurgeSongLine => (
             "Its sound, lyrics and cover are removed from this computer. This cannot be undone.",
@@ -975,6 +993,14 @@ pub fn Text.both(t: Text) -> (str, str) {
         .PurgeSunoLinePhone => (
             "Its sound, lyrics and cover are removed from this phone. This cannot be undone. The song stays at Suno.",
             "Ton, Text und Cover werden von diesem Handy entfernt. Das lässt sich nicht rückgängig machen. Der Song bleibt bei Suno.",
+        ),
+        .PurgeVersionLinePhone => (
+            "Its sound is removed from this phone. This cannot be undone.",
+            "Ihr Ton wird von diesem Handy entfernt. Das lässt sich nicht rückgängig machen.",
+        ),
+        .PurgeSunoVersionLinePhone => (
+            "Its sound is removed from this phone. This cannot be undone. It stays at Suno.",
+            "Ihr Ton wird von diesem Handy entfernt. Das lässt sich nicht rückgängig machen. Bei Suno bleibt sie.",
         ),
         .PurgeBandLinePhone => (
             "The band and its songs, with their sound files, are removed from this phone. This cannot be undone.",

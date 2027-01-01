@@ -272,6 +272,8 @@ pub struct App {
     pub bands: Vec<Band> = []
     /// The downloads that were asked for here and are not done.
     pub loads: Vec<Load> = []
+    /// The songs of forgotten downloads that still answer, once for each, see `forget_load`.
+    pub orphans: Vec<str> = []
     /// What the question about a download credit is about, while it is open.
     pub question: Option<Question> = .None
     /// How many readings of the label were asked for and have not answered yet.
@@ -579,6 +581,16 @@ pub fn App.notify(mut s: App, kind: NoteKind, move text: str) -> u64 {
         s.movement.go(.Note { id }, .Open, 0.0, 1.0, s.look.d.motion.open_ms)
         return id
     }
+    s.push_note(kind, move text)
+}
+
+/// Like `notify`, but beside one that says the same, for two messages that each have their "Undo".
+pub fn App.add_note(mut s: App, kind: NoteKind, move text: str) -> u64 {
+    s.tell(text.clone())
+    s.push_note(kind, move text)
+}
+
+priv fn App.push_note(mut s: App, kind: NoteKind, move text: str) -> u64 {
     let id = s.next_note
     s.next_note += 1
     if s.notes.len() >= 3 {
@@ -770,6 +782,8 @@ fn App.in_use(s: App, band: str) -> bool {
         if b.folder != band { continue }
         for t in b.songs { if s.on_deck(t.folder) || s.load_of(t.folder) is .Some(_) { return true } }
     }
+    // The files that are being chosen go to the song by its folder.
+    if s.adding_version is .Some(song) && song.starts_with("$band/") { return true }
     // So does "Undo" of a deleted song, which looks for it in the trash of the band's folder.
     for n in s.notes { if n.undo is .Some(undo) && undo.folder.starts_with("$band/") { return true } }
     false
@@ -1186,10 +1200,12 @@ priv fn App.cancel(mut s: App) {
         .Some(.FolderPath) | .Some(.FolderAsk) | .Some(.FolderCreate) => s.close_dialog(),
         .Some(.Credit) => s.answer_question(false),
         .Some(.AddSongs) => s.stop_adding(),
-        .Some(.FilePath) | .Some(.DropBand) => {
+        .Some(.FilePath) => {
             s.adding_version = .None
             s.close_dialog()
         }
+        // The file dialog can still be open behind this one, so what it was asked for stays.
+        .Some(.DropBand) => s.close_dialog(),
         .Some(.Purge) | .Some(.EmptyTrash) => { s.doomed = []; s.close_dialog() }
         _ => (),
     }
