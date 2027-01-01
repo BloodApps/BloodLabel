@@ -1,6 +1,6 @@
 # The design of the app
 
-How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Add a member" and editing a member, "Sign a new band" and "Edit band", the first start and Settings, with the choice of who writes the lyrics, and [All songs](#all-songs) with the Suno link and the download. The writer suggests the main style of a band and writes the lyrics in [Create music](#create-music). Adding files has the button, dropping files onto the window and the dialog, [releases](#releases) have their list and their form, and [deleting](#deleting-and-the-trash) has Undo and the trash. Not built yet: the song page, the settings, versions and details of "Create music" (see [Create music](#create-music)), removing a member and "Hear the voice".
+How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Add a member" and editing a member, "Sign a new band" and "Edit band", the first start and Settings, with the choice of who writes the lyrics, and [All songs](#all-songs) with the Suno link and the download. The writer suggests the main style of a band and writes the lyrics in [Create music](#create-music). Adding files has the button, dropping files onto the window and the dialog, [releases](#releases) have their list and their form, and [deleting](#deleting-and-the-trash) has Undo and the trash. Not built yet: the song page, the versions and details of "Create music" (see [Create music](#create-music)), removing a member and "Hear the voice".
 
 The owner approved the screens on 2026-12-30: roster, empty roster, new band, band page and song page in the [mockups](https://claude.ai/artifact/MMQU17NHLmFcXBWW6aHCzi), and "Create music", "Add a member", Settings and first start in [BloodLabel app screens](https://canva.link/zgy8wk7fzu3ikwv) (both private). The list of all songs and adding files were approved the same day in [the song list screens](https://claude.ai/artifact/NRKV5MuXrjgdRVncfMZLW3) (private), see [All songs](#all-songs). Where they and this page differ, this page wins, see [Differences](#differences-from-the-approved-pictures). Every band, person and song in the pictures is a placeholder: **the app never shows sample data**.
 
@@ -362,7 +362,7 @@ The order is written beside the song before it is sent. While Suno makes the son
 
 When the answer to an order is lost, the page says "Suno may have made the songs." "Check again" sends the same order, which Suno charges once; "Forget this try" asks first. A clear no, such as no credits left, removes the order and shows the draft again.
 
-The voice and the other settings of Suno are not there yet.
+Below "Stay away from", "Voice" picks the member who sings, as on the first page. Where the band has a voice of its own in the Suno account (`voice_id`), the order names it. "More settings" opens "Model", with Suno's default and the models of the account, and "Weirdness" and "Style strength" from 0 to 100 % in quarters. "Auto" leaves both to Suno, which is where they start.
 
 ### What a screen reader is told
 

@@ -178,7 +178,7 @@ pub enum Answer {
     /// The writer wrote a song, or says why not, see songwriting.blood.
     SongWritten { number: u64, written: Result<writer.Done, NoStyle> },
     /// The balance that the question before "Make" names, see ordering.blood.
-    Balanced { number: u64, credits: Result<Option<u64>, OrderProblem> },
+    Balanced { number: u64, credits: Result<Option<u64>, OrderProblem>, models: Vec<str> },
     /// An order was answered, or forgotten.
     Sent { song: str, problem: Option<OrderProblem>, kept: bool },
     /// One round of waiting for the songs of Suno is over.

@@ -48,6 +48,12 @@ pub struct Sketch {
     pub style: str = "",
     /// What the song should stay away from.
     pub avoid: str = "",
+    /// The Suno model, empty for Suno's default.
+    pub model: str = "",
+    /// How far Suno may stray from the usual, in percent. `.None` leaves it to Suno.
+    pub weirdness: Option<u64> = .None,
+    /// How closely Suno follows the style, in percent. `.None` leaves it to Suno.
+    pub strength: Option<u64> = .None,
 }
 
 /// Where the form goes once it is saved.
@@ -80,6 +86,11 @@ pub struct Making {
     pub lyrics: Area = Area.new()
     pub style: Area = Area.new()
     pub avoid: ui.TextField = ui.TextField {}
+    pub model: str = ""
+    pub weirdness: Option<u64> = .None
+    pub strength: Option<u64> = .None
+    /// "More settings" is open.
+    pub more: bool = false
     /// What the form held when it was filled.
     pub start: Sketch = Sketch {}
     /// What the disk holds, `.None` while the song has no folder.
@@ -110,6 +121,9 @@ pub fn Making.sketch(m: Making) -> Sketch {
         lyrics: m.lyrics.text().to_owned()
         style: m.style.text().trim().clone()
         avoid: m.avoid.value.trim().clone()
+        model: m.model.clone()
+        weirdness: m.weirdness
+        strength: m.strength
     }
 }
 
@@ -127,6 +141,9 @@ priv fn making_of(move band: str, move song: str, sketch: Sketch, disk: Option<S
     m.mood = sketch.mood
     m.singer = sketch.singer.clone()
     m.writes = sketch.writes
+    m.model = sketch.model.clone()
+    m.weirdness = sketch.weirdness
+    m.strength = sketch.strength
     m.start = m.sketch()
     m.disk = disk.clone()
     m
@@ -233,6 +250,61 @@ pub fn App.choose_singer(mut s: App, ix: u64) {
     let all = singers(s.bands[b])
     if s.makings[m].saving || ix >= all.len() { return }
     s.makings[m].singer = all[ix].name.clone()
+}
+
+/// The models that "More settings" offers, Suno's default first.
+pub fn App.model_choices(s: App) -> Vec<str> {
+    let out: Vec<str> = [""]
+    for name in s.suno_models { out.push(name.clone()) }
+    // The one of the draft stays, also while Suno has not named it.
+    if s.making_ix() is .Some(m) && !out.contains(s.makings[m].model) { out.push(s.makings[m].model.clone()) }
+    out
+}
+
+// Auto and the steps of a quarter, with `chosen` kept if it lies between them.
+priv fn levels(chosen: Option<u64>) -> Vec<Option<u64>> {
+    let out: Vec<Option<u64>> = [.None, .Some(0), .Some(25), .Some(50), .Some(75), .Some(100)]
+    if !out.contains(chosen) { out.push(chosen) }
+    out
+}
+
+pub fn App.weirdness_choices(s: App) -> Vec<Option<u64>> {
+    levels(if s.making_ix() is .Some(m) { s.makings[m].weirdness } else { .None })
+}
+
+pub fn App.strength_choices(s: App) -> Vec<Option<u64>> {
+    levels(if s.making_ix() is .Some(m) { s.makings[m].strength } else { .None })
+}
+
+/// "More settings" opens and closes. Suno is asked which models there are, which costs nothing.
+pub fn App.toggle_more(mut s: App) {
+    let .Some(m) = s.making_ix() else { return }
+    s.makings[m].more = !s.makings[m].more
+    if s.makings[m].more && s.suno_models.is_empty() && s.suno is .SignedIn { kept: _ } {
+        s.balance_asks += 1
+        s.suno_jobs.push(.Order { job: .Balance { number: s.balance_asks } })
+    }
+}
+
+pub fn App.choose_model(mut s: App, ix: u64) {
+    let .Some(m) = s.making_ix() else { return }
+    let all = s.model_choices()
+    if s.makings[m].saving || ix >= all.len() { return }
+    s.makings[m].model = all[ix].clone()
+}
+
+pub fn App.choose_weirdness(mut s: App, ix: u64) {
+    let .Some(m) = s.making_ix() else { return }
+    let all = s.weirdness_choices()
+    if s.makings[m].saving || ix >= all.len() { return }
+    s.makings[m].weirdness = all[ix]
+}
+
+pub fn App.choose_strength(mut s: App, ix: u64) {
+    let .Some(m) = s.making_ix() else { return }
+    let all = s.strength_choices()
+    if s.makings[m].saving || ix >= all.len() { return }
+    s.makings[m].strength = all[ix]
 }
 
 pub fn App.choose_writes(mut s: App, ix: u64) {
@@ -465,6 +537,9 @@ priv fn sketch_of(lib: library.Library, entry: library.Entry<library.Song>) -> O
         lyrics: found.text.clone()
         style: song.style.clone()
         avoid: song.setting("negative_style")
+        model: song.model.clone()
+        weirdness: percent_of(song.setting_number("weirdness"))
+        strength: percent_of(song.setting_number("style_influence"))
     })
 }
 
@@ -479,6 +554,19 @@ priv fn fill(mut song: library.Song, sketch: Sketch, vocals: Option<library.Voca
     song.set_setting_text("lyrics_by", if sketch.writes == .Me { "me" } else { "" })
     song.set_setting_on("instrumental", sketch.writes == .Nobody)
     song.set_setting_text("negative_style", sketch.avoid)
+    song.model = sketch.model.clone()
+    song.set_setting_number("weirdness", share_of(sketch.weirdness))
+    song.set_setting_number("style_influence", share_of(sketch.strength))
+}
+
+// Percent as Suno takes it, from 0 to 1.
+priv fn share_of(percent: Option<u64>) -> Option<f64> {
+    if percent is .Some(p) { .Some(p.to_f64() / 100.0) } else { .None }
+}
+
+// A share from the disk in percent. A value out of range counts as none.
+priv fn percent_of(share: Option<f64>) -> Option<u64> {
+    if share is .Some(x) && x >= 0.0 && x <= 1.0 { .Some(std.f64.round(x * 100.0).to_u64()) } else { .None }
 }
 
 // Reads the draft of one song.
