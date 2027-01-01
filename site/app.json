@@ -1,0 +1,100 @@
+{
+  "name": "BloodLabel",
+  "status": "build",
+  "mood": "listen",
+  "source": "https://github.com/BloodApps/BloodLabel",
+  "shot": {
+    "light": "light.png",
+    "dark": "dark.png",
+    "width": 2560,
+    "height": 1600
+  },
+  "en": {
+    "title": "Your own little label",
+    "description": "A desktop app for Linux: sign bands and keep their songs. Making new songs with your own Suno account is planned.",
+    "shot": {
+      "alt": "The BloodLabel window: a side bar with four invented bands and a card for each of them."
+    },
+    "features": [
+      {
+        "title": "Manage bands",
+        "text": "Sign, edit, search and copy bands, and add their members."
+      },
+      {
+        "title": "All songs in one place",
+        "text": "One list with search and filters. Play them and download them from Suno."
+      },
+      {
+        "title": "Your own files",
+        "text": "Add WAV, MP3, FLAC, AIFF, OGG and Opus, also by drag and drop."
+      },
+      {
+        "title": "Nothing gets lost",
+        "text": "Deleted songs and bands go to a trash and can be brought back."
+      },
+      {
+        "title": "Songs from within",
+        "text": "Write songs and lyrics in the app, and sign solo artists.",
+        "planned": true
+      }
+    ],
+    "requirements": [
+      "Linux x64, a CPU with AVX2, a Vulkan driver",
+      "Your own Suno account",
+      "No release yet: you build the app from source",
+      "Downloading has only been tested against a fake Suno"
+    ],
+    "join": "Try it and tell us what does not work.",
+    "try": {
+      "steps": [
+        "Install the packages that the README lists for your Linux.",
+        "Get the code and build the app:"
+      ],
+      "code": "git clone https://github.com/BloodApps/BloodLabel\ncd BloodLabel\nblood=$(./setup.sh)\nexport PATH=\"$blood:$PATH\"\nexport BLOOD_CC=\"$PWD/build/cc/clang\"\nblood build app.main -o build/bin/app\nbuild/bin/app"
+    }
+  },
+  "de": {
+    "title": "Dein eigenes kleines Label",
+    "description": "Eine Desktop-App für Linux: Nimm Bands unter Vertrag und verwalte ihre Songs. Neue Songs mit deinem eigenen Suno-Konto zu machen, ist geplant.",
+    "shot": {
+      "alt": "Das Fenster von BloodLabel: eine Seitenleiste mit vier erfundenen Bands und für jede eine Karte."
+    },
+    "features": [
+      {
+        "title": "Bands verwalten",
+        "text": "Bands unter Vertrag nehmen, bearbeiten, suchen, kopieren und Mitglieder hinzufügen."
+      },
+      {
+        "title": "Alle Songs an einem Ort",
+        "text": "Eine Liste mit Suche und Filtern. Abspielen und von Suno herunterladen."
+      },
+      {
+        "title": "Eigene Dateien",
+        "text": "WAV, MP3, FLAC, AIFF, OGG und Opus hinzufügen, auch mit Ziehen und Ablegen."
+      },
+      {
+        "title": "Nichts geht verloren",
+        "text": "Gelöschte Songs und Bands kommen in den Papierkorb und lassen sich zurückholen."
+      },
+      {
+        "title": "Songs in der App",
+        "text": "Songs und Texte direkt in der App schreiben, Solo-Künstler unter Vertrag nehmen.",
+        "planned": true
+      }
+    ],
+    "requirements": [
+      "Linux x64, Prozessor mit AVX2, Vulkan-Treiber",
+      "Ein eigenes Suno-Konto",
+      "Noch kein Release: du baust die App selbst aus dem Quelltext",
+      "Das Herunterladen ist erst gegen ein nachgebautes Suno getestet"
+    ],
+    "join": "Probier sie aus und melde, was nicht geht.",
+    "try": {
+      "steps": [
+        "Installiere die Pakete, die das README für dein Linux nennt.",
+        "Hol den Quelltext und bau die App:"
+      ],
+      "code": "git clone https://github.com/BloodApps/BloodLabel\ncd BloodLabel\nblood=$(./setup.sh)\nexport PATH=\"$blood:$PATH\"\nexport BLOOD_CC=\"$PWD/build/cc/clang\"\nblood build app.main -o build/bin/app\nbuild/bin/app"
+    }
+  }
+}

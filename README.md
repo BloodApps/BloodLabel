@@ -62,6 +62,17 @@ It type-checks, lints, tests, builds the program and opens the window. For the f
 
 Without `xvfb` and `weston`, the window shows up on your desktop for a moment. Without `pulseaudio`, some or all sound device tests are skipped, and `check.sh` says so. The same goes for `gnome-keyring` and the keyring tests, which never touch your own keyring.
 
+## Website
+
+`site/` holds the texts and pictures of the website for `bloodlabel.bloodapps.org`, in English and German. The look comes from the template [`web/` of BloodTheme](https://github.com/BloodApps/BloodTheme/tree/main/web), at the commit pinned in `site/build.sh`. Build and look at it with Node.js:
+
+```sh
+sh site/build.sh _site
+python3 -m http.server -d _site
+```
+
+`wrangler.jsonc` publishes it as a Cloudflare Worker with static files. Screenshots show invented data only.
+
 ## Security and private data
 
 Report security problems privately, see [SECURITY.md](SECURITY.md).
@@ -81,6 +92,7 @@ Keys, tokens, account data, e-mail addresses, paths from your home folder and re
 | `suno/` | Talks to Suno with the user's own account, see [docs/suno.md](docs/suno.md). `suno/fake/` is a fake Suno for tests, `suno/try/` a command to try it |
 | `writer/` | Suggests artists, lyrics and style prompts, see [docs/writer.md](docs/writer.md) |
 | `ui-patch/` | Our Linux patch of Blood's window library `ui` |
+| `site/` | Texts and pictures of the [website](#website) |
 
 `setup.sh`, `ui.sh`, `ui-patch/`, `check.sh` and `sound/` come from [BloodCode](https://github.com/BloodApps/BloodCode) (MIT). Its `docs/window.md` explains the patch.
 

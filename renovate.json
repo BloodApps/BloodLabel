@@ -15,6 +15,16 @@
       "packageNameTemplate": "https://github.com/BloodApps/BloodTheme",
       "currentValueTemplate": "main",
       "datasourceTemplate": "git-refs"
+    },
+    {
+      "customType": "regex",
+      "description": "The BloodTheme commit of the website template in site/build.sh follows BloodTheme's main branch",
+      "managerFilePatterns": ["/^site/build\\.sh$/"],
+      "matchStrings": ["BLOODTHEME=(?<currentDigest>[a-f0-9]{40})"],
+      "depNameTemplate": "BloodTheme",
+      "packageNameTemplate": "https://github.com/BloodApps/BloodTheme",
+      "currentValueTemplate": "main",
+      "datasourceTemplate": "git-refs"
     }
   ]
 }
