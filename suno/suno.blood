@@ -102,6 +102,9 @@ pub shareable service Suno {
     /// Follows up to 12 songs. Suno answers after about 50 seconds at the latest. Call it again
     /// while songs are not where they should be.
     fn wait(ids: Vec<str>, until: Until) -> Vec<Song> fails { Error }
+    /// The id of the song behind the short link `/s/<code>`, see `PageLink.Short`. No token is sent,
+    /// so it works without a sign-in. `NotFound` when the link leads to no song.
+    fn resolve(code: str) -> str fails { Error }
     /// How one song is now, without waiting for it to change.
     fn song(id: str) -> Song fails { Error }
     /// Asks for a file. Never spends a download credit.
@@ -188,6 +191,8 @@ pub layer Suno.Live(site: Site): Suno needs { web.Transport, web.Browser, secret
     fn wait(ids: Vec<str>, until: Until) -> Vec<Song> fails { Error } {
         read_songs(call_tool(site, tokens, view, dialect, "audio-wait", wait_arguments(ids, until)?, site.wait_ms, false)?)?
     }
+
+    fn resolve(code: str) -> str fails { Error } { resolve_short(site, code)? }
 
     fn song(id: str) -> Song fails { Error } {
         read_song(call_tool(site, tokens, view, dialect, "audio-retrieve", "{\"id\":${std.json.encode(checked_id(id)?)}}", site.tool_ms, false)?)?
