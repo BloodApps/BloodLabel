@@ -277,6 +277,13 @@ priv fn bin_entry(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<S
     move_to_bin(site, held, view, calls, call, id)?
 }
 
+priv fn bin_as_seen(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, id: str, was: str) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
+    let item = item_by_id(site, held, view, calls, call, id)?
+    if item.root { fail .NotAllowed }
+    if item.entry.sha256 != was { fail .Changed }
+    move_to_bin(site, held, view, calls, call, id)?
+}
+
 priv fn move_to_bin(site: Site, held: std.sync.Mutex<Held>, view: std.sync.Mutex<State>, calls: std.sync.Mutex<Calls>, call: Call, id: str) needs { web.Transport, secrets.Secrets, std.sys.Clock, std.sys.Random, std.sys.Fs } fails { Error } {
     if !is_id(id) { fail .NotFound }
     let v = ask_json(site, held, view, calls, call, Ask { url: "${site.api}/drive/v3/files/$id?fields=id,trashed", method: .Patch, body: "{\"trashed\":true}" })?
