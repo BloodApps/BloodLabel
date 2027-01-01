@@ -1,0 +1,68 @@
+namespace library
+
+/// A new library with one song of one artist.
+priv fn liked_song() -> Entry<Song> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lib = Library.create("/l")?
+    let artist = lib.create_artist(Artist { name: "A" })?
+    lib.create_song(artist, Song { title: "S" })?
+}
+
+priv fn moments(version: Version) -> Vec<(u32, str)> { [(c.at_ms, c.text.clone()) for c in version.comments] }
+
+test "a like is written and read back" {
+    provide { std.sys.MemFs } {
+        let song = liked_song()?
+        let lib = Library.open("/l")?
+        assert !std.sys.Fs.read_text("/l/A/songs/S/song.json")?.contains("liked")
+        song.value.liked = true
+        lib.save(mut song)?
+        let artist = lib.artists()?.entries[0]
+        let read = lib.songs(artist)?.entries[0]
+        assert read.value.liked
+        read.value.liked = false
+        lib.save(mut read)?
+        assert std.sys.Fs.read_text("/l/A/songs/S/song.json")?.contains("\"liked\": false")
+        assert !lib.songs(artist)?.entries[0].value.liked
+    }
+}
+
+test "comments are kept with their version, in the order of their time" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let song = liked_song()?
+        let lib = Library.open("/l")?
+        let version = lib.add_suno_version(song, "11111111-2222-4333-8444-555555555555")?
+        assert !std.sys.Fs.read_text(version.file)?.contains("comments")
+        version.value.comment(90_000, "the bridge")
+        version.value.comment(4_500, "nice start")
+        version.value.comment(90_000, "louder here")
+        lib.save(mut version)?
+        let read = lib.versions(song)?.entries[0]
+        assert moments(read.value) == [(4_500, "nice start"), (90_000, "the bridge"), (90_000, "louder here")]
+
+        assert read.value.uncomment(Comment { at_ms: 90_000, text: "the bridge" })
+        assert !read.value.uncomment(Comment { at_ms: 90_000, text: "the bridge" })
+        lib.save(mut read)?
+        assert moments(lib.versions(song)?.entries[0].value) == [(4_500, "nice start"), (90_000, "louder here")]
+
+        // The last one taken out leaves an empty list, and the comments go to the trash and back.
+        let deleted = lib.delete_version(lib.versions(song)?.entries[0])?
+        assert lib.versions(song)?.entries.is_empty()
+        lib.undo(deleted)?
+        assert moments(lib.versions(song)?.entries[0].value).len() == 2
+        let again = lib.versions(song)?.entries[0]
+        assert again.value.uncomment(Comment { at_ms: 4_500, text: "nice start" })
+        assert again.value.uncomment(Comment { at_ms: 90_000, text: "louder here" })
+        lib.save(mut again)?
+        assert std.sys.Fs.read_text(again.file)?.contains("\"comments\": []")
+    }
+}
+
+test "an older file without likes and comments reads as before" {
+    provide { std.sys.MemFs } {
+        let song = liked_song()?
+        let lib = Library.open("/l")?
+        by_hand("${song.folder()}/versions/11111111-2222-4333-8444-555555555555.json", "{\"format\": 1, \"suno_id\": \"11111111-2222-4333-8444-555555555555\"}")?
+        let read = lib.versions(song)?
+        assert read.problems.is_empty() && read.entries[0].value.comments.is_empty() && !song.value.liked
+    }
+}
