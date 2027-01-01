@@ -114,6 +114,9 @@ else
   echo "FL Studio: window tests SKIPPED (they need Linux and xvfb-run)"
 fi
 
+# What connects the app with Suno on Android needs a workspace of its own, see android/suno/.
+if [ "$(uname -s)" = Linux ]; then ./android/suno-test/build.sh --check; fi
+
 # The keyring tests of secrets/ get private, throwaway keyrings.
 ./secrets/check.sh
 

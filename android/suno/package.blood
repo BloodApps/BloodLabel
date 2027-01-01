@@ -1,0 +1,13 @@
+/// Connects `app` with the worker of `app.phone`, for the programs on Android. It is not a member of
+/// the workspace, see android/package.blood: Blood refuses the `main` of `app` when a member
+/// depends on it. android/suno-test/build.sh runs its tests.
+Package {
+    name: "phone.suno"
+    // All of it only because it depends on `app`.
+    caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
+    deps: [
+        Dep { name: "app", allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "app.phone", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "suno", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }
+    ]
+}
