@@ -31,13 +31,14 @@ The first version that installs like any other program.
 ### Changed
 
 - A button that has the keyboard is filled instead of getting a frame around it. Text fields keep their frame.
+- The pointer changes at the edge of the side bar, which can be dragged, and over text fields.
 - The side bar reaches the top of the window, and the name of the app stands in the middle at the top without the logo.
 - The open side bar shows a sign before "Overview", "All songs", the trash and "Settings".
 - An item of the side bar is one line, and the chosen one is filled and has no frame. What kind a band is
   shows on hover.
 - The side bar can be dragged wider or narrower at its edge. Dragged shut, it folds.
 - A name that is too long for the side bar fades out instead of ending in dots.
-- On a computer the buttons for the window menu and the side bar are at the top left.
+- On a computer the button for the window menu is at the top left, and the one for the side bar where the page begins.
 
 ### Fixed
 

@@ -367,6 +367,9 @@ priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, ans
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 32u64)
             sh.poll_inputs_with(wait, mut into, mut w, mut app, ui.OutlineText {}, draw, on)
         }
+        // The shape of the pointer is that of what lies under it, such as a text field or the edge of the
+        // side bar. `ui.Window.run` does this by itself, a loop of our own has to ask for it.
+        if sh.is_open() { let _ = sh.set_cursor(w.cursor()) }
         // While the button that started a drag is still held.
         for action in move std.mem.replace(mut app.frame_orders, []) {
             let _ = match action {
