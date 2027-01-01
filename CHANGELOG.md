@@ -32,6 +32,7 @@ The first version that installs like any other program.
 
 - A button that has the keyboard is filled instead of getting a frame around it. Text fields keep their frame.
 - The pointer changes at the edge of the side bar, which can be dragged, and over text fields.
+- The player gives the progress more room, in the middle of the island. The eye shows how comments come up, and the view, as options side by side. Comments and hearts can be removed from their open card, or with Delete on their sign. The bright edges in the player are gone.
 - The side bar reaches the top of the window, and the name of the app stands in the middle at the top without the logo.
 - The open side bar shows a sign before "Overview", "All songs", the trash and "Settings".
 - An item of the side bar is one line, and the chosen one is filled and has no frame. What kind a band is

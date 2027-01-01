@@ -746,6 +746,7 @@ pub fn App.take_format(mut s: App, action: controls.ChoiceAction) {
     match action {
         .Pick { choice } => s.choose_format(choice),
         .Close => s.close_formats(),
+        .Set { .. } => (),
         .Step { down } => {
             s.by_key = true
             let at = if s.focus is .FormatItem { ix } { ix } else { 0 }

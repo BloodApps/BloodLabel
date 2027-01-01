@@ -240,6 +240,7 @@ pub fn App.take_song_menu(mut s: App, action: controls.ChoiceAction) {
             s.go_to(.ReleaseAdd)
         }
         .Close => { s.song_menu = .None; s.go_to(.ReleaseAdd) }
+        .Set { .. } => (),
         .Step { down } => {
             if songs.is_empty() { return }
             let at = if s.focus is .ReleaseSong { ix } { ix } else { 0 }

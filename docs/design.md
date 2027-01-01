@@ -308,13 +308,14 @@ A moment of a song can be marked with a comment. A comment belongs to one versio
 
 The same comments stand on the line of the player, where they can be written, loved, moved and removed while the song plays. A comment and its heart are one mark with one card.
 
-- **Pop-up:** when the song comes to a comment, its card comes up word by word above its sign. If the place is loved, hearts leap up from it, and while a loved part plays on, single hearts follow. The eye in the player chooses animated (at first), subtle (a fade, no hearts) or off, and whether comments and hearts show at all. "Less motion" leaves the card and no flying hearts.
-- **View:** the same menu changes between "View: own lane" / "Ansicht: Eigene Spur" (at first) and "View: waveform" / "Ansicht: Wellenform", where the loudness of the song takes the place of the progress bar and the marks stand above it. The waveform is flat until the song is loaded.
-- **Open:** a press on a sign shows the same card with "Play from here" / "Ab hier abspielen" and a pen; a second press closes it. Only one card is there at a time.
+- **Pop-up:** when the song comes to a comment, its card comes up word by word above its sign. If the place is loved, hearts leap up from it, and while a loved part plays on, single hearts follow. The menu of the eye chooses it under "Comment display" / "Kommentaranzeige": "Animated" / "Animiert" (at first), "Subtle" / "Dezent" (a fade, no hearts) or "Off" / "Aus", side by side. Below it stands whether comments and hearts show at all. "Less motion" leaves the card and no flying hearts.
+- **View:** the same menu has "View" / "Ansicht" with "Own lane" / "Eigene Spur" (at first) and "Waveform" / "Wellenform", where the loudness of the song takes the place of the progress bar and the marks stand above it. The waveform is flat until the song is loaded.
+- **Open:** a press on a sign shows the same card with "Play from here" / "Ab hier abspielen", a pen and a bin, which removes the comment or the heart at once; a second press closes it. Only one card is there at a time.
 - **Write:** the pen, the bubble button or C turns the card into a field with save, heart and, for a comment that exists, the bin, which removes at once. The cross, Escape and a press elsewhere close it without saving. Play and pause stay allowed meanwhile.
 - **Heart:** a press on the heart button or H loves the place that plays, or the comment there. Holding the button loves the part that plays meanwhile.
 - **Mouse:** a sign can be dragged to another place, and Escape lets go of it. Dragging on the empty line marks a part. Dragging on the progress still seeks.
-- **Keyboard:** each sign is a Tab stop; Left and Right move it, Enter opens it. While a card is open, only the card and the player are stops. C and H work while no field has the keyboard.
+- **No frames:** the buttons, the signs, the card and the menu have no bright edge. What is open, chosen or has the keyboard has a ground instead.
+- **Keyboard:** each sign is a Tab stop; Left and Right move it, Enter opens it, Delete removes it. In the menu of the eye, Left and Right choose among options that stand side by side. While a card is open, only the card and the player are stops. C and H work while no field has the keyboard.
 
 ### Links to Suno
 
