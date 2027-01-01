@@ -77,6 +77,11 @@ pub fn shortcuts(mut v: ui.View<Msg>, s: App) {
         v.key(.Home, ui.Mods {}, .Seek { ms: 0 })
         v.key(.End, ui.Mods {}, .Seek { ms: s.deck.loaded_ms })
     }
+    // The licence notices have nothing to focus, so these keys are how the keyboard reads them.
+    if s.dialog is .Some(.Licences) {
+        v.key(.PageUp, ui.Mods {}, .Turn { up: true })
+        v.key(.PageDown, ui.Mods {}, .Turn { up: false })
+    }
     if s.dialog is .Some(_) || s.menu || s.tongues { return }
     v.key(.F { n: 6 }, ui.Mods {}, .Zones { back: false })
     v.key(.F { n: 6 }, shift, .Zones { back: true })
