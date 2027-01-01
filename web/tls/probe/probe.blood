@@ -27,6 +27,8 @@ pub fn probe(server: [u8], authority: [u8], mut out: [u8]) -> u32 {
     let host = std.text.from_utf8_lossy(bytes)
     let report = ""
     provide { std.sys.SystemFs, web.tls.Blood } {
+        line(mut report, "store", store())
+        line(mut report, "detail", detail("www.google.com"))
         line(mut report, "public", ask(PUBLIC))
         line(mut report, "untrusted", ask("https://$host:8443/ok"))
     }
@@ -65,4 +67,62 @@ priv fn ask(url: str) -> str needs { web.Transport } {
         web.TransportError.Stopped | web.TransportError.Closed | web.TransportError.NoLibrary => "failed",
         web.TooLarge => "too_large",
     }
+}
+
+priv fn store() -> str needs { std.sys.TlsRoots } {
+    match move (try tls.TrustStore.system()) {
+        .Ok(found) => "${found.len()} skipped ${found.skipped()}",
+        .Err(e) => said(e),
+    }
+}
+
+priv fn said(e: tls.Error) -> str {
+    match e {
+        .Cert { fault, depth } => "cert depth $depth $fault",
+        .Alert { code, .. } => "alert $code",
+        .Protocol { rule, .. } => "protocol $rule",
+        .Truncated { .. } => "truncated",
+        .Io { fault } => "io $fault",
+        .Disabled => "disabled",
+    }
+}
+
+priv fn detail(host: str) -> str needs { tls.Tls, http.HostLookup, std.sys.Net, std.sys.Clock, std.sys.TlsRoots } {
+    let addresses: Vec<str> = try { http.HostLookup.resolve(host)? } catch { _ => return "no name" }
+    for i in 0..addresses.len() {
+        let ip: std.sys.IpAddr = match http.parse_ip(addresses[i]) {
+            .Some(http.Ip.V4 { addr }) => .V4(std.sys.Ipv4Addr.from_bits(addr)),
+            _ => continue(),
+        }
+        let fd = match move (try std.sys.Net.connect(std.sys.SocketAddr.from_ip(ip, 443), .None)) {
+            .Ok(fd) => fd,
+            .Err(e) => return "connect $e",
+        }
+        let name: Result<tls.ServerName, tls.BadServerName> = try tls.ServerName.parse(host)
+        let roots: Result<tls.TrustStore, tls.Error> = try tls.TrustStore.system()
+        let (server_name, trusted) = match (move name, move roots) {
+            (.Ok(n), .Ok(r)) => (n, r),
+            _ => {
+                std.sys.Net.close_quiet(move fd)
+                return "no name or store"
+            }
+        }
+        let seed: [u8; 32] = [3; 32]
+        let config = tls.ClientConfig { server_name, roots: trusted, alpn: ["http/1.1"] }
+        let current: tls.io.Handshake = match move (try tls.io.Handshake.client_manual(move config, move fd, seed, std.sys.Clock.wall())) {
+            .Ok(hs) => hs,
+            .Err(e) => return said(e),
+        }
+        return loop (hs: tls.io.Handshake = current) {
+            match move (try tls.io.Handshake.advance(move hs)) {
+                .Ok(.Open { stream }) => {
+                    tls.io.Stream.close(move stream)
+                    break "open"
+                }
+                .Ok(.Waiting { hs: waiting }) => continue(waiting),
+                .Err(e) => break said(e),
+            }
+        }
+    }
+    "no address"
 }

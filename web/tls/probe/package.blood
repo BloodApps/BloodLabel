@@ -7,5 +7,8 @@ Package {
     deps: [
         Dep { name: "web", allow_ffi: true, caps: [.Clock, .Net, .Process, .Random] }
         Dep { name: "web.tls", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "tls", source: .Blood, caps: [.Fs] }
+        Dep { name: "tls.io", source: .Blood, caps: [.Fs, .Net] }
     ]
 }
