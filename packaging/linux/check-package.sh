@@ -40,6 +40,7 @@ while IFS= read -r path; do
       usr/share/applications/bloodlabel.desktop | usr/share/icons/hicolor/scalable/apps/bloodlabel.svg) ;;
       # The notices that notices.sh writes.
       "usr/lib/bloodlabel/licenses/BloodLabel.txt" | "usr/lib/bloodlabel/licenses/Blood.txt") ;;
+      "usr/lib/bloodlabel/licenses/AWS-LC.txt") ;;
       "usr/lib/bloodlabel/licenses/Blood ui.txt" | "usr/lib/bloodlabel/licenses/BloodTheme.txt") ;;
       "usr/lib/bloodlabel/licenses/Fonts.txt" | "usr/lib/bloodlabel/licenses/Wayland protocols.txt") ;;
       "usr/lib/bloodlabel/licenses/minimp3.txt" | "usr/lib/bloodlabel/licenses/wgpu-native.txt") ;;
@@ -66,11 +67,13 @@ search() {
   # -z reads a file in one piece, so a pattern can go over the end of a line.
   while IFS= read -r file; do problem "${file#./}" "$kind"; done < <(LC_ALL=C grep -rlazE -e "$pattern" . || true)
 }
-# The wgpu-native release was built in /root, its file names stay in the program.
+# The releases of wgpu-native and AWS-LC were built in the home folders of their build machines, and
+# their file names stay in the program. Only exactly these folders are no home of anybody here.
+upstream='^(/root/\.cargo/registry|/home/runner/work/awslc/awslc)(/|$)'
 while IFS= read -r file; do
   # Counted to the end: grep -q would stop early, and pipefail then hides what it found.
-  found=$(LC_ALL=C grep -aoE '/(home|Users|root)/[A-Za-z0-9._-]+(/[A-Za-z0-9._+-]*)?' "$file" |
-    grep -cvxF '/root/.cargo/registry' || true)
+  found=$(LC_ALL=C grep -aoE '/(home|Users|root)/[A-Za-z0-9._-]+(/[A-Za-z0-9._+-]*)*' "$file" |
+    grep -cvE "$upstream" || true)
   [ "$found" = 0 ] || problem "${file#./}" "a path from a home folder"
 done < <(find . -type f)
 search "a private key" '-----BEGIN [A-Z ]*PRIVATE KEY-----([[:space:]]|\\[rn])*[A-Za-z0-9+/]{40}'
@@ -79,9 +82,12 @@ search "a Google token" '(ya29\.[A-Za-z0-9_-]{30}|1//0[A-Za-z0-9_-]{30})'
 search "a sign-in token" 'eyJ[A-Za-z0-9_-]{20,}\.eyJ[A-Za-z0-9_-]{20,}\.[A-Za-z0-9_-]{10}'
 search "a Google client id" '[0-9]{6,}-[a-z0-9]{20,}\.apps\.googleusercontent\.com'
 # Authors in licence texts give their addresses, so those folders are not searched for addresses.
-while IFS= read -r file; do problem "${file#./}" "a mail address"; done < <(
-  LC_ALL=C grep -rlaE --exclude-dir=licenses --exclude-dir=fonts \
-    -e '[A-Za-z0-9._%+-]{2,}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.(com|org|net|de|ch|at|li|eu|fr|it|nl|uk|us|io|me|co|info|biz|email|app|dev|ai|xyz|gmbh)([^A-Za-z]|$)' . || true)
+# One author of the code that AWS-LC comes from also names himself inside the program.
+mail='[A-Za-z0-9._%+-]{2,}@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)*\.(com|org|net|de|ch|at|li|eu|fr|it|nl|uk|us|io|me|co|info|biz|email|app|dev|ai|xyz|gmbh)([^A-Za-z]|$)'
+while IFS= read -r file; do
+  found=$(LC_ALL=C grep -aoE "$mail" "$file" | LC_ALL=C grep -acvE '^appro@openssl\.org([^A-Za-z]|$)' || true)
+  [ "$found" = 0 ] || problem "${file#./}" "a mail address"
+done < <(LC_ALL=C grep -rlaE --exclude-dir=licenses --exclude-dir=fonts -e "$mail" . || true)
 
 # What belongs to the computer that built it: its name, and the owner's own private words.
 host=$(uname -n)

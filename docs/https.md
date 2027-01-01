@@ -19,7 +19,8 @@ Until 2027-01-01 the desktop app sent its requests with the system's libcurl. Th
 - **TLS 1.3 only.** All servers the app talks to speak it: `api.suno.com`, `suno.com`, `cdn1.suno.ai`, `accounts.google.com`, `oauth2.googleapis.com`, `openidconnect.googleapis.com`, `www.googleapis.com` and `api.anthropic.com` (checked 2027-01-01).
 - **No proxy.** `HTTPS_PROXY` and the proxy settings of the system are not read.
 - **Looking up a name cannot be interrupted.** `stop_all`, `close`, `connect_ms` and `total_ms` are looked at again when the resolver of the system has answered or given up. Waiting for a connection can be interrupted.
-- **It calls itself `BloodLabel`** (the header `User-Agent`), and tries the addresses of a server one after another.
+- **One connection for each request**, which says `Connection: close`. The addresses of a server are tried one after another, each with its share of `connect_ms`.
+- **Addresses are read strictly.** One with a character that a standard address has to write with `%`, such as `"`, `|` or `{`, is refused as `BadAddress`; libcurl sent it as it was.
 - **A refusal can get lost.** An answer that arrives while the request is still going out is read, and after a refusal (a status of 300 or more) nothing more is sent. But when a server refuses a long upload and closes the connection at once, its answer can be lost; the request then ends with `Lost`.
 - **Memory.** The headers of a request are overwritten once they were sent; other copies of a request are not wiped.
 

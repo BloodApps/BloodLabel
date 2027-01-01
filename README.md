@@ -47,7 +47,7 @@ build/bin/app
 
 The first start asks where your label lives. It suggests `BloodLabel` in your music folder. `build/bin/app --folder FOLDER` opens another one. Your choices are kept in `bloodlabel/settings.json` in your config folder (`~/.config`), and no key or token is in that file.
 
-To sign in to Suno, the app also needs `libsecret-1-0 xdg-utils` (Arch: `libsecret xdg-utils`). OGG and Opus files are played with `libvorbisfile3` and `libopusfile0` (Arch: `libvorbis opusfile`). The dialogs for choosing a folder or sound files come from the desktop portal (`xdg-desktop-portal`). Without it, you type the path.
+To sign in to Suno, the app also needs `ca-certificates libsecret-1-0 xdg-utils` (Arch: `ca-certificates libsecret xdg-utils`); without the certificates of the system it reaches no server. OGG and Opus files are played with `libvorbisfile3` and `libopusfile0` (Arch: `libvorbis opusfile`). The dialogs for choosing a folder or sound files come from the desktop portal (`xdg-desktop-portal`). Without it, you type the path.
 
 ## Android test build
 

@@ -48,3 +48,14 @@ join "Fonts.txt" "The fonts, each under the SIL Open Font License." "$root"/app/
 } >"$out/minimp3.txt"
 
 cp "$here/wgpu-native-notices.txt" "$out/wgpu-native.txt"
+
+# AWS-LC, which encrypts and checks certificates. Its licence comes with the archive that was linked:
+# the lock names Blood's package tls.awslc, and that package names the archive.
+cache=${BLOOD_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/blood}
+package=$(awk '/name: "tls.awslc"/ { found = 1 } found && /hash: "blake3:/ { sub(/.*blake3:/, ""); sub(/".*/, ""); print; exit }' "$root/package.lock")
+manifest=$(find "$cache" -path "*/pkgs/$package/package.blood" -print -quit)
+[ -n "$manifest" ] || { echo "Blood's package tls.awslc is not in $cache" >&2; exit 1; }
+archive=$(grep -A2 'target: "linux-x64"' "$manifest" | sed -n 's/^ *sha256: "\([0-9a-f]*\)".*/\1/p')
+licences=$(find "$cache" -path "*/pkgs/native/$archive/licenses" -print -quit)
+join "AWS-LC.txt" "AWS-LC, part of the program. https://github.com/aws/aws-lc" \
+  "$licences/NOTICE.aws-lc" "$licences/LICENSE.aws-lc"
