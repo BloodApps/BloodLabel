@@ -6,11 +6,12 @@ pub fn link_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     let .Some(form) = s.linking else { return }
     let l = s.look
     let new = form.song.is_empty()
-    v.col("title", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+    let head = s.head_wide(wide)
+    v.col("title", ui.Box { pad: s.head_pad(pad) }) { mut v =>
         write(mut v, s, "title", s.say(.LinkTitle), .Title, l.p.text)
         v.describe_heading()
         let line = s.say(if new { .LinkLine } else { .LinkVersionLine })
-        let _ = write_lines(mut v, "line", line, l.font(.Text, line), l.p.quiet, wide, 6)
+        let _ = write_lines(mut v, "line", line, l.font(.Text, line), l.p.quiet, head, 6)
     }
     v.col("link", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
         write(mut v, s, "label", s.say(.LinkName), .Label, l.p.text)
