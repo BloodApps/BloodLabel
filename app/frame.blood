@@ -38,6 +38,7 @@ priv fn screen(mut v: ui.View<Msg>, s: App) {
         if s.song_menu is .Some(_) && s.dialog is .None { song_layer(mut v, s) }
         if s.dialog is .Some(which) { dialog(mut v, s, which) }
         if s.dialog is .Some(.AddSongs) { band_layer(mut v, s) }
+        if s.dialog is .Some(.SunoLink) { link_band_layer(mut v, s) }
         if s.tip is .Some((text, at)) { tooltip(mut v, s, text, at) }
         if s.files_over { drop_layer(mut v, s) }
     }

@@ -39,7 +39,7 @@ priv fn on_screen(d: Desk, wanted: str) -> bool {
 
 // Presses the download button of the row at `ix` and chooses WAV.
 priv fn Desk.fetch(mut d: Desk, mut s: App, ix: u64) {
-    d.click(mut s, .Song { ix })
+    d.click(mut s, .SongFormat { ix })
     d.click(mut s, .FormatItem { ix: 0 })
 }
 
@@ -76,7 +76,7 @@ test "Tab goes through the filter bar, and the arrows through the songs that can
     let s = record_label(.English)
     let d = on_songs(mut s, WINDOW)
     let way = round(mut d, mut s, false)
-    assert way == [Spot.Roster, .AllSongs, .Band { ix: 0 }, .AddBand, .Trash, .Settings, .AddFiles, .Search, .FilterChip { ix: 0 }, .FilterChip { ix: 1 }, .FilterChip { ix: 2 }, .FilterChip { ix: 3 }, .Missing, .Song { ix: 0 }, .SongBin { ix: 0 }]
+    assert way == [Spot.Roster, .AllSongs, .Band { ix: 0 }, .AddBand, .Trash, .Settings, .AddFiles, .AddLink, .Search, .FilterChip { ix: 0 }, .FilterChip { ix: 1 }, .FilterChip { ix: 2 }, .FilterChip { ix: 3 }, .Missing, .Song { ix: 0 }, .SongBin { ix: 0 }]
     d.focus_on(mut s, .Song { ix: 0 })
     d.key(mut s, .Down)
     assert s.focus == .Song { ix: 2 }
@@ -425,7 +425,7 @@ priv fn arrived() -> library.About {
 test "a song from Suno without its sound has a download button and the link to its page" {
     let s = from_suno(.English)
     let _d = on_songs(mut s, WINDOW)
-    assert row_of(s, 1).sound == .Missing && row_of(s, 1).subtitle == "Copper Lanterns · Draft"
+    assert row_of(s, 1).sound == .Elsewhere && row_of(s, 1).fetch && row_of(s, 1).subtitle == "Copper Lanterns · Draft"
     assert row_of(s, 0).sound == .Ready
     assert row_of(s, 0).link && row_of(s, 1).link && !s.song_row(Place { band: 1, song: 0 }).link
     assert s.id_of(.Song { ix: 1 }) is .Some(_)
@@ -439,7 +439,7 @@ test "the link opens the page at Suno and downloads nothing" {
     let d = on_songs(mut s, WINDOW)
     d.click(mut s, .SongLink { ix: 1 })
     assert s.suno_jobs == [.Open { url: "https://suno.com/song/song-2" }]
-    assert row_of(s, 1).sound == .Missing && s.orders == []
+    assert row_of(s, 1).sound == .Elsewhere && s.orders == []
     s.answer(.NotOpened)
     d.turn(mut s)
     assert on_screen(d, "No browser opened.")
@@ -503,8 +503,8 @@ test "a download that costs a credit asks first and says how many are left" {
     // The keyboard starts where nothing is spent.
     assert s.focus == .Cancel && s.suno_jobs == []
     d.key(mut s, .Enter)
-    assert s.dialog == .None && s.suno_jobs == [] && row_of(s, 1).sound == .Missing
-    assert s.focus == .Song { ix: 1 }
+    assert s.dialog == .None && s.suno_jobs == [] && row_of(s, 1).sound == .Elsewhere
+    assert s.focus == .SongFormat { ix: 1 }
 
     // Again: Escape spends nothing either.
     d.key(mut s, .Enter)
@@ -533,7 +533,7 @@ test "a download that costs a credit asks first and says how many are left" {
 test "the question about a credit is used with the keyboard alone, and speaks German" {
     let s = from_suno(.German)
     let d = on_songs(mut s, WINDOW)
-    d.focus_on(mut s, .Song { ix: 1 })
+    d.focus_on(mut s, .SongFormat { ix: 1 })
     d.key(mut s, .Enter)
     d.key(mut s, .Enter)
     s.suno_jobs = []
@@ -575,6 +575,8 @@ test "the arrows move through the rows, and Tab reaches the link of one" {
     d.key(mut s, .Down)
     assert s.focus == .Song { ix: 1 }
     d.key(mut s, .Tab)
+    assert s.focus == .SongFormat { ix: 1 }
+    d.key(mut s, .Tab)
     assert s.focus == .SongLink { ix: 1 }
     d.key(mut s, .Up)
     assert s.focus == .SongLink { ix: 0 }
@@ -585,7 +587,7 @@ test "the arrows move through the rows, and Tab reaches the link of one" {
     d.key(mut s, .Enter)
     assert s.suno_jobs == [.Open { url: "https://suno.com/song/song-2" }]
     d.shift(mut s, .Tab)
-    assert s.focus == .Song { ix: 1 }
+    assert s.focus == .SongFormat { ix: 1 }
 }
 
 test "a sound that was deleted by hand brings the download button back" {
@@ -606,7 +608,7 @@ test "a sound that was deleted by hand brings the download button back" {
     bands[0].songs[0].about.formats = []
     s.answer(.Bands { bands, unreadable: 0, songs: 0 })
     d.turn(mut s)
-    assert row_of(s, 0).sound == .Missing
+    assert row_of(s, 0).sound == .Elsewhere
 }
 
 test "what came in for another label or a song that is gone changes nothing" {
@@ -616,7 +618,7 @@ test "what came in for another label or a song that is gone changes nothing" {
     s.answer(.Downloading { song: "/elsewhere/a/songs/Old", percent: 3 })
     s.answer(.DownloadFailed { song: SLOW, problem: .Offline })
     d.turn(mut s)
-    assert s.dialog == .None && row_of(s, 1).sound == .Missing
+    assert s.dialog == .None && row_of(s, 1).sound == .Elsewhere
 }
 
 test "a click that lands as the question appears spends nothing" {
@@ -745,8 +747,8 @@ test "only a song from Suno has a download button" {
     s.bands[1].songs[0].about.formats = []
     s.bands[1].songs[0].about.page = .Some("https://example.invalid/x")
     let _d = on_songs(mut s, WINDOW)
-    assert row_of(s, 1).sound == .Missing
-    assert s.song_row(Place { band: 1, song: 0 }).sound != .Missing && !s.can_use(Place { band: 1, song: 0 })
+    assert row_of(s, 1).sound == .Elsewhere
+    assert s.song_row(Place { band: 1, song: 0 }).sound != .Elsewhere && !s.can_use(Place { band: 1, song: 0 })
 }
 
 test "the keyboard does not move to another song when its row leaves the list" {
@@ -835,7 +837,7 @@ priv fn with_both(name: str, format: library.SoundFormat) -> library.About {
 test "the download button asks for WAV or MP3 before anything is downloaded" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
-    d.focus_on(mut s, .Song { ix: 1 })
+    d.focus_on(mut s, .SongFormat { ix: 1 })
     d.key(mut s, .Enter)
     assert s.suno_jobs == [] && s.focus == .FormatItem { ix: 0 }
     assert on_screen(d, "Download WAV") && on_screen(d, "Download MP3")
@@ -843,17 +845,17 @@ test "the download button asks for WAV or MP3 before anything is downloaded" {
     assert s.focus == .FormatItem { ix: 1 }
     d.key(mut s, .Enter)
     assert s.suno_jobs == [asked(false, .Mp3)]
-    assert s.format_menu is .None && s.focus == .Song { ix: 1 } && !on_screen(d, "Download MP3")
+    assert s.format_menu is .None && s.focus == .SongFormat { ix: 1 } && !on_screen(d, "Download MP3")
 }
 
 test "Escape closes the choice of a format and downloads nothing" {
     let s = from_suno(.German)
     let d = on_songs(mut s, WINDOW)
-    d.focus_on(mut s, .Song { ix: 1 })
+    d.focus_on(mut s, .SongFormat { ix: 1 })
     d.key(mut s, .Enter)
     assert on_screen(d, "WAV herunterladen") && on_screen(d, "MP3 herunterladen")
     d.key(mut s, .Escape)
-    assert s.format_menu is .None && s.focus == .Song { ix: 1 } && s.suno_jobs == []
+    assert s.format_menu is .None && s.focus == .SongFormat { ix: 1 } && s.suno_jobs == []
 }
 
 test "a downloaded song gets the other format and switches between the two" {
@@ -936,10 +938,15 @@ test "a question waits while the choice of a format is open" {
 test "the format of a row is a stop of its own, and only where there is something to choose" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
-    assert s.id_of(.SongFormat { ix: 0 }) is .Some(_) && s.id_of(.SongFormat { ix: 1 }) is .None && s.id_of(.SongFormat { ix: 2 }) is .None
+    // The song that is only at Suno has its download in that place.
+    assert s.id_of(.SongFormat { ix: 0 }) is .Some(_) && s.id_of(.SongFormat { ix: 1 }) is .Some(_) && s.id_of(.SongFormat { ix: 2 }) is .None
     d.focus_on(mut s, .SongFormat { ix: 0 })
-    // No other row has one, so the arrows stay.
+    // The second song has its download there, the third nothing.
     d.key(mut s, .Down)
+    assert s.focus == .SongFormat { ix: 1 }
+    d.key(mut s, .Down)
+    assert s.focus == .SongFormat { ix: 1 }
+    d.key(mut s, .Up)
     assert s.focus == .SongFormat { ix: 0 }
     d.key(mut s, .Tab)
     assert s.focus == .SongLink { ix: 0 }
@@ -1011,7 +1018,8 @@ test "the keyboard is not lost when the choice of a format or its button goes aw
     let bands = std.mem.replace(mut fresh.bands, [])
     other.answer(.Bands { bands, unreadable: 0, songs: 0 })
     again.turn(mut other)
-    assert other.focus == .Song { ix: 0 }
+    // The format is the download now, at the same place.
+    assert other.focus == .SongFormat { ix: 0 }
 }
 
 test "the question offers no format whose file is here already" {
@@ -1035,7 +1043,7 @@ test "the question offers no format whose file is here already" {
 test "a saved file shows in its row while the asked format still comes" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
-    d.click(mut s, .Song { ix: 1 })
+    d.click(mut s, .SongFormat { ix: 1 })
     d.click(mut s, .FormatItem { ix: 1 })
     s.answer(.Arrived { song: SLOW, about: arrived() })
     d.turn(mut s)
@@ -1082,7 +1090,7 @@ test "an old answer about MP3 is asked for again as MP3" {
     s.bands[0].songs[0].about.formats = []
     let d = on_songs(mut s, WINDOW)
     d.fetch(mut s, 0)
-    d.click(mut s, .Song { ix: 1 })
+    d.click(mut s, .SongFormat { ix: 1 })
     d.click(mut s, .FormatItem { ix: 1 })
     s.answer(.CreditNeeded { song: PAPER, left: .Some(2), again: false, version: "v0", mp3: false })
     d.turn(mut s)
@@ -1154,7 +1162,8 @@ test "the buttons of a row have a tooltip with the whole title" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
     assert tip_at(s, .Song { ix: 0 }) == "Play: Paper Boats"
-    assert tip_at(s, .Song { ix: 1 }) == "Download: Slow Morning"
+    assert tip_at(s, .Song { ix: 1 }) == "Play at Suno: Slow Morning"
+    assert tip_at(s, .SongFormat { ix: 1 }) == "Download: Slow Morning"
     assert tip_at(s, .SongLink { ix: 0 }) == "Open at Suno"
     s.by_key = true
     d.focus_on(mut s, .Song { ix: 0 })

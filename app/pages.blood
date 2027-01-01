@@ -91,7 +91,7 @@ pub fn header_with(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str
 }
 
 // Whether the button of a header is what the page is for, and so has the accent.
-priv fn leads(spot: Spot) -> bool { !(spot is .ClearFilters || spot is .ClearRosterSearch || spot is .DropBand || spot is .EmptyTrash || spot is .EditBand || spot is .CopyBand) }
+priv fn leads(spot: Spot) -> bool { !(spot is .AddLink || spot is .ClearFilters || spot is .ClearRosterSearch || spot is .DropBand || spot is .EmptyTrash || spot is .EditBand || spot is .CopyBand) }
 
 /// The font of the title of a page.
 pub fn App.title_font(s: App, text: str) -> ui.Font {

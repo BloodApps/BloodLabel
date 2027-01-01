@@ -17,6 +17,8 @@ pub enum SunoJob {
     /// Show the page of a song in the browser. It downloads nothing.
     Open { url: str },
     Download { job: DownloadJob },
+    /// Ask about the links of the dialog that adds them, see lookup.blood.
+    Lookup { number: u64, links: Vec<suno.PageLink>, title: bool },
     Quit,
 }
 
@@ -51,30 +53,39 @@ pub fn suno_work(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answ
     let closing = std.sync.Atomic.new(false)
     let over = std.sync.Atomic.new(false)
     let busy = std.sync.Atomic.new(false)
+    let lookups: std.sync.Channel<SunoJob> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move lookups)
+    let asked = std.sync.Atomic.new(false)
     scope {
+        let asking = fork {
+            lookup_work(lookups, answers)
+            asked.store(true, .SeqCst)
+        }
         let loading = fork {
             download_work(downloads, answers, closing, busy)
             over.store(true, .SeqCst)
         }
-        take_jobs(jobs, answers, downloads, busy)
+        take_jobs(jobs, answers, downloads, lookups, busy)
         closing.store(true, .SeqCst)
         let _ = downloads.try_send(.Quit)
+        let _ = lookups.try_send(.Quit)
         // Again and again: a request that starts just now would be missed.
-        while !over.load(.SeqCst) {
+        while !over.load(.SeqCst) || !asked.load(.SeqCst) {
             suno.Suno.stop()
             std.sys.Clock.sleep(std.time.millis(20))
         }
         std.tasks.Task.join_ok(move loading)
+        std.tasks.Task.join_ok(move asking)
     }
 }
 
 // Takes the jobs until the app closes.
-priv fn take_jobs(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>, downloads: std.sync.Channel<DownloadJob>, busy: std.sync.Atomic<bool>) needs { suno.Suno, suno.Browser, std.sys.Clock, std.tasks.Tasks } {
+priv fn take_jobs(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>, downloads: std.sync.Channel<DownloadJob>, lookups: std.sync.Channel<SunoJob>, busy: std.sync.Atomic<bool>) needs { suno.Suno, suno.Browser, std.sys.Clock, std.tasks.Tasks } {
     loop {
         let .Ok(job) = try jobs.recv() else { return }
         match move job {
             .Check => { let _ = answers.try_send(.Suno { state: suno.Suno.state() }) }
-            .SignIn => if sign_in(jobs, answers, downloads, busy) { return },
+            .SignIn => if sign_in(jobs, answers, downloads, lookups, busy) { return },
             .SignOut => {
                 let signed_in = suno.Suno.state() is .SignedIn { kept: _ }
                 let gone = suno.Suno.sign_out()
@@ -82,6 +93,7 @@ priv fn take_jobs(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Ans
             }
             .Open { url } => open_page(url, answers),
             .Download { job } => { let _ = downloads.try_send(move job) }
+            .Lookup { number, links, title } => { let _ = lookups.try_send(.Lookup { number, links: links.clone(), title }) }
             .Cancel => (),
             .Quit => return,
         }
@@ -93,7 +105,7 @@ priv fn open_page(url: str, answers: std.sync.Channel<Answer>) needs { suno.Brow
 }
 
 // Waits for the sign-in and passes on what there is to show. Says whether the app is closing.
-priv fn sign_in(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>, downloads: std.sync.Channel<DownloadJob>, busy: std.sync.Atomic<bool>) -> bool needs { suno.Suno, suno.Browser, std.sys.Clock, std.tasks.Tasks } {
+priv fn sign_in(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>, downloads: std.sync.Channel<DownloadJob>, lookups: std.sync.Channel<SunoJob>, busy: std.sync.Atomic<bool>) -> bool needs { suno.Suno, suno.Browser, std.sys.Clock, std.tasks.Tasks } {
     let done = std.sync.Atomic.new(false)
     let quit = false
     let problem: Option<SignInProblem> = .None
@@ -113,6 +125,7 @@ priv fn sign_in(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answe
                     .Quit => { cancelled = true; quit = true }
                     .Open { url } => open_page(url, answers),
                     .Download { job: next } => { let _ = downloads.try_send(move next) }
+                    .Lookup { number, links, title } => { let _ = lookups.try_send(.Lookup { number, links: links.clone(), title }) }
                     // There is nothing to check or to end while the sign-in runs.
                     .Check | .SignIn | .SignOut => (),
                 }
