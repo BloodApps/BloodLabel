@@ -1,0 +1,63 @@
+/// The licence notices of everything the program is built from.
+///
+/// An installed app has them in the folder `licenses` next to the program, one file per part, see
+/// packaging/linux/notices.sh. A development version has no such folder and shows nothing of them.
+namespace app
+
+/// The most bytes in one shown line. The dialog is wide enough for this many signs of its font.
+pub const NOTICE_WIDE: u64 = 80
+
+/// One line of the notices: the name of a part, or a line of its text.
+@derive(Eq, Show)
+pub struct NoticeLine {
+    pub text: str
+    /// Whether it is the name of a part.
+    pub head: bool = false
+}
+
+/// The notices next to the running program, and none for a development version.
+pub fn read_notices() -> Vec<NoticeLine> needs { std.sys.Fs } {
+    let program: Option<str> = try std.path.resolve("/proc/self/exe")
+    let dir: Option<str> = try std.path.parent(program ?? "")
+    notices_in("${dir ?? "."}/licenses")
+}
+
+/// The notices in the folder `dir`: for each file, in the order of their names, the name and the
+/// lines. None where there is no such folder.
+pub fn notices_in(dir: str) -> Vec<NoticeLine> needs { std.sys.Fs } {
+    let listed: Option<Vec<std.sys.DirEntry>> = try std.sys.Fs.list(dir)
+    let names: Vec<str> = []
+    if listed is .Some(entries) {
+        for e in entries { if e.name.ends_with(".txt") { names.push(e.name.clone()) } }
+    }
+    names.sort()
+    let out: Vec<NoticeLine> = []
+    for name in names {
+        let read: Option<str> = try std.sys.Fs.read_text("$dir/$name")
+        let .Some(text) = move read else { continue }
+        if !out.is_empty() { out.push(NoticeLine { text: "" }) }
+        out.push(NoticeLine { text: name[0..name.len() - 4].clone(), head: true })
+        for line in text.lines() {
+            for piece in wrapped(line, NOTICE_WIDE) { out.push(NoticeLine { text: piece.clone() }) }
+        }
+    }
+    out
+}
+
+/// `line` in pieces of at most `most` bytes, broken at spaces where it can be. A line that fits is
+/// kept as it is, with its spaces.
+pub fn wrapped(line: str, most: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    let rest = line.replace("\t", "    ")
+    while rest.len() > most {
+        let end = rest.floor_char_boundary(most)
+        let cut = end
+        while cut > 0 && rest.byte(cut) != ' ' { cut -= 1 }
+        // A word that is longer than the line is cut.
+        if rest[0..cut].clone().trim().is_empty() { cut = end }
+        out.push(rest[0..cut].clone())
+        rest = rest[cut..rest.len()].clone().trim().clone()
+    }
+    out.push(move rest)
+    out
+}

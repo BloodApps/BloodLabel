@@ -50,9 +50,10 @@ while IFS= read -r path; do
             00010000 | 4f54544f | 74727565 | 74746366) ;;
             *) problem "$path" "a file that is not a font" ;;
           esac
-        else
-          [[ "$path" =~ ^usr/lib/bloodlabel/fonts/[A-Za-z0-9-]+-OFL\.txt$ ]] ||
-            problem "$path" "a file that the app does not have"
+        elif ! [[ "$path" =~ ^usr/lib/bloodlabel/fonts/[A-Za-z0-9-]+-OFL\.txt$ ]]; then
+          problem "$path" "a file that the app does not have"
+        elif ! grep -qi 'SIL OPEN FONT LICENSE' "$path"; then
+          problem "$path" "a file that is not the licence of a font"
         fi
         ;;
     esac
