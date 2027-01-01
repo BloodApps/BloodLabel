@@ -105,7 +105,7 @@ pub fn start(o: Options) -> App needs { std.sys.Env, std.sys.Fs } {
         app.label = .Ready
     } else {
         app.suno_jobs.push(.Check)
-        if !first { app.start_drive() }
+        if first { app.look_at_drive() } else { app.start_drive() }
     }
     app
 }

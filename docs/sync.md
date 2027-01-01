@@ -1,6 +1,6 @@
 # The sync with Google Drive
 
-**State:** the package `sync` does all of this (#138), tried with the fake Google and not yet with a real account. The app runs it after Drive is connected and on "Sync now" (#142). At the start and after the label folder changes it calls `sync.run_joined`, which runs only for a library that was synced with this app folder before: another folder, or another Google account, may hold another label, and a first run joins the two.
+**State:** the package `sync` does all of this (#138), tried with the fake Google and not yet with a real account. The app runs it after Drive is connected and on "Sync now" (#142). At the first start, a label that the user asks for is fetched with `sync.run` once the folder is made. At the start and after the label folder changes it calls `sync.run_joined`, which runs only for a library that was synced with this app folder before: another folder, or another Google account, may hold another label, and a first run joins the two.
 
 `sync.run(library, told, halt)` makes one run and returns what it did: how many files went up, came down, went into a bin or trash, and which files it left as they are and why. A program provides what `drive.Drive` needs. It waits for the network, so it runs in a background task. `told` gets one message for each file that is moved, and `halt` ends the run between two files.
 

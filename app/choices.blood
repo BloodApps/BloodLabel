@@ -126,6 +126,7 @@ priv fn folder_step(mut v: ui.View<Msg>, s: App, wide: f32) {
         v.stack("card", ui.Box { w: .Fixed(wide) }) { mut v =>
             step(mut v, s, 1, true, s.say(.PickFolder), wide, width) { mut v =>
                 let _ = write_lines(mut v, "line", line, l.font(.Small, line), l.p.quiet, width, 4)
+                drive_offer(mut v, s, width)
             }
             beside(mut v, s, wide) { mut v => button(mut v, s, .ChangeFolder, "change", change, false) }
         }

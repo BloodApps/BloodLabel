@@ -587,3 +587,34 @@ test "a keyring that cannot be reached at Disconnect still holds the sign-in" {
         }
     }
 }
+
+test "a sign-in at the first start syncs nothing, as there is no folder yet" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("app-drive")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let client = dir.join("google-client.json")?
+            std.sys.write_text(client, drive_fake.client_file())?
+            provide { drive.Drive.Live(drive.Site.local(drive_fake.Fake.port(), [client])) } {
+                let jobs: std.sync.Channel<DriveJob> = std.sync.Channel.unbounded()
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                defer std.sync.Channel.release(move answers)
+                scope {
+                    let worker = fork { drive_work(jobs, answers) }
+                    let _ = jobs.try_send(.Look)
+                    let _ = jobs.try_send(.Connect { folder: "", number: 1 })
+                    assert ending(answers) is .Some(.SignInEnded { access: _, problem: .None, number: _ })
+                    let _ = jobs.try_send(.Quit)
+                    std.tasks.Task.join_ok(move worker)
+                    // Nothing was compared or sent.
+                    while answers.try_recv() is .Ok(a) {
+                        assert a is .Drive { answer: .State { access: _, step: _ } }
+                    }
+                }
+            }
+        }
+    }
+}
