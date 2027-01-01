@@ -6,6 +6,8 @@ namespace app
 
 /// Height of a player bar. BloodTheme's `controls.music_player` is this high.
 pub const PLAYER_HIGH: f32 = 72.0
+/// The widest the player gets, however wide the window is.
+pub const PLAYER_WIDE: f32 = 960.0
 /// Width of the side bar.
 pub const SIDE_WIDE: f32 = 280.0
 /// Height of the top bar, which replaces the side bar in a narrow window.
