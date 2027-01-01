@@ -212,6 +212,8 @@ pub enum Msg {
     BandMenu { action: controls.ChoiceAction },
     /// Never sent. It says which part of the picture is which, see `mark`.
     Here { part: Seen },
+    /// A press or a drag on the window bar.
+    Window { action: controls.WindowAction },
 }
 
 /// A part that is on the screen, with its name in `ui`.
@@ -245,6 +247,14 @@ pub struct App {
     /// How high a strip at the top of the window is that a camera covers. Only a phone has one.
     /// `size` is what is left below it.
     pub top_inset: f32 = 0.0
+    /// The app draws its own window bar, because the window has no frame of the system.
+    pub own_frame: bool = false
+    /// The buttons of the window are the system's, at the top left, as on macOS.
+    pub system_buttons: bool = false
+    /// The window fills the screen, so its middle button restores it.
+    pub maximized: bool = false
+    /// What the window loop still has to do with the window.
+    pub frame_orders: Vec<controls.WindowAction> = []
 
     /// The folder of the label, and the home folder, to shorten it.
     pub folder: str
@@ -1319,6 +1329,7 @@ priv fn App.act(mut s: App, spot: Spot) {
 /// Answers one message.
 pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
+        .Window { action } => s.window_action(action),
         .Press { spot } => s.act(spot),
         .Step { back } => { s.by_key = true; s.go_to(s.next_stop(back)) }
         .Zones { back } => if s.dialog is .None && !s.menu && !s.tongues { s.by_key = true; s.go_to(s.next_zone(back)) },
