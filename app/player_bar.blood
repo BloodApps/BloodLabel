@@ -55,6 +55,8 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
                 .Title => .Press { spot: .NowTitle },
                 .Subtitle => .Press { spot: .NowArtist },
                 .Fold => .Press { spot: .PlayerFold },
+                // The player takes no marks, so none arrive.
+                .Mark { action: _ } => .Press { spot: .Nothing },
             }
         }
         let scope = v.scope_id()
