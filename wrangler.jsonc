@@ -1,0 +1,9 @@
+// The website at bloodlabel.bloodapps.org: plain files that `sh site/build.sh _site` puts together.
+{
+  "$schema": "https://unpkg.com/wrangler/config-schema.json",
+  "name": "bloodlabel",
+  "compatibility_date": "2026-12-17",
+  "assets": { "directory": "./_site", "not_found_handling": "404-page" },
+  "previews": {},
+  "routes": [{ "pattern": "bloodlabel.bloodapps.org", "custom_domain": true }]
+}

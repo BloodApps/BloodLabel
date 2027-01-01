@@ -38,3 +38,6 @@ token*.json
 
 # The fonts of the pinned BloodTheme, copied here by ui.sh
 /app/fonts/
+
+# The built website, see site/build.sh
+/_site/
