@@ -1,0 +1,96 @@
+/// "Write the lyrics" on the words and sound of a song.
+namespace app
+
+/// Asks the writer of the settings for the lyrics, and a title and a style where there are none.
+/// A model on this computer is asked at once. Claude costs money, so the button only says so:
+/// `confirm_lyrics` sends it, which is another button. A second press of this one takes the
+/// question back, and while the writer works it stops the writer.
+pub fn App.write_lyrics(mut s: App) {
+    let .Some(m) = s.making_ix() else { return }
+    if s.makings[m].saving { return }
+    if s.makings[m].asked != 0 {
+        let asked = s.makings[m].asked
+        s.makings[m].asked = 0
+        s.forget_writing(asked)
+    } else if s.settings.writer == "claude" {
+        s.makings[m].sure = !s.makings[m].sure
+    } else if s.settings.writer == "local" {
+        s.ask_for_song(m, .Local { address: s.settings.local_address.clone(), model: "" })
+    } else {
+        let _ = s.notify(.Warn, s.say(.SuggestNoWriter))
+    }
+}
+
+/// The yes to the question about the money.
+pub fn App.confirm_lyrics(mut s: App) {
+    let .Some(m) = s.making_ix() else { return }
+    if s.makings[m].saving || s.makings[m].asked != 0 || !s.makings[m].sure || s.settings.writer != "claude" { return }
+    s.makings[m].sure = false
+    s.ask_for_song(m, .Claude { model: "" })
+    // The button of the yes is gone now.
+    s.go_to(.MakingWrite)
+}
+
+/// A form that asked as `number` does not want the answer any more. The task is only stopped when no
+/// other form waits, since it drops everything up to a number.
+pub fn App.forget_writing(mut s: App, number: u64) {
+    if number != 0 && !s.makings.any(|m| m.asked != 0) { s.song_dropped = s.song_asks }
+}
+
+priv fn App.ask_for_song(mut s: App, m: u64, move way: writer.Way) {
+    let .Some(b) = s.nav_band() else { return }
+    let band = s.bands[b]
+    s.song_asks += 1
+    s.makings[m].asked = s.song_asks
+    s.makings[m].asked_lyrics = s.makings[m].lyrics.text().to_owned()
+    let form = s.makings[m].sketch()
+    let idea = if form.mood is .Some(mood) { "${form.idea}\nMood: ${mood_word(mood)}" } else { form.idea.clone() }
+    let members: Vec<writer.Member> = []
+    let voice = band.voice.clone()
+    for one in band.members {
+        members.push(writer.Member { name: one.name.clone(), role: one.role.clone() })
+        // The voice of whoever sings counts before that of the band.
+        if one.name == form.singer && !one.voice.is_empty() { voice = one.voice.clone() }
+    }
+    let artist = writer.ArtistIdea {
+        name: band.name.clone()
+        band: !band.solo
+        bio: band.about.clone()
+        members
+        style: if form.style.is_empty() { band.main_style.clone() } else { form.style.clone() }
+        voice
+        writing_rules: band.writing_rules.clone()
+    }
+    s.song_jobs.push(.Song { number: s.song_asks, way, ask: .Song { idea, artist, language: "" } })
+}
+
+// The mood as the writer reads it.
+priv fn mood_word(mood: Mood) -> str {
+    match mood { .Dreamy => "dreamy", .Uplifting => "uplifting", .Dark => "dark", .Calm => "calm", .Wild => "wild" }
+}
+
+/// Takes what the writer wrote into the form that asked, where Undo brings back what stood there.
+/// Lyrics that were typed while waiting stay, with the suggestion below them. A title or a style
+/// that the user has is not changed. An answer for a form that is gone is dropped.
+pub fn App.song_written(mut s: App, number: u64, written: Result<writer.Done, NoStyle>) {
+    let found: Option<u64> = .None
+    for i in 0..s.makings.len() { if s.makings[i].asked == number { found = .Some(i) } }
+    let .Some(m) = found else { return }
+    s.makings[m].asked = 0
+    match written {
+        .Ok(done) => {
+            let .Song(song) = done.output else { let _ = s.notify(.Bad, s.say(.WriteFailed)); return }
+            let now = s.makings[m].lyrics.text().to_owned()
+            let whole = if now == s.makings[m].asked_lyrics || now.trim().is_empty() { song.lyrics.clone() } else { "$now\n\n${song.lyrics}" }
+            let _ = s.makings[m].lyrics.edit(.SelectAll)
+            let _ = s.makings[m].lyrics.edit(.Put { text: whole })
+            if s.makings[m].title.value.trim().is_empty() { s.makings[m].title.set(song.title.clone()) }
+            if s.makings[m].style.text().trim().is_empty() { let _ = s.makings[m].style.edit(.Put { text: song.style.clone() }) }
+            if !done.problems.is_empty() { let _ = s.notify(.Warn, s.say(.WriteBrokeRule)) }
+        }
+        .Err(why) => {
+            let words: Text = match why { .Key => .SuggestNoKey, .Offline => .SuggestOffline, .Failed => .WriteFailed }
+            let _ = s.notify(.Bad, s.say(words))
+        }
+    }
+}

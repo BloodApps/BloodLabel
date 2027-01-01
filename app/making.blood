@@ -85,6 +85,14 @@ pub struct Making {
     pub saving: bool = false
     pub idea_missing: bool = false
     pub then: After = .Stay
+    /// The number of the song that the writer is asked for, 0 for none.
+    pub asked: u64 = 0
+    /// What the lyrics held when it was asked.
+    pub asked_lyrics: str = ""
+    /// The question about the money for Claude is shown.
+    pub sure: bool = false
+    /// The form as the running save sends it. What the writer adds meanwhile is not saved yet.
+    pub sent: Sketch = Sketch {}
 }
 
 /// What the form holds now.
@@ -285,6 +293,7 @@ priv fn App.save_making(mut s: App, m: u64, then: After) {
     // Nothing to write.
     if s.makings[m].disk is .Some(_) && !s.makings[m].is_touched() { s.go_on(m); return }
     s.makings[m].saving = true
+    s.makings[m].sent = after.clone()
     let band = s.makings[m].band.clone()
     let vocals: Option<library.Vocals> = .None
     for b in s.bands {
@@ -306,7 +315,10 @@ priv fn App.go_on(mut s: App, m: u64) {
         .Idea => { s.makings[m].words = false; if shown { s.turn_to_top(); s.go_to(if s.is_phone() { .MakingCancel } else { .MakingIdea }) } }
         .Leave => {
             let title = s.song_title(s.makings[m].title.value)
-            if shown { s.leave_making() } else { let _: Option<Making> = try s.makings.remove(m) }
+            // The form waits for the writer, or holds text of it that is not saved yet.
+            if s.makings[m].asked != 0 || s.makings[m].is_touched() {
+                if shown { s.show_band_of_making() }
+            } else if shown { s.leave_making() } else { let _: Option<Making> = try s.makings.remove(m) }
             let _ = s.notify(.Ok, s.language.fill(.DraftSavedNote, "title", title))
         }
     }
@@ -322,7 +334,7 @@ pub fn App.draft_saved(mut s: App, was: str, song: str, sketch: Sketch, move ban
     s.makings[m].song = song.clone()
     s.makings[m].disk = .Some(sketch.clone())
     // The fields keep what they hold, spaces at the ends and all.
-    s.makings[m].start = s.makings[m].sketch()
+    s.makings[m].start = s.makings[m].sent.clone()
     if shown { s.page = .Making { band: folder.clone(), song: song.clone() } }
     s.go_on(m)
     // The window waits for all forms.
@@ -347,9 +359,17 @@ pub fn App.draft_not_saved(mut s: App, band: str, was: str, made: Option<str>) {
 
 // Drops the form of the open page and shows its band.
 priv fn App.leave_making(mut s: App) {
+    if s.making_ix() is .Some(m) {
+        let asked = s.makings[m].asked
+        let _: Option<Making> = try s.makings.remove(m)
+        s.forget_writing(asked)
+    }
+    s.show_band_of_making()
+}
+
+priv fn App.show_band_of_making(mut s: App) {
     let .Making { band, song: _ } = s.page else { return }
     let band = band.clone()
-    if s.making_ix() is .Some(m) { let _: Option<Making> = try s.makings.remove(m) }
     s.show(.Band { folder: band })
     s.turn_to_top()
     s.go_to(.MakeMusic)

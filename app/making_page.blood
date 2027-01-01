@@ -165,6 +165,25 @@ priv fn words_left(mut v: ui.View<Msg>, s: App, form: Making, wide: f32) {
     v.col("lyrics", ui.Box { gap: u }) { mut v =>
         part_label(mut v, s, .LyricsLabel)
         tall_field(mut v, s, .MakingLyrics, form.lyrics, .LyricsHint, .LyricsLabel, if s.is_phone() { 8 } else { 12 })
+        if form.writes == .Writer { write_row(mut v, s, form, wide) }
+    }
+}
+
+// The button that asks the writer, with what it costs and the yes to that below it.
+priv fn write_row(mut v: ui.View<Msg>, s: App, form: Making, wide: f32) {
+    let l = s.look
+    let u = l.d.space.s.to_f32()
+    let waiting = form.asked != 0
+    if waiting { write(mut v, s, "waiting", s.say(.WriteWaiting), .Small, l.p.quiet); v.describe_live_polite() }
+    if form.sure {
+        let _ = write_lines(mut v, "cost", s.say(.WriteCost), l.font(.Small, ""), l.p.quiet, wide, 3)
+        v.describe_live_polite()
+    }
+    let text = if waiting || form.sure { s.say(.Cancel) } else if form.lyrics.text().trim().is_empty() { s.say(.WriteLyrics) } else { s.say(.WriteAgain) }
+    let yes = s.say(.SuggestSure)
+    v.row("write", ui.Box { gap: u }) { mut v =>
+        button(mut v, s, .MakingWrite, "write", text, false)
+        if form.sure { button(mut v, s, .MakingWriteYes, "yes", yes, false) }
     }
 }
 

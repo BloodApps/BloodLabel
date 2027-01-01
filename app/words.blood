@@ -643,6 +643,12 @@ pub enum Text {
     DraftSavedNote,
     DraftNotSaved,
     DraftNotOpened,
+    WriteLyrics,
+    WriteAgain,
+    WriteCost,
+    WriteWaiting,
+    WriteFailed,
+    WriteBrokeRule,
 }
 
 /// The text as it reads on a phone, where the usual one speaks of a computer. Else `t` itself.
@@ -832,6 +838,12 @@ pub fn Text.both(t: Text) -> (str, str) {
         .DraftSavedNote => ("{title} is saved as a draft.", "{title} ist als Entwurf gespeichert."),
         .DraftNotSaved => ("The draft could not be saved.", "Der Entwurf konnte nicht gespeichert werden."),
         .DraftNotOpened => ("The draft could not be opened.", "Der Entwurf konnte nicht geöffnet werden."),
+        .WriteLyrics => ("Write the lyrics", "Songtext schreiben lassen"),
+        .WriteAgain => ("Write again", "Neu schreiben lassen"),
+        .WriteCost => ("Sends the idea and what is known about the band to Claude. Costs money, at most two requests.", "Schickt die Idee und die Angaben zur Band an Claude. Kostet Geld, höchstens zwei Anfragen."),
+        .WriteWaiting => ("The lyrics are being written. This can take a while.", "Der Songtext wird geschrieben. Das kann etwas dauern."),
+        .WriteFailed => ("No lyrics could be written. Try again.", "Es konnte kein Songtext geschrieben werden. Versuch es nochmal."),
+        .WriteBrokeRule => ("The text breaks a rule. Check it before you make the song.", "Der Text verletzt eine Regel. Prüf ihn, bevor du den Song erzeugst."),
         .CoverNotSaved => ("The cover could not be saved.", "Das Cover konnte nicht gespeichert werden."),
         .LogoNoDialog => ("This system offers no file dialog to choose a picture.", "Dieses System bietet keinen Dateidialog, um ein Bild zu wählen."),
         .SuggestCost => ("Sends name, genre and words to Claude. Costs money, at most two requests.", "Schickt Name, Genre und Text an Claude. Kostet Geld, höchstens zwei Anfragen."),

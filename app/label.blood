@@ -175,6 +175,8 @@ pub enum Answer {
     KeyForgotten { failed: Option<secrets.Error> },
     /// The writer suggested a main style, or says why not. `number` is the one of the `StyleJob`.
     StyleSuggested { number: u64, style: Result<str, NoStyle> },
+    /// The writer wrote a song, or says why not, see songwriting.blood.
+    SongWritten { number: u64, written: Result<writer.Done, NoStyle> },
     /// What Suno said about the links of the dialog. `number` is the one of the `SunoJob`.
     LookedUp { number: u64, found: Result<Found, LinkProblem> },
     /// The links were written, see `App.links_added`.

@@ -204,3 +204,102 @@ test "a draft that was changed outside the app is not written over" {
         assert only_song()?.value.idea == "Somebody else's idea" && only_song()?.value.title == ""
     }
 }
+
+// A form on the words and sound of a song whose lyrics the writer is to write.
+priv fn for_writer(writer_name: str) -> App needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, library.Error } {
+    let s = with_idea()?
+    s.settings.writer = writer_name.clone()
+    s
+}
+
+priv fn written(number: u64, title: str, lyrics: str) -> Answer {
+    .SongWritten { number, written: .Ok(writer.Done { output: .Song(writer.SongIdea { title: title.clone(), style: "slow folk, fiddle", lyrics: lyrics.clone() }), problems: [], model: "" }) }
+}
+
+test "Claude writes lyrics only after the second button" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = for_writer("claude")?
+        say(mut s, .Press { spot: .MakingWrite })
+        assert s.makings[0].sure && s.song_jobs.is_empty()
+        // The same button takes the question back.
+        say(mut s, .Press { spot: .MakingWrite })
+        assert !s.makings[0].sure && s.song_jobs.is_empty()
+        say(mut s, .Press { spot: .MakingWriteYes })
+        assert s.song_jobs.is_empty()
+        say(mut s, .Press { spot: .MakingWrite })
+        let d = shown_page(mut s)
+        d.click(mut s, .MakingWriteYes)
+        assert s.song_jobs.len() == 1 && s.makings[0].asked == 1 && s.focus == .MakingWrite
+        let .Song { number, way, ask } = s.song_jobs[0] else { assert false; return }
+        assert number == 1 && way == .Claude { model: "" }
+        let .Song { idea, artist, language: _ } = ask else { assert false; return }
+        assert idea == "The last ferry" && artist.name == "Copper Lanterns" && artist.style == "slow folk pop"
+        s.answer(written(1, "Last Ferry", "[Verse 1]\nOne by one"))
+        assert s.makings[0].asked == 0 && s.makings[0].title.value == "Last Ferry"
+        assert s.makings[0].lyrics.text() == "[Verse 1]\nOne by one"
+        // The style of the band stays.
+        assert s.makings[0].style.text() == "slow folk pop"
+    }
+}
+
+test "a local model writes at once, and what was typed meanwhile stays" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = for_writer("local")?
+        say(mut s, .Press { spot: .MakingWrite })
+        assert s.song_jobs.len() == 1 && s.makings[0].asked == 1
+        say(mut s, .Edit { field: .MakingLyrics, edit: .Put { text: "My line" } })
+        s.makings[0].title.set("Mine")
+        s.answer(written(1, "Last Ferry", "Theirs"))
+        assert s.makings[0].lyrics.text() == "My line\n\nTheirs" && s.makings[0].title.value == "Mine"
+        say(mut s, .Press { spot: .MakingWrite })
+        s.answer(.SongWritten { number: 2, written: .Err(.Offline) })
+        assert s.makings[0].asked == 0 && s.notes.any(|n| n.text == "The writer did not answer. Try again.")
+    }
+}
+
+test "lyrics that are not waited for any more are dropped" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = for_writer("local")?
+        say(mut s, .Press { spot: .MakingWrite })
+        // The button stops the writer.
+        say(mut s, .Press { spot: .MakingWrite })
+        assert s.makings[0].asked == 0 && s.song_dropped == 1
+        s.answer(written(1, "Late", "Late"))
+        assert s.makings[0].lyrics.text() == ""
+        // "Save draft" while it writes keeps the form, so the lyrics still arrive in it.
+        say(mut s, .Press { spot: .MakingWrite })
+        say(mut s, .Press { spot: .MakingSave })
+        disk_work(mut s)
+        assert s.page is .Band { folder: _ } && s.makings.len() == 1 && s.song_dropped == 1
+        s.answer(written(2, "Last Ferry", "One by one"))
+        assert s.makings[0].lyrics.text() == "One by one" && s.makings[0].is_touched()
+        assert !s.may_close()
+        disk_work(mut s)
+        assert s.gone && only_lyrics()? == "One by one"
+    }
+}
+
+test "lyrics that arrive while the draft is saved are not lost" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = for_writer("local")?
+        say(mut s, .Press { spot: .MakingWrite })
+        say(mut s, .Press { spot: .MakingSave })
+        s.answer(written(1, "Last Ferry", "One by one"))
+        disk_work(mut s)
+        assert s.page is .Band { folder: _ } && s.makings.len() == 1 && s.makings[0].is_touched()
+        assert !s.may_close()
+        disk_work(mut s)
+        assert s.gone && only_lyrics()? == "One by one"
+    }
+}
+
+test "nobody writes lyrics without a writer, and no button for the user's own" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = for_writer("me")?
+        say(mut s, .Press { spot: .MakingWrite })
+        assert s.song_jobs.is_empty() && s.notes.any(|n| n.text == "Choose Claude or a local model in Settings first.")
+        s.makings[0].writes = .Me
+        let _d = shown_page(mut s)
+        assert s.id_of(.MakingWrite) is .None
+    }
+}
