@@ -1,0 +1,7 @@
+Package {
+    name: "visuals"
+    // `.Random` makes the ids of orders. The providers that reach a network come with their own
+    // packages.
+    caps: [.Random]
+    deps: []
+}

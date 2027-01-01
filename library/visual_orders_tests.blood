@@ -1,0 +1,64 @@
+namespace library
+
+/// A new library with one song.
+priv fn ordering_song() -> Entry<Song> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lib = Library.create("/l")?
+    lib.create_song(lib.create_artist(Artist { name: "A" })?, Song { title: "S" })?
+}
+
+test "orders for images and videos are kept, changed and removed" {
+    provide { std.sys.MemFs } {
+        let song = ordering_song()?
+        let lib = Library.open("/l")?
+        assert lib.visual_orders(song)?.is_empty()
+        lib.keep_visual_order(song, "b", .None, "second")?
+        lib.keep_visual_order(song, "a", .None, "first")?
+        assert std.sys.Fs.read_text("/l/A/songs/S/visual-orders/a.json")? == "first"
+        lib.keep_visual_order(song, "a", .Some("first"), "first, sent")?
+        assert lib.visual_orders(song)? == [SavedOrder { id: "a", text: "first, sent" }, SavedOrder { id: "b", text: "second" }]
+        lib.remove_visual_order(song, "a")?
+        lib.remove_visual_order(song, "a")?
+        assert lib.visual_orders(song)? == [SavedOrder { id: "b", text: "second" }]
+    }
+}
+
+test "an order is never written over" {
+    provide { std.sys.MemFs } {
+        let song = ordering_song()?
+        let lib = Library.open("/l")?
+        lib.keep_visual_order(song, "a", .None, "mine")?
+        // The same id as new, and a change of what another app has changed since.
+        assert try { lib.keep_visual_order(song, "a", .None, "other")?; false } catch { Error.ChangedOnDisk { .. } => true, _ => ? }
+        assert try { lib.keep_visual_order(song, "a", .Some("older"), "other")?; false } catch { Error.ChangedOnDisk { .. } => true, _ => ? }
+        assert lib.visual_orders(song)? == [SavedOrder { id: "a", text: "mine" }]
+        assert try { lib.keep_visual_order(song, "../a", .None, "x")?; false } catch { Error.BadVersionId => true, _ => ? }
+        assert try { lib.remove_visual_order(song, "../a")?; false } catch { Error.BadVersionId => true, _ => ? }
+    }
+}
+
+test "orders of an artist, and of a song that is gone" {
+    provide { std.sys.MemFs } {
+        let song = ordering_song()?
+        let lib = Library.open("/l")?
+        let artist = lib.artists()?.entries[0]
+        lib.keep_visual_order(artist, "logo", .None, "a logo")?
+        assert lib.visual_orders(artist)? == [SavedOrder { id: "logo", text: "a logo" }]
+        assert lib.visual_orders(song)?.is_empty()
+
+        let _ = lib.delete_song(song)?
+        assert try { lib.keep_visual_order(song, "a", .None, "x")?; false } catch { std.sys.IoError { kind, .. } => kind == std.sys.IoKind.NotFound, _ => ? }
+        assert !std.sys.Fs.exists("/l/A/songs/S")?
+    }
+}
+
+test "an order that cannot be read still counts" {
+    provide { std.sys.MemFs } {
+        let song = ordering_song()?
+        let lib = Library.open("/l")?
+        std.sys.Fs.make_dir_all("/l/A/songs/S/visual-orders")?
+        let broken: Vec<u8> = ['a', 0xff]
+        std.sys.Fs.write("/l/A/songs/S/visual-orders/a.json", broken)?
+        std.sys.Fs.make_dir_all("/l/A/songs/S/visual-orders/b.json")?
+        assert lib.visual_orders(song)? == [SavedOrder { id: "a", text: "" }, SavedOrder { id: "b", text: "" }]
+    }
+}
