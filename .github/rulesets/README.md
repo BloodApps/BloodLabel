@@ -11,7 +11,7 @@ Open **Settings > Rules > Rulesets > New ruleset > Import a ruleset** and choose
 ## What it enforces
 
 - Changes reach `main` only through a pull request, merged by squash. The pull request title should become the commit message. For that, choose **Default to pull request title** for squash merges under **Settings > General > Pull Requests**.
-- The check `check (ubuntu-24.04)` and the check for private data must pass.
+- The check `blood / blood (ubuntu-24.04)` and the check for private data must pass.
 - Review conversations must be resolved. No approval is required, so a sole maintainer can merge.
 - `main` cannot be force pushed or deleted.
 
