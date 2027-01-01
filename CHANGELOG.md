@@ -8,6 +8,7 @@
 
 ### Changed
 
+- BloodTheme 0.2.0: cards cast a shadow and fade in, their buttons are pills, and a highlight glides through menus.
 - The player bar is BloodTheme's music player. Play, pause, seeking, the states and the languages work as before.
 - The calmer look of the new BloodTheme: nearly neutral surfaces, smaller text, buttons and corners, and the font Inter in all themes but X-ray.
 
