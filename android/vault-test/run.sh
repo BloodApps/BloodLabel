@@ -9,6 +9,8 @@ app=org.bloodapps.bloodlabel.vaulttest
 out="$PWD/build/android-vault"
 # Every secret of the probe starts like this. The values are invented.
 secret=fake-vault-secret
+# The name of the key of the probe's first account, as secrets/phone/vault.c makes it.
+alias=bloodlabel.secrets.$(printf %s fake-vault-account | sha256sum | cut -d' ' -f1)
 
 [ -f "$out/test.apk" ] || { echo "$out/test.apk is missing: run android/vault-test/build.sh first" >&2; exit 1; }
 [ "$(timeout 30 adb get-state 2>/dev/null)" = device ] ||
@@ -31,13 +33,15 @@ fail() { echo "$*" >&2; exit 1; }
 in_app() { timeout 60 adb shell "run-as $app sh -c '$1'" | tr -d '\r'; }
 
 # Starts the app anew for one step and compares its answers. `logcat -c` does not always empty the
-# log of the emulator, so a mark goes into it before the app starts: only what follows counts.
+# log of the emulator, so a mark goes into it before the app starts: only what follows counts. A
+# third argument is the key that the step `spoiled` changes.
+run="$$-$(date +%s)"
 runs=0
 step() {
   runs=$((runs + 1))
-  local mark="run-$runs-$1"
+  mark="run-$run-$runs-$1"
   timeout 30 adb shell am force-stop "$app"
-  in_app "mkdir -p files && echo $1 >files/step"
+  in_app "mkdir -p files && echo $1 >files/step && echo ${3:-} >>files/step && echo $mark >files/mark"
   timeout 30 adb shell log -t blvault "$mark"
   timeout 60 adb shell am start -n "$app/android.app.NativeActivity"
   SECONDS=0
@@ -63,7 +67,8 @@ check_files() {
   [ "$(wc -l <<<"$names")" = 2 ] && [ "$(grep -cE '^[0-9a-f]{64}\.sealed$' <<<"$names")" = 2 ] ||
     fail "$(printf 'Expected two sealed files, got:\n%s' "$names")"
   timeout 60 adb exec-out "run-as $app sh -c 'find . -type f -exec cat {} +'" >"$out/files.bin"
-  [ -s "$out/files.bin" ] || fail "The files of the app could not be read"
+  # The mark of the last step lies in a file, so an error text in place of the files does not pass.
+  grep -aq "$mark" "$out/files.bin" || fail "The files of the app could not be read"
   ! grep -aq "$secret" "$out/files.bin" || fail "A file of the app holds a secret as it is"
 }
 
@@ -106,6 +111,13 @@ other=none
 keep=kept
 other_keep=kept
 find_again=same'
+check_files
+
+# A key that Android refuses to encrypt with: the next save replaces it.
+step spoiled 'spoiled=yes
+find=none
+keep=kept
+find_again=same' "$alias"
 check_files
 
 step drop 'lose_key=done

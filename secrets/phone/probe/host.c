@@ -26,6 +26,67 @@ static void say(const char *line) {
     __android_log_print(ANDROID_LOG_INFO, "blvault", "%s", line);
 }
 
+// Puts a key under `alias` that can only decrypt (purpose 2), in place of the one that is there. It
+// stands for a key that Android refuses to use, for example a damaged one: `Cipher.init` throws
+// InvalidKeyException for it, and the next save must replace it.
+static int spoil(JNIEnv *env, const char *alias) {
+// JNI must not be used further while an exception is pending.
+#define OK(x)                                  \
+    if ((*env)->ExceptionCheck(env) || !(x)) { \
+        (*env)->ExceptionClear(env);           \
+        return 0;                              \
+    }
+#define BUILDER "android/security/keystore/KeyGenParameterSpec$Builder"
+#define SET "([Ljava/lang/String;)L" BUILDER ";"
+    jclass builders = (*env)->FindClass(env, BUILDER);
+    OK(builders)
+    jclass strings = (*env)->FindClass(env, "java/lang/String");
+    OK(strings)
+    jclass generators = (*env)->FindClass(env, "javax/crypto/KeyGenerator");
+    OK(generators)
+    jmethodID init = (*env)->GetMethodID(env, builders, "<init>", "(Ljava/lang/String;I)V");
+    OK(init)
+    jmethodID modes = (*env)->GetMethodID(env, builders, "setBlockModes", SET);
+    OK(modes)
+    jmethodID paddings = (*env)->GetMethodID(env, builders, "setEncryptionPaddings", SET);
+    OK(paddings)
+    jmethodID build = (*env)->GetMethodID(env, builders, "build", "()Landroid/security/keystore/KeyGenParameterSpec;");
+    OK(build)
+    jmethodID get = (*env)->GetStaticMethodID(env, generators, "getInstance",
+                                              "(Ljava/lang/String;Ljava/lang/String;)Ljavax/crypto/KeyGenerator;");
+    OK(get)
+    jmethodID use = (*env)->GetMethodID(env, generators, "init", "(Ljava/security/spec/AlgorithmParameterSpec;)V");
+    OK(use)
+    jmethodID generate = (*env)->GetMethodID(env, generators, "generateKey", "()Ljavax/crypto/SecretKey;");
+    OK(generate)
+    jstring name = (*env)->NewStringUTF(env, alias);
+    OK(name)
+    jobject builder = (*env)->NewObject(env, builders, init, name, (jint)2);
+    OK(builder)
+    jobjectArray gcm = (*env)->NewObjectArray(env, 1, strings, (*env)->NewStringUTF(env, "GCM"));
+    OK(gcm)
+    (*env)->CallObjectMethod(env, builder, modes, gcm);
+    OK(1)
+    jobjectArray none = (*env)->NewObjectArray(env, 1, strings, (*env)->NewStringUTF(env, "NoPadding"));
+    OK(none)
+    (*env)->CallObjectMethod(env, builder, paddings, none);
+    OK(1)
+    jobject spec = (*env)->CallObjectMethod(env, builder, build);
+    OK(spec)
+    jstring aes = (*env)->NewStringUTF(env, "AES");
+    OK(aes)
+    jstring keystore = (*env)->NewStringUTF(env, "AndroidKeyStore");
+    OK(keystore)
+    jobject generator = (*env)->CallStaticObjectMethod(env, generators, get, aes, keystore);
+    OK(generator)
+    (*env)->CallVoidMethod(env, generator, use, spec);
+    OK(1)
+    jobject key = (*env)->CallObjectMethod(env, generator, generate);
+    OK(key)
+    return 1;
+#undef OK
+}
+
 static void *ask(void *argument) {
     ANativeActivity *activity = argument;
     JavaVM *vm = activity->vm;
@@ -64,8 +125,13 @@ void ANativeActivity_onCreate(ANativeActivity *activity, void *saved, size_t sav
     snprintf(path, sizeof path, "%s/step", activity->internalDataPath);
     FILE *file = fopen(path, "r");
     if (!file || !fgets(step, sizeof step, file)) say("trap=no step");
+    // For the step `spoiled`, the second line names the key to spoil.
+    char alias[128] = "";
+    if (file && !fgets(alias, sizeof alias, file)) alias[0] = 0;
     if (file) fclose(file);
     step[strcspn(step, "\r\n")] = 0;
+    alias[strcspn(alias, "\r\n")] = 0;
+    if (!strcmp(step, "spoiled")) say(spoil(activity->env, alias) ? "spoiled=yes" : "spoiled=no");
 
     pthread_attr_t attributes;
     pthread_t thread;

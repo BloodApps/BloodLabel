@@ -266,8 +266,10 @@ static int64_t seal(JNIEnv *env, const uint8_t *account, size_t account_len, con
     jobject cipher = new_cipher(env);
     if (!cipher) return FAILED;
 
-    // A key that can no longer be used is replaced: what it sealed is lost anyway, and the caller
-    // is about to save a new secret.
+    // A key that the Keystore refuses is replaced, or no new secret could ever be saved: a damaged
+    // one, for example, makes `init` throw a plain InvalidKeyException. Android throws these for
+    // passing troubles, too, so a key that still works may be replaced. What it sealed is then
+    // lost, also when the rest of this save fails.
     int replace = 0;
     jobject key = key_of(env, store, alias);
     jthrowable thrown = take(env);
@@ -276,7 +278,12 @@ static int64_t seal(JNIEnv *env, const uint8_t *account, size_t account_len, con
         replace = 1;
     }
     if (key && !run(env, cipher, CIPHER, "init", "(ILjava/security/Key;)V", (jint)ENCRYPT_MODE, key)) {
-        if (!is_a(env, take(env), "android/security/keystore/KeyPermanentlyInvalidatedException")) return FAILED;
+        thrown = take(env);
+        // The second is a kind of the first, and says that the user has to unlock, not that the
+        // key is bad.
+        if (!is_a(env, thrown, "java/security/InvalidKeyException") ||
+            is_a(env, thrown, "android/security/keystore/UserNotAuthenticatedException"))
+            return FAILED;
         replace = 1;
         key = NULL;
     }
