@@ -177,6 +177,7 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
     if s.song_menu is .Some(at) { if s.id_of(.ReleaseAdd) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != at { s.song_menu = .Some(r); changed = true } } } }
     if s.adding is .Some(a) && a.band_menu is .Some(ix) { if s.id_of(.SongBand { ix }) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != a.band_at { if s.set_band_at(r) { changed = true } } } } }
     if s.id_of(.LanguageMenu) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != s.anchor { s.anchor = r; changed = true } } }
+    if s.place_parts(mut w) { changed = true }
     let text = s.tip_of(over)
     if !text.is_empty() { if s.id_of(over) is .Some(id) { if w.rect_of(id) is .Some(r) {
         // The two lines of the player lie one above the other, so their tooltip goes above both.
@@ -189,6 +190,29 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
     if tip != s.tip { s.tip = move tip; changed = true }
     let at = Scrolls { page: s.scrolled(w, .PageScroll), side: s.scrolled(w, .SideScroll), menu: s.scrolled(w, .MenuScroll), dialog: s.scrolled(w, .DialogScroll) }
     if at != s.scrolls { s.scrolls = at; changed = true }
+    changed
+}
+
+// Keeps the window of suggestions at the caret of the lyrics, and its marked part in view. Says
+// whether something changed.
+priv fn App.place_parts(mut s: App, mut w: ui.Scene<Msg>) -> bool {
+    let at = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    if s.parts_shown() { if s.making_ix() is .Some(m) { if s.id_of(.MakingLyrics) is .Some(id) { if w.rect_of(id) is .Some(r) {
+        at = s.below_top(caret_place(s, s.makings[m].lyrics, r, s.lyrics_rows()))
+    } } } }
+    let changed = at != s.tags_at
+    s.tags_at = at
+    if s.tags_reveal && at.h > 0.0 {
+        if s.id_of(.LyricsParts) is .Some(list) { if s.id_of(.LyricsPart { ix: s.marked_part() }) is .Some(part) {
+            if w.rect_of(list) is .Some(r) { if w.rect_of(part) is .Some(p) {
+                let above = p.y - r.y
+                let below = p.y + p.h - (r.y + r.h)
+                let by = if above < 0.0 { above } else if below > 0.0 { below } else { 0.0 }
+                if std.f32.abs(by) > 0.5 && scroll(mut w, list, by) { changed = true }
+                s.tags_reveal = false
+            } }
+        } }
+    }
     changed
 }
 

@@ -8,7 +8,7 @@ The first version that installs like any other program.
 
 - "Words and sound" has "Voice" to pick who sings and "More settings" for the Suno model, weirdness and style strength.
 - "Make 2 versions" in "Create music" asks Suno for the songs of a draft. The balance is shown and nothing is spent before the yes. The app waits for the versions in the background, also after a restart, and an order whose answer was lost can be checked without paying twice.
-- In the lyrics of "Create music", parts in square brackets such as "[Chorus]" stand out, and the next ones are offered below the field. Typing "[" and the first letters narrows them, and Enter takes the first.
+- In the lyrics of "Create music", parts in square brackets such as "[Chorus]" stand out. Typing "[" opens a window of suggestions at the caret, grouped into structure, vocals, instrumental and mood; typing narrows them, and Up, Down and Enter choose one.
 - "Create music" on the page of a band starts a song from an idea: what it is about, its mood, who sings and who writes the lyrics, then title, lyrics, style and what to stay away from. It is saved as a draft that can be opened again. "Write the lyrics" asks the writer of the settings for them; for Claude, which costs money, only a second button sends.
 - A song can have a cover: "Cover" below its versions takes a PNG or JPEG, and the list shows it on the button that plays the song.
 - Further artists of a song: "Featured artists" below the versions adds them by name, or from the bands of the label, and the list shows "feat." behind the band.

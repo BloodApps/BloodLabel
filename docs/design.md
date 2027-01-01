@@ -352,7 +352,7 @@ The song folder is made when the first page is left with an idea in it. From the
 
 Where the writer is to write the lyrics, "Write the lyrics" stands below their field ("Write again" once there is text). A model on this computer is asked at once. Claude costs money, so the button only says what is sent, and "Yes, ask Claude" sends it. While it writes, the same button reads "Cancel". The answer fills the lyrics, and a title or style that is still empty. What was typed while waiting stays, with the suggestion below it, and Undo brings back what stood there.
 
-Parts in square brackets, such as "[Verse 1]", stand out in the lyrics in `accent` on a light ground of it. Below the field up to five parts are offered, as quiet buttons: the next verse, "[Chorus]", "[Bridge]", "[Intro]" and "[Outro]". One goes on a line of its own where the caret is, with a blank line before it. While a "[" is typed, the buttons show the parts that fit what follows it, and Enter or a press takes one. The names stay English, because Suno reads them.
+Parts in square brackets, such as "[Verse 1]", stand out in the lyrics in `accent` on a light ground of it. A typed "[" opens BloodTheme's `controls.tag_menu` at the caret, with suggestions under the headings Structure, Vocals, Instrumental and Mood. What follows the bracket narrows them to the parts with a word that begins so. The field keeps the keyboard: Up and Down move the mark, Enter or a press takes a part, Escape closes the window until another "[". A part on a line of its own ends that line. The headings are translated; the names stay English, because Suno reads them.
 
 #### Making the songs
 

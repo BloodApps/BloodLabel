@@ -40,6 +40,7 @@ priv fn screen(mut v: ui.View<Msg>, s: App) {
         if s.open_filter is .Some(_) && s.dialog is .None { filter_layer(mut v, s) }
         if s.format_menu is .Some(_) && s.dialog is .None { format_layer(mut v, s) }
         if s.song_menu is .Some(_) && s.dialog is .None { song_layer(mut v, s) }
+        if s.parts_shown() { parts_layer(mut v, s) }
         if s.dialog is .Some(which) { dialog(mut v, s, which) }
         if s.dialog is .Some(.AddSongs) { band_layer(mut v, s) }
         if s.dialog is .Some(.SunoLink) { link_band_layer(mut v, s) }

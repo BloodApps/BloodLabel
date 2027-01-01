@@ -346,17 +346,27 @@ pub fn long_field(mut v: ui.View<Msg>, s: App, spot: Spot, a: Area, hint: Text, 
     tall_field(mut v, s, spot, a, hint, name, 3)
 }
 
+// How far the text of a long field with `rows` lines is moved up, so that the line with the caret
+// stays in view.
+priv fn lifted(a: Area, step: f32, rows: u64) -> f32 {
+    let below = (a.row() + 1).to_f32() * step - step * rows.to_f32()
+    if below > 0.0 { below } else { 0.0 }
+}
+
+/// Where the caret stands in a long field with `rows` lines that fills `field`.
+pub fn caret_place(s: App, a: Area, field: ui.Rect, rows: u64) -> ui.Rect {
+    let step = s.look.font(.Text, "").line_height
+    ui.Rect { x: field.x + 12.0 + a.caret_x(), y: field.y + 8.0 + step * a.row().to_f32() - lifted(a, step, rows), w: 1.0, h: step }
+}
+
 /// `long_field` with room for `rows` lines.
 pub fn tall_field(mut v: ui.View<Msg>, s: App, spot: Spot, a: Area, hint: Text, name: Text, rows: u64) {
     let l = s.look
     let font = l.font(.Text, "")
     let step = font.line_height
     let high = step * rows.to_f32() + 16.0
-    let view = high - 16.0
     let has_focus = s.focus == spot
-    // The line with the caret stays in view.
-    let below = (a.row() + 1).to_f32() * step - view
-    let up = if below > 0.0 { below } else { 0.0 }
+    let up = lifted(a, step, rows)
     let style = v.style(ui.Style { clip_children: true, ..field_style(s, spot, false) })
     v.stack("field", ui.Box { h: .Fixed(high) }) { mut v =>
         focus_ring(mut v, s, spot, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
