@@ -158,6 +158,34 @@ test "silent connections after the answer do not push it out" {
     }
 }
 
+test "finished callers ahead of the answer do not push it out" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        // After a freeze the queue can hold more than one look takes: connections that the other
+        // side closed again, and requests that are not the callback. Each is over at once.
+        let crowds: Vec<(u64, u64)> = [(9, 0), (20, 0), (0, 9), (0, 20)]
+        for (closed, stray) in crowds {
+            let l = callback_listener()?
+            defer std.sys.Net.close_quiet(move l)
+            let port = std.sys.Net.local_port(l)?
+            let open: Vec<std.os.Fd> = Vec.new_linear()
+            defer open.drain_with { move fd => std.sys.Net.close_quiet(move fd) }
+            for _ in 0..closed {
+                let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+                std.sys.Net.close_quiet(move fd)
+            }
+            for _ in 0..stray {
+                let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+                std.sys.Net.send(fd, "GET / HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n") ?? ()
+                open.push_linear(move fd)
+            }
+            let answer = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+            std.sys.Net.send(answer, "GET /callback?code=a&state=S HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n") ?? ()
+            open.push_linear(move answer)
+            assert waited(l, port, false, 0) == .Ok("a")
+        }
+    }
+}
+
 test "without an answer the time limit holds" {
     provide { std.sys.Net.Live, std.sys.Clock.Live } {
         let l = callback_listener()?

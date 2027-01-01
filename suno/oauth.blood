@@ -221,24 +221,33 @@ priv fn run_sign_in(site: Site, show: (str, bool) -> (), stopped: () -> bool) ->
 
 /// At least so many attempts, also when each of them takes long.
 priv const CODE_TRIES: u32 = 5
+// The most that one attempt and its pause count, in pauses.
+priv const CODE_STEP_PAUSES: u64 = 3
 
 /// Sends the code of a sign-in. A code works once, so the request is repeated only after `Offline`:
 /// then the server has certainly not seen it. That happens on a phone, which takes the network from
 /// an app in the background and gives it back a while after the user returns.
 priv fn exchange_code(site: Site, request: web.Request, stopped: () -> bool) -> web.Answer needs { web.Transport, std.sys.Clock } fails { Error } {
-    let start = std.sys.Clock.now()
+    let pause = site.code_pause_ms.to_u64() * 1000000
+    // The time spent so far. A phone can freeze the app between two looks at the clock; such a
+    // step counts only as long as a slow attempt, so that the sleep does not use up the time.
+    let spent: u64 = 0
+    let last = std.sys.Clock.now()
     let tries: u32 = 0
     loop {
         match try exchange(request, MAX_METADATA) {
             .Ok(answer) => return answer.clone(),
             .Err(e) => {
                 tries += 1
-                let over = std.sys.Clock.now() - start >= site.code_for_ms.to_u64() * 1000000
+                let now = std.sys.Clock.now()
+                spent += std.num.min(now - last, CODE_STEP_PAUSES * pause)
+                last = now
+                let over = spent >= site.code_for_ms.to_u64() * 1000000
                 if e != .Offline || (tries >= CODE_TRIES && over) { fail e.clone() }
             }
         }
         // In short pieces, so that cancelling does not have to wait.
-        let until = std.sys.Clock.now() + site.code_pause_ms.to_u64() * 1000000
+        let until = std.sys.Clock.now() + pause
         loop {
             if stopped() { fail .Stopped }
             let now = std.sys.Clock.now()

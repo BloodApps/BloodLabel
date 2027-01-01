@@ -259,6 +259,42 @@ priv layer Cut(times: u64, error: web.TransportError): web.Transport, Exchanges 
     fn tries() -> u64 { count.load(.SeqCst) }
 }
 
+/// Like a phone that freezes the app in the middle of the first attempt: it takes longer than all
+/// the time there is, and the network is still away for the next `times` attempts.
+priv layer Asleep(times: u64, sleep_ms: u64): web.Transport, Exchanges needs { web.Transport, std.sys.Clock } {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+
+    fn open(request: web.Request) -> u64 fails { web.TransportError } {
+        if request.url.ends_with("/auth/token") {
+            let n = count.fetch_add(1, .SeqCst)
+            if n == 0 { std.sys.Clock.sleep(std.time.millis(sleep_ms.to_i64())) }
+            if n < times { fail .NotSent }
+        }
+        web.Transport.open(request)?
+    }
+    fn head(id: u64) -> web.Head fails { web.TransportError } { web.Transport.head(id)? }
+    fn read(id: u64, mut out: [u8]) -> u64 fails { web.TransportError } { web.Transport.read(id, mut out)? }
+    fn close(id: u64) { web.Transport.close(id) }
+    fn stop_all() { web.Transport.stop_all() }
+    fn tries() -> u64 { count.load(.SeqCst) }
+}
+
+test "time that the app slept through does not count against the code" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Asleep(8, 500) } {
+                provide { Suno.Live(site) } {
+                    assert sign_in_error() == .None
+                    assert Exchanges.tries() == 9 && asked("/auth/token") == 1
+                }
+            }
+        }
+    }
+}
+
 test "without a network the code waits and is sent once" {
     provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {

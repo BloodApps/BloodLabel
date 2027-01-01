@@ -37,7 +37,7 @@ priv linear struct Caller { fd: std.os.Fd, got: std.bytes.Bytes, since_ns: u64 }
 priv enum Look { Waiting, Done, Code { code: str }, Refused }
 
 priv const MAX_CALLERS: u64 = 8
-// How many callers are still looked at once the time is over. The system keeps no more waiting.
+// How many callers are still taken once the time is over. The system keeps no more waiting.
 priv const MAX_LATE: u64 = 128
 priv const MAX_REQUEST: u64 = 8192
 priv const CALLER_NS: u64 = 5000000000
@@ -56,10 +56,19 @@ pub fn wait_for_code(listener: std.os.Fd, port: u16, expected: Expected, limit_m
     loop {
         if stopped() { fail .Stopped }
         let now = std.sys.Clock.now()
+        let over = now - start >= limit_ms.to_u64() * 1000000
+        // Whether nobody else was waiting to be taken.
+        let all_taken = false
         while callers.len() <= MAX_CALLERS {
             match move (try std.sys.Net.accept_nonblocking(listener)) {
-                .Ok(fd) => callers.push_linear(Caller { fd: move fd, got: std.bytes.Bytes.new(), since_ns: now }),
-                .Err(_) => break
+                .Ok(fd) => {
+                    callers.push_linear(Caller { fd: move fd, got: std.bytes.Bytes.new(), since_ns: now })
+                    if over { late += 1 }
+                }
+                .Err(_) => {
+                    all_taken = true
+                    break
+                }
             }
         }
         let i = 0
@@ -75,15 +84,12 @@ pub fn wait_for_code(listener: std.os.Fd, port: u16, expected: Expected, limit_m
         }
         // One has to go, but only after a look at what it sent: after a pause of the app many may
         // wait, and one of them is the answer. The next of them gets its place at once.
-        let crowded = callers.len() > MAX_CALLERS
-        if crowded { drop_caller(mut callers, oldest(callers)) }
-        // Only after looking at what is there: a phone can freeze the app for longer than the
-        // limit while the browser is in front, and then the answer is already waiting.
-        if now - start >= limit_ms.to_u64() * 1000000 {
-            if !crowded || late >= MAX_LATE { fail .TimedOut }
-            late += 1
-        }
-        if !crowded { std.sys.Clock.sleep(std.time.millis(20)) }
+        if callers.len() > MAX_CALLERS { drop_caller(mut callers, oldest(callers)) }
+        // Only after looking at all that wait: a phone can freeze the app for longer than the
+        // limit while the browser is in front, and then the answer is already waiting, maybe
+        // behind connections that are closed by now. Endless new callers end at `MAX_LATE`.
+        if over && (all_taken || late >= MAX_LATE) { fail .TimedOut }
+        if all_taken { std.sys.Clock.sleep(std.time.millis(20)) }
     }
 }
 
