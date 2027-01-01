@@ -114,6 +114,19 @@ test "clears a value" {
     assert to_text("/l/f", Artist { name: "N" }, old)?.contains("\"voice_id\": null")
 }
 
+test "featured artists can be added and all removed again" {
+    let song = read<Song>(r#"{"format":1,"title":"T"}"#)?
+    assert song.featured.is_empty()
+    // A song without them gets no key.
+    assert !to_text("/l/f", song, std.json.Value.Null)?.contains("featured")
+    let with = to_text("/l/f", Song { title: "T", featured: [Person { name: "The Lamps", role: "voice" }] }, std.json.Value.Null)?
+    assert read<Song>(with)?.featured == [Person { name: "The Lamps", role: "voice" }]
+    // Removing the last one empties the list in the file, it does not leave the old one.
+    let without = to_text("/l/f", Song { title: "T" }, std.json.Value.parse(with)?)?
+    assert without.contains("\"featured\": []")
+    assert read<Song>(without)?.featured.is_empty()
+}
+
 test "free settings" {
     let song = read<Song>(r#"{"format":1,"title":"T","settings":{"weirdness":0.40,"new":{"a":[]}}}"#)?
     assert song.settings.encode() == r#"{"weirdness":0.40,"new":{"a":[]}}"#
