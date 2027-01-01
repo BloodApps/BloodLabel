@@ -18,6 +18,14 @@ It ships empty: no artists, songs, keys or account data come with it. Your data 
 
 BloodLabel is written in [Blood](https://blood-lang.org/) ([source](https://github.com/anomalyco/blood)). Another language is also called Blood (`jkindrix/blood`), and its documentation does not apply here. Blood is early pre-alpha, so the version is pinned in `workspace.blood`.
 
+## Install
+
+On Arch Linux and CachyOS, one command builds the package and installs it, see [docs/install.md](docs/install.md):
+
+```sh
+./packaging/linux/package.sh --install
+```
+
 ## Build
 
 Linux x64 first. Windows and macOS are not part of this version. You need a CPU with AVX2, a Vulkan driver and these packages:
@@ -57,7 +65,7 @@ It type-checks, lints, tests, builds the program and opens the window. For the f
 
 | Distribution | Command |
 |---|---|
-| Ubuntu 24.04 | `sudo apt install xvfb xauth weston pulseaudio pulseaudio-utils gnome-keyring dbus libsecret-1-0 libcurl4t64 libvorbisfile3 libopusfile0 openssl fonts-inter fonts-noto-core fonts-wqy-microhei fonts-noto-color-emoji` |
+| Ubuntu 24.04 | `sudo apt install xvfb xauth weston pulseaudio pulseaudio-utils gnome-keyring dbus libsecret-1-0 libcurl4t64 libvorbisfile3 libopusfile0 openssl libarchive-tools zstd fonts-inter fonts-noto-core fonts-wqy-microhei fonts-noto-color-emoji` |
 | Arch, CachyOS | `sudo pacman -S --needed xorg-server-xvfb xorg-xauth weston pulseaudio gnome-keyring dbus libsecret curl openssl noto-fonts noto-fonts-cjk noto-fonts-emoji` |
 
 Without `xvfb` and `weston`, the window shows up on your desktop for a moment. Without `pulseaudio`, some or all sound device tests are skipped, and `check.sh` says so. The same goes for `gnome-keyring` and the keyring tests, which never touch your own keyring.
