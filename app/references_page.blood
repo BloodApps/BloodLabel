@@ -5,11 +5,12 @@ namespace app
 pub fn references_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     let .Some(form) = s.references else { return }
     let l = s.look
-    v.col("title", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+    let head = s.head_wide(wide)
+    v.col("title", ui.Box { pad: s.head_pad(pad) }) { mut v =>
         write(mut v, s, "title", s.say(.References), .Title, l.p.text)
         v.describe_heading()
         let line = s.language.fill(.ReferenceLine, "title", s.song_title(form.title))
-        let _ = write_lines(mut v, "line", line, l.font(.Text, line), l.p.quiet, wide, 4)
+        let _ = write_lines(mut v, "line", line, l.font(.Text, line), l.p.quiet, head, 4)
     }
     if !form.items.is_empty() {
         // Only the list scrolls, so that the fields and the buttons stay in the window.

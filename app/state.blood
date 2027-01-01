@@ -1345,7 +1345,8 @@ priv fn App.act(mut s: App, spot: Spot) {
         .EmptyTrash => s.ask_purge(.None),
         .Undo { id } => if s.dialog is .None { s.undo_delete(id) },
         // The cross above a dialog that fills the phone.
-        .CloseDialog => s.cancel(),
+        // Like Escape, which keeps the writing when it is asked about.
+        .CloseDialog => if s.dialog is .Some(.Discard) { s.act(.KeepWriting) } else { s.cancel() },
         .AllSongs => if !s.setup {
             // A sound can have been deleted by hand since the label was read.
             if !(s.page is .Songs) && s.label is .Ready { s.read_again() }
