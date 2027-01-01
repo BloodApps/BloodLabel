@@ -100,6 +100,8 @@ pub enum Job {
     Comment { folder: str, song: str, version: str, old: Option<library.Comment>, new: Option<library.Comment> },
     /// Make the version `version` of the song the one to keep, or with `keep` false none.
     KeepVersion { folder: str, song: str, version: str, keep: bool },
+    /// Notes the stars of one version, from 1 to 5, or with 0 none.
+    RateVersion { folder: str, song: str, version: str, stars: u8 },
     /// Move one version of the song to the trash.
     DeleteVersion { folder: str, song: str, version: str },
     /// "Undo" of a deleted version that was the one to keep: it is that again, if it is back and
@@ -288,6 +290,7 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Clock, std.sys.Fs, std.s
         .Feature { folder, song, before, after } => feature(folder, song, before.clone(), after.clone()),
         .Comment { folder, song, version, old, new } => comment(folder, song, version, old.clone(), new.clone()),
         .KeepVersion { folder, song, version, keep } => keep_version(folder, song, version, keep),
+        .RateVersion { folder, song, version, stars } => rate_version(folder, song, version, stars),
         .DeleteVersion { folder, song, version } => delete_version(folder, song, version),
         .Rekeep { folder, song, version } => rekeep(folder, song, version),
         .Relist { folder, song } => relist(folder, song),
@@ -340,6 +343,19 @@ priv fn keep_version(label: str, song: str, version: str, keep: bool) -> Answer 
         try { lib.save(mut entry)? } catch { e => { let _ = e; return .SongNotChanged } }
     }
     .SongChanged { song: song_listed(lib, entry) }
+}
+
+priv fn rate_version(label: str, song: str, version: str, stars: u8) -> Answer needs { std.sys.Fs } {
+    let .Some((lib, entry)) = find_song(label, song) else { return .SongNotChanged }
+    let .Ok(found) = try lib.versions(entry) else { return .SongNotChanged }
+    for found_one in found.entries {
+        if found_one.value.key() != version { continue }
+        let one = found_one.clone()
+        one.value.rating = if stars == 0 { .None } else { .Some(stars) }
+        try { lib.save(mut one)? } catch { e => { let _ = e; return .SongNotChanged } }
+        return .SongChanged { song: song_listed(lib, entry) }
+    }
+    .SongNotChanged
 }
 
 priv fn rekeep(label: str, song: str, version: str) -> Answer needs { std.sys.Fs } {
@@ -481,7 +497,7 @@ pub fn song_listed(lib: library.Library, song: library.Entry<library.Song>) -> L
     let listing: Option<library.Listing<library.Version>> = try lib.versions(song)
     if listing is .Some(found) {
         for version in found.entries {
-            versions.push(ListedVersion { id: version.value.key(), about: lib.version_about(song, version.value), made_at: version.value.made_at.clone(), comments: version.value.comments.clone() })
+            versions.push(ListedVersion { id: version.value.key(), about: lib.version_about(song, version.value), made_at: version.value.made_at.clone(), rating: version.value.rating ?? 0, comments: version.value.comments.clone() })
         }
     }
     let about = lib.about(song)

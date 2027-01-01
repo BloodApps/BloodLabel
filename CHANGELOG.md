@@ -9,7 +9,7 @@ The first version that installs like any other program.
 - The row of a song shows the letter of the version to keep, also while its versions are shut.
 - The player floats over the page, which reaches down to the bottom of the window. The button on the page of a band is now called "New song".
 - After Suno has made a song, one button loads both versions into the app. Each download credit is still asked for first.
-- The page of a new song shows a card for each version, to play it, keep it or open it at Suno.
+- The page of a new song shows a card for each version, to play it, rate it with stars, keep it or open it at Suno.
 - Playing another version of the song in the player starts it at the same place, to compare two versions.
 - Comments and hearts in the player: the line above the progress shows the comments of the song, and a comment or a heart can be set there, also for a whole part. Comments pop up when the song comes to them, and hearts rise where you love it. The eye in the player turns that down or off. The eye also changes the progress into the waveform of the song. C writes a comment where the song is, H sets a heart.
 - "Words and sound" has "Voice" to pick who sings and "More settings" for the Suno model, weirdness and style strength.

@@ -190,6 +190,19 @@ test "each new version has a card that keeps it, opens it and plays it once it i
     assert s.orders == [.Play { path: "$SONG/versions/song-2.wav", title: "Paper Boats", band: s.bands[0].name.clone() }]
 }
 
+test "the stars of a card rate its version, and the same star again takes them away" {
+    let s = made_label()
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.click(mut s, .MadeStar { ix: 1, n: 4 })
+    assert s.jobs == [.RateVersion { folder: "/l", song: SONG.clone(), version: "song-2", stars: 4 }]
+    s.bands[0].songs[0].versions[1].rating = 4
+    s.jobs = []
+    d.turn(mut s)
+    d.click(mut s, .MadeStar { ix: 1, n: 4 })
+    assert s.jobs == [.RateVersion { folder: "/l", song: SONG.clone(), version: "song-2", stars: 0 }]
+}
+
 test "keeping is asked for the version of the row, and the kept one lets go" {
     let s = versions_label(.English)
     let d = versions_page(mut s)
