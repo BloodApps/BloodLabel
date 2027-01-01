@@ -100,13 +100,26 @@ priv struct Work {
 /// the progress, best through a channel made with `unbounded`. Set `halt` to end the run after the
 /// file that it is busy with; `drive.Drive.stop` also ends the request that is waiting.
 pub fn run(lib: library.Library, told: std.sync.Channel<Progress>, halt: std.sync.Atomic<bool>) -> Report needs { drive.Drive, std.sys.Fs } fails { Error } {
-    try { synced(lib, told, halt)? } catch {
+    // Without `only_joined` there is always a report.
+    let report = checked(lib, told, halt, false)?
+    report ?? Report { sent: 0, fetched: 0, binned: 0, removed: 0, left: [] }
+}
+
+/// Like `run`, but only for a library that was synced with this Drive before: `None` says that it
+/// was not, and then no file is moved. A program asks this before it syncs by itself, because the
+/// first run joins what lies in the library with what lies in Drive.
+pub fn run_joined(lib: library.Library, told: std.sync.Channel<Progress>, halt: std.sync.Atomic<bool>) -> Option<Report> needs { drive.Drive, std.sys.Fs } fails { Error } {
+    checked(lib, told, halt, true)?
+}
+
+priv fn checked(lib: library.Library, told: std.sync.Channel<Progress>, halt: std.sync.Atomic<bool>, only_joined: bool) -> Option<Report> needs { drive.Drive, std.sys.Fs } fails { Error } {
+    try { synced(lib, told, halt, only_joined)? } catch {
         std.sys.IoError { kind, .. } => fail Error.Disk { kind },
         why => fail why,
     }
 }
 
-priv fn synced(lib: library.Library, told: std.sync.Channel<Progress>, halt: std.sync.Atomic<bool>) -> Report needs { drive.Drive, std.sys.Fs } fails { std.sys.IoError, Error } {
+priv fn synced(lib: library.Library, told: std.sync.Channel<Progress>, halt: std.sync.Atomic<bool>, only_joined: bool) -> Option<Report> needs { drive.Drive, std.sys.Fs } fails { std.sys.IoError, Error } {
     let root = lib.path()
     let lock = std.sys.Fs.try_lock_path("$root/$STAGE")?
     let .Some(lock) = move lock else { fail .Busy }
@@ -114,8 +127,9 @@ priv fn synced(lib: library.Library, told: std.sync.Channel<Progress>, halt: std
     check_halt(halt)?
 
     let folder = drive.Drive.app_folder() catch { why => fail Error.Google { why } }
-    let entries = drive.Drive.list() catch { why => fail Error.Google { why } }
     let memory = recall(root, folder.id)?
+    if only_joined && !memory.joined { return .None }
+    let entries = drive.Drive.list() catch { why => fail Error.Google { why } }
     let shelf = look(root, memory)?
     // Nothing is left, but the memory is: the files were moved away in a file manager, or a disk is
     // missing. Only what the user threw away in the app counts as deleted then.
@@ -160,7 +174,7 @@ priv fn synced(lib: library.Library, told: std.sync.Channel<Progress>, halt: std
     }
     let _ = std.sync.Channel.try_send(told, Progress { done: total, total, path: "" })
     retire(lib, mut work, tasks)
-    work.report.clone()
+    .Some(work.report.clone())
 }
 
 priv fn check_halt(halt: std.sync.Atomic<bool>) fails { Error } {

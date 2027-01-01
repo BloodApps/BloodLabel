@@ -24,7 +24,8 @@ priv struct Written { v: u64, folder: str, library: str, files: Vec<Known> }
 
 /// The id of the app folder in Drive, the number of the library folder on its disk and the files,
 /// by path.
-priv struct Memory { folder: str, library: str, files: Map<str, Known> }
+/// `joined` says that the memory on the disk counted: this library was synced with this folder before.
+priv struct Memory { folder: str, library: str, joined: bool, files: Map<str, Known> }
 
 /// A memory that is missing, damaged, of another format, of another app folder or of another
 /// library folder counts for nothing.
@@ -32,13 +33,14 @@ priv fn recall(root: str, folder: str) -> Memory needs { std.sys.Fs } fails { st
     // A copy of the library, with the memory in it, lies in a folder with another number.
     let stat = std.sys.Fs.stat(root)?
     let library = "${stat.inode_hi}.${stat.inode}"
-    let memory = Memory { folder: folder.clone(), library: library.clone(), files: Map.new() }
+    let memory = Memory { folder: folder.clone(), library: library.clone(), joined: false, files: Map.new() }
     let path = "$root/$MEMORY_FILE"
     if !std.sys.Fs.exists(path)? { return memory }
     let bytes = std.sys.Fs.read(path)?
     let read: Option<Written> = try std.json.decode<Written>((try std.text.from_utf8(bytes)).ok() ?? "")
     let .Some(written) = read else { return memory }
     if written.v != FORMAT || written.folder != folder || written.library != library { return memory }
+    memory.joined = true
     for known in written.files { memory.files.insert(known.path.clone(), known.clone()) }
     memory
 }

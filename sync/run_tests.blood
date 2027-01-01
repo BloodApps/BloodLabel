@@ -303,6 +303,41 @@ test "a damaged memory and another app folder count as a first sync" {
     }
 }
 
+/// A run that only goes on with what was joined before. `None`: the library was not.
+priv fn resumed(lib: library.Library) -> Option<Report> needs { drive.Drive, std.sys.Fs } fails { Error } {
+    let told = std.sync.Channel.unbounded<Progress>()
+    defer std.sync.Channel.release(move told)
+    let halt = std.sync.Atomic.new(false)
+    run_joined(lib, told, halt)?
+}
+
+test "a run for a joined library leaves one alone that was not joined with this Drive" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                assert resumed(a)? is .None
+                assert standing("lyrics.txt") == 0
+                let _ = sync(a)?
+                std.sys.write_text("/a/$LYRICS", "second words")?
+                let one = resumed(a)?
+                assert one is .Some(_)
+                if one is .Some(report) { assert report.sent == 1 }
+                // Another app folder, as with another account: the memory does not count for it.
+                drive_fake.Fake.change_file(id_of("BloodLabel"), .Bin)
+                std.sys.write_text("/a/$LYRICS", "third words")?
+                assert resumed(a)? is .None
+                // Nothing went up into the new app folder: the only lyrics are those in the bin.
+                assert standing("lyrics.txt") == 1
+            }
+        }
+    }
+}
+
 test "a run that stops or breaks is finished by the next one" {
     provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
         scope {
