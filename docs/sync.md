@@ -17,15 +17,23 @@ Left out:
 - `suno-order.json`: an open order at Suno stays on the device that made it. A second device could send it again, and that costs credits
 - `visual-orders/`: the orders for images and videos stay on the device for the same reason
 - files directly in the library folder or in the app folder of Drive
+- files in the library with a name that the next rule would refuse, such as one with a tab: they are reported
 - names from Drive that a disk cannot hold, or that could lead out of the library: empty, longer than 255 bytes, starting with a dot, or with `/`, `\` or a control character
 
 Settings, keys and sign-ins are not in the library, so they are never synced.
 
 ## What is remembered
 
-The file `.bloodlabel-sync.json` lies in the library folder. It holds the id of the app folder that was synced last, and for each file its path, its SHA-256 at the last sync, its id in Drive, and its size and time, so that an unchanged file is not read again.
+The file `.bloodlabel-sync.json` lies in the library folder. It holds the id of the app folder that was synced last, the number that the disk gives the library folder, and for each file its path, its SHA-256 at the last sync, its id in Drive, and its size and time, so that an unchanged file is not read again.
 
-It lies with the files that it describes. A new or emptied folder has none, so nothing there looks deleted. If the id of the app folder is another one, for example after signing in with another account, the memory counts for nothing: everything goes up, and what is only in Drive comes down. The same is true if the file is damaged.
+It lies with the files that it describes, and it counts only there. The memory counts for nothing, so that everything goes up and what is only in Drive comes down, when
+
+- the file is missing or damaged
+- the id of the app folder is another one, for example after signing in with another account
+- the library folder has another number: it is a copy, or it was restored from a backup
+- the library holds none of the files any more and none of its artists is in the app's trash: they were moved away in a file manager, or a disk is not there
+
+So none of these looks like a deletion. One artist that is moved out of the library while others stay does count as deleted, as in any synced folder. It then lies in the trash of the other devices and in Drive's bin.
 
 ## The rules
 
@@ -48,9 +56,17 @@ It lies with the files that it describes. A new or emptied folder has none, so n
 
 **What a folder is stays.** `artist.json`, `song.json` and `release.json` say that their folder is an artist, a song or a release. If one was deleted on one side, but another file in its folder stays or arrives, for example lyrics that were changed on the other device, the `.json` file comes back with it.
 
+**Half a song is of no use.** When a song or a release comes back, because something in it was changed on one side while the other one deleted it, all of it comes back. The same goes for one version: its `.json` file and its sound stay together.
+
+**Two of one name.** A song or a release that is new on both sides under one folder name, and shares no file, is not one with two changes but two of them. The one on the device that syncs moves to `<name> (2)` first, and both stay.
+
 "Newer" goes by the time of the file, which an upload and a download keep. Devices with a wrong clock can therefore choose the other one. Both stay: the loser is in the trash. At the same time the library's file counts.
 
-**Deleted in Drive** is only what is in Drive's bin or gone. A file that is merely missing from the list, because somebody moved it into a folder that BloodLabel may not see, stays in the library and is reported.
+**Deleted in Drive** is only what is in Drive's bin or gone. A file that is merely missing from the list, because somebody moved it into a folder that BloodLabel may not see, stays in the library and is reported. The same goes for one that was renamed or moved to a place that cannot be synced.
+
+**Nothing goes before its replacement is there.** Fetching and sending come first. If one of them fails, the run removes nothing and bins nothing: those files are reported and wait for a later run. A file goes into Drive's bin only if it still has the content that the list showed.
+
+**What is taken out goes in an order that never looks broken.** The `.json` file of an artist, a song or a release leaves last, and stays if something else in its folder could not leave.
 
 **Renaming** an artist or a song moves its folder. To the sync, the files under the old name are deleted and those under the new name are new. Nothing is lost, but the files go up again. A file that comes down and already lies in the library under another name is copied instead of fetched.
 
@@ -67,11 +83,13 @@ What the sync replaces or removes is kept in `<library>/.trash/sync/<number>/` w
 - A broken connection, a crash or a closed app: each file is remembered when it is done. The next run finds the rest, and a download goes on where it stopped.
 - Every change to the library happens under the library's lock, in one step, and only if the file is still what the run has read. If the user has changed it meanwhile, it waits for the next run.
 - A full Drive: nothing more goes up, the rest of the run goes on.
-- A file that fails is reported, and the others go on.
+- A file that fails is reported, and the others go on. Only deletions wait, see above.
 - Only one run at a time for one library.
 
 ## Not yet
 
 - A renamed artist or song whose file was changed on another device before that device synced comes back under its old name, beside the new one.
+- When another device renames an artist or a song, what only lives on this device, which is its open orders and its trash, does not move to the new name. It goes into the trash of the sync with the old folder.
+- A disk that does not tell `Kiss` from `KISS` has not been tried (#146).
 - Sound files are fetched with everything else. Fetching them only when they are first needed, for phones, comes with #146.
 - A renamed artist goes up again, as `drive` cannot rename yet.
