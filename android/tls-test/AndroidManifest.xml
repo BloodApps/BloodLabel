@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The HTTPS test of the emulator. Like the app, it asks for the internet permission only. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.bloodapps.bloodlabel.tlstest"
+    android:versionCode="1"
+    android:versionName="1">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <application
+        android:label="BloodLabel TLS test"
+        android:hasCode="false"
+        android:allowBackup="false"
+        android:extractNativeLibs="true">
+        <!-- Exported only so that `am start` can open it. -->
+        <activity android:name="android.app.NativeActivity" android:exported="true">
+            <meta-data android:name="android.app.lib_name" android:value="host" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

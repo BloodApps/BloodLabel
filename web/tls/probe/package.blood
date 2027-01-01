@@ -1,0 +1,11 @@
+/// Asks a few HTTPS questions with web.tls and answers in text. The Android test of
+/// android/tls-test/ calls it on the emulator, through the exported C function.
+Package {
+    name: "web.tls.probe"
+    caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler]
+    ffi: .Some { value: Ffi { symbols: ["bloodlabel_tls_*"] } }
+    deps: [
+        Dep { name: "web", allow_ffi: true, caps: [.Clock, .Net, .Process, .Random] }
+        Dep { name: "web.tls", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
+}

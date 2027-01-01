@@ -1,0 +1,68 @@
+// The questions the test on a phone asks. It needs a phone for the certificates of Android, so
+// it runs outside `blood test`: android/tls-test/run.sh starts the servers and reads the answers.
+namespace web.tls.probe
+
+/// A public address that answers 204. Only this one is checked against the system's certificates
+/// for success.
+const PUBLIC: str = "https://www.google.com/generate_204"
+
+/// Writes one line for each question into `out` and returns the length of the text.
+///
+/// `server` is the name or address of the test's computer. It serves port 8443 with a certificate
+/// for that address and port 8444 with one for another name, both signed by `authority` (PEM),
+/// which no system knows. The lines are `name=value`; a value is an HTTP status or an error:
+///
+/// - `public`: a public site, checked with the certificates of the system.
+/// - `untrusted`: the test's server, checked with the certificates of the system.
+/// - `trusted`: the same server, once the authority of the test is trusted instead.
+/// - `wrong_name`: the server with the certificate for another name, with that authority.
+/// - `redirect`: an address that answers with a redirect.
+///
+/// From C this is `uint32_t bloodlabel_tls_probe(...)`. It returns 0 after a trap, too: check
+/// `blood_last_trap_code()` at once on the same thread.
+@export("bloodlabel_tls_probe")
+pub fn probe(server: [u8], authority: [u8], mut out: [u8]) -> u32 {
+    let bytes = std.bytes.Bytes.new()
+    bytes.push_bytes(server)
+    let host = std.text.from_utf8_lossy(bytes)
+    let report = ""
+    provide { std.sys.SystemFs, web.tls.Blood } {
+        line(mut report, "public", ask(PUBLIC))
+        line(mut report, "untrusted", ask("https://$host:8443/ok"))
+    }
+    provide { std.sys.TlsRoots.Test, web.tls.Unrooted } {
+        std.sys.TlsRoots.Test.set_pem(authority)
+        line(mut report, "trusted", ask("https://$host:8443/ok"))
+        line(mut report, "wrong_name", ask("https://$host:8444/ok"))
+        line(mut report, "redirect", ask("https://$host:8443/redirect"))
+    }
+    let n = std.num.min(report.len(), out.len())
+    for i in 0..n {
+        out[i] = report.byte(i)
+    }
+    n.to_u32()
+}
+
+priv fn line(mut report: str, name: str, value: str) {
+    report.push(name)
+    report.push("=")
+    report.push(value)
+    report.push("\n")
+}
+
+/// The status of a GET, or the name of what went wrong.
+priv fn ask(url: str) -> str needs { web.Transport } {
+    let request = web.Request { url: url.clone(), method: .Get, connect_ms: 20000, total_ms: 40000 }
+    try {
+        let answer = web.exchange(request, 65536)?
+        "${answer.status}"
+    } catch {
+        web.TransportError.Tls => "refused",
+        web.TransportError.NotSent => "not_sent",
+        web.TransportError.Lost => "lost",
+        web.TransportError.TimedOut => "timed_out",
+        web.TransportError.BadAddress => "bad_address",
+        web.TransportError.Stopped | web.TransportError.Closed | web.TransportError.NoLibrary => "failed",
+        web.TooLarge => "too_large",
+    }
+}
