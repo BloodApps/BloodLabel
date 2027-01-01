@@ -15,9 +15,9 @@ priv fn label_with_song(root: str) -> str needs { suno.Suno, std.sys.Fs, std.sys
     song.folder()
 }
 
-priv fn get(label: str, song: str) -> DownloadJob { .Get { label: label.clone(), song: song.clone(), format: .Wav, yes: false, version: "" } }
-priv fn get_mp3(label: str, song: str) -> DownloadJob { .Get { label: label.clone(), song: song.clone(), format: .Mp3, yes: false, version: "" } }
-priv fn get_yes(label: str, song: str, format: suno.AudioFormat) -> DownloadJob { .Get { label: label.clone(), song: song.clone(), format, yes: true, version: "song-1" } }
+priv fn get(label: str, song: str) -> DownloadJob { .Get { label: label.clone(), song: song.clone(), format: .Wav, yes: false, version: "", target: "" } }
+priv fn get_mp3(label: str, song: str) -> DownloadJob { .Get { label: label.clone(), song: song.clone(), format: .Mp3, yes: false, version: "", target: "" } }
+priv fn get_yes(label: str, song: str, format: suno.AudioFormat) -> DownloadJob { .Get { label: label.clone(), song: song.clone(), format, yes: true, version: "song-1", target: "" } }
 
 // Does the jobs and returns every answer.
 priv fn downloaded(move todo: Vec<DownloadJob>) -> Vec<Answer> needs { suno.Suno, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
@@ -244,7 +244,7 @@ test "a yes counts only for the version that was asked about" {
     }
 }
 
-test "a version that was added while the file came is not switched back" {
+test "a file for a version that is not the newest any more is still its sound" {
     provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
@@ -266,10 +266,10 @@ test "a version that was added while the file came is not switched back" {
                     assert done.len() == 1 && done[0] is .Downloaded { song: _, about } && about.sound is .None
                 }
                 let .Some((lib, entry)) = find_song(label, song) else { assert false; return }
-                assert lib.standing_version(entry) == .Some("song-2")
-                assert !std.sys.Fs.exists("$song/versions/song-1.wav")?
-                // The file that came waits for its version.
-                assert std.sys.Fs.read("$song/.unsaved-song-1")?.view_of() == suno_fake.wav_bytes().view_of()
+                // Nothing is chosen, so the newer version stands for the song, and the file is with its own.
+                assert lib.standing_version(entry) == .Some("song-2") && entry.value.chosen_version is .None
+                assert std.sys.Fs.read("$song/versions/song-1.wav")?.view_of() == suno_fake.wav_bytes().view_of()
+                assert !std.sys.Fs.exists("$song/.unsaved-song-1")?
             }
         }
     }
