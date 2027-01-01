@@ -1,0 +1,126 @@
+namespace flstudio
+
+// Rendering a copy to a sound file with FL Studio's command line, and measuring the result. No
+// FL Studio may run for this: one that does would take the order over.
+
+/// The peak below which a sound file counts as silent, in dB of full scale.
+priv const SILENT_DB: f64 = -60.0
+
+/// What is given for a level that is too low to measure, in dB.
+priv const NOTHING_DB: f64 = -120.0
+
+/// From this value on a sample is at full scale.
+priv const FULL: f32 = 0.9999
+
+/// A larger sound file is not read. As 16-bit stereo at 44.1 kHz this is 50 minutes.
+priv const MAX_SOUND_BYTES: u64 = 536_870_912
+
+/// How long FL Studio has to show up as a program.
+priv const SHOW_UP_MS: u64 = 30_000
+
+/// What a sound file is like, in numbers.
+@derive(Copy, Show)
+pub struct Loudness {
+    pub seconds: f64
+    /// The loudest sample, in dB of full scale. 0 is the most a file can hold.
+    pub peak_db: f64
+    /// The mean over the whole file, in dB of full scale.
+    pub rms_db: f64
+    /// How many samples are at full scale. More than a few usually mean distortion.
+    pub clipped: u64
+}
+
+/// Whether there is next to nothing to hear, for example because a sample or a plugin is missing.
+pub fn Loudness.is_silent(l: Loudness) -> bool { l.peak_db <= SILENT_DB }
+
+/// A sound file that FL Studio has made.
+pub struct Rendered {
+    /// Beside the project, with the same name.
+    pub path: str
+    pub loudness: Loudness
+}
+
+/// Renders `project`, a copy that `Studio.start` made in `folder`, to a WAV file beside it, and
+/// measures that. The project is only read. It renders what was saved: save it in pattern mode to get
+/// the selected pattern. Fails with `NotOurs` if any FL Studio runs, with `InUse` while BloodLabel
+/// drives one, and with `Blocked` if FL Studio still runs after `limit_ms`; then it stays open.
+/// FL Studio renders also when a sample is missing, so look at the loudness.
+pub fn render(place: Place, folder: str, project: str, limit_ms: u64) -> Rendered needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Machine } fails { Error } {
+    try {
+        let copy = our_copy(folder, project)?
+        std.sys.Fs.with_lock("$folder/flstudio.lock", .ExclusiveNonBlocking) { do_render(place, copy, limit_ms)? }?
+    } catch {
+        std.sys.IoError { kind, .. } => fail trouble(kind)
+        e => fail e
+    }
+}
+
+/// The path of `project` without links, if it is a project in `work/`.
+priv fn our_copy(folder: str, project: str) -> str needs { std.sys.Fs } fails { Error } {
+    let work = std.sys.Fs.resolve("$folder/work") catch { _ => fail .BadValue { field: "project" } }
+    let path = std.sys.Fs.resolve(project) catch { _ => fail .BadValue { field: "project" } }
+    if !path.starts_with("$work/") || !path.ends_with(".flp") || !is_file(path) { fail .BadValue { field: "project" } }
+    path
+}
+
+priv fn do_render(place: Place, copy: str, limit_ms: u64) -> Rendered needs { std.sys.Fs, std.sys.Clock, std.sys.Random, Machine } fails { Error, std.sys.IoError } {
+    nothing_runs()?
+    if !is_file(place.exe) { fail .System { what: "FL Studio is not there" } }
+    let wav = "${copy[0..copy.len() - 4]}.wav"
+    if std.sys.Fs.exists(wav)? { std.sys.Fs.remove(wav)? }
+    let windows = winepath(place, "-w", copy)?
+    let token = random_hex(16)?
+    nothing_runs()?
+    launch(fl_words(place, token, ["/R", "/Ewav", windows]))?
+    wait_for_end(token, wav, limit_ms)?
+    if !is_file(wav) { fail .System { what: "FL Studio made no sound file" } }
+    Rendered { path: wav.clone(), loudness: loudness_of(wav)? }
+}
+
+/// Waits until the FL Studio that renders has ended.
+priv fn wait_for_end(token: str, wav: str, limit_ms: u64) needs { std.sys.Fs, std.sys.Clock, Machine } fails { Error, std.sys.IoError } {
+    let start = now_ms()
+    let seen = false
+    loop {
+        if has_token(all_running()?, token) {
+            seen = true
+        } else if seen || std.sys.Fs.exists(wav)? {
+            return ()
+        } else if now_ms() - start >= SHOW_UP_MS {
+            fail .System { what: "FL Studio did not start to render" }
+        }
+        if now_ms() - start >= limit_ms { fail .Blocked { window: "" } }
+        std.sys.Clock.sleep(std.time.millis(200))
+    }
+}
+
+priv fn loudness_of(wav: str) -> Loudness needs { std.sys.Fs } fails { Error, std.sys.IoError } {
+    if std.sys.Fs.stat(wav)?.len > MAX_SOUND_BYTES { fail .System { what: "the sound file is too large to check" } }
+    let bytes = std.sys.Fs.read(wav)?
+    let sound = audio.decode_wav(bytes) catch { _ => fail .System { what: "the sound file cannot be read" } }
+    measure(sound.sample_rate, sound.samples)
+}
+
+/// `samples` are left and right alternating, at `rate` frames per second.
+priv fn measure(rate: u32, samples: Vec<f32>) -> Loudness {
+    let peak: f32 = 0.0
+    let squares: f64 = 0.0
+    let clipped: u64 = 0
+    for value in samples {
+        let size = std.f32.abs(value)
+        if size > peak { peak = size }
+        if size >= FULL { clipped += 1 }
+        squares += size.to_f64() * size.to_f64()
+    }
+    let count = std.num.max(samples.len(), 1).to_f64()
+    Loudness {
+        seconds: (samples.len() / 2).to_f64() / std.num.max(rate, 1u32).to_f64(),
+        peak_db: decibel(peak.to_f64()),
+        rms_db: decibel(std.f64.sqrt(squares / count)),
+        clipped,
+    }
+}
+
+priv fn decibel(level: f64) -> f64 {
+    if level <= 0.000001 { NOTHING_DB } else { 20.0 * std.f64.log10(level) }
+}
