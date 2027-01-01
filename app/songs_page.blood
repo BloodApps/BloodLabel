@@ -422,6 +422,9 @@ priv fn add_line(mut v: ui.View<Msg>, s: App, song: ListedSong, ix: u64, wide: f
         v.row("space 4", ui.Box { w: .Fixed(s.look.d.space.s.to_f32()) }) { mut _v => }
         let cover = s.say(.CoverTitle)
         named_button(mut v, s, .SongCover { ix }, "cover", cover, "$cover: ${s.song_title(song.title)}", std.f32.min(button_wide(mut v, s, cover), room))
+        v.row("space 5", ui.Box { w: .Fixed(s.look.d.space.s.to_f32()) }) { mut _v => }
+        let details = s.say(.Details)
+        named_button(mut v, s, .SongDetails { ix }, "details", details, "$details: ${s.song_title(song.title)}", std.f32.min(button_wide(mut v, s, details), room))
     }
 }
 

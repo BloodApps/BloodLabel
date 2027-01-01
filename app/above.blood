@@ -19,7 +19,7 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
     let l = s.look
     let come = s.movement.at(.Dialog, .Open, 1.0)
     let rise = if s.less_motion { 0.0 } else { l.d.motion.open_distance.to_f32() * (1.0 - come) }
-    let wide = std.f32.min(match which { .NewBand | .Member | .Theme | .Writer | .FolderPath | .AddSongs | .FilePath | .SunoLink | .References | .Featuring | .Licences | .Moments => DIALOG_WIDE, .Cover | .Discard | .FolderAsk | .FolderCreate | .Credit | .DropBand | .Purge | .EmptyTrash | .LeaveRelease | .LeaveDraft | .MakeSongs | .ForgetOrder | .DriveSignIn => QUESTION_WIDE }, s.size.w - DIALOG_ROOM * 2.0)
+    let wide = std.f32.min(match which { .NewBand | .Member | .Theme | .Writer | .FolderPath | .AddSongs | .FilePath | .SunoLink | .References | .Featuring | .Details | .Licences | .Moments => DIALOG_WIDE, .Cover | .Discard | .FolderAsk | .FolderCreate | .Credit | .DropBand | .Purge | .EmptyTrash | .LeaveRelease | .LeaveDraft | .MakeSongs | .ForgetOrder | .DriveSignIn => QUESTION_WIDE }, s.size.w - DIALOG_ROOM * 2.0)
     let shadow = l.shadows.window
     let pad = l.d.space.l.to_f32()
     // The forms for a new band and for a member fill a phone.
@@ -51,6 +51,7 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
                         .SunoLink => { v.describe_label(s.say(.LinkTitle)); link_dialog(mut v, s, wide - pad * 2.0, pad) }
                         .Cover => { v.describe_label(s.say(.CoverTitle)); cover_dialog(mut v, s, wide - pad * 2.0, pad) }
                         .Featuring => { v.describe_label(s.say(.Featuring)); featuring_dialog(mut v, s, wide - pad * 2.0, pad) }
+                        .Details => { v.describe_label(s.say(.Details)); details_dialog(mut v, s, wide - pad * 2.0, pad) }
                         .References => { v.describe_label(s.say(.References)); references_dialog(mut v, s, wide - pad * 2.0, pad) }
                         .DropBand => {
                             if s.open_band() is .Some(ix) { v.describe_label(s.language.fill(.DropTitle, "band", s.bands[ix].name)) }
