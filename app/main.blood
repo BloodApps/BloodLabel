@@ -51,7 +51,7 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net,
     provide {
         ui.WindowHost, player.Decoder, sound.Native, std.tasks.PoolTasks
         // Suno is asked for nothing until the user wants it, and a measured window never does.
-        suno.Curl, secrets.Host, suno.Browser.System, suno.Suno.Live(suno.Site.suno())
+        web.tls.Blood, secrets.Host, suno.Browser.System, suno.Suno.Live(suno.Site.suno())
         PortalNative, Folders.Portal, writer.Writer.Live(writer.Site.official())
         // Google is asked for nothing until the user has signed in or presses the button.
         drive.Drive.Live(drive.Site.google([google.clone()]))

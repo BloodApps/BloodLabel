@@ -11,7 +11,7 @@ The caps of planned packages are a first proposal. The task that creates a packa
 | Package | State | Task | What it is for | `caps` |
 |---|---|---|---|---|
 | `sound` | exists | #2 | Plays and records sound | `[]`, tests also `[.Env, .Process, .Scheduler]` |
-| `web` | exists | #136 | HTTPS through libcurl, opening the browser, the callback address of a sign-in and its page. `suno`, `writer` and `drive` use it | `[.Clock, .Net, .Process, .Random]`: `.Net` only for the local callback address, `.Process` only for the browser; tests also `[.Env, .Fs, .Scheduler]` |
+| `web` | exists | #136 | Requests over HTTPS (sent by `web.tls`, with Blood's TLS), opening the browser, the callback address of a sign-in and its page. `suno`, `writer` and `drive` use it | `[.Clock, .Net, .Process, .Random]`: `.Net` only for the local callback address, `.Process` only for the browser; tests also `[.Env, .Fs, .Scheduler]` |
 | `suno` | exists | #3 | Talks to Suno's MCP server and signs in there through `web`, see [suno.md](suno.md) | `[.Clock, .Fs, .Net, .Process, .Random]`: `.Net` only for the local callback address, `.Process` only for `web`, `.Fs` only to save a song; tests also `[.Env, .Scheduler]` |
 | `suno_fake` | exists | #3 | A fake Suno on this computer for tests | `[.Clock, .Net, .Process, .Random, .Scheduler]`, `.Process` only because it depends on `web` |
 | `suno_try` | exists | #3 | A command to try `suno`: a tour against the fake server, or the real Suno | `[.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]` |

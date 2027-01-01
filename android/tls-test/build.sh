@@ -6,7 +6,6 @@ set -euo pipefail
 cd "$(dirname "$0")/../.."
 root=$PWD
 out="$root/build/android-tls"
-ws="$out/ws"
 
 : "${ANDROID_HOME:?set ANDROID_HOME to the Android SDK}"
 ndk=${ANDROID_NDK_HOME:?set ANDROID_NDK_HOME to the Android NDK}
@@ -15,7 +14,7 @@ export PATH="$blood:$PATH"
 
 rm -rf "$out"
 lib="$out/apk/lib/arm64-v8a"
-mkdir -p "$ws/build" "$lib" "$out/certs"
+mkdir -p "$lib" "$out/certs"
 
 # An authority that lives for this run, and two certificates of it: one for the computer as the
 # emulator sees it, one for another name.
@@ -30,14 +29,9 @@ for leaf in "good IP:10.0.2.2" "other DNS:other.example"; do
 done
 { echo 'static const char CA[] ='; sed 's/.*/"&\\n"/' ca.pem; echo ';'; } >"$out/ca.h"
 
-# A copy of the workspace, as in android/build.sh: Android has pthread inside libc and no library of
-# that name, and the desktop build stays as it is.
 cd "$root"
-git ls-files -co --exclude-standard -z | tar --null -T - -cf - | tar -xf - -C "$ws"
-cp -R build/deps "$ws/build/deps"
-sed -i 's/libs: \["dl", "pthread"\]/libs: ["dl"]/' "$ws"/web/package.blood
-(cd "$ws" && blood build web.tls.probe.probe --emit cdylib --target android-arm64 \
-  --emit-header "$out/probe.h" -o "$lib/libapp.so")
+blood build web.tls.probe.probe --emit cdylib --target android-arm64 \
+  --emit-header "$out/probe.h" -o "$lib/libapp.so"
 
 llvm="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
 "$llvm/aarch64-linux-android28-clang" -shared -fPIC -Wall -Wextra -Werror -I"$out" android/tls-test/host.c \

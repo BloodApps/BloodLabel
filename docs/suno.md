@@ -24,7 +24,7 @@ BloodLabel uses the user's own Suno account through [Suno's official MCP server]
 
 ## Using it
 
-A program provides `{ secrets.Host, suno.Curl, suno.Browser.System, suno.Suno.Live(suno.Site.suno()) }` and needs the caps `[.Clock, .Fs, .Net, .Process, .Random]`. To run, it needs these packages: Ubuntu `libcurl4t64 libsecret-1-0 xdg-utils`, Arch `curl libsecret xdg-utils`.
+A program provides `{ secrets.Host, web.tls.Blood, suno.Browser.System, suno.Suno.Live(suno.Site.suno()) }` (`web.tls.Client` in place of `web.tls.Blood` if it provides `std.sys.Host`) and needs the caps `[.Clock, .Fs, .Net, .Process, .Random]`. To run, it needs these packages: Ubuntu `ca-certificates libsecret-1-0 xdg-utils`, Arch `ca-certificates libsecret xdg-utils`.
 
 - **Call from a background task.** Calls wait for the network, `sign_in` up to 5 minutes. `state` never waits for the network. `stop` ends everything that waits.
 - **Show `State`.** With `SigningIn { opened: false }`, no browser started: show the address. With `SignedIn { kept: Memory }`, the sign-in ends with the app: say so. With `SignedOut { keyring: Some(Locked) }`, the user should unlock the keyring. The next call tries again.
@@ -38,7 +38,7 @@ A program provides `{ secrets.Host, suno.Curl, suno.Browser.System, suno.Suno.Li
 
 **Sign-in** follows OAuth 2.1. The app reads Suno's metadata, registers itself, opens the browser and waits on `http://127.0.0.1:<port>/callback`, with a new port each time. A callback counts only with the right `state`, and it must name the server that was asked. The code works only together with a secret (PKCE) that never leaves the app. SHA-256 for that comes from Blood's `std.crypto`, which nobody has audited. A wrong hash would only make the sign-in fail.
 
-**Requests** go through the package `web`, which uses libcurl of the system and not through Blood's own TLS, which is not audited. libcurl checks the certificate and the host name. Tokens go only to `suno.com` and its subdomains over HTTPS, and redirects are not followed. libcurl uses a proxy from `HTTPS_PROXY`.
+**Requests** go through the package `web`, sent by `web.tls` with Blood's TLS, see [https.md](https.md). It checks the certificate and the host name. Tokens go only to `suno.com` and its subdomains over HTTPS, and redirects are not followed. A proxy cannot be used.
 
 **Tokens** lie in the system keyring, or only in memory if there is none. They are renewed one minute before they end. A copy of the app that was started twice takes the newer token from the keyring.
 

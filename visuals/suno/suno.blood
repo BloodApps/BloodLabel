@@ -25,7 +25,7 @@ priv fn said(error: suno.Error) -> visuals.Error {
     match error {
         .SignedOut | .SignInRefused | .SignInTimedOut | .AlreadySigningIn | .NotAllowed => .NotConnected,
         .NoCredits | .NeedsPlan | .DailyLimit => .NoCredits,
-        .NoLibrary | .Offline | .Tls | .RateLimited { .. } => .Offline,
+        .Offline | .Tls | .RateLimited { .. } => .Offline,
         .NotFound => .NotFound,
         .File => .File,
         .Refused { text } | .Unclear { text } => .Refused { text: text.clone() },

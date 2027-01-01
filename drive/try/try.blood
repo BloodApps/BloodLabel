@@ -6,7 +6,7 @@ namespace drive_try
 
 /// Returns 0 when all went well, 1 when the tour found something wrong and 2 for wrong arguments.
 pub fn main() -> u8 {
-    provide { std.sys.Host, std.tasks.PoolTasks, web.Curl } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client } {
         let words = std.os.args()
         if words.len() == 1 && words[0] == "real" {
             let path = drive.client_file(std.sys.Env.var("XDG_CONFIG_HOME") ?? "", std.sys.Env.var("HOME") ?? "")

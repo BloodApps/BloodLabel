@@ -6,9 +6,15 @@ Package {
     caps: [.Clock, .Fs, .Net, .Process, .Random]
     // The tests start tasks and write songs into a temporary folder.
     test_caps: [.Env, .Scheduler]
-    test_deps: [Dep { name: "suno_fake", allow_ffi: true, caps: [.Clock, .Net, .Process, .Random, .Scheduler] }]
+    test_deps: [
+        Dep { name: "suno_fake", allow_ffi: true, caps: [.Clock, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "web.tls", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+    ]
     deps: [
         Dep { name: "secrets", allow_ffi: true }
-        Dep { name: "web", allow_ffi: true, caps: [.Clock, .Net, .Process, .Random] }
+        Dep { name: "web", caps: [.Clock, .Net, .Process, .Random] }
     ]
+    // The tests provide `web.tls`, whose TLS is C, and Blood lets a test do that only in a package
+    // that declares C. The package itself has none.
+    ffi: Ffi { symbols: [] }
 }

@@ -28,15 +28,6 @@ fi
 if grep -rlE --exclude-dir=build --exclude-dir=.git '[0-9]{6,}-[a-z0-9]{20,}\.apps\.googleusercontent\.com' .; then
   echo "A Google client id must not be in the repository" >&2; exit 1
 fi
-# web must not change libcurl's certificate checks. It names options by number, so only the
-# numbers it needs are allowed. None of them concerns certificates.
-options=$(sed -n 's/^ *# *define *OPT_[A-Z_]* *//p' web/http.c | sort -n | tr '\n' ' ')
-if [ "$options" != "19 20 32 47 52 80 84 99 155 156 181 265 10001 10002 10018 10023 10029 10036 10165 10177 20011 20079 30120 " ]; then
-  echo "web/http.c has other libcurl options than check.sh allows: $options" >&2; exit 1
-fi
-if grep -n 'SET(\|curl_easy_setopt' web/http.c | grep -v 'SET(OPT_[A-Z_]*, \|SET(option, value)\|curl_easy_setopt(r->easy, \(OPT_URL\|option\), \|X(int, curl_easy_setopt, '; then
-  echo "web/http.c must name each libcurl option as OPT_..." >&2; exit 1
-fi
 # Which certificates are trusted stays the system's. Only tests of web/tls may bring their own,
 # through `Unrooted` or `std.sys.TlsRoots.Test`.
 if grep -rnE --include='*.blood' --exclude-dir=build 'Unrooted|TlsRoots\.Test' . |
