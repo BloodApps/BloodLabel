@@ -1,0 +1,86 @@
+namespace visuals_suno
+
+// Suno as a provider of `visuals`: images and videos paid with Visuals credits, through the
+// user's sign-in. The other providers are not built.
+//
+// Suno takes a prompt and a shape. Pictures to go by would have to be uploaded to Suno first,
+// which is not built, so a wish with `references` is refused before anything is spent.
+
+/// A file that Suno still prepares is asked for this often.
+priv const FILE_TRIES: u64 = 3
+
+priv fn visual_of(wish: visuals.Wish) -> suno.Visual fails { visuals.Error } {
+    if !wish.references.is_empty() { fail .Unsupported }
+    let aspect = match wish.shape {
+        .Square => "1:1",
+        .Portrait => "9:16",
+        // Suno has nothing wider.
+        .Wide | .Banner => "16:9",
+    }
+    suno.Visual { video: wish.medium == .Video, prompt: wish.prompt.clone(), aspect, seconds: wish.seconds }
+}
+
+/// What a failed call means. After `Lost` the request may have reached Suno.
+priv fn said(error: suno.Error) -> visuals.Error {
+    match error {
+        .SignedOut | .SignInRefused | .SignInTimedOut | .AlreadySigningIn | .NotAllowed => .NotConnected,
+        .NoCredits | .NeedsPlan | .DailyLimit => .NoCredits,
+        .NoLibrary | .Offline | .Tls | .RateLimited { .. } => .Offline,
+        .NotFound => .NotFound,
+        .File => .File,
+        .Refused { text } | .Unclear { text } => .Refused { text: text.clone() },
+        .BadValue { field } | .TooLong { field } => .Refused { text: "Suno does not take this ${field}" },
+        .BadOrder | .OrderTooOld => .BadOrder,
+        .TimedOut | .Lost | .Stopped | .Unknown { .. } | .Server { .. } | .BadAnswer | .BadAddress => .Lost,
+    }
+}
+
+priv fn only_suno(provider: visuals.Provider) fails { visuals.Error } {
+    if provider != .Suno { fail .NotBuilt }
+}
+
+pub layer Studio.Suno: visuals.Studio needs { suno.Suno } {
+    fn readiness(provider: visuals.Provider, _medium: visuals.Medium) -> visuals.Readiness {
+        if provider != .Suno { return .NotBuilt }
+        if suno.Suno.state() is .SignedIn { .. } { .Connected } else { .NotSetUp }
+    }
+
+    fn price(provider: visuals.Provider, wish: visuals.Wish) -> visuals.Price fails { visuals.Error } {
+        only_suno(provider)?
+        let ask = visual_of(wish)?
+        let credits = suno.Suno.visual_price(ask) catch { e => fail said(e) }
+        visuals.Price { amount: credits, unit: .Credits }
+    }
+
+    fn send(order: visuals.Order) -> str fails { visuals.Error } {
+        only_suno(order.provider)?
+        // The id of the order is the key, so the same order is paid once for a day.
+        let ask = visual_of(order.wish)?
+        suno.Suno.make_visual(ask, order.id) catch { e => fail said(e) }
+    }
+
+    fn look(provider: visuals.Provider, job: str) -> visuals.Progress fails { visuals.Error } {
+        only_suno(provider)?
+        let made = suno.Suno.visual_job(job) catch { e => fail said(e) }
+        match made.status {
+            .Processing => .Making,
+            .Ready => .Done { files: made.assets.len() },
+            .Failed => .Failed { words: made.words.clone() },
+        }
+    }
+
+    fn fetch(provider: visuals.Provider, job: str, index: u64, path: str) fails { visuals.Error } {
+        only_suno(provider)?
+        let made = suno.Suno.visual_job(job) catch { e => fail said(e) }
+        if index >= made.assets.len() { fail .NotFound }
+        for _ in 0..FILE_TRIES {
+            let found = suno.Suno.visual_file(made.assets[index]) catch { e => fail said(e) }
+            if found is .Some(link) {
+                let _ = suno.Suno.save(link, path) catch { e => fail said(e) }
+                return
+            }
+        }
+        // Still being prepared: nothing was paid by looking, so the app can ask again.
+        fail .Offline
+    }
+}

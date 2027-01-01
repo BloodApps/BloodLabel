@@ -1,0 +1,17 @@
+Package {
+    name: "visuals_suno"
+    // All of them only because it depends on `suno`.
+    caps: [.Clock, .Fs, .Net, .Process, .Random]
+    // The tests start the fake Suno and save into a temporary folder.
+    test_caps: [.Env, .Scheduler]
+    test_deps: [
+        Dep { name: "suno_fake", allow_ffi: true, caps: [.Clock, .Net, .Process, .Random, .Scheduler] },
+    ]
+    // `web` is used by the tests only. It has to stand here for them to provide its C service.
+    deps: [
+        Dep { name: "visuals", caps: [.Random] }
+        Dep { name: "secrets", allow_ffi: true }
+        Dep { name: "suno", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }
+        Dep { name: "web", allow_ffi: true, caps: [.Clock, .Net, .Process, .Random] }
+    ]
+}
