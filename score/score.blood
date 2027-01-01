@@ -1,0 +1,297 @@
+namespace score
+
+// A song as a few numbers: tempo, sections, and for every channel of an FL Studio template the notes
+// it plays. An AI writes it, people can read it, and the same score gives the same song again. The
+// format is described in docs/score.md.
+
+/// A whole song.
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Score {
+    pub title: str
+    /// Beats per minute.
+    pub tempo: f64
+    /// How long a bar is. Only sections are counted in bars.
+    pub beats_per_bar: u32
+    /// In the order in which they play.
+    pub sections: Vec<Section>
+    pub tracks: Vec<Track>
+}
+
+/// A stretch of the song, such as a verse.
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Section {
+    pub name: str
+    pub bars: u32
+}
+
+/// What one channel of the template plays.
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Track {
+    /// The name of the channel in the channel rack.
+    pub channel: str
+    /// From 0 to 1. Without it the channel keeps the volume of the template.
+    pub volume: Option<f64>
+    /// From -1, left, to 1, right.
+    pub pan: Option<f64>
+    pub parts: Vec<Part>
+}
+
+/// The notes of a track in one section.
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Part {
+    pub section: str
+    /// The notes start again every so many beats, to the end of the section.
+    pub every: Option<f64>
+    pub notes: Vec<Note>
+}
+
+/// A note of a part.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Note {
+    /// The beat where it starts, from the start of the part. 0 is the first one.
+    pub at: f64
+    /// How many beats it lasts.
+    pub len: f64
+    /// The MIDI number of the pitch. 60 is middle C, which FL Studio calls C5.
+    pub key: u32
+    /// How hard it is played, from 0 to 1.
+    pub vel: Option<f64>
+}
+
+/// A note at its place in the whole song.
+@derive(Copy, Eq, Show)
+pub struct Placed {
+    /// In beats from the start of the song.
+    pub at: f64
+    pub len: f64
+    pub key: u32
+    pub vel: f64
+}
+
+/// Why a text is no score that can be built.
+@derive(Eq, Show)
+pub struct Wrong {
+    /// Where in the score, such as `tracks[0].parts[1].notes[2]`.
+    pub at: str
+    pub detail: str
+}
+
+/// The whole reason in one line.
+pub fn Wrong.message(wrong: Wrong) -> str { "${wrong.at}: ${wrong.detail}" }
+
+/// How hard a note is played that does not say it. The same as in FL Studio.
+pub const DEFAULT_VEL: f64 = 0.8
+
+/// The longest text that `parse` reads.
+pub const MAX_BYTES: u64 = 1048576
+/// The longest song in beats, which is 256 bars of four.
+pub const MAX_BEATS: u32 = 1024
+/// The most notes of a song, counted with every repetition.
+pub const MAX_NOTES: u64 = 20000
+priv const MAX_SECTIONS: u64 = 64
+priv const MAX_TRACKS: u64 = 32
+priv const MAX_PARTS: u64 = 256
+priv const MAX_NAME: u64 = 128
+/// The shortest note and the shortest repetition, a 128th of a bar of four.
+priv const MIN_LEN: f64 = 0.03125
+/// The highest key of FL Studio's piano roll.
+priv const MAX_KEY: u32 = 131
+
+/// A short song with drums, bass and chords. Every channel name is one that a template can have.
+pub const EXAMPLE: str = r#"{
+  "title": "Paper Lanterns",
+  "tempo": 96,
+  "beats_per_bar": 4,
+  "sections": [
+    { "name": "intro", "bars": 4 },
+    { "name": "verse", "bars": 8 }
+  ],
+  "tracks": [
+    {
+      "channel": "Kick",
+      "volume": 0.8,
+      "parts": [
+        { "section": "verse", "every": 4, "notes": [
+          { "at": 0, "len": 0.5, "key": 60 },
+          { "at": 2.5, "len": 0.5, "key": 60, "vel": 0.6 }
+        ] }
+      ]
+    },
+    {
+      "channel": "Snare",
+      "parts": [
+        { "section": "verse", "every": 4, "notes": [
+          { "at": 1, "len": 0.5, "key": 60 },
+          { "at": 3, "len": 0.5, "key": 60 }
+        ] }
+      ]
+    },
+    {
+      "channel": "Bass",
+      "volume": 0.7,
+      "parts": [
+        { "section": "verse", "every": 16, "notes": [
+          { "at": 0, "len": 3.5, "key": 45 },
+          { "at": 4, "len": 3.5, "key": 41 },
+          { "at": 8, "len": 3.5, "key": 48 },
+          { "at": 12, "len": 3.5, "key": 43 }
+        ] }
+      ]
+    },
+    {
+      "channel": "Keys",
+      "volume": 0.6,
+      "pan": -0.2,
+      "parts": [
+        { "section": "intro", "every": 8, "notes": [
+          { "at": 0, "len": 4, "key": 57 },
+          { "at": 0, "len": 4, "key": 60 },
+          { "at": 0, "len": 4, "key": 64 },
+          { "at": 4, "len": 4, "key": 53 },
+          { "at": 4, "len": 4, "key": 57 },
+          { "at": 4, "len": 4, "key": 60 }
+        ] }
+      ]
+    }
+  ]
+}"#
+
+/// Reads a score and checks it.
+pub fn parse(text: str) -> Score fails { Wrong } {
+    if text.len() > MAX_BYTES { fail wrong("score", "more than $MAX_BYTES bytes") }
+    let score = std.json.decode<Score>(text) catch { bad => fail wrong("score", bad.format_in(std.bytes.of_str(text).view_of())) }
+    check(score)?
+    score
+}
+
+/// Whether a score keeps the rules of the format.
+pub fn check(score: Score) fails { Wrong } {
+    check_name("title", score.title)?
+    if !(score.tempo >= 10.0 && score.tempo <= 999.0) { fail wrong("tempo", "must be from 10 to 999") }
+    if score.beats_per_bar < 1 || score.beats_per_bar > 16 { fail wrong("beats_per_bar", "must be from 1 to 16") }
+    check_sections(score)?
+    if score.tracks.len() == 0 || score.tracks.len() > MAX_TRACKS { fail wrong("tracks", "must be from 1 to $MAX_TRACKS") }
+    let channels: Set<str> = Set.new()
+    let notes: u64 = 0
+    for t in 0..score.tracks.len() {
+        let at = "tracks[$t]"
+        let track = score.tracks[t]
+        check_name("$at.channel", track.channel)?
+        if !channels.insert(track.channel.clone()) { fail wrong("$at.channel", "`${track.channel}` is there twice") }
+        if track.volume is .Some(volume) && !(volume >= 0.0 && volume <= 1.0) { fail wrong("$at.volume", "must be from 0 to 1") }
+        if track.pan is .Some(pan) && !(pan >= -1.0 && pan <= 1.0) { fail wrong("$at.pan", "must be from -1 to 1") }
+        if track.parts.len() > MAX_PARTS { fail wrong("$at.parts", "more than $MAX_PARTS") }
+        for p in 0..track.parts.len() {
+            notes += check_part("$at.parts[$p]", score, track.parts[p])?
+            // Counted before anything is repeated, so that a score cannot use up the memory.
+            if notes > MAX_NOTES { fail wrong("tracks", "together more than $MAX_NOTES notes") }
+        }
+    }
+}
+
+/// The length of the song in beats.
+pub fn Score.beats(score: Score) -> u32 {
+    let beats: u32 = 0
+    for i in 0..score.sections.len() { beats += score.sections[i].bars * score.beats_per_bar }
+    beats
+}
+
+/// The length of the song in seconds, without the sound that still rings after its last beat.
+pub fn Score.seconds(score: Score) -> f64 { score.beats().to_f64() * 60.0 / score.tempo }
+
+/// Every note of the track with this index, with all repetitions, in the order in which they play.
+/// `score` has passed `check`.
+pub fn Score.placed(score: Score, track: u64) -> Vec<Placed> {
+    let list: Vec<Placed> = []
+    let parts = score.tracks[track].parts
+    for p in 0..parts.len() {
+        let part = parts[p]
+        let (from, length) = span_of(score, part.section)
+        let every = part.every ?? length
+        let round: u32 = 0
+        loop {
+            let start = round.to_f64() * every
+            if start >= length { break }
+            for n in 0..part.notes.len() {
+                let note = part.notes[n]
+                let at = start + note.at
+                // The last round can be cut off by the end of the section.
+                if at >= length { continue }
+                list.push(Placed { at: from + at, len: std.num.min(note.len, length - at), key: note.key, vel: note.vel ?? DEFAULT_VEL })
+            }
+            round += 1
+        }
+    }
+    list.sort_by { a, b => earlier(a, b) }
+    list
+}
+
+// --- Checks ---
+
+priv fn wrong(at: str, detail: str) -> Wrong { Wrong { at: at.clone(), detail: detail.clone() } }
+
+priv fn check_name(at: str, name: str) fails { Wrong } {
+    if name.trim().is_empty() || name.len() > MAX_NAME { fail wrong(at, "must be from 1 to $MAX_NAME bytes") }
+    for c in name.chars() {
+        let code: u32 = c
+        if code < 32 || code == 127 { fail wrong(at, "must not have control characters") }
+    }
+}
+
+priv fn check_sections(score: Score) fails { Wrong } {
+    if score.sections.len() == 0 || score.sections.len() > MAX_SECTIONS { fail wrong("sections", "must be from 1 to $MAX_SECTIONS") }
+    let names: Set<str> = Set.new()
+    let beats: u64 = 0
+    for i in 0..score.sections.len() {
+        let section = score.sections[i]
+        check_name("sections[$i].name", section.name)?
+        if !names.insert(section.name.clone()) { fail wrong("sections[$i].name", "`${section.name}` is there twice") }
+        if section.bars == 0 { fail wrong("sections[$i].bars", "must be at least 1") }
+        beats += section.bars.to_u64() * score.beats_per_bar.to_u64()
+        if beats > MAX_BEATS.to_u64() { fail wrong("sections", "together more than $MAX_BEATS beats") }
+    }
+}
+
+/// Where the section `name` starts and how long it is, in beats. Both 0 if there is none.
+priv fn span_of(score: Score, name: str) -> (f64, f64) {
+    let from: u32 = 0
+    for i in 0..score.sections.len() {
+        let length = score.sections[i].bars * score.beats_per_bar
+        if score.sections[i].name == name { return (from.to_f64(), length.to_f64()) }
+        from += length
+    }
+    (0.0, 0.0)
+}
+
+/// Checks a part and returns how many notes it makes, with all repetitions.
+priv fn check_part(at: str, score: Score, part: Part) -> u64 fails { Wrong } {
+    let (_, length) = span_of(score, part.section)
+    if length == 0.0 { fail wrong("$at.section", "there is no section `${part.section}`") }
+    if part.every is .Some(every) && !(every >= MIN_LEN && every <= length) { fail wrong("$at.every", "must be from $MIN_LEN to $length") }
+    let every = part.every ?? length
+    if part.notes.len() > MAX_NOTES { fail wrong("tracks", "together more than $MAX_NOTES notes") }
+    for n in 0..part.notes.len() {
+        let here = "$at.notes[$n]"
+        let note = part.notes[n]
+        if !(note.at >= 0.0) { fail wrong("$here.at", "must be 0 or more") }
+        if !(note.len >= MIN_LEN) { fail wrong("$here.len", "must be at least $MIN_LEN") }
+        if note.key > MAX_KEY { fail wrong("$here.key", "must be from 0 to $MAX_KEY") }
+        if note.vel is .Some(vel) && !(vel >= 0.0 && vel <= 1.0) { fail wrong("$here.vel", "must be from 0 to 1") }
+        if !(note.at + note.len <= every) { fail wrong(here, "ends after beat ${every.to_u64()}") }
+    }
+    let rounds = std.f64.ceil(length / every).to_u64()
+    rounds * part.notes.len()
+}
+
+priv fn earlier(a: Placed, b: Placed) -> Ordering {
+    if a.at < b.at { return .Less }
+    if a.at > b.at { return .Greater }
+    if a.key < b.key { return .Less }
+    if a.key > b.key { return .Greater }
+    .Equal
+}

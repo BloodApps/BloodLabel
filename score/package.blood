@@ -1,0 +1,5 @@
+Package {
+    name: "score"
+    // Only checks and rearranges what it is given. No files, no clock, no network.
+    caps: []
+}
