@@ -170,7 +170,7 @@ priv fn tiny_wav() -> Vec<u8> {
 }
 
 test "the disk jobs look into files and add them" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let lib = library.Library.create("/l")?
         let artist = lib.create_artist(library.Artist { name: "A" })?
         std.sys.Fs.make_dir_all("/in")?

@@ -439,7 +439,8 @@ priv fn App.about_of(s: App, song: str) -> Option<library.About> {
 /// Whether the player has a sound of the song in `folder`, in either format: the format of a song
 /// can change while it plays, and it stays the current one.
 pub fn App.on_deck(s: App, folder: str) -> bool {
-    s.deck.path == "$folder/song.wav" || s.deck.path == "$folder/song.mp3"
+    // A sound is with its version, and in a library written before in the song itself.
+    s.deck.path.starts_with("$folder/versions/") || s.deck.path == "$folder/song.wav" || s.deck.path == "$folder/song.mp3"
 }
 
 /// Whether the question about a credit for the song offers WAV or MP3: with a file of one of them
@@ -450,8 +451,8 @@ pub fn App.asks_format(s: App, song: str) -> bool {
 
 // Whether the file of `format` is the one that is used.
 priv fn in_use(about: library.About, format: library.SoundFormat) -> bool {
-    let name = if format is .Mp3 { "song.mp3" } else { "song.wav" }
-    about.sound is .Some(sound) && sound.path.ends_with(name)
+    let ending = if format is .Mp3 { ".mp3" } else { ".wav" }
+    about.sound is .Some(sound) && sound.path.ends_with(ending)
 }
 
 /// The lines of the choice of a format: WAV and MP3, each to switch to or to download.

@@ -172,8 +172,8 @@ test "a move that works but reports an error loses nothing" {
         lib.choose(mut song, "one", mp3("1").view_of())?
         lib.choose(mut song, "two", wav("2").view_of())?
         assert first_song()?.value == song.value
-        assert holds("$FOLDER/song.wav", "RIFF1234WAVE2")
-        assert !std.sys.Fs.exists("$FOLDER/song.mp3")?
+        assert holds("$FOLDER/versions/two.wav", "RIFF1234WAVE2")
+        assert holds("$FOLDER/versions/one.mp3", "ID31")
         song.value.title = "T"
         lib.rename_song(mut song)?
         assert song.folder() == "/l/A/songs/T"

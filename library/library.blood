@@ -273,6 +273,12 @@ pub fn Library.create_version(lib: Library, song: Entry<Song>, move version: Ver
     Entry { value: move version, file: move file, seen: move bytes }
 }
 
+/// Creates the version for a song of Suno that the user names, such as with its link, and notes
+/// when it was added. Like `create_version`, which it calls.
+pub fn Library.add_suno_version(lib: Library, song: Entry<Song>, suno_id: str) -> Entry<Version> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Error } {
+    lib.create_version(song, Version { suno_id: suno_id.clone(), made_at: now_text() })?
+}
+
 /// Creates a new version from FL Studio or from a file of the user, with a copy of the sound file
 /// `from`, which is never changed. The library gives the version its id, `version.id` is not used.
 /// It chooses nothing and does not guess who made the song.
@@ -280,7 +286,7 @@ pub fn Library.create_version(lib: Library, song: Entry<Song>, move version: Ver
 /// Fails with `WrongSource` for Suno, with `UnknownSound` if `from` does not begin like a WAV,
 /// MP3, FLAC, AIFF, OGG Vorbis or Opus file, with `NotFound` if `from` or the folder of `song` is gone, and like `create_version`
 /// for a wrong rating. After a failure nothing is added.
-pub fn Library.add_version(lib: Library, song: Entry<Song>, move version: Version, from: str) -> Entry<Version> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+pub fn Library.add_version(lib: Library, song: Entry<Song>, move version: Version, from: str) -> Entry<Version> needs { std.sys.Fs, std.sys.Random, std.sys.Clock } fails { std.sys.IoError, Error } {
     if version.source == .Suno || !version.suno_id.is_empty() { fail .WrongSource }
     let lock = hold(lib)?
     defer release(move lock)
@@ -293,12 +299,8 @@ pub fn Library.add_version(lib: Library, song: Entry<Song>, move version: Versio
     let versions = versions_folder(song)
     ensure_dir(versions)?
     if is_link(versions)? { fail .Link { path: move versions } }
-    // The chosen version counts too: its id stays in the song when the trash is emptied. Both the
-    // caller and the file know it.
-    let saved: Option<Entry<Song>> = try read_entry<Song>(song.file)
-    let chosen: Vec<str> = [song.value.chosen_version.clone() ?? ""]
-    if saved is .Some(found) { chosen.push(found.value.chosen_version.clone() ?? "") }
-    version.id = free_id(versions, own_prefix(version.source), chosen)?
+    version.id = new_id(versions, own_prefix(version.source))?
+    if version.made_at.is_empty() { version.made_at = now_text() }
     let file = "$versions/${version.id}.json"
     let bytes = std.bytes.of_str(to_text(file, version, std.json.Value.Null)?)
     // The sound comes first, so that a version never is there without it.
@@ -323,7 +325,7 @@ pub fn Library.add_version(lib: Library, song: Entry<Song>, move version: Versio
     Entry { value: move version, file: move file, seen: move bytes }
 }
 
-/// Moves the version into the trash of its song, together with its own sound if it has one.
+/// Moves the version into the trash of its song, together with its sound if it has one.
 /// `Song.chosen_version` stays as it is, also when it names this version.
 pub fn Library.delete_version(lib: Library, version: Entry<Version>) -> Deleted needs { std.sys.Fs } fails { std.sys.IoError, Error } {
     let lock = hold(lib)?
@@ -332,10 +334,10 @@ pub fn Library.delete_version(lib: Library, version: Entry<Version>) -> Deleted 
     let id = leaf(version.file)
     let versions = parent(version.file)
     // Before anything moves, so that a version is not left half deleted.
-    if is_own_id(id) { check_sounds(versions, std.text.strip_suffix(id, ".json") catch { std.NotFound => id.clone() })? }
+    check_sounds(versions, std.text.strip_suffix(id, ".json") catch { std.NotFound => id.clone() })?
     let deleted = to_trash(version.file)?
     // Second, so that a version never is there without its sound.
-    if is_own_id(id) { move_sounds(versions, parent(deleted.path), id)? }
+    move_sounds(versions, parent(deleted.path), id)?
     deleted
 }
 
@@ -369,7 +371,7 @@ pub fn Library.undo(lib: Library, deleted: Deleted) needs { std.sys.Fs } fails {
         let file = "$home/$name"
         if std.sys.Fs.exists(file)? { fail .Exists { path: move file } }
         // The sound first, so that the version is not there without it.
-        if leaf(home) == "versions" && is_own_id(name) { move_sounds(slot, home, name)? }
+        if leaf(home) == "versions" { move_sounds(slot, home, name)? }
         move_item(deleted.path, file)?
         sync_dir(home)?
     }

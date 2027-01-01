@@ -63,7 +63,7 @@ test "a file larger than the player reads is refused" {
 }
 
 test "a file becomes a song with its sound and cover" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let artist = label()?
         let lib = Library.open("/l")?
         let path = put("x.wav", seconds_wav(2))?
@@ -90,7 +90,7 @@ layer FullDisk: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "nothing half added stays behind" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let artist = label()?
         let lib = Library.open("/l")?
         let path = put("x.wav", seconds_wav(2))?
@@ -106,7 +106,7 @@ test "nothing half added stays behind" {
 }
 
 test "the same file is found again" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let artist = label()?
         let lib = Library.open("/l")?
         let path = put("x.wav", seconds_wav(2))?

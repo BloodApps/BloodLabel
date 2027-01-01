@@ -16,7 +16,7 @@ layer Shrunk: std.sys.Fs needs { std.sys.Fs } {
 }
 
 test "a sound that shrinks while it is read does not stop the app" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let song = library_with_song()?
         let lib = Library.open("/l")?
         std.sys.Fs.write("/sound", joined(id3(100), frame(stereo(), 16000)))?
@@ -28,13 +28,11 @@ test "a sound that shrinks while it is read does not stop the app" {
     }
 }
 
-test "a number is never taken from a sound that is there" {
-    provide { std.sys.MemFs } {
+test "the same file added twice makes two versions" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let song = library_with_song()?
         let lib = Library.open("/l")?
         let from = original("/in/a.wav", WAVE)?
-        // Too long to count from, so the next one would be the same every time.
-        by_hand("$HOME/versions/file-999999999999999999.wav", WAVE)?
         let first = lib.add_version(song, own(), from)?.value.key()
         std.sys.Fs.write(from, bytes("RIFF1234WAVEother"))?
         let second = lib.add_version(song, own(), from)?.value.key()
@@ -45,26 +43,10 @@ test "a number is never taken from a sound that is there" {
     }
 }
 
-test "the number of the chosen version is not given again" {
-    provide { std.sys.MemFs } {
-        let song = library_with_song()?
-        let lib = Library.open("/l")?
-        let from = original("/in/a.wav", WAVE)?
-        let version = lib.add_version(song, own(), from)?
-        lib.choose(mut song, "file-1", [])?
-        let _ = lib.delete_version(version)?
-        // The user empties the trash.
-        std.sys.Fs.remove_tree("$HOME/versions/.trash")?
-        assert lib.add_version(song, own(), from)?.value.key() == "file-2"
-        // Also when the caller holds the song from before the choice.
-        assert lib.add_version(first_song()?, own(), from)?.value.key() == "file-3"
-    }
-}
-
 /// Refuses to open the download of a song.
 layer NoRights: std.sys.Fs needs { std.sys.Fs } {
     fn open(path: str, how: std.sys.OpenHow) -> std.os.Fd fails { std.sys.IoError } {
-        if path.ends_with("song.wav") { fail std.sys.IoError { kind: std.sys.IoKind.Denied, path: path.clone() } }
+        if path.ends_with("$SUNO.wav") { fail std.sys.IoError { kind: std.sys.IoKind.Denied, path: path.clone() } }
         std.sys.Fs.open(path, how)?
     }
     ..
@@ -80,7 +62,7 @@ test "a sound that cannot be read leaves the rest of the song" {
             let about = lib.about(song)
             assert about.source == .Some(.Suno) && about.page == .Some("https://suno.com/song/$SUNO")
             assert about.seconds == .Some(60)
-            assert about.sound == .Some(Sound { path: "$HOME/song.wav", format: .None, bytes: 15, seconds: .None })
+            assert about.sound == .Some(Sound { path: "$HOME/versions/$SUNO.wav", format: .None, bytes: 15, seconds: .None })
         }
     }
 }
@@ -96,15 +78,15 @@ test "a file in place of the versions folder" {
 }
 
 test "a linked versions folder is left alone" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let song = library_with_song()?
         let lib = Library.open("/l")?
-        let _ = lib.add_version(song, own(), original("/in/a.wav", WAVE)?)?
-        lib.choose(mut song, "file-1", [])?
+        let id = lib.add_version(song, own(), original("/in/a.wav", WAVE)?)?.value.key()
+        lib.choose(mut song, id, [])?
         std.sys.Fs.rename("$HOME/versions", "/elsewhere")?
         std.sys.Fs.symlink("/elsewhere", "$HOME/versions")?
         assert lib.sound(song)? == .None
-        assert lib.version_sound(song, "file-1")? == .None
+        assert lib.version_sound(song, id)? == .None
         assert lib.about(song).sound == .None
         lib.choose(mut song, SUNO, [])?
         assert lib.about(song).sound == .None
@@ -133,7 +115,12 @@ test "keys of version 2 in an old file stay what they were: unknown" {
 /// Fails to force the folder of the versions to the disk once the new version is in it.
 layer LateSyncFails: std.sys.Fs needs { std.sys.Fs } {
     fn sync_dir_os(dir: std.path.OsPath) fails { std.sys.IoError } {
-        if std.sys.Fs.exists("/l/A/songs/S/versions/file-1.json")? { fail std.sys.IoError { kind: std.sys.IoKind.Invalid, path: "" } }
+        let versions = "/l/A/songs/S/versions"
+        if std.sys.Fs.exists(versions)? {
+            for item in std.sys.Fs.list(versions)? {
+                if item.name.ends_with(".json") { fail std.sys.IoError { kind: std.sys.IoKind.Invalid, path: "" } }
+            }
+        }
         std.sys.Fs.sync_dir_os(dir)?
     }
     ..
@@ -144,21 +131,23 @@ test "a version that is there is not reported as failed" {
         let song = library_with_song()?
         let lib = Library.open("/l")?
         let from = original("/in/a.wav", WAVE)?
-        provide { LateSyncFails } { assert lib.add_version(song, own(), from)?.value.key() == "file-1" }
-        assert keys(lib, song)? == ["file-1"]
-        assert holds_text("$HOME/versions/file-1.wav", WAVE)
+        let id = ""
+        provide { LateSyncFails, std.sys.Clock.Test, std.sys.Random.Live } { id = lib.add_version(song, own(), from)?.value.key() }
+        assert keys(lib, song)? == [id.clone()]
+        assert holds_text("$HOME/versions/$id.wav", WAVE)
     }
 }
 
 test "a version whose sound is a link is not half deleted" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let song = library_with_song()?
         let lib = Library.open("/l")?
         let version = lib.add_version(song, own(), original("/in/a.wav", WAVE)?)?
-        std.sys.Fs.remove("$HOME/versions/file-1.wav")?
-        std.sys.Fs.symlink("/in/a.wav", "$HOME/versions/file-1.wav")?
+        let id = version.value.key()
+        std.sys.Fs.remove("$HOME/versions/$id.wav")?
+        std.sys.Fs.symlink("/in/a.wav", "$HOME/versions/$id.wav")?
         assert try { let _ = lib.delete_version(version)?; false } catch { Error.Link { .. } => true, _ => ? }
-        assert keys(lib, song)? == ["file-1"]
+        assert keys(lib, song)? == [id.clone()]
         assert lib.deleted_versions(song)?.is_empty()
     }
 }

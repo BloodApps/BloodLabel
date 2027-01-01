@@ -1,6 +1,7 @@
 Package {
     name: "library"
-    caps: [.Fs]
+    // `.Random` makes the ids of new files, `.Clock` notes when a version was added.
+    caps: [.Clock, .Fs, .Random]
     deps: [
         // Turns the cover of a sound file into PNG.
         Dep { name: "image", source: .Blood, caps: [] }

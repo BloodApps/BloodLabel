@@ -53,23 +53,196 @@ pub fn Library.set_cover(lib: Library, song: Entry<Song>, png: [u8]) needs { std
     set_png(lib, "${song.folder()}/cover.png", png)?
 }
 
-/// The path of the sound of the chosen version, if there is one. Links do not count. Where Suno's
-/// download is there as WAV and as MP3, `Song.sound_format` says which one, and else it is the WAV
-/// file.
-pub fn Library.sound(_lib: Library, song: Entry<Song>) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
-    let chosen = song.value.chosen_version.clone() ?? ""
-    if is_own_id(chosen) { return own_sound(song, chosen)? }
-    used_sound(song)?
+/// The path of the sound of the version that stands for the song, if it is on the computer, see
+/// `Library.standing_version`. Links do not count. Where Suno's download is there as WAV and as
+/// MP3, `Song.sound_format` says which one, and else it is the WAV file.
+pub fn Library.sound(lib: Library, song: Entry<Song>) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    sound_of(lib, song, lib.standing_version(song) ?? "")?
 }
 
-/// The file of Suno's download that is used.
-priv fn used_sound(song: Entry<Song>) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
-    let base = "${song.folder()}/song"
-    if song.value.sound_format is .Some(format) {
-        let wanted = if_file("$base${ending(format)}")?
-        if wanted.is_some() { return wanted }
+/// The path of the sound of the version with the id `id`, if it is on the computer.
+pub fn Library.version_sound(lib: Library, song: Entry<Song>, id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !is_version_id(id) { return .None }
+    sound_of(lib, song, id)?
+}
+
+/// Keeps `sound`, Suno's download of the version with the id `id`, a whole WAV or MP3 file. It
+/// chooses nothing. A download of the same format that the version had moves into the `.trash`
+/// folder of the song. For the version that stands for the song, `sound` is also the one used from
+/// now on.
+///
+/// Fails like `Library.save`, with `UnknownSound`, with `BadVersionId`, with `WrongSource` for a
+/// version from another source, and with `Link` or `Damaged` if something else than a file is in
+/// the place of the sound. Whether there is a version with this id is not checked.
+pub fn Library.keep_download(lib: Library, mut song: Entry<Song>, id: str, sound: [u8]) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    if !is_version_id(id) { fail .BadVersionId }
+    if is_own_id(id) { fail .WrongSource }
+    let extension = download_extension(sound)?
+    let lock = hold(lib)?
+    defer release(move lock)
+    let standing = lib.standing_version(song) == .Some(id.clone())
+    store_download(lib, song, id, extension, sound)?
+    if standing {
+        song.value.sound_format = .Some(if extension == ".mp3" { .Mp3 } else { .Wav })
+        save_entry(lib, mut song)?
     }
-    sound_at(base, download_extensions())?
+}
+
+/// Makes the version with the id `id` the chosen one and saves `song` with all other changes.
+/// `sound` is Suno's download of it, a whole WAV or MP3 file that is kept like with
+/// `Library.keep_download`, or empty. It must be empty for a version from another source, which
+/// keeps its own sound. The sounds of the other versions stay, so that choosing again needs no
+/// download.
+///
+/// Whether there is a version with this id is not checked. Fails like `Library.save`, with
+/// `UnknownSound`, with `WrongSource`, and with `Link` or `Damaged` if something else than a file
+/// is in the place of a sound. After an `IoError`, `song.value.chosen_version` says which version
+/// is chosen now.
+pub fn Library.choose(lib: Library, mut song: Entry<Song>, id: str, sound: [u8]) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    if is_own_id(id) && !sound.is_empty() { fail .WrongSource }
+    if !sound.is_empty() && !is_version_id(id) { fail .BadVersionId }
+    let extension = if sound.is_empty() { "" } else { download_extension(sound)? }
+    let lock = hold(lib)?
+    defer release(move lock)
+    // What the file says counts, because the sounds belong to that. The caller can have changed
+    // the field in `song.value`.
+    song.value.chosen_version = from_text<Song>(song.file, song.seen.view_of())?.chosen_version
+    if sound.is_empty() && song.value.chosen_version == .Some(id.clone()) { return save_entry(lib, mut song)? }
+    let before = lib.standing_version(song) ?? ""
+    let chosen = song.value.clone()
+    chosen.chosen_version = .Some(id.clone())
+    chosen.sound_format = if sound.is_empty() { .None } else if extension == ".mp3" { .Some(.Mp3) } else { .Some(.Wav) }
+    // Refuses what cannot be written, before anything moves.
+    let _ = to_text(song.file, chosen, parsed(song.file, song.seen.view_of())?)?
+    if read_or_empty(song.file)? != song.seen { fail .ChangedOnDisk { path: song.file.clone() } }
+    // Before `song.json` says otherwise, while it is still clear whose download it is.
+    if before != id { put_away_download(song, before)? }
+    if !sound.is_empty() { store_download(lib, song, id, extension, sound)? }
+    commit_choice(lib, mut song, move chosen)?
+}
+
+/// Chooses no version any more and saves `song` with all other changes. No sound is removed.
+///
+/// Fails like `Library.choose`.
+pub fn Library.unchoose(lib: Library, mut song: Entry<Song>) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    let before = from_text<Song>(song.file, song.seen.view_of())?.chosen_version
+    let chosen = song.value.clone()
+    chosen.chosen_version = .None
+    chosen.sound_format = .None
+    let _ = to_text(song.file, chosen, parsed(song.file, song.seen.view_of())?)?
+    if read_or_empty(song.file)? != song.seen { fail .ChangedOnDisk { path: song.file.clone() } }
+    if before is .Some(id) { put_away_download(song, id)? }
+    commit_choice(lib, mut song, move chosen)?
+}
+
+/// Writes `song.json` as `chosen`, with its new `chosen_version`, which `Library.save` refuses to
+/// change. `song` changes only once the file has. The caller holds the lock.
+priv fn commit_choice(lib: Library, mut song: Entry<Song>, move chosen: Song) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let bytes = std.bytes.of_str(to_text(song.file, chosen, parsed(song.file, song.seen.view_of())?)?)
+    let seen = song.seen.clone()
+    try { update(lib, song.file, mut seen, move bytes)? } catch {
+        error => {
+            // Only the last step failed, and the file names the new choice already.
+            if seen != song.seen {
+                song.value = move chosen
+                song.seen = move seen
+            }
+            fail error
+        },
+    }
+    song.value = move chosen
+    song.seen = move seen
+}
+
+/// Moves `song.wav` and `song.mp3`, where libraries written before kept the download of the chosen
+/// version, to the sounds of the version `owner`. Where that has a file of the same format, or
+/// `owner` is no version from Suno, they go into the `.trash` folder of the song instead. Nothing is
+/// removed, because a download can cost money.
+priv fn put_away_download(song: Entry<Song>, owner: str) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let folder = song.folder()
+    let found: Vec<str> = []
+    for extension in download_extensions() {
+        if is_there("$folder/song$extension")? { found.push(extension.clone()) }
+    }
+    if found.is_empty() { return }
+    let versions = versions_folder(song)
+    let keeps = is_version_id(owner) && !is_own_id(owner)
+    if keeps {
+        ensure_dir(versions)?
+        if is_link(versions)? { fail .Link { path: move versions } }
+    }
+    for extension in found {
+        let from = "$folder/song$extension"
+        let to = "$versions/$owner$extension"
+        if keeps && !is_there(to)? {
+            move_item(from, to)?
+            sync_dir(versions)?
+        } else {
+            let _ = to_trash(from)?
+        }
+    }
+    sync_dir(folder)?
+}
+
+/// Puts a download into `versions/<id><extension>`. What was there for this version in the same
+/// format moves into the `.trash` folder of the song. The caller holds the lock.
+priv fn store_download(lib: Library, song: Entry<Song>, id: str, extension: str, sound: [u8]) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let versions = versions_folder(song)
+    // Everything that needs space comes first.
+    let slot = staging(lib)?
+    defer discard(slot)
+    std.sys.Fs.write_durable("$slot/sound", sound, std.os.SyncMode.Stable)?
+    ensure_dir(versions)?
+    if is_link(versions)? { fail .Link { path: move versions } }
+    let folder = song.folder()
+    let old = "$folder/song$extension"
+    if owns_download(lib, song, id) && is_there(old)? {
+        let _ = to_trash(old)?
+    }
+    let place = "$versions/$id$extension"
+    if is_there(place)? {
+        let aside = next_slot("$folder/$TRASH")?
+        sync_dir(parent(aside))?
+        move_item(place, "$aside/$id$extension")?
+        sync_dir(aside)?
+    }
+    move_item("$slot/sound", place)?
+    sync_dir(versions)?
+}
+
+/// Whether `song.wav` and `song.mp3` belong to the version `id`: the chosen one, or while none is
+/// chosen the one that stands for the song.
+priv fn owns_download(lib: Library, song: Entry<Song>, id: str) -> bool needs { std.sys.Fs } {
+    if id.is_empty() { return true }
+    lib.standing_version(song) == .Some(id.clone())
+}
+
+/// The formats of Suno's download in the order in which they are used.
+priv fn download_order(wanted: Option<SoundFormat>) -> Vec<str> {
+    if wanted == .Some(.Mp3) { [".mp3", ".wav"] } else { [".wav", ".mp3"] }
+}
+
+/// Where the download of a version from Suno with this ending is: with the version, or for a
+/// library written before in `song.wav` or `song.mp3`.
+priv fn download_at(lib: Library, song: Entry<Song>, id: str, extension: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if is_version_id(id) && !is_link(versions_folder(song))? {
+        let kept = if_file("${versions_folder(song)}/$id$extension")?
+        if kept.is_some() { return kept }
+    }
+    if !owns_download(lib, song, id) { return .None }
+    if_file("${song.folder()}/song$extension")?
+}
+
+/// Where the sound of the version `id` is.
+priv fn sound_of(lib: Library, song: Entry<Song>, id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if is_own_id(id) { return own_sound(song, id)? }
+    for extension in download_order(song.value.sound_format) {
+        let path = download_at(lib, song, id, extension)?
+        if path.is_some() { return path }
+    }
+    .None
 }
 
 /// The ending of a sound file of this format.
@@ -77,96 +250,11 @@ priv fn ending(format: SoundFormat) -> str {
     match format { .Wav => ".wav", .Mp3 => ".mp3", .Flac => ".flac", .Aiff => ".aiff", .Ogg => ".ogg", .Opus => ".opus" }
 }
 
-/// The path of the sound of the version with the id `id`, if it is on the computer. A version
-/// from Suno has one only while it is the chosen one.
-pub fn Library.version_sound(lib: Library, song: Entry<Song>, id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
-    if is_own_id(id) { return own_sound(song, id)? }
-    if song.value.chosen_version != .Some(id.clone()) { return .None }
-    lib.sound(song)?
-}
-
-/// Makes the version with the id `id` the chosen one and saves `song` with all other changes.
-/// `sound` is Suno's download, a whole WAV or MP3 file, or empty if it was not downloaded. It must
-/// be empty for a version from another source, which keeps its own sound. The download of the old
-/// version moves into the `.trash` folder of the song, and `deleted_versions` does not list it.
-///
-/// For the version that stands for the song already, the download in the other format stays, and
-/// `sound` is the one used from now on. Only a file of the same format moves into the trash. Without
-/// a sound nothing moves. Whether there is a version with this id is not checked.
-///
-/// Fails like `Library.save`, with `UnknownSound`, with `WrongSource`, and with `Link` or
-/// `Damaged` if something else than a file is in the place of the sound; then nothing has changed. After an `IoError`,
-/// `song.value.chosen_version` says which version is chosen now. If it is the new one, its sound
-/// may be missing: choose it again.
-pub fn Library.choose(lib: Library, mut song: Entry<Song>, id: str, sound: [u8]) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
-    if is_own_id(id) && !sound.is_empty() { fail .WrongSource }
-    let sound_file = if sound.is_empty() { "" } else { "song${download_extension(sound)?}" }
-    let lock = hold(lib)?
-    defer release(move lock)
-    // What the file says counts, because the sound belongs to that. The caller can have changed
-    // the field in `song.value`.
-    song.value.chosen_version = from_text<Song>(song.file, song.seen.view_of())?.chosen_version
-    if sound.is_empty() && song.value.chosen_version == .Some(id.clone()) { return save_entry(lib, mut song)? }
-    // A download that is there while no version is chosen belongs to the one that stands for the song.
-    let same = !sound.is_empty() && lib.standing_version(song) == .Some(id.clone())
-    let folder = song.folder()
-    // `song.value` changes only once the file has: a save after a failure must not pair the new
-    // id with the old sound.
-    let chosen = song.value.clone()
-    chosen.chosen_version = .Some(id.clone())
-    chosen.sound_format = if sound.is_empty() { .None } else if sound_file == "song.mp3" { .Some(.Mp3) } else { .Some(.Wav) }
-    let text = to_text(song.file, chosen, parsed(song.file, song.seen.view_of())?)?
-    let bytes = std.bytes.of_str(text)
-
-    // Everything that needs space comes first.
-    let slot = staging(lib)?
-    defer discard(slot)
-    if !sound.is_empty() { std.sys.Fs.write_durable("$slot/sound", sound, std.os.SyncMode.Stable)? }
-    std.sys.Fs.write_durable("$slot/song.json", bytes.view_of(), std.os.SyncMode.Stable)?
-    let old: Vec<str> = []
-    for name in sound_names() {
-        // The other format of the same version stays where it is.
-        if same && name != sound_file { continue }
-        if is_there("$folder/$name")? { old.push(name.clone()) }
-    }
-    if read_or_empty(song.file)? != song.seen { fail .ChangedOnDisk { path: song.file.clone() } }
-
-    // The old sound goes before the new `song.json` comes, and the new sound comes after it. So
-    // at no time a song has the sound of another version.
-    let aside = if old.is_empty() { "" } else { next_slot("$folder/$TRASH")? }
-    try {
-        if !old.is_empty() {
-            sync_dir(parent(aside))?
-            for name in old { move_item("$folder/$name", "$aside/$name")? }
-            sync_dir(aside)?
-            sync_dir(folder)?
-        }
-        // Once more, right before the file is replaced.
-        if read_or_empty(song.file)? != song.seen { fail .ChangedOnDisk { path: song.file.clone() } }
-        move_item("$slot/song.json", song.file)?
-    } catch {
-        error => {
-            for name in old { put_back("$aside/$name", "$folder/$name") }
-            if !old.is_empty() { remove_slot(aside) }
-            fail error
-        },
-    }
-    song.value = move chosen
-    song.seen = move bytes
-    sync_dir(folder)?
-    if !sound.is_empty() {
-        move_item("$slot/sound", "$folder/$sound_file")?
-        sync_dir(folder)?
-    }
-}
-
 /// The endings of the sounds of versions that keep their own, the one that counts first.
 priv fn sound_extensions() -> Vec<str> { [".wav", ".mp3", ".flac", ".aiff", ".ogg", ".opus"] }
 
 /// The endings of Suno's download.
 priv fn download_extensions() -> Vec<str> { [".wav", ".mp3"] }
-
-priv fn sound_names() -> Vec<str> { ["song${extension}" for extension in download_extensions()] }
 
 /// The ending for Suno's download, which is WAV or MP3.
 priv fn download_extension(sound: [u8]) -> str fails { Error } {
