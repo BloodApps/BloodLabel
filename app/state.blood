@@ -1592,6 +1592,9 @@ priv fn App.act(mut s: App, spot: Spot) {
             s.go_to(.MakeMusic)
         },
         .LoadVersions => if s.dialog is .None && s.page is .Ordered { band: _, song } { s.load_versions(song.clone()) },
+        .MadePlay { ix } => if s.dialog is .None && s.page is .Ordered { band: _, song } { s.take_made_version(ix, if s.plays_made(song, ix) { .Pause } else { .Play }) },
+        .MadeKeep { ix } => if s.dialog is .None { s.take_made_version(ix, .Keep) },
+        .MadeOpen { ix } => if s.dialog is .None { s.take_made_version(ix, .Open) },
         .LyricsPart { ix } => if s.dialog is .None { s.take_part(ix) },
         .MakingWrite => if s.dialog is .None { s.write_lyrics() },
         .MakingWriteYes => if s.dialog is .None { s.confirm_lyrics() },
