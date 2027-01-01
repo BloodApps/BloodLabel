@@ -23,6 +23,8 @@ pub struct Settings {
     pub local_address: str = "http://127.0.0.1:8787/v1"
     /// Puts the finished files in order for LANDR.
     pub landr: bool = false
+    /// The side bar is folded to a narrow rail of signs.
+    pub side_folded: bool = false
 }
 
 /// Whether the light mode was chosen.
@@ -49,6 +51,7 @@ pub fn read_settings(text: str, base: Settings) -> Option<Settings> {
     if text_of(v, "local_address") is .Some(address) { if is_local_address(address) { out.local_address = move address } }
     if flag_of(v, "less_motion") is .Some(on) { out.less_motion = on }
     if flag_of(v, "landr") is .Some(on) { out.landr = on }
+    if flag_of(v, "side_folded") is .Some(on) { out.side_folded = on }
     .Some(out)
 }
 

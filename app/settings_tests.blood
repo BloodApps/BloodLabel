@@ -1,7 +1,7 @@
 namespace app
 
 test "settings come back as they were written" {
-    let s = Settings { folder: "/users/x/Label", theme: "oxygen", mode: "light", language: "de", less_motion: true, landr: true, writer: "local", local_address: "http://127.0.0.1:9000/v1" }
+    let s = Settings { folder: "/users/x/Label", theme: "oxygen", mode: "light", language: "de", less_motion: true, landr: true, side_folded: true, writer: "local", local_address: "http://127.0.0.1:9000/v1" }
     assert read_settings(s.to_text(), Settings {}) == .Some(s.clone())
     assert s.is_light() && s.tongue() == .German
 }

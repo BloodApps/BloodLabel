@@ -411,7 +411,7 @@ pub fn glass(mut v: ui.View<Msg>, s: App, key: str) {
 
 /// About where the card at `ix` begins on the roster.
 pub fn App.card_top(s: App, ix: u64) -> f32 {
-    let wide = std.f32.min(s.size.w - (if s.is_wide() { SIDE_WIDE } else { 0.0 }) - s.page_pad() * 2.0, CARDS_WIDE)
+    let wide = std.f32.min(s.size.w - (if s.is_wide() { s.side_wide() } else { 0.0 }) - s.page_pad() * 2.0, CARDS_WIDE)
     let (across, _) = columns(wide)
     let shown = s.shown_bands()
     let at: u64 = 0
@@ -421,7 +421,7 @@ pub fn App.card_top(s: App, ix: u64) -> f32 {
 
 /// About where the card that adds a band begins on the roster.
 pub fn App.card_top_end(s: App) -> f32 {
-    let wide = std.f32.min(s.size.w - (if s.is_wide() { SIDE_WIDE } else { 0.0 }) - s.page_pad() * 2.0, CARDS_WIDE)
+    let wide = std.f32.min(s.size.w - (if s.is_wide() { s.side_wide() } else { 0.0 }) - s.page_pad() * 2.0, CARDS_WIDE)
     let (across, _) = columns(wide)
     300.0 + (s.card_high() + 16.0) * (s.shown_bands().len() / across).to_f32()
 }

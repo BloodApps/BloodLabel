@@ -27,35 +27,44 @@ pub fn window_strip(mut v: ui.View<Msg>, s: App) {
         maximize: s.say(.WindowMaximize)
         restore: s.say(.WindowRestore)
         close: s.say(.WindowClose)
+        show_left: s.say(.SideShow)
+        hide_left: s.say(.SideHide)
     }
     v.row("strip", ui.Box { w: .Fixed(s.size.w), h: .Fixed(high), style: v.style(ui.Style { bg: .Some(ink(l.p.bg)) }) }) { mut v =>
-        if wide { window_head(mut v, s, look, words) }
+        // The head is as wide as the side bar below it, also while that folds or unfolds.
+        let side = if wide { s.side_across(mut v) } else { 0.0 }
+        if wide { window_head(mut v, s, look, words, side) }
         // Without the side bar, the buttons of macOS lie at the start of this bar.
-        let bar = controls.WindowBar { buttons: !s.system_buttons, system: s.system_buttons && !wide, maximized: s.maximized }
-        let across = if wide { s.size.w - SIDE_WIDE } else { s.size.w }
+        let left: Option<bool> = if wide { .Some(!s.side_folded()) } else { .None }
+        let bar = controls.WindowBar { left, buttons: !s.system_buttons, system: s.system_buttons && !wide, maximized: s.maximized }
+        let across = s.size.w - side
         controls.window_bar(mut v, "bar", bar, words, look, across) { move action => .Window { action } }
     }
 }
 
 // The part of the bar above the side bar, in its colour and with its line.
-priv fn window_head(mut v: ui.View<Msg>, s: App, look: controls.Look, words: controls.WindowWords) {
+priv fn window_head(mut v: ui.View<Msg>, s: App, look: controls.Look, words: controls.WindowWords, across: f32) {
     let l = s.look
     let high = controls.WINDOW_BAR_HEIGHT
     let line = l.d.line_width.to_f32()
-    let inner = SIDE_WIDE - line
-    v.row("head", ui.Box { w: .Fixed(SIDE_WIDE), h: .Fixed(high), style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
-        v.col("main", ui.Box { w: .Fixed(inner), h: .Fixed(high) }) { mut v =>
+    let inner = across - line
+    v.row("head", ui.Box { w: .Fixed(across), h: .Fixed(high), style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
+        v.col("main", ui.Box { w: .Fixed(inner), h: .Fixed(high), style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             if s.system_buttons {
                 let bar = controls.WindowBar { buttons: false, system: true }
                 controls.window_bar(mut v, "system", bar, words, look, inner) { move action => .Window { action } }
             } else {
-                let pad = ui.Insets.xy(l.d.space.m.to_f32() + l.d.space.s.to_f32(), 0.0)
-                v.row("name", ui.Box { w: .Fixed(inner), h: .Fixed(high - line), gap: l.d.space.s.to_f32(), align: .Center, pad }) { mut v =>
+                let folded = s.side_folded()
+                // Folded, the logo stands alone above the pictures of the bands.
+                let pad = ui.Insets.xy(if folded { 0.0 } else { l.d.space.m.to_f32() + l.d.space.s.to_f32() }, 0.0)
+                v.row("name", ui.Box { w: .Fixed(inner), h: .Fixed(high - line), gap: l.d.space.s.to_f32() + 2.0, align: .Center, justify: if folded { .Center } else { .Start }, pad }) { mut v =>
                     // The name is a handle for the window, as the rest of the bar.
                     v.on_drag({ ev => if ev.kind == .Start { .Some(.Window { action: .Drag }) } else { .None } })
-                    logo(mut v, "logo", 20.0)
-                    let font = l.font(.Label, title())
-                    v.text("text", title(), v.style(ui.Style { font, color: .Some(ink(l.p.side_text)) }))
+                    logo(mut v, "logo", HEAD_LOGO)
+                    if !folded {
+                        let font = l.font(.Title, title())
+                        v.text("text", title(), v.style(ui.Style { font, color: .Some(ink(l.p.side_text)) }))
+                    }
                 }
                 divider(mut v, "line", line, l.p.line)
             }
@@ -64,6 +73,9 @@ priv fn window_head(mut v: ui.View<Msg>, s: App, look: controls.Look, words: con
     }
 }
 
+// How large the logo in the window bar is: nearly as high as the bar.
+priv const HEAD_LOGO: f32 = 26.0
+
 /// The user pressed a part of the window bar. What concerns the window itself waits for the window
 /// loop in `frame_orders`.
 pub fn App.window_action(mut s: App, action: controls.WindowAction) {
@@ -71,7 +83,8 @@ pub fn App.window_action(mut s: App, action: controls.WindowAction) {
         // As with the button of the system: a new band that would be lost is asked about first.
         .Close => if s.may_close() { s.gone = true },
         .Minimize | .Maximize | .Drag => s.frame_orders.push(action),
-        // There are no side areas to show or hide.
-        .ToggleLeft | .ToggleRight => (),
+        .ToggleLeft => s.toggle_side(),
+        // There is no side area on the right.
+        .ToggleRight => (),
     }
 }
