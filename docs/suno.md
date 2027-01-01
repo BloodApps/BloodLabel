@@ -36,7 +36,7 @@ A program provides `{ secrets.Host, web.tls.Blood, suno.Browser.System, suno.Sun
 
 ## How it works
 
-**Sign-in** follows OAuth 2.1. The app reads Suno's metadata, registers itself, opens the browser and waits on `http://127.0.0.1:<port>/callback`, with a new port each time. A callback counts only with the right `state`, and it must name the server that was asked. The code works only together with a secret (PKCE) that never leaves the app. SHA-256 for that comes from Blood's `std.crypto`, which nobody has audited. A wrong hash would only make the sign-in fail.
+**Sign-in** follows OAuth 2.1. The app reads Suno's metadata, registers itself, opens the browser and waits on `http://127.0.0.1:<port>/callback`, with a new port each time. A callback counts only with the right `state`, and it must name the server that was asked. The code works only together with a secret (PKCE) that never leaves the app. SHA-256 for that comes from Blood's `std.crypto`, which nobody has audited. A wrong hash would only make the sign-in fail. When the network is gone as the code arrives, as on a phone that had put the app to sleep, the app tries for about a minute. It repeats the request only while the server has certainly not seen it, because a code works once.
 
 **Requests** go through the package `web`, sent by `web.tls` with Blood's TLS, see [https.md](https.md). It checks the certificate and the host name. Tokens go only to `suno.com` and its subdomains over HTTPS, and redirects are not followed. A proxy cannot be used.
 

@@ -207,17 +207,45 @@ priv fn run_sign_in(site: Site, show: (str, bool) -> (), stopped: () -> bool) ->
     show(url, web.Browser.open(url))
     let code = web.wait_for_code(listener, port, web.Expected { state, issuer: service.issuer.clone(), iss_promised: service.iss_promised }, site.callback_ms, stopped) catch { e => fail callback_failed(e) }
 
-    // A code works once, so this is never repeated.
-    let answer = exchange(form_request(site, service.token_url, [
+    let answer = exchange_code(site, form_request(site, service.token_url, [
         ("grant_type", "authorization_code"), ("client_id", client_id.clone()), ("code", code.expose().to_owned()),
         ("code_verifier", verifier), ("redirect_uri", callback), ("resource", site.server.clone()),
-    ]), MAX_METADATA)?
+    ]), stopped)?
     if answer.status != 200 { fail status_failed(answer.status) }
     let start = Tokens {
         access: "", refresh: "", expires_s: 0, client_id, issuer: service.issuer.clone(),
         token_url: service.token_url.clone(), revoke_url: service.revoke_url.clone(), scope: service.scope.clone(),
     }
     read_tokens(std.text.from_utf8_lossy(answer.body), start, now_s())?
+}
+
+/// At least so many attempts, also when each of them takes long.
+priv const CODE_TRIES: u32 = 5
+
+/// Sends the code of a sign-in. A code works once, so the request is repeated only after `Offline`:
+/// then the server has certainly not seen it. That happens on a phone, which takes the network from
+/// an app in the background and gives it back a while after the user returns.
+priv fn exchange_code(site: Site, request: web.Request, stopped: () -> bool) -> web.Answer needs { web.Transport, std.sys.Clock } fails { Error } {
+    let start = std.sys.Clock.now()
+    let tries: u32 = 0
+    loop {
+        match try exchange(request, MAX_METADATA) {
+            .Ok(answer) => return answer.clone(),
+            .Err(e) => {
+                tries += 1
+                let over = std.sys.Clock.now() - start >= site.code_for_ms.to_u64() * 1000000
+                if e != .Offline || (tries >= CODE_TRIES && over) { fail e.clone() }
+            }
+        }
+        // In short pieces, so that cancelling does not have to wait.
+        let until = std.sys.Clock.now() + site.code_pause_ms.to_u64() * 1000000
+        loop {
+            if stopped() { fail .Stopped }
+            let now = std.sys.Clock.now()
+            if now >= until { break }
+            std.sys.Clock.sleep(std.time.nanos(std.num.min(until - now, 20000000)))
+        }
+    }
 }
 
 priv fn now_s() -> u64 needs { std.sys.Clock } {

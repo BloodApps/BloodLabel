@@ -24,7 +24,7 @@ The first version that installs like any other program.
 ### Fixed
 
 - A new window no longer shows an empty strip below the player.
-- After a sign-in, the page in the browser says to go back to BloodLabel, and an answer that arrives just as the time runs out is no longer thrown away.
+- After a sign-in, the page in the browser says to go back to BloodLabel, and an answer that arrives just as the time runs out is no longer thrown away. Signing in to Suno also works when a phone had put the app to sleep and its network comes back only after a while.
 - Every dialog has a cross at its top right, which closes it. With text in it the cross asks first, as Escape does.
 - Linux: with its own window bar, the window has round corners, unless it fills the screen. On X11 this needs a compositor.
 - Linux: with its own window bar, the pointer shows an arrow for resizing at the edges and corners of the window, and the corners are easier to hit.

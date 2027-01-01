@@ -137,6 +137,39 @@ test "silent and endless connections do not hold up the sign-in" {
     }
 }
 
+test "silent connections after the answer do not push it out" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
+        // Around as many as it looks at at once, and far more, before and after. All of them wait
+        // already, and the time is over: so it is for an app that the phone had frozen.
+        let crowds: Vec<(u64, u64)> = [(0, 7), (0, 8), (0, 20), (20, 20)]
+        for (before, after) in crowds {
+            let l = callback_listener()?
+            defer std.sys.Net.close_quiet(move l)
+            let port = std.sys.Net.local_port(l)?
+            let open: Vec<std.os.Fd> = Vec.new_linear()
+            defer open.drain_with { move fd => std.sys.Net.close_quiet(move fd) }
+            for i in 0..before + 1 + after {
+                let fd = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+                if i == before { std.sys.Net.send(fd, "GET /callback?code=a&state=S HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n\r\n") ?? () }
+                open.push_linear(move fd)
+            }
+            assert waited(l, port, false, 0) == .Ok("a")
+        }
+    }
+}
+
+test "without an answer the time limit holds" {
+    provide { std.sys.Net.Live, std.sys.Clock.Live } {
+        let l = callback_listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        assert waited(l, port, false, 0) == .Err(.TimedOut)
+        let silent = std.sys.Net.connect(std.sys.SocketAddr.localhost(port), .None)?
+        defer std.sys.Net.close_quiet(move silent)
+        assert waited(l, port, false, 0) == .Err(.TimedOut)
+    }
+}
+
 test "a request in two pieces is put together" {
     provide { std.sys.Net.Live, std.sys.Clock.Live, std.tasks.PoolTasks } {
         let l = callback_listener()?

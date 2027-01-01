@@ -240,6 +240,122 @@ test "a code is sent only once" {
     }
 }
 
+/// Counts the attempts to exchange a code for tokens.
+priv shareable service Exchanges { fn tries() -> u64 }
+
+/// Passes everything on, except that the first `times` requests for tokens end with `error` before
+/// they reach the server.
+priv layer Cut(times: u64, error: web.TransportError): web.Transport, Exchanges needs { web.Transport } {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+
+    fn open(request: web.Request) -> u64 fails { web.TransportError } {
+        if request.url.ends_with("/auth/token") && count.fetch_add(1, .SeqCst) < times { fail error }
+        web.Transport.open(request)?
+    }
+    fn head(id: u64) -> web.Head fails { web.TransportError } { web.Transport.head(id)? }
+    fn read(id: u64, mut out: [u8]) -> u64 fails { web.TransportError } { web.Transport.read(id, mut out)? }
+    fn close(id: u64) { web.Transport.close(id) }
+    fn stop_all() { web.Transport.stop_all() }
+    fn tries() -> u64 { count.load(.SeqCst) }
+}
+
+test "without a network the code waits and is sent once" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            provide { Cut(2, .NotSent) } {
+                provide { Suno.Live(site) } {
+                    assert sign_in_error() == .None
+                    assert Exchanges.tries() == 3 && asked("/auth/token") == 1
+                    assert Suno.state() is .SignedIn { .. }
+                }
+            }
+        }
+    }
+}
+
+test "a code that the server may have seen is not sent again" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            for (cut, seen) in [(web.TransportError.Lost, Error.Lost), (.TimedOut, .TimedOut), (.Tls, .Tls)] {
+                provide { Cut(1, cut) } {
+                    provide { Suno.Live(site) } {
+                        assert sign_in_error() == .Some(seen.clone())
+                        assert Exchanges.tries() == 1
+                    }
+                }
+            }
+            provide { Cut(0, .NotSent) } {
+                provide { Suno.Live(site) } {
+                    suno_fake.Fake.fault("token", .Status { code: 503, reason: "x", retry_after_s: .None })
+                    assert sign_in_error() == .Some(.Server { status: 503 })
+                    assert Exchanges.tries() == 1
+                }
+            }
+        }
+    }
+}
+
+test "a network that stays away ends the sign-in after five attempts or more" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            // Even when the attempts alone take longer than the time there is.
+            let hurried = Site.local(suno_fake.Fake.port())
+            hurried.code_for_ms = 0
+            provide { Cut(std.u64.MAX, .NotSent) } {
+                provide { Suno.Live(hurried) } {
+                    assert sign_in_error() == .Some(.Offline)
+                    assert Exchanges.tries() == 5
+                    assert Suno.state() == .SignedOut { keyring: .None }
+                }
+            }
+            let patient = Site.local(suno_fake.Fake.port())
+            patient.code_for_ms = 300
+            provide { Cut(std.u64.MAX, .NotSent) } {
+                provide { Suno.Live(patient) } {
+                    let start = std.sys.Clock.now()
+                    assert sign_in_error() == .Some(.Offline)
+                    assert Exchanges.tries() > 5 && std.sys.Clock.now() - start >= 300000000
+                }
+            }
+        }
+    }
+}
+
+test "cancelling ends the wait for the network" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            // Long enough that only cancelling can end it in time.
+            site.code_pause_ms = 60000
+            site.code_for_ms = 60000
+            provide { Cut(std.u64.MAX, .NotSent) } {
+                provide { Suno.Live(site) } {
+                    let start = std.sys.Clock.now()
+                    let (ended, _) = all {
+                        sign_in_error(),
+                        {
+                            while Exchanges.tries() == 0 { pause(5) }
+                            Suno.stop_sign_in()
+                        }
+                    }
+                    assert ended == .Some(.Stopped)
+                    assert Exchanges.tries() == 1 && std.sys.Clock.now() - start < 5000000000
+                }
+            }
+        }
+    }
+}
+
 test "two calls with an expired token renew it once" {
     provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
