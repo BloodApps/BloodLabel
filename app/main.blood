@@ -46,11 +46,15 @@ pub fn main() -> u8 needs { std.sys.Clock, std.sys.Env, std.sys.Fs, std.sys.Net,
         return 2
     }
     let fonts = font_folder()
+    // The file with which Google knows the app, see docs/drive.md.
+    let google = drive.client_file(env("XDG_CONFIG_HOME"), env("HOME"))
     provide {
         ui.WindowHost, player.Decoder, sound.Native, std.tasks.PoolTasks
         // Suno is asked for nothing until the user wants it, and a measured window never does.
         web.tls.Blood, secrets.Host, suno.Browser.System, suno.Suno.Live(suno.Site.suno())
         PortalNative, Folders.Portal, writer.Writer.Live(writer.Site.official())
+        // Google is asked for nothing until the user has signed in or presses the button.
+        drive.Drive.Live(drive.Site.google([google.clone()]))
     } {
         if o.check && text_fault() is .Some(fault) { std.sys.Stdio.eprintln("FAIL: ${fault}"); return 1 }
         run(start(o), o, fonts)
@@ -101,6 +105,7 @@ pub fn start(o: Options) -> App needs { std.sys.Env, std.sys.Fs } {
         app.label = .Ready
     } else {
         app.suno_jobs.push(.Check)
+        if !first { app.start_drive() }
     }
     app
 }
@@ -115,7 +120,7 @@ priv fn font_folder() -> str needs { std.sys.Fs } {
 }
 
 /// Opens the window and starts the tasks behind it. Answers the exit code.
-pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, player.Decoder, sound.Native, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, suno.Suno, suno.Browser, Folders, writer.Writer, std.sys.Process } {
+pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, player.Decoder, sound.Native, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, suno.Suno, suno.Browser, Folders, writer.Writer, std.sys.Process, drive.Drive } {
     let first = opening_size()
     let sh = ui.Window.open(first.w, first.h, title(), app.look.window_theme(), .Standard { min_w_pt: WINDOW_MIN.w, min_h_pt: WINDOW_MIN.h + controls.WINDOW_BAR_HEIGHT })
     if !sh.is_open() {
@@ -131,6 +136,7 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
     let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
     let suno_jobs: std.sync.Channel<SunoJob> = std.sync.Channel.unbounded()
     let folder_jobs: std.sync.Channel<FolderJob> = std.sync.Channel.unbounded()
+    let drive_jobs: std.sync.Channel<DriveJob> = std.sync.Channel.unbounded()
     let writer_jobs: std.sync.Channel<WriterJob> = std.sync.Channel.unbounded()
     let update_jobs: std.sync.Channel<UpdateJob> = std.sync.Channel.unbounded()
     let updater = app.updates.program.clone()
@@ -144,11 +150,12 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
         let playing = fork { p.run() }
         let working = fork { work(jobs, answers) }
         let connecting = fork { suno_work(suno_jobs, answers) }
+        let syncing = fork { drive_work(drive_jobs, answers) }
         let choosing = fork { folder_work(folder_jobs, answers) }
         let writing = fork { writer_work(writer_jobs, answers, closing) }
         let styling = fork { style_work(style_jobs, answers, suggesting, dropped, closing) }
         let updating = fork { update_work(updater, update_jobs, answers, closing) }
-        code = window(mut sh, mut app, jobs, answers, suno_jobs, folder_jobs, writer_jobs, style_jobs, dropped, update_jobs, p, o, fonts)
+        code = window(mut sh, mut app, jobs, answers, suno_jobs, folder_jobs, writer_jobs, style_jobs, dropped, update_jobs, drive_jobs, p, o, fonts)
         // Gone at once: a task may still wait for the keyring.
         sh.close()
         closing.store(true, .SeqCst)
@@ -157,6 +164,7 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
         let _ = jobs.try_send(.Quit)
         let _ = suno_jobs.try_send(.Quit)
         let _ = folder_jobs.try_send(.Quit)
+        let _ = drive_jobs.try_send(.Quit)
         let _ = update_jobs.try_send(.Quit)
         let _ = style_jobs.try_send(.Quit)
         // Ends a suggestion that the writer still works on.
@@ -164,6 +172,7 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
         if waiting != 0 { writer.Writer.stop(waiting) }
         // Ends what still waits for Suno or for the dialog of the system.
         suno.Suno.stop()
+        drive.Drive.stop()
         Folders.stop()
         p.quit()
         std.tasks.Task.join_ok(move working)
@@ -171,6 +180,7 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
         hand_over_key(mut app, answers, writer_jobs)
         std.tasks.Task.join_ok(move connecting)
         std.tasks.Task.join_ok(move choosing)
+        std.tasks.Task.join_ok(move syncing)
         std.tasks.Task.join_ok(move writing)
         std.tasks.Task.join_ok(move styling)
         std.tasks.Task.join_ok(move playing)
@@ -182,6 +192,7 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
     std.sync.Channel.release(move answers)
     std.sync.Channel.release(move suno_jobs)
     std.sync.Channel.release(move folder_jobs)
+    std.sync.Channel.release(move drive_jobs)
     std.sync.Channel.release(move writer_jobs)
     std.sync.Channel.release(move style_jobs)
     std.sync.Channel.release(move update_jobs)
@@ -287,7 +298,7 @@ pub fn fit(mut s: App, mut w: ui.Scene<Msg>, measure: |str| -> f32) {
     }
 }
 
-priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, suno_jobs: std.sync.Channel<SunoJob>, folder_jobs: std.sync.Channel<FolderJob>, writer_jobs: std.sync.Channel<WriterJob>, style_jobs: std.sync.Channel<StyleJob>, dropped: std.sync.Atomic<u64>, update_jobs: std.sync.Channel<UpdateJob>, p: player.Player, o: Options, fonts: str) -> u8 needs { ui.WindowHost, std.sys.Stdio, Folders } {
+priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, suno_jobs: std.sync.Channel<SunoJob>, folder_jobs: std.sync.Channel<FolderJob>, writer_jobs: std.sync.Channel<WriterJob>, style_jobs: std.sync.Channel<StyleJob>, dropped: std.sync.Atomic<u64>, update_jobs: std.sync.Channel<UpdateJob>, drive_jobs: std.sync.Channel<DriveJob>, p: player.Player, o: Options, fonts: str) -> u8 needs { ui.WindowHost, std.sys.Stdio, Folders } {
     let w = ui.Scene.open<Msg>(1024, opening_size().w, opening_size().h)
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let playing: Option<player.Song> = .None
@@ -304,6 +315,7 @@ priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, ans
         dropped.store(app.style_dropped, .SeqCst)
         for job in move std.mem.replace(mut app.style_jobs, []) { let _ = style_jobs.try_send(move job) }
         for job in move std.mem.replace(mut app.update_jobs, []) { let _ = update_jobs.try_send(move job) }
+        for job in move std.mem.replace(mut app.drive_jobs, []) { let _ = drive_jobs.try_send(move job) }
         let dropped = take_drop(mut app)
         // Nothing happens where no screen reader listens, and on Linux `ui` has none yet.
         for line in move std.mem.replace(mut app.said, []) { let _ = sh.a11y_announce(line, true) }

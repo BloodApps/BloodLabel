@@ -139,6 +139,8 @@ pub enum Answer {
     /// Whether the folder is there now, and the settings are written.
     SetUp { made: bool, saved: bool },
     Switched { folder: str, made: bool, saved: bool },
+    /// Something about Google Drive, see drive_link.blood.
+    Drive { answer: DriveAnswer },
     /// The state of Suno.
     Suno { state: suno.State },
     SignInEnded { state: suno.State, problem: Option<SignInProblem> },

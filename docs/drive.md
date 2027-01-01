@@ -1,6 +1,6 @@
 # Google sign-in and Google Drive
 
-**State:** signing in, connecting and disconnecting, folders, the list, the bin, upload and download exist in the package `drive` (#133). Nothing in `app/` uses it yet (#142), and nobody has tried it with a real account yet. "Tried" means tried in a scratch copy with Blood 0.0.26 and the system's libcurl. Google's pages were read on 2026-12-31.
+**State:** signing in, connecting and disconnecting, folders, the list, the bin, upload and download exist in the package `drive` (#133). The app offers all of it in Settings (#142), but nobody has tried the app with a real account yet. "Tried" means tried in a scratch copy with Blood 0.0.26 and the system's libcurl. Google's pages were read on 2026-12-31.
 
 The user signs in with Google in the system browser and can then connect Google Drive. The app may then see only files it made itself (`drive.file`), in a visible folder `BloodLabel`. The sync (#138) and the screens (#142) use the package `drive` and nothing below it. Phones are a task of their own: Google does not accept a 127.0.0.1 callback for Android clients.
 
