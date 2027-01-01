@@ -77,12 +77,16 @@ priv fn do_render(place: Place, copy: str, limit_ms: u64) -> Rendered needs { st
     Rendered { path: wav.clone(), loudness: loudness_of(wav)? }
 }
 
-/// Waits until the FL Studio that renders has ended.
+/// Waits until the FL Studio that renders has ended. One that is not ours fails it: the user may have
+/// started theirs right before ours, which then hands the order over to it.
 priv fn wait_for_end(token: str, wav: str, limit_ms: u64) needs { std.sys.Fs, std.sys.Clock, Machine } fails { Error, std.sys.IoError } {
     let start = now_ms()
     let seen = false
     loop {
-        if has_token(all_running()?, token) {
+        let running = all_running()?
+        let other = others(running, token)
+        if !other.is_empty() { fail .NotOurs { whose: whose(other) } }
+        if has_token(running, token) {
             seen = true
         } else if seen || std.sys.Fs.exists(wav)? {
             return ()
@@ -95,7 +99,7 @@ priv fn wait_for_end(token: str, wav: str, limit_ms: u64) needs { std.sys.Fs, st
 }
 
 priv fn loudness_of(wav: str) -> Loudness needs { std.sys.Fs } fails { Error, std.sys.IoError } {
-    if std.sys.Fs.stat(wav)?.len > MAX_SOUND_BYTES { fail .System { what: "the sound file is too large to check" } }
+    if std.sys.Fs.stat(wav)?.len > MAX_SOUND_BYTES { fail .System { what: "the sound file was made in work/, but is too large to check" } }
     let bytes = std.sys.Fs.read(wav)?
     let sound = audio.decode_wav(bytes) catch { _ => fail .System { what: "the sound file cannot be read" } }
     measure(sound.sample_rate, sound.samples)

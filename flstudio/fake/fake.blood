@@ -620,6 +620,11 @@ priv const RENDER_MS: u64 = 3000
 
 priv fn start_render(mut s: State, token: Option<str>, now: u64) -> bool {
     s.starts += 1
+    // The user was faster: ours hands over and ends.
+    if meets(mut s, { f => f is .UserIsFirst }) {
+        user_starts(mut s, false, now)
+        return false
+    }
     launch(mut s, token, now)
     let at = s.programs.len() - 1
     if !meets(mut s, { f => f is .RenderHangs }) { s.programs[at].ends_at = .Some(now + RENDER_MS * 1_000_000) }

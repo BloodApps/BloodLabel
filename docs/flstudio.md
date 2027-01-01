@@ -156,8 +156,10 @@ If a start fails after step 3, or if BloodLabel ends, FL Studio stays open. The 
 `render(place, folder, project, limit_ms)` turns a copy that `Studio.start` made into a WAV file beside it, with FL Studio's own command line `FL64.exe /R /Ewav project`, and measures that file: length, peak and mean level in dB of full scale, and how many samples are at full scale. `Loudness.is_silent` is true below -60 dB.
 
 - **Close FL Studio first.** One that runs would take the order over, so `render` fails with `NotOurs` or `InUse`.
+- **Do not start FL Studio while a render runs.** One that appears fails the call with `NotOurs`. Unlike `Studio.start`, `render` cannot check before it hands the project over: one that you start in the very same moment gets the order and could replace your open project with the copy.
 - **Save in pattern mode**, with the pattern selected that should sound: `set_transport` with mode `.Pattern`, then `save`. FL Studio renders what was saved.
 - **Only copies in `work/` are rendered.** An older WAV with the same name is deleted first.
+- **Very long songs are not measured.** A WAV file above 512 MiB, about 50 minutes, stays in `work/`, and the call fails.
 - **Check the result.** FL Studio also renders when a sample or a plugin is missing, and ends as if all was well.
 - If FL Studio has not ended after `limit_ms`, the call fails with `Blocked` and FL Studio stays open, for example with a dialog that the user has to answer. It is not ended by force.
 
