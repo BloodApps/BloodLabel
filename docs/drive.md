@@ -73,7 +73,7 @@ Everything but `state` and the two `stop` functions waits, so call it in a backg
 | `NotSetUp`, `SignedOut`, `NotConnected` | No usable client file; nobody signed in; Drive is `Off` or `Ended` |
 | `SignInRefused`, `SignInTimedOut`, `AlreadySigningIn` | As in `suno` |
 | `DriveRefused`, `OtherAccount` | Signed in, but the box for Drive was unticked; `connect` came back with another account, nothing changed |
-| `NoLibrary`, `Offline`, `Tls`, `TimedOut`, `Lost`, `Stopped`, `BadAnswer`, `Server { status }` | As in `suno` |
+| `Offline`, `Tls`, `TimedOut`, `Lost`, `Stopped`, `BadAnswer`, `Server { status }` | As in `suno` |
 | `RateLimited { wait_s }` | Too many calls, also after waiting |
 | `NotAllowed` | Google refuses although Drive is connected, for example because the project has no Drive API. Also when the app folder should go into the bin |
 | `DriveFull` | `storageQuotaExceeded` |
