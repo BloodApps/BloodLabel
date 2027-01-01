@@ -334,6 +334,15 @@ Further artists of a song, shown behind its band as "feat.". The band of the son
 - **In the list** the second line reads "Band feat. A, B · …". Renaming or dropping a band of the label leaves the names in the songs as they were typed.
 - Desktop only, like "Add files".
 
+### Cover
+
+A square picture of a song, its `cover.png`. A first version with an own picture; making one with an AI provider comes with images and video.
+
+- **Button:** "Cover" below the versions of a song.
+- **Dialog** (440 wide) "Cover": the line "The picture of “{title}” in the list. Saved at once.", the cover at 160, or "No cover yet" in a frame, and [Close] [Remove cover] [Choose a picture]. The picture is a PNG or JPEG of at most 16 MB, chosen in the system's file dialog. Its middle square is saved, at most 1024 pixels wide. The chosen file is not touched.
+- **In the list** the cover fills the button that plays or downloads the song, with its sign on the dimmed picture (BloodTheme `media_row`).
+- Desktop only, like "Add files".
+
 ### What a screen reader is told
 
 Told without moving the keyboard: every message at the bottom of the window, the number of songs after the search or a filter changes it (for the search once the typing rests), a download that is done ("“{title}” is downloaded." / "«{title}» ist heruntergeladen.", also shown as a message) and why a download failed. `ui` marks live regions but does not announce them, so these go to the window's own announcement. Other live regions in the app, such as errors in dialogs, are still silent.

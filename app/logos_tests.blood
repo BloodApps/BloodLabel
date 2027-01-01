@@ -13,12 +13,12 @@ priv fn red_png(w: u32, h: u32) -> Vec<u8> {
 }
 
 // The four values of one pixel of a badge picture.
-priv fn pixel_at(logo: BadgeLogo, x: u64, y: u64) -> [u8; 4] {
+priv fn pixel_at(logo: Thumb, x: u64, y: u64) -> [u8; 4] {
     let at = (y * LOGO_SIDE.to_u64() + x) * 4
     [logo.pixels[at], logo.pixels[at + 1], logo.pixels[at + 2], logo.pixels[at + 3]]
 }
 
-priv fn one_band(move logo: BadgeLogo) -> App {
+priv fn one_band(move logo: Thumb) -> App {
     let s = App.new(.English, "/l", "/home/x", false, 0)
     s.jobs = []
     s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Copper Lanterns", logo }], unreadable: 0, songs: 0 })
@@ -82,7 +82,7 @@ test "a logo is set and removed in the label" {
 }
 
 test "the form of a band chooses a logo, shows it and removes it" {
-    let s = one_band(BadgeLogo {})
+    let s = one_band(Thumb {})
     let d = desk(WINDOW)
     s.page = .Band { folder: "/l/a" }
     d.turn(mut s)
@@ -96,19 +96,19 @@ test "the form of a band chooses a logo, shows it and removes it" {
     assert s.logo_for is .None && s.adding is .None
 
     s.jobs = []
-    let picture = BadgeLogo { pixels: [1, 2, 3, 4], mark: 7 }
+    let picture = Thumb { pixels: [1, 2, 3, 4], mark: 7 }
     s.answer(.LogoSaved { band: Band { folder: "/l/a", name: "Copper Lanterns", logo: picture } })
     // The form stays, and the window is asked to hold the picture.
-    assert s.dialog == .Some(.NewBand) && s.logo_to_show() == .Some(0u64) && s.logo_of("/l/a").is_none()
-    s.logo_shown(0, ui.ImageId { raw: 5 })
-    assert s.logo_to_show() == .None && s.logo_of("/l/a").raw == 5
+    assert s.dialog == .Some(.NewBand) && (s.picture_to_show() is .Some(new) && new.folder == "/l/a" && new.side == LOGO_SIDE) && s.logo_of("/l/a").is_none()
+    s.picture_shown("/l/a", 7, ui.ImageId { raw: 5 })
+    assert s.picture_to_show() is .None && s.logo_of("/l/a").raw == 5
     d.turn(mut s)
     d.press(mut s, .LogoRemove)
     assert s.jobs == [.SetLogo { folder: "/l", band: "/l/a", path: .None }] && s.focus == .LogoPick
 }
 
 test "without a file dialog the app says that no logo can be chosen" {
-    let s = one_band(BadgeLogo {})
+    let s = one_band(Thumb {})
     let d = desk(WINDOW)
     s.page = .Band { folder: "/l/a" }
     d.turn(mut s)

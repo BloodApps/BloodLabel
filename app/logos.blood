@@ -10,16 +10,17 @@ pub const LOGO_BYTES: u64 = 16 << 20
 /// The most pixels the saved logo has along its longer side.
 priv const LOGO_KEPT: u32 = 1024
 
-/// The picture of a badge: `LOGO_SIDE` squared pixels, the whole logo inside a circle.
+/// A small square picture the window shows: the logo of a badge, `LOGO_SIDE` wide and inside a
+/// circle, or the cover of a song, `COVER_SIDE` wide (covers.blood).
 @derive(Eq, Show)
-pub struct BadgeLogo {
+pub struct Thumb {
     pub pixels: Vec<u8> = [],
-    /// Changes when the pixels change. 0 for a band without a logo.
+    /// Changes when the pixels change. 0 without a picture.
     pub mark: u32 = 0,
 }
 
 /// The badge picture of the logo file `file`. None if the file is no picture the app can read.
-pub fn badge_logo(file: [u8]) -> Option<BadgeLogo> {
+pub fn badge_logo(file: [u8]) -> Option<Thumb> {
     let full: Option<image.Image> = try image.decode(file, image.Caps.default())
     let .Some(full) = move full else { return .None }
     let (w, h) = fitted(full.w, full.h, LOGO_SIDE)
@@ -45,7 +46,7 @@ pub fn badge_logo(file: [u8]) -> Option<BadgeLogo> {
         }
     }
     let mark = std.hash.crc32c(pixels.view_of())
-    .Some(BadgeLogo { pixels, mark: if mark == 0 { 1 } else { mark } })
+    .Some(Thumb { pixels, mark: if mark == 0 { 1 } else { mark } })
 }
 
 /// The logo file `file` as a PNG the label keeps, at most 1024 pixels wide and high. None if the
@@ -63,49 +64,71 @@ pub fn kept_logo(file: [u8]) -> Option<Vec<u8>> {
 }
 
 // The size of a picture of `w` times `h` pixels whose longer side becomes `side`.
-priv fn fitted(w: u32, h: u32, side: u32) -> (u32, u32) {
+fn fitted(w: u32, h: u32, side: u32) -> (u32, u32) {
     let longest = std.num.max(w, h).to_u64()
     (std.num.max(1u64, w.to_u64() * side.to_u64() / longest).to_u32(), std.num.max(1u64, h.to_u64() * side.to_u64() / longest).to_u32())
 }
 
-/// A logo the window holds as a picture. `mark` tells whether it is still the one of the band.
-pub struct ShownLogo {
+/// A logo or cover the window holds as a picture. `folder` is that of its band or song, `mark`
+/// tells whether it is still the one of the label.
+pub struct ShownPicture {
     pub folder: str,
     pub mark: u32,
     pub image: ui.ImageId,
 }
 
+/// A picture the window does not hold yet.
+pub struct NewPicture {
+    pub folder: str,
+    pub mark: u32,
+    /// How wide and high it is.
+    pub side: u32,
+    pub pixels: Vec<u8>,
+}
+
+// The picture the window holds for `folder`, if it is still the one with this `mark`, or else the
+// one before it, so that a changed picture does not blink.
+fn App.held_picture(s: App, folder: str) -> ui.ImageId {
+    for shown in s.pictures { if shown.folder == folder { return shown.image } }
+    ui.ImageId.none()
+}
+
 /// The picture of the logo of the band in `folder`, or none while the window does not hold one.
 pub fn App.logo_of(s: App, folder: str) -> ui.ImageId {
     if !s.has_logo(folder) { return ui.ImageId.none() }
-    for shown in s.logos { if shown.folder == folder { return shown.image } }
-    ui.ImageId.none()
+    s.held_picture(folder)
 }
 
 /// Whether the band in `folder` has a logo.
 pub fn App.has_logo(s: App, folder: str) -> bool { s.bands.any(|b| b.folder == folder && b.logo.mark != 0) }
 
-/// The first band whose logo the window does not hold yet, or holds an older one of, as the place
-/// of the band in `bands`.
-pub fn App.logo_to_show(s: App) -> Option<u64> {
-    for i in 0..s.bands.len() {
-        let mark = s.bands[i].logo.mark
-        if mark == 0 { continue }
-        if !s.logos.any(|l| l.folder == s.bands[i].folder && l.mark == mark) { return .Some(i) }
+priv fn App.holds(s: App, folder: str, mark: u32) -> bool { s.pictures.any(|p| p.folder == folder && p.mark == mark) }
+
+/// The first logo or cover the window does not hold yet, or holds an older one of.
+pub fn App.picture_to_show(s: App) -> Option<NewPicture> {
+    for b in s.bands {
+        if b.logo.mark != 0 && !s.holds(b.folder, b.logo.mark) {
+            return .Some(NewPicture { folder: b.folder.clone(), mark: b.logo.mark, side: LOGO_SIDE, pixels: b.logo.pixels.clone() })
+        }
+        for song in b.songs {
+            if song.cover.mark != 0 && !s.holds(song.folder, song.cover.mark) {
+                return .Some(NewPicture { folder: song.folder.clone(), mark: song.cover.mark, side: COVER_SIDE, pixels: song.cover.pixels.clone() })
+            }
+        }
     }
     .None
 }
 
-/// Notes that the window holds the logo of the band at `ix` as `image` now.
-pub fn App.logo_shown(mut s: App, ix: u64, image: ui.ImageId) {
-    let shown = ShownLogo { folder: s.bands[ix].folder.clone(), mark: s.bands[ix].logo.mark, image }
-    for i in 0..s.logos.len() {
-        if s.logos[i].folder == shown.folder {
-            s.logos[i] = move shown
+/// Notes that the window holds the picture of `folder` with this `mark` as `image` now.
+pub fn App.picture_shown(mut s: App, move folder: str, mark: u32, image: ui.ImageId) {
+    let shown = ShownPicture { folder, mark, image }
+    for i in 0..s.pictures.len() {
+        if s.pictures[i].folder == shown.folder {
+            s.pictures[i] = move shown
             return
         }
     }
-    s.logos.push(move shown)
+    s.pictures.push(move shown)
 }
 
 // Asks the system for a picture for the band whose form is open.

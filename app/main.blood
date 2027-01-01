@@ -277,9 +277,9 @@ pub fn prepare(mut s: App, mut w: ui.Scene<Msg>, mut sh: ui.Window, fonts: str) 
         w.invalidate()
     }
     if use_clipboard(mut s, sh) { w.invalidate() }
-    while s.logo_to_show() is .Some(ix) {
-        let image = sh.upload_image(s.bands[ix].logo.pixels.view_of(), LOGO_SIDE.to_u64(), LOGO_SIDE.to_u64())
-        s.logo_shown(ix, image)
+    while s.picture_to_show() is .Some(new) {
+        let image = sh.upload_image(new.pixels.view_of(), new.side.to_u64(), new.side.to_u64())
+        s.picture_shown(new.folder.clone(), new.mark, image)
         w.invalidate()
     }
     let font = s.look.font(.Text, "")

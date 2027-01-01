@@ -23,7 +23,7 @@ pub struct Band {
     /// `colour` as the file writes it, empty for none.
     pub colour_text: str = "",
     /// Its logo as the badges show it. Without one they show the initials.
-    pub logo: BadgeLogo = BadgeLogo {},
+    pub logo: Thumb = Thumb {},
     pub members: Vec<library.Member> = [],
     pub songs: Vec<ListedSong> = [],
     /// Its singles, EPs and albums, by title.
@@ -88,6 +88,9 @@ pub enum Job {
     ChangeReferences { folder: str, song: str, change: ReferenceChange },
     /// Change the further artists of the song in the folder `song` from `before` to `after`.
     Feature { folder: str, song: str, before: Vec<library.Person>, after: Vec<library.Person> },
+    /// Give the song in the folder `song` the cover from the picture file `path`, or take its cover
+    /// away without one.
+    SetCover { folder: str, song: str, path: Option<str> },
     /// Give the band in the folder `band` of the label in `folder` the logo in the file `path`, or
     /// take its logo away without one.
     SetLogo { folder: str, band: str, path: Option<str> },
@@ -177,6 +180,8 @@ pub enum Answer {
     /// The reference tracks of the song as they are now, `.None` if they cannot be read.
     References { song: str, items: Option<Vec<ListedReference>>, problem: Option<ReferenceProblem> },
     SongChanged { song: ListedSong },
+    /// A cover was not saved, `unreadable` if the file is no picture the app can read.
+    CoverNotSaved { unreadable: bool },
     /// The logo of a band was saved or removed.
     LogoSaved { band: Band },
     /// It was not. `unreadable` if the chosen file is no picture the app can read.
@@ -257,6 +262,7 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Clock, std.sys.Fs, std.s
         .ChangeReferences { folder, song, change } => change_references(folder, song, change),
         .LikeSong { folder, song, liked } => like_song(folder, song, liked),
         .SetLogo { folder, band, path } => set_logo(folder, band, path.clone()),
+        .SetCover { folder, song, path } => set_cover(folder, song, path.clone()),
         .Feature { folder, song, before, after } => feature(folder, song, before.clone(), after.clone()),
         .Comment { folder, song, version, old, new } => comment(folder, song, version, old.clone(), new.clone()),
         .KeepVersion { folder, song, version, keep } => keep_version(folder, song, version, keep),
@@ -465,6 +471,7 @@ pub fn song_listed(lib: library.Library, song: library.Entry<library.Song>) -> L
         kept: song.value.chosen_version.clone() ?? ""
         id: song.value.id.clone()
         featured: song.value.featured.clone()
+        cover: cover_of(lib, song)
         references: references_of(lib, song)
         liked: song.value.liked
     }
@@ -551,14 +558,37 @@ fn edit_band(folder: str, band: str, before: BandWords, move after: BandWords, r
 }
 
 // The badge picture of the band's logo. One that cannot be read leaves the initials.
-priv fn logo_of(lib: library.Library, entry: library.Entry<library.Artist>) -> BadgeLogo needs { std.sys.Fs } {
+priv fn logo_of(lib: library.Library, entry: library.Entry<library.Artist>) -> Thumb needs { std.sys.Fs } {
     let path = lib.logo(entry) catch { std.sys.IoError { .. } => .None }
-    let .Some(file) = move path else { return BadgeLogo {} }
-    let .Some(bytes) = read_picture(file) else { return BadgeLogo {} }
-    badge_logo(bytes.view_of()) ?? BadgeLogo {}
+    let .Some(file) = move path else { return Thumb {} }
+    let .Some(bytes) = read_picture(file) else { return Thumb {} }
+    badge_logo(bytes.view_of()) ?? Thumb {}
 }
 
-// The bytes of a picture file that is not too large to be a logo.
+// The small picture of the song's cover. One that cannot be read leaves the row without.
+priv fn cover_of(lib: library.Library, song: library.Entry<library.Song>) -> Thumb needs { std.sys.Fs } {
+    let path = lib.cover(song) catch { std.sys.IoError { .. } => .None }
+    let .Some(file) = move path else { return Thumb {} }
+    let .Some(bytes) = read_picture(file) else { return Thumb {} }
+    cover_thumb(bytes.view_of()) ?? Thumb {}
+}
+
+// Gives the song the cover from the picture file `path`, or takes its cover away without one.
+priv fn set_cover(folder: str, song: str, path: Option<str>) -> Answer needs { std.sys.Fs } {
+    let .Some((lib, entry)) = find_song(folder, song) else { return .CoverNotSaved { unreadable: false } }
+    if path is .Some(file) {
+        let .Some(bytes) = read_picture(file.clone()) else { return .CoverNotSaved { unreadable: true } }
+        let .Some(png) = kept_cover(bytes.view_of()) else { return .CoverNotSaved { unreadable: true } }
+        let done: Option<()> = try lib.set_cover(entry, png.view_of())
+        if done is .None { return .CoverNotSaved { unreadable: false } }
+    } else {
+        let done: Option<()> = try lib.remove_cover(entry)
+        if done is .None { return .CoverNotSaved { unreadable: false } }
+    }
+    .SongChanged { song: song_listed(lib, entry) }
+}
+
+// The bytes of a picture file that is not too large to be a logo or a cover.
 priv fn read_picture(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
     let stat: Option<std.sys.Stat> = try std.sys.Fs.stat(path)
     let .Some(stat) = move stat else { return .None }

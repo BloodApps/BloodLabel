@@ -1,0 +1,34 @@
+/// The picture of the dialog "Cover" of a song, see covers.blood.
+namespace app
+
+// How high and wide the cover stands in the dialog.
+priv const SHOWN: f32 = 160.0
+
+/// The dialog, `wide` points inside its edges.
+pub fn cover_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let .Some(folder) = s.cover_of_song else { return }
+    let l = s.look
+    let title = s.song_title_of(folder)
+    dialog_head(mut v, s, s.say(.CoverTitle), s.language.fill(.CoverLine, "title", title), wide, pad)
+    let picture = s.cover_picture_of(folder)
+    let radius = l.d.corners.medium.to_f32()
+    v.row("shown", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        if picture != ui.ImageId.none() {
+            v.stack("picture", ui.Box { w: .Fixed(SHOWN), h: .Fixed(SHOWN) }) { mut v =>
+                v.image_styled("cover", ui.Size { w: SHOWN, h: SHOWN }, picture, v.style(ui.Style { radius }))
+                v.describe_label(s.say(.CoverTitle))
+            }
+        } else {
+            let frame = v.style(ui.Style { border: .Some(ink(l.p.line)), border_w: l.d.line_width.to_f32(), radius })
+            v.col("none", ui.Box { w: .Fixed(SHOWN), h: .Fixed(SHOWN), align: .Center, justify: .Center, style: frame }) { mut v =>
+                write(mut v, s, "text", s.say(.CoverNone), .Small, l.p.quiet)
+            }
+        }
+    }
+    v.row("buttons", ui.Box { gap: l.d.space.xs.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        button(mut v, s, .Cancel, "cancel", s.say(.ReferenceClose), false)
+        v.spacer("room", .Fill, .Hug)
+        if s.cover_open_mark() != 0 { button(mut v, s, .CoverRemove, "remove", s.say(.CoverRemove), false) }
+        button(mut v, s, .CoverPick, "pick", s.say(.LogoPick), true)
+    }
+}

@@ -276,6 +276,7 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
         title: s.song_title(song.title)
         subtitle: quiet.clone()
     }
+    if p.line is .Song { row.picture = s.cover_picture(song) }
     if s.has_like(p) { row.like = .Some(song.liked) }
     // The row of a song counts the comments of the version it stands for.
     let shown: Option<u64> = if p.line is .Version { v } { .Some(v) } else { s.commented_version(song) }
@@ -413,6 +414,9 @@ priv fn add_line(mut v: ui.View<Msg>, s: App, song: ListedSong, ix: u64, wide: f
         v.row("space 3", ui.Box { w: .Fixed(s.look.d.space.s.to_f32()) }) { mut _v => }
         let featured = if song.featured.is_empty() { s.say(.Featuring) } else { "${s.say(.Featuring)} (${song.featured.len()})" }
         named_button(mut v, s, .SongFeatured { ix }, "featured", featured, "$featured: ${s.song_title(song.title)}", std.f32.min(button_wide(mut v, s, featured), room))
+        v.row("space 4", ui.Box { w: .Fixed(s.look.d.space.s.to_f32()) }) { mut _v => }
+        let cover = s.say(.CoverTitle)
+        named_button(mut v, s, .SongCover { ix }, "cover", cover, "$cover: ${s.song_title(song.title)}", std.f32.min(button_wide(mut v, s, cover), room))
     }
 }
 
