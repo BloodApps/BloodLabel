@@ -21,6 +21,7 @@ The library folder is never inside the source code repository.
   Mira Muster/                    one folder per artist
     artist.json
     picture.png                   optional
+    logo.png                      optional, shown beside the artist
     songs/
       Paper Boats/                one folder per song
         song.json
@@ -223,7 +224,9 @@ Two keys of `settings` belong to this:
 
 ## Pictures and sound
 
-Pictures are PNG. Suno's download is WAV or MP3. Own files and versions from FL Studio can also be FLAC, AIFF, OGG Vorbis or Opus. The app checks only how the file begins, so a WAV file in the RF64 form, for more than 4 GB, is refused. If both a `.wav` and an `.mp3` file of the same name exist, the `.wav` counts, except where `sound_format` names the other one for Suno's download.
+Pictures are PNG. The logo of an artist is `logo.png`; without one, an app shows the initials of the name on the first of `colours`. Removing the logo deletes this copy, not the file it was added from.
+
+Suno's download is WAV or MP3. Own files and versions from FL Studio can also be FLAC, AIFF, OGG Vorbis or Opus. The app checks only how the file begins, so a WAV file in the RF64 form, for more than 4 GB, is refused. If both a `.wav` and an `.mp3` file of the same name exist, the `.wav` counts, except where `sound_format` names the other one for Suno's download.
 
 `song.wav` and `song.mp3` are Suno's download and always belong to `chosen_version`. A song can have one of them or both, and `sound_format` says which one is used. When the user chooses another version, from any source, the app moves both into the `.trash` folder of the song. Nothing is deleted, because a download can cost money. Anyone who changes `chosen_version` by hand has to remove or replace them, too.
 
