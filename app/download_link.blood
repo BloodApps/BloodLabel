@@ -300,7 +300,7 @@ priv fn keep_sound(label: str, song: str, id: str, link: suno.Link, answers: std
             // Read before the channel, so that nothing that was said is left in it.
             let finished = done.load(.SeqCst)
             while told.try_recv() is .Ok(percent) { let _ = answers.try_send(.Downloading { song: song.clone(), percent }) }
-            if finished { break }
+            if finished || is_broken(std.tasks.scope_token()) { break }
             std.sys.Clock.sleep(std.time.millis(50))
         }
         problem = std.tasks.Task.join_ok(move saving)

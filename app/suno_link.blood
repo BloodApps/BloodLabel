@@ -48,8 +48,19 @@ pub fn sign_in_problem(e: suno.Error) -> Option<SignInProblem> {
     }
 }
 
+// Whether one of the tasks here trapped. On a computer a trap ends the app. On a phone it ends only the
+// task, which then never says that it is done: Blood cancels every scope around it, and whoever joins
+// one of their tasks traps, too. So nobody here may wait for a word of a task without looking at this.
+// `here` is the `std.tasks.scope_token()` of the caller.
+priv fn is_broken(here: std.tasks.CancelToken) -> bool needs { std.tasks.Tasks } { std.tasks.CancelToken.is_cancelled(here) }
+
+// How often the tasks that are left are told to stop after a trap, 20 ms apart. Once is not enough: a
+// request or a sign-in that starts just then would be missed.
+priv const LAST_STOPS: u32 = 50
+
 /// Does jobs until `SunoJob.Quit`. While a sign-in waits, `SunoJob.Cancel` and `SunoJob.Quit` end it.
-/// `SunoJob.Quit` also ends a download that runs.
+/// `SunoJob.Quit` also ends a download that runs. When one of its tasks traps, all of them end and the
+/// trap goes on to the caller.
 pub fn suno_work(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>) needs { suno.Suno, suno.Browser, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     let downloads: std.sync.Channel<DownloadJob> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move downloads)
@@ -99,7 +110,12 @@ pub fn suno_work(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answ
         let _ = waits.try_send(.Quit)
         let _ = counts.try_send(.Quit)
         // Again and again: a request that starts just now would be missed.
+        let last_stops: u32 = 0
         while !over.load(.SeqCst) || !asked.load(.SeqCst) || !sent.load(.SeqCst) || !waited.load(.SeqCst) || !counted.load(.SeqCst) {
+            if is_broken(std.tasks.scope_token()) {
+                if last_stops == LAST_STOPS { break }
+                last_stops += 1
+            }
             suno.Suno.stop()
             std.sys.Clock.sleep(std.time.millis(20))
         }
@@ -146,7 +162,9 @@ priv fn take_jobs(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Ans
             .SignIn => if sign_in(jobs, answers, downloads, lookups, orders, waits, counts, busy, sending) { return },
             .SignOut => {
                 // An order that is on its way still needs the sign-in.
-                while sending.load(.SeqCst) { std.sys.Clock.sleep(std.time.millis(20)) }
+                scope {
+                    while sending.load(.SeqCst) && !is_broken(std.tasks.scope_token()) { std.sys.Clock.sleep(std.time.millis(20)) }
+                }
                 let signed_in = suno.Suno.state() is .SignedIn { kept: _ }
                 // A question for the credits may be renewing the token, and the sign-out would wait
                 // for that. Without one nothing is ended, and a download or an order never is.
@@ -178,6 +196,7 @@ priv fn open_page(url: str, answers: std.sync.Channel<Answer>) needs { suno.Brow
 priv fn sign_in(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>, downloads: std.sync.Channel<DownloadJob>, lookups: std.sync.Channel<SunoJob>, orders: std.sync.Channel<OrderJob>, waits: std.sync.Channel<OrderJob>, counts: std.sync.Channel<SunoJob>, busy: std.sync.Atomic<bool>, sending: std.sync.Atomic<bool>) -> bool needs { suno.Suno, suno.Browser, std.sys.Clock, std.tasks.Tasks } {
     let done = std.sync.Atomic.new(false)
     let quit = false
+    let broken = false
     let problem: Option<SignInProblem> = .None
     scope {
         let waiting = fork {
@@ -188,6 +207,7 @@ priv fn sign_in(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answe
         }
         let cancelled = false
         let shown: Option<suno.State> = .None
+        let last_stops: u32 = 0
         while !done.load(.SeqCst) {
             while jobs.try_recv() is .Ok(job) {
                 match move job {
@@ -204,6 +224,12 @@ priv fn sign_in(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answe
                     .SignIn | .SignOut => (),
                 }
             }
+            if is_broken(std.tasks.scope_token()) {
+                if last_stops == LAST_STOPS { break }
+                last_stops += 1
+                broken = true
+                quit = true
+            }
             // Again and again: a stop before the sign-in has begun would be lost. Cancel ends every
             // request, so that it does not wait for a slow one, unless a download runs. Closing
             // the app ends everything.
@@ -217,6 +243,8 @@ priv fn sign_in(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answe
         }
         problem = std.tasks.Task.join_ok(move waiting)
     }
+    // The user did not cancel it. Who sees that this work is over fails the sign-in.
+    if broken { return true }
     let _ = answers.try_send(.SignInEnded { state: suno.Suno.state(), problem })
     quit
 }
