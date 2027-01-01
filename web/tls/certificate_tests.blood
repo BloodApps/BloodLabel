@@ -1,0 +1,243 @@
+namespace web.tls
+
+// These tests run a TLS server of Blood with certificates that `openssl` makes for them. The
+// client trusts the test's own authority instead of the certificates of the system.
+
+/// The certificates of one test: an authority, and certificates it signed or did not sign.
+priv struct Certificates {
+    authority: Vec<u8>,
+    good: (Vec<u8>, Vec<u8>),
+    other_name: (Vec<u8>, Vec<u8>),
+    expired: (Vec<u8>, Vec<u8>),
+    unknown_issuer: (Vec<u8>, Vec<u8>),
+    /// Good for the name api.example.com only.
+    named: (Vec<u8>, Vec<u8>),
+}
+
+priv fn openssl(args: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let all: Vec<str> = ["openssl"]
+    for a in args { all.push(a.clone()) }
+    let command = std.sys.argv_command(all)
+    std.sys.timeout(mut command, 20_000_000_000)
+    // A command that ends with an error raises `std.sys.Nonzero`.
+    let _ = std.sys.Process.run(command)?
+}
+
+priv fn path(dir: std.r#test.TempDir, name: str) -> str fails { std.sys.IoError } { dir.join(name)? }
+
+priv fn read(dir: std.r#test.TempDir, name: str) -> Vec<u8> needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.read(path(dir, name)?)?
+}
+
+/// A new key, and for `-x509` a certificate that signs itself.
+priv fn new_key(extra: Vec<str>, key: str, out: str) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
+    let args: Vec<str> = ["req", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes", "-keyout", key.clone(), "-out", out.clone()]
+    for a in extra { args.push(a.clone()) }
+    openssl(args)?
+}
+
+/// A leaf of the trusted authority for 127.0.0.1, valid from `from` to `until`. The good and the
+/// expired one differ in nothing but these dates. `openssl ca` writes them, because `openssl x509`
+/// cannot date a certificate into the past in a way a server would load.
+priv fn dated(dir: std.r#test.TempDir, name: str, from: str, until: str) needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
+    new_key(["-subj", "/CN=test server", "-addext", "subjectAltName=IP:127.0.0.1"], path(dir, "$name.key")?, path(dir, "$name.csr")?)?
+    let index = path(dir, "$name.index")?
+    let home = path(dir, ".")?
+    let config = "[ca]\ndefault_ca = t\n[t]\ndatabase = $index\nnew_certs_dir = $home\nrand_serial = yes\ndefault_md = sha256\npolicy = p\ncopy_extensions = copy\n[p]\ncommonName = supplied\n"
+    std.sys.Fs.write(path(dir, "$name.cnf")?, std.bytes.of_str(config))?
+    std.sys.Fs.write(index, std.bytes.of_str(""))?
+    openssl(["ca", "-batch", "-notext", "-config", path(dir, "$name.cnf")?, "-cert", path(dir, "ca.pem")?, "-keyfile", path(dir, "ca.key")?, "-startdate", from.clone(), "-enddate", until.clone(), "-in", path(dir, "$name.csr")?, "-out", path(dir, "$name.pem")?])?
+}
+
+priv fn certificates(dir: std.r#test.TempDir) -> Certificates needs { std.sys.Process, std.sys.Fs } fails { std.sys.IoError, std.sys.Nonzero } {
+    // The one the test trusts, and one it does not know.
+    for authority in ["ca", "stranger"] {
+        new_key(["-x509", "-days", "2", "-subj", "/CN=test $authority"], path(dir, "$authority.key")?, path(dir, "$authority.pem")?)?
+    }
+    // name, what it is valid for, who signs it
+    for leaf in [("other", "DNS:other.example", "ca"), ("unknown", "IP:127.0.0.1", "stranger"), ("named", "DNS:api.example.com", "ca")] {
+        new_key(["-subj", "/CN=test server", "-addext", "subjectAltName=${leaf.1}"], path(dir, "${leaf.0}.key")?, path(dir, "${leaf.0}.csr")?)?
+        openssl(["x509", "-req", "-in", path(dir, "${leaf.0}.csr")?, "-CA", path(dir, "${leaf.2}.pem")?, "-CAkey", path(dir, "${leaf.2}.key")?, "-CAcreateserial", "-days", "2", "-copy_extensions", "copy", "-out", path(dir, "${leaf.0}.pem")?])?
+    }
+    dated(dir, "good", "20200101000000Z", "20990101000000Z")?
+    dated(dir, "expired", "20200101000000Z", "20200102000000Z")?
+    Certificates {
+        authority: read(dir, "ca.pem")?,
+        good: (read(dir, "good.pem")?, read(dir, "good.key")?),
+        other_name: (read(dir, "other.pem")?, read(dir, "other.key")?),
+        expired: (read(dir, "expired.pem")?, read(dir, "expired.key")?),
+        unknown_issuer: (read(dir, "unknown.pem")?, read(dir, "unknown.key")?),
+        named: (read(dir, "named.pem")?, read(dir, "named.key")?),
+    }
+}
+
+/// How the test server ends a connection after it has answered.
+@derive(Copy, Eq)
+priv enum Ending { Clean, Cut }
+
+/// The handshake of the test server on a connection it has accepted. `None` when the client did not
+/// want the certificate.
+priv fn greet(server: tls.Server, move fd: std.os.Fd) -> Option<tls.io.Stream> needs { tls.Tls, std.sys.Net, std.sys.Clock } {
+    let seed: [u8; 32] = [7; 32]
+    let started = try tls.io.Handshake.server(server, move fd, seed, std.sys.Clock.now() / 1_000_000, 10_000)
+    let current: tls.io.Handshake = match move started {
+        .Ok(hs) => hs,
+        .Err(_) => return .None,
+    }
+    loop (hs: tls.io.Handshake = current) {
+        let driven = try tls.io.Handshake.drive(move hs, std.sys.Clock.now() / 1_000_000)
+        match move driven {
+            .Ok(.Open { stream }) => break .Some(stream),
+            .Ok(.Waiting { hs: waiting }) => continue(waiting),
+            .Err(_) => break .None,
+        }
+    }
+}
+
+/// Accepts one connection, reads one request and answers with `reply`. Returns the request, or ""
+/// when the client did not want the certificate.
+priv fn serve(listener: std.os.Fd, identity: (Vec<u8>, Vec<u8>), reply: str, ending: Ending) -> str
+    needs { tls.Tls, std.sys.Net, std.sys.Clock } fails { std.sys.IoError, tls.ServerConfigError, tls.Error } {
+    let certified = tls.ServerIdentity.from_pem(identity.0.view_of(), identity.1.view_of(), [])?
+    let server = tls.Tls.open_server(tls.ServerConfig { identities: [move certified], fallback: .Some(0) })?
+    defer tls.Tls.close_server(move server)
+    let .Some(open) = greet(server, std.sys.Net.accept(listener)?) else { return "" }
+    let got = std.bytes.Bytes.new()
+    let request = ""
+    let connection: tls.io.Stream = loop (s: tls.io.Stream = open) {
+        let (after, flow) = tls.io.Stream.read(move s, mut got)
+        match flow {
+            .Moved { .. } | .Blocked => (),
+            _ => break move after,
+        }
+        let text = std.text.from_utf8_lossy(got)
+        if text.contains("\r\n\r\n") {
+            let end = text.find("\r\n\r\n") ?? 0
+            let wanted = if text.contains("Content-Length: 4\r\n") { 4 } else { 0 }
+            if text.len() >= end + 4 + wanted {
+                request = text
+                break move after
+            }
+        }
+        continue(after)
+    }
+    let (written, _) = tls.io.Stream.write(move connection, std.bytes.of_str(reply))
+    match ending {
+        .Clean => {
+            let wire = tls.io.Stream.close_notify(move written)
+            let _ = tls.io.Wire.flush(mut wire)
+            wire.close()
+        }
+        .Cut => tls.io.Stream.close(move written),
+    }
+    request
+}
+
+/// Whether nobody is waiting to connect to `listener`.
+priv fn nobody_else(listener: std.os.Fd) -> bool needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.set_nonblocking(listener, true)?
+    match move (try std.sys.Net.accept_nonblocking(listener)) {
+        .Ok(fd) => { std.sys.Net.close_quiet(move fd); false }
+        .Err(_) => true,
+    }
+}
+
+priv fn post(port: u16) -> web.Request {
+    web.Request { url: "https://127.0.0.1:$port/x", method: .Post, headers: [("Content-Type", "text/plain")], body: std.bytes.of_str("body"), connect_ms: 5000, total_ms: 10000 }
+}
+
+/// Posts once to a server with this certificate and says what came of it: the error, and what the
+/// server received.
+priv fn try_certificate(identity: (Vec<u8>, Vec<u8>)) -> (Option<web.TransportError>, str)
+    needs { tls.Tls, web.Transport, std.sys.Net, std.sys.Clock, std.tasks.Tasks } fails { std.sys.IoError, tls.ServerConfigError, tls.Error } {
+    let l = listener()?
+    defer std.sys.Net.close_quiet(move l)
+    let port = std.sys.Net.local_port(l)?
+    let (got, error) = all {
+        serve(l, identity, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", .Clean)?,
+        failure(post(port))
+    }
+    (error, got)
+}
+
+@target(os: "linux")
+test "a request over TLS arrives once and the answer comes back" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.PoolTasks, std.sys.TlsRoots.Test, Unrooted } {
+        let dir = std.r#test.TempDir.with_prefix("web-tls")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let certs = certificates(dir)?
+        std.sys.TlsRoots.Test.set_pem(certs.authority.view_of())
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (got, reply) = all {
+            serve(l, certs.good, "HTTP/1.1 201 Created\r\nContent-Length: 2\r\n\r\nok", .Clean)?,
+            web.exchange(post(port), 100)?
+        }
+        assert got.starts_with("POST /x HTTP/1.1\r\n") && got.ends_with("\r\n\r\nbody")
+        assert reply.status == 201
+        assert std.text.from_utf8_lossy(reply.body) == "ok"
+        assert nobody_else(l)?
+    }
+}
+
+@target(os: "linux")
+test "a certificate for another name, from nobody or expired is refused before anything is sent" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.PoolTasks, std.sys.TlsRoots.Test, Unrooted } {
+        let dir = std.r#test.TempDir.with_prefix("web-tls")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let certs = certificates(dir)?
+        std.sys.TlsRoots.Test.set_pem(certs.authority.view_of())
+        for identity in [certs.other_name.clone(), certs.unknown_issuer.clone(), certs.expired.clone()] {
+            let (error, got) = try_certificate(identity)?
+            assert error == .Some(.Tls)
+            assert got == ""
+        }
+    }
+}
+
+@target(os: "linux")
+test "a connection that breaks after the request is Lost, and nothing is sent again" {
+    provide { std.sys.SystemProcess, std.sys.SystemFs, std.sys.SystemEnv, std.tasks.PoolTasks, std.sys.TlsRoots.Test, Unrooted } {
+        let dir = std.r#test.TempDir.with_prefix("web-tls")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let certs = certificates(dir)?
+        std.sys.TlsRoots.Test.set_pem(certs.authority.view_of())
+        // No answer, half an answer, and one without a length that does not say that it is done.
+        for (reply, ending) in [("", Ending.Cut), ("HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nab", .Clean), ("HTTP/1.1 200 OK\r\n\r\nab", .Cut)] {
+            let l = listener()?
+            defer std.sys.Net.close_quiet(move l)
+            let port = std.sys.Net.local_port(l)?
+            let (got, error) = all { serve(l, certs.good, reply, ending)?, failure(post(port)) }
+            assert got.ends_with("\r\n\r\nbody")
+            assert error == .Some(.Lost)
+            assert nobody_else(l)?
+        }
+        // Without a length, a clean end is the end.
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (_, reply) = all {
+            serve(l, certs.good, "HTTP/1.1 200 OK\r\n\r\nall of it", .Clean)?,
+            web.exchange(post(port), 100)?
+        }
+        assert std.text.from_utf8_lossy(reply.body) == "all of it"
+    }
+}
+
+@target(os: "linux")
+test "stop_all ends a handshake that gets no answer" {
+    provide { std.tasks.PoolTasks, Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let start = std.perf.now_ns()
+        let (error, _) = all {
+            // Nobody answers the handshake.
+            failure(post(port)),
+            { pause(200); web.Transport.stop_all() }
+        }
+        assert error == .Some(.Stopped)
+        assert std.perf.now_ns() - start < 1_200_000_000
+    }
+}
