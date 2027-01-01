@@ -371,7 +371,7 @@ priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, ans
                 .Drag => sh.frame(.Move),
                 .Minimize => sh.frame(.Minimize),
                 .Maximize => sh.frame(.ToggleMaximize),
-                .ToggleLeft | .ToggleRight | .Close => false,
+                .ToggleLeft | .ToggleRight | .Close | .Menu => false,
             }
         }
         if app.own_frame {
