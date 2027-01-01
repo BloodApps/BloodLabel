@@ -248,3 +248,98 @@ test "Tab in the sign-in reaches only its own buttons" {
     // It has a frame of its own, without the cross of the other dialogs.
     for halt in s.stops() { assert halt.spot != .CloseDialog }
 }
+
+// The colour of the text `want` in the last picture.
+priv fn drive_text_colour(d: Desk, want: str) -> Option<ui.Color> {
+    let decl = d.w.slab.v.decl
+    for i in 0..decl.len() {
+        if !(decl.kind[i] is .Text) { continue }
+        let at = decl.text_at[i].to_u64()
+        let text: Option<str> = try std.text.from_utf8_slice(decl.bytes.view_of()[at..at + decl.text_len[i].to_u64()])
+        if (text ?? "") == want { return decl.styles[decl.style[i].to_u64()].color }
+    }
+    .None
+}
+
+// What a screen reader says of the progress bar, or "" without one. It is a named group: the bar of
+// BloodTheme has no role of its own.
+priv fn drive_bar_spoken(d: Desk) -> str {
+    let decl = d.w.slab.v.decl
+    for i in 0..decl.len() {
+        let said = d.w.a11y.speak(decl.id[i])
+        if said.starts_with("Google Drive, group") { return said }
+    }
+    ""
+}
+
+priv fn drive_connected_desk(mut s: App, size: ui.Size) -> Desk {
+    drive_tell(mut s, drive_seen(move drive_signed(.On)))
+    let d = desk(size)
+    d.turn(mut s)
+    d
+}
+
+test "while a sync runs, the button is greyed and a click asks for nothing" {
+    let s = drive_label()
+    let d = drive_connected_desk(mut s, WINDOW)
+    assert drive_text_colour(d, "Sync now") == .Some(ink(s.look.p.text))
+    d.click(mut s, .Drive)
+    assert s.drive_jobs == [.Sync { folder: "/l" }]
+    s.drive_jobs = []
+    d.turn(mut s)
+    assert drive_text_colour(d, "Sync now") == .Some(ink(s.look.p.quiet))
+    d.click(mut s, .Drive)
+    assert s.drive_jobs.is_empty()
+    // It keeps the keyboard, so that the focus does not jump while a sync runs.
+    assert s.drive_stops().contains(.Drive)
+    drive_tell(mut s, .Synced { report: drive_report(0, []), at: "14:00" })
+    d.turn(mut s)
+    assert drive_text_colour(d, "Sync now") == .Some(ink(s.look.p.text))
+    d.click(mut s, .Drive)
+    assert s.drive_jobs == [.Sync { folder: "/l" }]
+}
+
+test "a sync that failed gives the button back" {
+    let s = drive_label()
+    let d = drive_connected_desk(mut s, WINDOW)
+    drive_tell(mut s, .Syncing { done: 1, total: 3 })
+    d.turn(mut s)
+    assert drive_text_colour(d, "Sync now") == .Some(ink(s.look.p.quiet))
+    drive_tell(mut s, .NotSynced { why: .Google { why: .Offline } })
+    d.turn(mut s)
+    assert drive_text_colour(d, "Sync now") == .Some(ink(s.look.p.text)) && drive_bar_spoken(d) == ""
+}
+
+test "while a sync runs, a bar shows how far it is" {
+    let s = drive_label()
+    let d = drive_connected_desk(mut s, WINDOW)
+    assert drive_bar_spoken(d) == ""
+    // Comparing has no known end.
+    drive_tell(mut s, .Syncing { done: 0, total: 0 })
+    d.turn(mut s)
+    let comparing = drive_bar_spoken(d)
+    assert !comparing.is_empty() && !comparing.contains("%")
+    drive_tell(mut s, .Syncing { done: 1, total: 4 })
+    d.turn(mut s)
+    assert drive_bar_spoken(d).contains("25 %")
+    drive_tell(mut s, .Synced { report: drive_report(0, []), at: "14:00" })
+    d.turn(mut s)
+    assert drive_bar_spoken(d) == ""
+}
+
+test "on a phone the bar of a sync fits the screen" {
+    let s = drive_label()
+    let size = ui.Size { w: 390.0, h: 800.0 }
+    let d = drive_connected_desk(mut s, size)
+    drive_tell(mut s, .Syncing { done: 1, total: 4 })
+    d.turn(mut s)
+    let found = false
+    let decl = d.w.slab.v.decl
+    for i in 0..decl.len() {
+        if !d.w.a11y.speak(decl.id[i]).starts_with("Google Drive, group") { continue }
+        let .Some(r) = d.w.rect_of(decl.id[i]) else { continue }
+        found = true
+        assert r.x >= 0.0 && r.x + r.w <= size.w
+    }
+    assert found
+}

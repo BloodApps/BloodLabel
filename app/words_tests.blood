@@ -53,3 +53,10 @@ test "a folder in the home folder is short" {
     assert short_folder("/Music", "/") == "/Music"
     assert short_folder("/Music", "") == "/Music"
 }
+
+test "in German, Drive synchronises" {
+    for i in 0..TEXTS {
+        let (_, de) = Text.of(i).both()
+        assert !de.contains("bgleich") && !de.contains("geglichen")
+    }
+}

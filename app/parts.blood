@@ -26,6 +26,8 @@ pub struct Shape {
     pub gap: f32 = 0.0
     /// Presses do nothing, and it does not react to the mouse.
     pub off: bool = false
+    /// It does not move when it is pressed. For a button that waits.
+    pub still: bool = false
 }
 
 /// Remembers that the part with the name `id` is `spot`. `tip` is the text of its tooltip, or "".
@@ -50,7 +52,7 @@ pub fn Shape.fill_now(b: Shape, s: App, spot: Spot) -> Option<ui.Color> {
 /// A part that can be pressed, with `body` in a row inside. `name` is what a screen reader says.
 @inline
 pub fn press_box(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, name: str, tip: str, b: Shape, body: |mut ui.View<Msg>| -> ()) {
-    let shrink = if s.less_motion { 0.0 } else { 1.0 - s.look.d.motion.press_scale.to_f32() / 100.0 }
+    let shrink = if s.less_motion || b.still { 0.0 } else { 1.0 - s.look.d.motion.press_scale.to_f32() / 100.0 }
     let style = v.style(ui.Style {
         bg: b.fill_now(s, spot)
         border: if b.edge is .Some(c) { .Some(ink(c)) } else { .None }
@@ -170,6 +172,14 @@ pub fn button_sized(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, text: str
         Shape { w, h: l.d.control_height.to_f32(), fill: .Some(l.p.panel), hover: .Some(l.p.raised), edge: .Some(l.p.quiet), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0) }
     }
     press_box(mut v, s, spot, key, text, "", b) { mut v => write(mut v, s, "text", text, .Label, if main { l.p.on_accent } else { l.p.text }) }
+}
+
+/// A greyed button for a command that already runs. A press does nothing, which is for the caller to
+/// see to. Only the look is off: `ui` takes the keyboard from a part that says it is disabled.
+pub fn button_waiting(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, text: str, wide: f32) {
+    let l = s.look
+    let b = Shape { w: .Fixed(wide), h: l.d.control_height.to_f32(), fill: .Some(l.p.panel), edge: .Some(l.p.line), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0), still: true }
+    press_box(mut v, s, spot, key, text, "", b) { mut v => write(mut v, s, "text", text, .Label, l.p.quiet) }
 }
 
 /// A chip: one of a row, of which one can be on.
