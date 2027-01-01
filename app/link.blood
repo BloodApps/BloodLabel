@@ -65,7 +65,9 @@ priv fn App.reveal(s: App, mut w: ui.Scene<Msg>, spot: Spot, id: ui.Id) -> bool 
     let more: f32 = if s.scroller_of(spot) is .PageScroll { 16.0 } else { 0.0 }
     let (top, bottom) = s.with_fields(w, spot, p)
     let above = top - more - r.y
-    let below = bottom + more - (r.y + r.h)
+    // What lies under the player cannot be seen.
+    let covered = if s.scroller_of(spot) is .PageScroll { s.page_covered() } else { 0.0 }
+    let below = bottom + more - (r.y + r.h - covered)
     let by = if above < 0.0 { above } else if below > 0.0 { std.f32.min(below, above) } else { 0.0 }
     std.f32.abs(by) > 0.5 && scroll(mut w, around, by)
 }
@@ -136,11 +138,12 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
     // A message makes the page lower. What had the keyboard and was in view stays there.
     if s.id_of(.PageScroll) is .Some(id) { if w.rect_of(id) is .Some(r) {
         let old = r.y + s.page_high
-        if r.h != s.page_high {
+        let high = r.h - s.page_covered()
+        if high != s.page_high {
             if s.want is .None && s.scroller_of(s.focus) is .PageScroll { if s.id_of(s.focus) is .Some(part) { if w.rect_of(part) is .Some(p) {
-                if p.y + p.h <= old && p.y + p.h > r.y + r.h { let focus = s.focus; s.go_to(focus) }
+                if p.y + p.h <= old && p.y + p.h > r.y + high { let focus = s.focus; s.go_to(focus) }
             } } }
-            s.page_high = r.h
+            s.page_high = high
             changed = true
         }
     } }

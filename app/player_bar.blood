@@ -53,7 +53,7 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
         part_end: s.say(.MarkEnd)
     }
     let look = s.look.controls_for(title, s.less_motion)
-    let gap = s.look.d.space.m.to_f32()
+    let gap = s.island_gap()
     let wide = s.island_wide(room)
     v.row("island", ui.Box { w: .Fixed(room), justify: .Center }) { mut v =>
         controls.player_island(mut v, "player", song, words, look, wide, gap) { action =>

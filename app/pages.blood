@@ -31,6 +31,7 @@ pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
                 }
             }
         }
+        v.rect("under player", ui.Box { h: .Fixed(s.page_covered()) })
     }
 }
 

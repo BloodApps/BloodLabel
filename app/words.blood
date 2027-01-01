@@ -920,7 +920,7 @@ pub fn Text.both(t: Text) -> (str, str) {
         .CoverNone => ("No cover yet", "Noch kein Cover"),
         .CoverRemove => ("Remove cover", "Cover entfernen"),
         .CoverUnreadable => ("This file is no picture the app can read. Take a PNG or JPEG.", "Diese Datei ist kein Bild, das die App lesen kann. Nimm PNG oder JPEG."),
-        .CreateMusic => ("Create music", "Musik machen"),
+        .CreateMusic => ("New song", "Neuer Song"),
         .CreateMusicLine => ("An idea is enough. You hear every version before you keep one.", "Eine Idee genügt. Du hörst jede Version, bevor du eine behältst."),
         .IdeaLabel => ("What is the song about?", "Worum geht es im Song?"),
         .IdeaHint => ("e.g. The last ferry of the night, and who is not on it", "z. B. Die letzte Fähre der Nacht, und wer nicht darauf ist"),
