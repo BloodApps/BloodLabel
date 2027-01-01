@@ -19,6 +19,8 @@ pub struct ListedSong {
     pub id: str = "",
     /// The further artists of the song, by name.
     pub featured: Vec<library.Person> = [],
+    /// Who made its lyrics, music and voice, see details.blood.
+    pub ai: library.AiUse = library.AiUse { lyrics: .None, music: .None, voice: .None },
     /// Its cover, small. Without one the mark is 0.
     pub cover: Thumb = Thumb {},
     /// How many reference tracks it has.

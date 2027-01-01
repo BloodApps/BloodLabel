@@ -38,7 +38,12 @@ pub fn ordered_page(mut v: ui.View<Msg>, s: App, wide: f32) {
     if listed is .Some(one) {
         for i in 0..one.failed.len() { ordered_line(mut v, s, "failed$i", s.language.fill(.VersionFailed, "words", one.failed[i]), wide) }
     }
-    v.row("back", ui.Box { w: .Fixed(wide) }) { mut v => button(mut v, s, .OrderedBack, "band", s.say(.BackToBand), false) }
+    // Once a version is kept, what is said about the song is the next step.
+    let kept = state == .Done && listed is .Some(one) && !one.kept.is_empty()
+    v.row("back", ui.Box { w: .Fixed(wide), gap: u }) { mut v =>
+        button(mut v, s, .OrderedBack, "band", s.say(.BackToBand), false)
+        if kept { button(mut v, s, .MadeDetails, "details", s.say(.Details), true) }
+    }
 }
 
 // The new versions are there. One button loads them, to play and compare them in the app.

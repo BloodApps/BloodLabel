@@ -62,6 +62,8 @@ pub enum Dialog {
     References,
     /// The further artists of a song, see `App.featuring`.
     Featuring,
+    /// The title of a song and who made its parts, see `App.details`.
+    Details,
     /// The cover of a song, see `App.open_cover`.
     Cover,
     /// Asks before the band of the open page goes to the trash.
@@ -243,6 +245,8 @@ pub enum Msg {
     MomentTyped { text: bool, change: ui.FieldChange },
     /// Typing into the dialog "Featured artists": the name, or with `role` what the artist does.
     FeatureTyped { role: bool, change: ui.FieldChange },
+    /// Typing into the title in the dialog "Details".
+    DetailTyped { change: ui.FieldChange },
     /// Typing into the field of a reference link, or with `name` into that of its name.
     RefTyped { name: bool, change: ui.FieldChange },
     /// The search, a menu or a switch of the list of songs.
@@ -504,6 +508,8 @@ pub struct App {
     pub cover_for: Option<str> = .None
     /// The dialog "Featured artists", while it is open.
     pub featuring: Option<Featuring> = .None
+    /// The dialog "Details", while it is open.
+    pub details: Option<Details> = .None
     /// The dialog "Reference tracks", while it is open.
     pub references: Option<References> = .None
     /// The folder of the song that gets the files that are being chosen as references.
@@ -1531,6 +1537,7 @@ priv fn App.cancel(mut s: App) {
         .Some(.SunoLink) => s.stop_linking(),
         .Some(.References) => s.close_references(),
         .Some(.Featuring) => s.close_featuring(),
+        .Some(.Details) => s.close_details(),
         .Some(.Cover) => s.close_cover(),
         .Some(.FilePath) => {
             s.adding_version = .None
@@ -1649,6 +1656,10 @@ priv fn App.act(mut s: App, spot: Spot) {
         .SongAddLink { ix } => if s.dialog is .None { s.add_version_link(ix) },
         .SongReferences { ix } => s.open_references(ix),
         .SongFeatured { ix } => s.open_featuring(ix),
+        .SongDetails { ix } => s.open_details_row(ix),
+        .MadeDetails => if s.page is .Ordered { band: _, song } { s.open_details(song.clone()) },
+        .DetailsMaker { part, ix } => if s.dialog is .Some(.Details) { s.pick_maker(part, ix) },
+        .DetailsSave => if s.dialog is .Some(.Details) { s.save_details() },
         .SongCover { ix } => s.open_cover(ix),
         .CoverPick => if s.dialog is .Some(.Cover) { s.pick_cover() },
         .CoverRemove => if s.dialog is .Some(.Cover) { s.remove_cover() },
@@ -1869,6 +1880,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .MomentTyped { text, change } => s.type_moment(text, move change),
         .RefTyped { name, change } => s.type_reference(name, move change),
         .FeatureTyped { role, change } => s.type_featured(role, move change),
+        .DetailTyped { change } => s.type_detail(move change),
         .Row { folder, action } => s.take_row(folder, action),
         .VersionRow { folder, version, action } => s.take_version_row(folder, version, action),
         .MadeRate { ix, stars } => s.rate_made(ix, stars),

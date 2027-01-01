@@ -1,0 +1,100 @@
+/// The details of a song: its title, and who made its lyrics, music and voice, a person, a generator
+/// or both. They are written into `song.json`, see docs/library.md.
+namespace app
+
+/// What the dialog "Details" changes.
+@derive(Eq, Show)
+pub struct SongDetails {
+    pub title: str
+    pub ai: library.AiUse
+}
+
+/// The dialog "Details" of one song, while it is open.
+pub struct Details {
+    /// The folder of the song.
+    pub song: str
+    /// What the song said when the dialog opened: a file that says something else by now is not
+    /// written over.
+    pub before: SongDetails
+    pub title: ui.TextField = ui.TextField {}
+    pub ai: library.AiUse
+}
+
+/// Who can have made a part, in the order of the chips.
+pub fn makers() -> Vec<library.Maker> { [.Human, .Ai, .Both] }
+
+/// Who made the part `part` of `ai`: 0 the lyrics, 1 the music, 2 the voice.
+pub fn maker_of(ai: library.AiUse, part: u64) -> Option<library.Maker> {
+    match part {
+        0 => ai.lyrics,
+        1 => ai.music,
+        _ => ai.voice,
+    }
+}
+
+/// The button "Details" below the versions of the song at the row `ix`.
+pub fn App.open_details_row(mut s: App, ix: u64) {
+    let places = s.shown_rows()
+    if ix >= places.len() { return }
+    let song = s.bands[places[ix].band].songs[places[ix].song].folder.clone()
+    s.open_details(song)
+}
+
+/// Opens the dialog for the song in `folder`.
+pub fn App.open_details(mut s: App, folder: str) {
+    if !s.has(.AddFiles) || s.dialog is .Some(_) || s.switching > 0 { return }
+    let .Some(one) = s.listed_song(folder) else { return }
+    let before = SongDetails { title: one.title.clone(), ai: one.ai }
+    let form = Details { song: folder.clone(), before, ai: one.ai }
+    form.title.set(one.title.clone())
+    s.details = .Some(move form)
+    s.open_form(.Details, .DetailsTitle)
+}
+
+/// "Cancel" and Escape: nothing is changed.
+pub fn App.close_details(mut s: App) {
+    s.close_dialog()
+    s.details = .None
+}
+
+/// Typing into the field of the title.
+pub fn App.type_detail(mut s: App, move change: ui.FieldChange) {
+    let .Some(f) = std.mem.replace(mut s.details, .None) else { return }
+    let _ = f.title.apply_change(change)
+    s.details = .Some(move f)
+}
+
+/// A chip: the part `part` was made by `makers()[ix]`. A press on the one that is on takes it off,
+/// for "not said".
+pub fn App.pick_maker(mut s: App, part: u64, ix: u64) {
+    let all = makers()
+    if ix >= all.len() { return }
+    let .Some(f) = std.mem.replace(mut s.details, .None) else { return }
+    let picked: Option<library.Maker> = if maker_of(f.ai, part) == .Some(all[ix]) { .None } else { .Some(all[ix]) }
+    match part {
+        0 => f.ai.lyrics = picked,
+        1 => f.ai.music = picked,
+        _ => f.ai.voice = picked,
+    }
+    s.details = .Some(move f)
+}
+
+/// "Save", and Enter in the title.
+pub fn App.save_details(mut s: App) {
+    // While another folder opens, the job would look into the old one.
+    if s.switching > 0 { return }
+    let .Some(f) = s.details else { return }
+    let song = f.song.clone()
+    let before = f.before.clone()
+    let after = SongDetails { title: f.title.value.trim().clone(), ai: f.ai }
+    s.close_details()
+    if after == before { return }
+    for b in mut s.bands {
+        for t in mut b.songs {
+            if t.folder != song { continue }
+            t.title = after.title.clone()
+            t.ai = after.ai
+        }
+    }
+    s.jobs.push(.Detail { folder: s.folder.clone(), song, before, after })
+}
