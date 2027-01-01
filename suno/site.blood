@@ -16,6 +16,9 @@ pub struct Site {
     priv callback_ms: u32
     // Before the second and the third attempt.
     priv pauses_ms: (u32, u32)
+    // While there is no network, the code of a sign-in is sent again after this pause, for this long.
+    priv code_pause_ms: u32
+    priv code_for_ms: u32
     // A download ends after this time without a byte.
     priv idle_s: u32
 }
@@ -24,7 +27,8 @@ pub struct Site {
 pub fn Site.suno() -> Site {
     Site {
         server: "https://api.suno.com/mcp", page: "https://suno.com", local: false, connect_ms: 10000, auth_ms: 30000, tool_ms: 60000,
-        wait_ms: 90000, create_ms: 120000, callback_ms: 300000, pauses_ms: (1000, 4000), idle_s: 30,
+        wait_ms: 90000, create_ms: 120000, callback_ms: 300000, pauses_ms: (1000, 4000), code_pause_ms: 1000, code_for_ms: 60000,
+        idle_s: 30,
     }
 }
 
@@ -32,7 +36,8 @@ pub fn Site.suno() -> Site {
 pub fn Site.local(port: u16) -> Site {
     Site {
         server: "http://127.0.0.1:$port/mcp", page: "http://127.0.0.1:$port", local: true, connect_ms: 1000, auth_ms: 2000, tool_ms: 2000,
-        wait_ms: 2000, create_ms: 1000, callback_ms: 5000, pauses_ms: (10, 10), idle_s: 1,
+        wait_ms: 2000, create_ms: 1000, callback_ms: 5000, pauses_ms: (10, 10), code_pause_ms: 10, code_for_ms: 200,
+        idle_s: 1,
     }
 }
 
