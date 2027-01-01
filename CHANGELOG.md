@@ -4,6 +4,10 @@
 
 The first version that installs like any other program.
 
+### Added
+
+- Singles, EPs and albums: the page of a band lists its releases, and a form puts the songs in order, by dragging or with the keyboard. A deleted release goes to the trash, and its songs stay.
+
 ### Fixed
 
 - After pause or the end of a song, going on no longer leaves a short gap in the sound.

@@ -22,6 +22,8 @@ pub struct Band {
     pub colour: Option<u32> = .None,
     pub members: Vec<library.Member> = [],
     pub songs: Vec<ListedSong> = [],
+    /// Its singles, EPs and albums, by title.
+    pub releases: Vec<ListedRelease> = [],
 }
 
 /// The words about a band that its form changes.
@@ -83,6 +85,10 @@ pub enum Job {
     Rekeep { folder: str, song: str, version: str },
     /// Read one song again, after one of its versions got its sound.
     Relist { folder: str, song: str },
+    /// Write a release of the band in the folder `band`: a new one, or the one `before` was.
+    SaveRelease { folder: str, band: str, before: Option<ListedRelease>, after: ListedRelease, picks: Vec<Pick> },
+    /// Move the release in the folder `release` of the band to the trash. Its songs stay.
+    DeleteRelease { folder: str, band: str, release: str },
     Quit,
 }
 
@@ -97,6 +103,9 @@ pub enum Answer {
     Broken,
     Signed { band: Band },
     NotSigned,
+    /// A release was written; `band` is its band as it is now, `was` the folder the release had.
+    ReleaseSaved { was: str, title: str, band: Band },
+    ReleaseNotSaved,
     /// The band with the new or changed member.
     MemberSaved { band: Band },
     MemberNotSaved,
@@ -205,6 +214,8 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Clock, std.sys.Fs, std.s
         .UseSound { folder, song, format } => switch_sound(folder, song, format),
         .DeleteSong { folder, song } => delete(folder, song, .Song),
         .DropBand { folder, band } => delete(folder, band, .Band),
+        .SaveRelease { folder, band, before, after, picks } => save_release(folder, band, before, after, picks),
+        .DeleteRelease { folder, band, release } => delete_release(folder, band, release),
         .ReadTrash { folder } => .Trash { items: trash_of(folder) },
         .Restore { folder, item, name } => .Restored { ok: restore(folder, item), name },
         .Purge { folder, items } => .Purged { failed: purge_all(folder, items) },
@@ -317,6 +328,14 @@ priv fn trash_of(label: str) -> Option<Vec<TrashItem>> needs { std.sys.Fs } {
             }
         }
     }
+    for artist in artists.entries {
+        let gone: Option<Vec<library.TrashedRelease>> = try lib.trashed_releases(artist)
+        let .Some(releases) = move gone else { return .None }
+        let tint: Option<u32> = if artist.value.colours.is_empty() { .None } else { colour(artist.value.colours[0]) }
+        for one in releases {
+            out.push(TrashItem { item: one.item.clone(), kind: .Release, name: one.title.clone(), band: artist.value.name.clone(), colour: tint })
+        }
+    }
     .Some(out)
 }
 
@@ -373,11 +392,19 @@ pub fn song_listed(lib: library.Library, song: library.Entry<library.Song>) -> L
         about: lib.about(song)
         versions: move versions
         kept: song.value.chosen_version.clone() ?? ""
+        id: song.value.id.clone()
+        featured: names_of(song.value.featured)
     }
 }
 
+priv fn names_of(people: Vec<library.Person>) -> Vec<str> {
+    let names: Vec<str> = []
+    for person in people { names.push(person.name.clone()) }
+    names
+}
+
 // The band, and how many of its songs cannot be read.
-priv fn band_of(lib: library.Library, entry: library.Entry<library.Artist>) -> (Band, u64) needs { std.sys.Fs } {
+fn band_of(lib: library.Library, entry: library.Entry<library.Artist>) -> (Band, u64) needs { std.sys.Fs } {
     let a = entry.value
     let songs: Vec<ListedSong> = []
     let damaged: u64 = 0
@@ -403,6 +430,7 @@ priv fn band_of(lib: library.Library, entry: library.Entry<library.Artist>) -> (
         colour: if a.colours.is_empty() { .None } else { colour(a.colours[0]) }
         members: a.members.clone()
         songs
+        releases: releases_listed(lib, entry)
     }
     (band, damaged)
 }

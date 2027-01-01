@@ -90,6 +90,25 @@ pub fn Library.trashed_songs(lib: Library, artist: Entry<Artist>) -> Vec<Trashed
     found
 }
 
+/// A deleted release of an artist who is not deleted, as a list shows it.
+pub struct TrashedRelease {
+    pub item: Deleted,
+    /// The title of the release, or the name of the folder if `release.json` cannot be read.
+    pub title: str,
+}
+
+/// The deleted releases of `artist`, the last deleted one first, also those whose files cannot be
+/// read.
+pub fn Library.trashed_releases(lib: Library, artist: Entry<Artist>) -> Vec<TrashedRelease> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let found: Vec<TrashedRelease> = []
+    for item in lib.deleted_releases(artist)? {
+        let read: Option<Entry<Release>> = try read_entry<Release>("${item.path}/release.json")
+        let title = if read is .Some(entry) { entry.value.title.clone() } else { item.name.clone() }
+        found.push(TrashedRelease { item: item.clone(), title: move title })
+    }
+    found
+}
+
 /// Deletes something in the trash for good, with everything in it. This cannot be undone. Nothing
 /// outside of the trash changes, and nothing at Suno.
 ///

@@ -69,6 +69,20 @@ pub enum Spot {
     SongAdd { ix: u64 },
     // The button of a band page that drops the band, and the trash.
     DropBand,
+    // Releases: the button and the list on the page of a band, then the form.
+    ReleaseNew,
+    ReleaseOpen { ix: u64 },
+    ReleaseKind { ix: u64 },
+    ReleaseTitle,
+    ReleasePlanned,
+    ReleaseMove { ix: u64 },
+    ReleaseRemove { ix: u64 },
+    ReleaseAdd,
+    /// A line of the menu of songs that can be added.
+    ReleaseSong { ix: u64 },
+    ReleaseDelete,
+    ReleaseCancel,
+    ReleaseSave,
     Trash,
     EmptyTrash,
     TrashRestore { ix: u64 },
@@ -196,6 +210,7 @@ pub fn Spot.place(spot: Spot) -> Option<u64> {
         .SongAdd { ix } => .Some(ix),
         .TrashRestore { ix } => .Some(ix),
         .TrashPurge { ix } => .Some(ix),
+        .ReleaseKind { ix } | .ReleaseSong { ix } => .Some(ix),
         .FormatItem { ix } => .Some(ix),
         .Format { ix } => .Some(ix),
         .FilterItem { ix } => .Some(ix),
@@ -226,6 +241,8 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
         .SongAdd { ix: _ } => .SongAdd { ix },
         .TrashRestore { ix: _ } => .TrashRestore { ix },
         .TrashPurge { ix: _ } => .TrashPurge { ix },
+        .ReleaseKind { ix: _ } => .ReleaseKind { ix },
+        .ReleaseSong { ix: _ } => .ReleaseSong { ix },
         .FormatItem { ix: _ } => .FormatItem { ix },
         .Format { ix: _ } => .Format { ix },
         .FilterItem { ix: _ } => .FilterItem { ix },
@@ -238,7 +255,7 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
 pub fn Spot.same_stop(a: Spot, b: Spot) -> bool { a.neighbour(0) == b.neighbour(0) }
 
 /// Whether the part is a field for typing, which always shows its focus.
-pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .GenreName || spot is .MainStyle || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } }
+pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .GenreName || spot is .MainStyle || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } || spot is .ReleaseTitle || spot is .ReleasePlanned }
 
 /// The part that scrolls `spot`, if any.
 pub fn Spot.scroller(spot: Spot) -> Spot {
@@ -246,6 +263,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
         .Band { ix: _ } => .SideScroll,
         .MenuBand { ix: _ } => .MenuScroll,
         .SignNew | .RosterSearch | .ClearRosterSearch | .ClearRosterSearchHere | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .SongFold { ix: _ } | .SongKeep { ix: _ } | .SongAdd { ix: _ } | .ClearFiltersHere | .DropBand | .EditBand | .CopyBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
+        .ReleaseNew | .ReleaseOpen { ix: _ } | .ReleaseKind { ix: _ } | .ReleaseTitle | .ReleasePlanned | .ReleaseMove { ix: _ } | .ReleaseRemove { ix: _ } | .ReleaseAdd | .ReleaseDelete | .ReleaseCancel | .ReleaseSave => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Update | .Key | .KeyButton | .Address => .PageScroll,
         .Name | .GenreName | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story => .DialogScroll,
@@ -312,7 +330,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             for spot in [Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
             return out
         }
-        .Some(.DropBand) | .Some(.Purge) | .Some(.EmptyTrash) => {
+        .Some(.DropBand) | .Some(.Purge) | .Some(.EmptyTrash) | .Some(.LeaveRelease) => {
             for spot in [Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
             return out
         }
@@ -358,6 +376,11 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         out.push(Halt { zone: .Above, spot: .MenuBand { ix } })
         return out
     }
+    if s.song_menu is .Some(_) {
+        let ix = if s.focus is .ReleaseSong { ix } { ix } else { 0 }
+        out.push(Halt { zone: .Above, spot: .ReleaseSong { ix } })
+        return out
+    }
     if s.setup {
         if s.has(.LabelFolder) { out.push(Halt { zone: .Page, spot: .ChangeFolder }) }
         if !(s.suno is .SignedIn { kept: _ }) { out.push(Halt { zone: .Page, spot: .Suno }) }
@@ -370,7 +393,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
     out.push(Halt { zone: .Side, spot: .Roster })
     out.push(Halt { zone: .Side, spot: .AllSongs })
     if !s.is_phone() && s.bands.len() > 0 {
-        let ix = if s.focus is .Band { ix } { ix } else { std.num.min(s.open_band() ?? s.last_band, s.bands.len() - 1) }
+        let ix = if s.focus is .Band { ix } { ix } else { std.num.min(s.nav_band() ?? s.last_band, s.bands.len() - 1) }
         out.push(Halt { zone: .Side, spot: if s.is_wide() { .Band { ix } } else { .BandsMenu } })
     }
     if s.can_sign() && !s.is_phone() { out.push(Halt { zone: .Side, spot: .AddBand }) }
@@ -401,8 +424,28 @@ pub fn App.stops(s: App) -> Vec<Halt> {
                 for member in 0..s.bands[ix].members.len() { out.push(Halt { zone: .Page, spot: .EditMember { ix: member } }) }
                 out.push(Halt { zone: .Page, spot: .AddMember })
             }
+            if s.label is .Ready && s.open_band() is .Some(ix) {
+                for release in 0..s.bands[ix].releases.len() { out.push(Halt { zone: .Page, spot: .ReleaseOpen { ix: release } }) }
+                out.push(Halt { zone: .Page, spot: .ReleaseNew })
+            }
             if s.label is .Ready && empty && !(s.suno is .SignedIn { kept: _ }) { out.push(Halt { zone: .Page, spot: .ConnectSuno }) }
             s.row_stop(mut out)
+        }
+        .Release { band: _, release: _ } => {
+            if s.is_phone() { out.push(Halt { zone: .Header, spot: .Back }) }
+            if s.label is .Ready && s.draft_ix() is .Some(d) {
+                out.push(Halt { zone: .Page, spot: .ReleaseKind { ix: s.kind_place() } })
+                for spot in [Spot.ReleaseTitle, Spot.ReleasePlanned] { out.push(Halt { zone: .Page, spot }) }
+                for ix in 0..s.release_items().len() {
+                    out.push(Halt { zone: .Page, spot: .ReleaseMove { ix } })
+                    out.push(Halt { zone: .Page, spot: .ReleaseRemove { ix } })
+                }
+                if !s.songs_to_add().is_empty() { out.push(Halt { zone: .Page, spot: .ReleaseAdd }) }
+                // As they are drawn: a phone has the main button first.
+                let existing = s.drafts[d].before is .Some(_)
+                let buttons: Vec<Spot> = if s.is_phone() { [.ReleaseSave, .ReleaseCancel, .ReleaseDelete] } else { [.ReleaseDelete, .ReleaseCancel, .ReleaseSave] }
+                for spot in buttons { if existing || !(spot is .ReleaseDelete) { out.push(Halt { zone: .Page, spot }) } }
+            }
         }
         .Songs => if s.label is .Ready && counted(s.bands).0 == 0 {
             if s.has(.AddFiles) { out.push(Halt { zone: .Page, spot: .AddFiles }) }
@@ -555,6 +598,8 @@ pub fn App.roved(s: App, to: Rove) -> Spot {
         .Choice { ix: _ } => s.ways(),
         .Format { ix: _ } | .FormatItem { ix: _ } => 2,
         .BandItem { ix: _ } => s.bands.len(),
+        .ReleaseKind { ix: _ } => 3,
+        .ReleaseSong { ix: _ } => s.songs_to_add().len(),
         .TrashRestore { ix: _ } | .TrashPurge { ix: _ } => s.trash.len(),
         _ => s.bands.len(),
     }
