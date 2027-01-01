@@ -1,0 +1,34 @@
+namespace visuals_fake
+
+priv fn order(id: str, prompt: str) -> visuals.Order {
+    visuals.Order { id: id.clone(), provider: .Suno, wish: visuals.Wish { medium: .Image, prompt: prompt.clone() }, price: visuals.Price { amount: 1, unit: .Credits } }
+}
+
+test "the same order is paid once" {
+    provide { Studio.Fake } {
+        assert visuals.Studio.send(order("a", "boats"))? == "job-1"
+        assert visuals.Studio.send(order("b", "boats"))? == "job-2"
+        assert visuals.Studio.send(order("a", "boats"))? == "job-1"
+        assert visuals.Studio.look(.Suno, "job-1")? == visuals.Progress.Done { files: 1 }
+        assert visuals.Studio.fetch(.Suno, "job-1", 0)?.len() > 0
+    }
+}
+
+test "an order that is refused or lost" {
+    provide { Studio.Fake } {
+        assert try { let _ = visuals.Studio.send(order("a", "refuse"))?; false } catch { visuals.Error.Refused { .. } => true, _ => ? }
+        assert try { let _ = visuals.Studio.send(order("b", "lose"))?; false } catch { visuals.Error.Lost => true, _ => ? }
+        // The lost one was taken, so the next order is the second.
+        assert visuals.Studio.send(order("c", "boats"))? == "job-2"
+    }
+}
+
+test "only Suno is connected" {
+    provide { Studio.Fake } {
+        assert visuals.Studio.readiness(.Suno, .Video) == .Connected
+        assert visuals.Studio.readiness(.Fal, .Image) == .NoKey
+        assert visuals.Studio.readiness(.BloodModels, .Image) == .NotSetUp
+        assert visuals.Studio.price(.Suno, order("a", "x").wish)?.amount == 1
+        assert try { let _ = visuals.Studio.price(.Fal, order("a", "x").wish)?; false } catch { visuals.Error.NotConnected => true, _ => ? }
+    }
+}

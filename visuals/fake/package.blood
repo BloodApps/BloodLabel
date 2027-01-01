@@ -1,0 +1,6 @@
+Package {
+    name: "visuals_fake"
+    // `.Random` only because it depends on `visuals`.
+    caps: [.Random]
+    deps: [Dep { name: "visuals", caps: [.Random] }]
+}
