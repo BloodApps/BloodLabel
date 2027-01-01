@@ -32,9 +32,9 @@ test "comments are kept with their version, in the order of their time" {
         let lib = Library.open("/l")?
         let version = lib.add_suno_version(song, "11111111-2222-4333-8444-555555555555")?
         assert !std.sys.Fs.read_text(version.file)?.contains("comments")
-        version.value.comment(90_000, "the bridge")
-        version.value.comment(4_500, "nice start")
-        version.value.comment(90_000, "louder here")
+        version.value.comment(Comment { at_ms: 90_000, text: "the bridge" })
+        version.value.comment(Comment { at_ms: 4_500, text: "nice start" })
+        version.value.comment(Comment { at_ms: 90_000, text: "louder here" })
         lib.save(mut version)?
         let read = lib.versions(song)?.entries[0]
         assert moments(read.value) == [(4_500, "nice start"), (90_000, "the bridge"), (90_000, "louder here")]
@@ -64,5 +64,34 @@ test "an older file without likes and comments reads as before" {
         by_hand("${song.folder()}/versions/11111111-2222-4333-8444-555555555555.json", "{\"format\": 1, \"suno_id\": \"11111111-2222-4333-8444-555555555555\"}")?
         let read = lib.versions(song)?
         assert read.problems.is_empty() && read.entries[0].value.comments.is_empty() && !song.value.liked
+    }
+}
+
+test "a mark has a part, a heart or both, and an older app calls the file newer" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let song = liked_song()?
+        let lib = Library.open("/l")?
+        let version = lib.add_suno_version(song, "11111111-2222-4333-8444-555555555555")?
+        version.value.comment(Comment { at_ms: 4_500, text: "nice start" })
+        lib.save(mut version)?
+        let plain = std.sys.Fs.read_text(version.file)?
+        assert plain.contains("\"format\": 1") && !plain.contains("until_ms") && !plain.contains("loved")
+
+        let refrain = Comment { at_ms: 122_000, until_ms: .Some(138_000), text: "this refrain", loved: true }
+        let heart = Comment { at_ms: 52_000, loved: true }
+        version.value.comment(refrain.clone())
+        version.value.comment(heart.clone())
+        lib.save(mut version)?
+        let text = std.sys.Fs.read_text(version.file)?
+        assert text.contains("\"format\": 3") && text.contains("\"until_ms\": 138000") && !text.contains("null,\n      \"text\"")
+        let read = lib.versions(song)?
+        assert read.problems.is_empty()
+        let one = read.entries[0]
+        assert one.value.comments == [Comment { at_ms: 4_500, text: "nice start" }, heart.clone(), refrain.clone()]
+
+        // Without them it is again a file that an older app knows.
+        assert one.value.uncomment(refrain) && one.value.uncomment(heart)
+        lib.save(mut one)?
+        assert std.sys.Fs.read_text(one.file)?.contains("\"format\": 1")
     }
 }

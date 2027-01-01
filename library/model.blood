@@ -212,28 +212,34 @@ pub struct Version {
     pub comments: Vec<Comment> = [],
 }
 
-/// A text at a moment of one version. Another take is another recording, so it is not carried over.
+/// What the user wrote or marked at a moment or a part of one version. It has a text, a heart or both.
+/// Another take is another recording, so it is not carried over.
 @derive(Eq, Show, std.Json)
 @std.Json(deny_unknown_fields)
 pub struct Comment {
-    /// The moment, in milliseconds from the start.
+    /// The moment, in milliseconds from the start. For a part it is where the part begins.
     pub at_ms: u32,
-    pub text: str,
+    /// Where the part ends, or `.None` for a single moment.
+    pub until_ms: Option<u32> = .None,
+    /// Empty for a mark that is only a heart.
+    pub text: str = "",
+    /// Whether the user loves this moment or part.
+    pub loved: bool = false,
 }
 
 /// Puts a comment in its place by time, behind the others of the same moment. `Library.save` writes
 /// it. To change one, take it out with `Version.uncomment` and put the new one in.
-pub fn Version.comment(mut version: Version, at_ms: u32, move text: str) {
+pub fn Version.comment(mut version: Version, move comment: Comment) {
     let out: Vec<Comment> = []
     let put = false
     for old in version.comments {
-        if !put && old.at_ms > at_ms {
-            out.push(Comment { at_ms, text: text.clone() })
+        if !put && old.at_ms > comment.at_ms {
+            out.push(comment.clone())
             put = true
         }
         out.push(old.clone())
     }
-    if !put { out.push(Comment { at_ms, text }) }
+    if !put { out.push(comment) }
     version.comments = move out
 }
 

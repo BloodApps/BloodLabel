@@ -143,7 +143,10 @@ pub fn App.save_moment(mut s: App) {
     m.bad_time = false
     m.text.set("")
     s.moments = .Some(move m)
-    s.change_comment(old, .Some(library.Comment { at_ms, text: move words }))
+    // The dialog changes the moment and the text. A part keeps its length, and a heart stays.
+    let loved = old is .Some(c) && c.loved
+    let until_ms: Option<u32> = if old is .Some(c) && c.until_ms is .Some(end) && end > c.at_ms { .Some(at_ms + (end - c.at_ms)) } else { .None }
+    s.change_comment(old, .Some(library.Comment { at_ms, until_ms, text: move words, loved }))
     s.go_to(.MomentText)
 }
 

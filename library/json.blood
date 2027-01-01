@@ -2,7 +2,8 @@ namespace library
 
 // The versions of the file format, see "Changing the format" in docs/library.md. A file has
 // format 2 only if it says something that format 1 does not know: the version file of another
-// source than Suno, or an artist with details about a member.
+// source than Suno, or an artist with details about a member. Only a version file can have format 3:
+// one of its comments covers a part or has a heart.
 
 /// Whether `path` is the file of a version, by its place and name.
 priv fn is_version_file(path: str) -> bool {
@@ -12,7 +13,42 @@ priv fn is_version_file(path: str) -> bool {
 
 /// The highest format that the file `path` may have.
 priv fn highest_format(path: str) -> u64 {
-    if is_version_file(path) || leaf(path) == "artist.json" { 2 } else { 1 }
+    if is_version_file(path) { 3 } else if leaf(path) == "artist.json" { 2 } else { 1 }
+}
+
+/// Whether `value` holds a comment that says more than its moment and its text.
+priv fn needs_format_3(path: str, value: std.json.Value) -> bool {
+    if !is_version_file(path) { return false }
+    if value.get_view("comments") is .Some(comments) && comments is .List { items } {
+        for i in 0..items.len() {
+            let comment = items[i]
+            if comment is .Object { keys, values } {
+                for k in 0..keys.len() { if (keys[k] == "until_ms" || keys[k] == "loved") && !is_unset(keys[k], values[k]) { return true } }
+            }
+        }
+    }
+    false
+}
+
+/// Whether the key of a comment says nothing, so that it is not written.
+priv fn is_unset(key: str, value: std.json.Value) -> bool {
+    (key == "until_ms" && value.is_null()) || (key == "loved" && value.encode() == "false")
+}
+
+/// The text of the value at `key`. Comments leave out what they do not say, so that a file without
+/// marked parts and hearts stays as an older app knows it.
+priv fn text_at(key: str, value: std.json.Value) -> str {
+    if key != "comments" { return value.encode() }
+    let .List { items } = value else { return value.encode() }
+    let comments: Vec<str> = []
+    for i in 0..items.len() {
+        let comment = items[i]
+        let .Object { keys, values } = comment else { return value.encode() }
+        let members: Vec<str> = []
+        for k in 0..keys.len() { if !is_unset(keys[k], values[k]) { members.push("${std.json.encode(keys[k])}:${values[k].encode()}") } }
+        comments.push("{${std.text.join(members, ",")}}")
+    }
+    "[${std.text.join(comments, ",")}]"
 }
 
 /// Whether what `value` holds needs format 2.
@@ -43,14 +79,14 @@ priv fn says_nothing(key: str, value: std.json.Value) -> bool {
 /// would refuse the text, so the package never writes a file that it cannot read.
 priv fn to_text<T: std.Json>(path: str, value: T, old: std.json.Value) -> str fails { Error } {
     let new = written(path, value)?
-    let format: u64 = if needs_format_2(path, new) { 2 } else { 1 }
+    let format: u64 = if needs_format_3(path, new) { 3 } else if needs_format_2(path, new) { 2 } else { 1 }
     let members: Vec<str> = ["\"format\":$format"]
     if old is .Object { keys, values } {
         for i in 0..keys.len() {
             if keys[i] == "format" { continue }
             // An old `seconds` that is no length was never read, so nothing replaces it.
             let unread = keys[i] == "seconds" && !is_length(values[i])
-            let text = if new.get_view(keys[i]) is .Some(changed) && !says_nothing(keys[i], changed.clone()) && !(unread && changed.is_null()) { changed.encode() } else { values[i].encode() }
+            let text = if new.get_view(keys[i]) is .Some(changed) && !says_nothing(keys[i], changed.clone()) && !(unread && changed.is_null()) { text_at(keys[i], changed.clone()) } else { values[i].encode() }
             members.push("${std.json.encode(keys[i])}:$text")
         }
     }
@@ -62,7 +98,7 @@ priv fn to_text<T: std.Json>(path: str, value: T, old: std.json.Value) -> str fa
                 || ((keys[i] == "featured" || keys[i] == "comments") && values[i] is .List { items } && items.len() == 0)
                 || (keys[i] == "liked" && values[i].encode() == "false")
             if old.get_view(keys[i]).is_none() && !unwritten && !says_nothing(keys[i], values[i].clone()) {
-                members.push("${std.json.encode(keys[i])}:${values[i].encode()}")
+                members.push("${std.json.encode(keys[i])}:${text_at(keys[i], values[i].clone())}")
             }
         }
     }
@@ -100,7 +136,9 @@ priv fn from_text<T: std.Json>(path: str, bytes: [u8]) -> T fails { Error } {
         let stars = rating.as_u64() ?? 0
         if stars < 1 || stars > 5 { fail .Damaged { path: path.clone(), detail: "field `rating`: expected 1 to 5 or null" } }
     }
-    if format == 2 && known.get_view("source").is_some() { check_source(path, known)? }
+    // Format 3 is for every source, so there a file from Suno has no `source`.
+    let has_source = known.get_view("source") is .Some(source) && (format == 2 || !says_nothing("source", source.clone()))
+    if format >= 2 && has_source { check_source(path, known)? }
     value
 }
 
