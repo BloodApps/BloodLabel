@@ -124,6 +124,7 @@ The last four are details. A key that says nothing is not written. A file that h
 | `credits` | list of `{"name": "...", "role": "..."}` | `[]` |
 | `featured` | further artists of the song, for "feat.", as a list like `credits`. Each is kept by name, whether or not there is an artist of that name in the library | `[]`, and the key is not added while empty |
 | `ai_use` | who made `lyrics`, `music` and `voice`: `"human"`, `"ai"`, `"both"` or `null` for unknown | all `null` |
+| `liked` | `true` if the user likes the song | `false`, and the key is not added while `false` |
 
 ```json
 {
@@ -189,6 +190,7 @@ A version has one of three sources. The file has the name of the version's id, o
 | `made_at` | when it was made, such as `"2026-01-31T18:00:00Z"` | `""` |
 | `rating` | `1` to `5`, or `null` for not rated | `null` |
 | `seconds` | how long it is, in whole seconds, or `null` for unknown | `null` |
+| `comments` | list of `{"at_ms": 42500, "text": "..."}`: what the user wrote to a moment of this recording, in the order of the time. `at_ms` counts milliseconds from the start | `[]`, and the key is not added while empty |
 
 ```json
 {
@@ -216,6 +218,8 @@ A version has one of three sources. The file has the name of the version's id, o
 An id has 1 to 100 letters without accents, digits, `-` or `_`. Ids that begin with `file-` or `fl-` are never from Suno, so the id in `chosen_version` alone says where to look for the sound.
 
 The app gives a new version from FL Studio or from a file an id that no other version anywhere has, and notes in `made_at` when it was added. Libraries written before have numbers such as `file-1`; they stay as they are.
+
+A comment belongs to the version it was written on, because the same second is another place in another take. It goes to the trash and comes back with its version.
 
 A song can have many versions. Their names may be the same, and the title belongs to the song: the id alone tells the files apart.
 
