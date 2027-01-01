@@ -1,0 +1,141 @@
+namespace bloodlabel_mcp
+
+// Every tool against the fake FL Studio. The files are in memory.
+
+priv const DATA: str = "/home/a/data/bloodlabel"
+
+priv const SONG: str = r#"{"title":"Example Song","tempo":100,"beats_per_bar":4,"sections":[{"name":"verse","bars":2}],"tracks":[{"channel":"Kick","volume":0.8,"parts":[{"section":"verse","every":4,"notes":[{"at":0,"len":0.5,"key":60}]}]},{"channel":"Bass","pan":-0.25,"parts":[{"section":"verse","notes":[{"at":2,"len":1,"key":36,"vel":0.5}]}]}]}"#
+
+/// Random bytes that are never the same.
+priv layer Dice: std.sys.Random {
+    let thrown: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    fn bytes(n: u64) -> Vec<u8> fails { std.os.Errno } {
+        let bytes: Vec<u8> = []
+        for _ in 0..n { bytes.push((thrown.fetch_add(1, .SeqCst) + 1).to_u8()) }
+        bytes
+    }
+}
+
+/// An FL Studio that is set up and closed, with a template whose channels are "Kick" and "Bass".
+priv fn furnish() -> flstudio.Place needs { std.sys.Fs, flstudio.Machine, flstudio_fake.Fake } fails { flstudio.Error, std.sys.IoError } {
+    let place = flstudio_fake.make_prefix("/home/a/Prefix")?
+    let _ = flstudio.install(place, "$DATA/flstudio")?
+    std.sys.Fs.make_dir_all("$DATA/templates")?
+    std.sys.write_text("$DATA/templates/beat.flp", "an example, not a real project")?
+    flstudio_fake.Fake.set(.Channel { channel: flstudio_fake.Channel { name: "Kick" } })
+    flstudio_fake.Fake.set(.Channel { channel: flstudio_fake.Channel { name: "Bass" } })
+    place
+}
+
+/// The answer of a tool, or the reason of its refusal after "no: ".
+priv fn ask(mut m: Memory, name: str, arguments: str) -> str needs { flstudio.Studio, flstudio.Machine, std.sys.Fs, std.sys.Clock, std.sys.Random } {
+    match (try call(mut m, name, arguments)) {
+        .Ok(text) => move text,
+        .Err(refused) => "no: ${refused.why}",
+    }
+}
+
+test "the format and the check of a score need no FL Studio" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { flstudio.Studio.Live(place, "$DATA/flstudio", flstudio.Limits.short()) } {
+            let m = new_memory(place, DATA, false)
+            assert ask(mut m, "score_format", "{}").contains(score.EXAMPLE)
+            let checked = ask(mut m, "check_score", "{\"score\":$SONG}")
+            assert checked.contains("8 beats") && checked.contains("Kick: 2 notes") && checked.contains("Bass: 1 notes")
+            let bad = ask(mut m, "check_score", "{\"score\":${SONG.replace("100", "5")}}")
+            assert bad.starts_with("no: ") && bad.contains("tempo")
+            assert flstudio_fake.Fake.world().starts == 0
+        }
+    }
+}
+
+test "a song is built, its notes are written, and it is saved and rendered" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { flstudio.Studio.Live(place, "$DATA/flstudio", flstudio.Limits.short()) } {
+            let m = new_memory(place, DATA, false)
+            assert ask(mut m, "status", "{}").contains("beat.flp")
+            let opened = ask(mut m, "open_template", r#"{"template":"beat.flp"}"#)
+            assert !opened.starts_with("no: ") && opened.contains("Kick") && opened.contains("Bass")
+            let built = ask(mut m, "build_song", "{\"score\":$SONG}")
+            assert built.contains("Example Song") && built.contains("8 beats")
+            let world = flstudio_fake.Fake.world()
+            assert world.tempo == 100.0
+            assert world.channels[0].volume == 0.8 && world.channels[1].pan == -0.25
+            assert world.patterns.len() == 1 && world.patterns[0].1 == "Example Song" && world.patterns[0].2 == 32
+            // Building it again takes the same pattern.
+            let _ = ask(mut m, "build_song", "{\"score\":$SONG}")
+            assert flstudio_fake.Fake.world().patterns.len() == 1
+
+            let written = ask(mut m, "write_notes", "{\"score\":$SONG,\"channel\":\"Kick\"}")
+            assert written.contains("Ctrl+Alt+Y")
+            let roll = std.sys.Fs.read("/home/a/Prefix/drive_c/users/example/Documents/Image-Line/FL Studio/Settings/Piano roll scripts/BloodLabel notes.pyscript")?
+            let roll_text = std.text.from_utf8_lossy(roll)
+            assert roll_text.contains("    (60, 0.0, 0.5, 0.8),\n    (60, 4.0, 0.5, 0.8),\n")
+            assert ask(mut m, "read_project", "{}").contains("Example Song")
+
+            let saved = ask(mut m, "save_and_close", "{}")
+            assert !saved.starts_with("no: ")
+            let rendered = ask(mut m, "render_song", "{}")
+            assert rendered.contains(".wav") && rendered.contains("0.5 s")
+        }
+    }
+}
+
+test "a channel that the project does not have changes nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { flstudio.Studio.Live(place, "$DATA/flstudio", flstudio.Limits.short()) } {
+            let m = new_memory(place, DATA, false)
+            let _ = ask(mut m, "open_template", r#"{"template":"beat.flp"}"#)
+            let tempo = flstudio_fake.Fake.world().tempo
+            let answer = ask(mut m, "build_song", "{\"score\":${SONG.replace("Bass", "Choir")}}")
+            assert answer.starts_with("no: ") && answer.contains("Choir") && answer.contains("Kick")
+            assert flstudio_fake.Fake.world().tempo == tempo && flstudio_fake.Fake.world().patterns.is_empty()
+        }
+    }
+}
+
+test "only files of the templates folder are opened" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        std.sys.write_text("$DATA/other.flp", "outside")?
+        provide { flstudio.Studio.Live(place, "$DATA/flstudio", flstudio.Limits.short()) } {
+            let m = new_memory(place, DATA, false)
+            for name in ["../other.flp", "$DATA/other.flp", "..\\other.flp", "beat.txt", ".hidden.flp", "missing.flp"] {
+                let answer = ask(mut m, "open_template", "{\"template\":\"${name.replace("\\", "\\\\")}\"}")
+                assert answer.starts_with("no: ")
+            }
+            assert flstudio_fake.Fake.world().starts == 0
+        }
+    }
+}
+
+test "a server that only reads changes nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { flstudio.Studio.Live(place, "$DATA/flstudio", flstudio.Limits.short()) } {
+            let m = new_memory(place, DATA, true)
+            for name in ["open_template", "build_song", "write_notes", "save_and_close", "render_song"] {
+                assert ask(mut m, name, "{}") == "no: this server was started with --read-only"
+            }
+            assert flstudio_fake.Fake.world().starts == 0
+        }
+    }
+    assert [t.name.clone() for t in tools(true)?] == ["score_format", "check_score", "status", "read_project"]
+    assert tools(false)?.len() == 9
+}
+
+test "arguments that a tool does not know are refused" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { flstudio.Studio.Live(place, "$DATA/flstudio", flstudio.Limits.short()) } {
+            let m = new_memory(place, DATA, false)
+            assert ask(mut m, "open_template", r#"{"template":"beat.flp","force":true}"#).starts_with("no: ")
+            assert ask(mut m, "status", r#"{"verbose":true}"#).starts_with("no: ")
+            assert ask(mut m, "delete_everything", "{}") == "no: there is no such tool"
+            assert flstudio_fake.Fake.world().starts == 0
+        }
+    }
+}

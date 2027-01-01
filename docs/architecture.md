@@ -26,6 +26,7 @@ The caps of planned packages are a first proposal. The task that creates a packa
 | `flstudio_fake` | exists | #87 | A fake FL Studio and Wine for tests | `[.Clock, .Fs, .Process, .Random]`, `.Process` and `.Random` only because it depends on `flstudio` |
 | `flstudio_try` | exists | #87 | A command to try `flstudio`: a tour against the fake, or the real FL Studio | `[.Clock, .Env, .Fs, .Process, .Random, .Stdio]` |
 | `score` | exists, not yet used by `app` | #89 | The format of a song as notes, and its checks, see [score.md](score.md) | `[]` |
+| `bloodlabel_mcp` (folder `mcp/`) | exists | #94 | The MCP server: lets an AI assistant make a song in FL Studio, see [mcp.md](mcp.md) | `[.Clock, .Env, .Fs, .Process, .Random, .Stdio]`, no `.Net`; all but `.Env` and `.Stdio` only for `flstudio` |
 | `visuals` | exists, not yet used by `app` | #220 | One way to ask providers for images and videos, and the orders that are saved before they are sent | `[.Random]` |
 | `visuals_fake` | exists | #220 | Providers that cost nothing, for tests | `[.Fs, .Random]`: `.Fs` to write the fetched files, `.Random` only because it depends on `visuals` |
 | `visuals_suno` | exists, not yet used by `app` | #229 | Suno as a provider of `visuals`, not tried with a paid order | `[.Clock, .Fs, .Net, .Process, .Random]`, all only because it depends on `suno`; tests also `[.Env, .Scheduler]` |
