@@ -61,7 +61,7 @@ pub fn App.take_version_row(mut s: App, folder: str, version: str, action: contr
         .Keep => s.keep_version(folder, version),
         .Comments => s.open_moments(folder, version),
         // The ring of a download that runs, and buttons that only the row of a song has.
-        .Wait | .Fold | .Like => (),
+        .Wait | .Fold | .Like | .Select | .More => (),
     }
 }
 

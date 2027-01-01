@@ -224,6 +224,9 @@ priv fn song_words(s: App) -> controls.RowWords {
     }
 }
 
+// The badge of the version at `v`, the same in its row and in the row of the song.
+priv fn version_mark(v: u64) -> controls.RowMark { controls.RowMark { text: version_letters(v), kind: v % 4 } }
+
 /// The letters that tell the version at `v` from the others: A to Z, then AA, AB and so on.
 pub fn version_letters(v: u64) -> str {
     let last = letter(v % 26)
@@ -282,10 +285,12 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
     let shown: Option<u64> = if p.line is .Version { v } { .Some(v) } else { s.commented_version(song) }
     if s.has_comments(p) && shown is .Some(i) { row.comments = .Some(song.versions[i].comments.len()) }
     if s.has_fold(p) { row.fold = .Some(controls.RowFold { count: song.versions.len(), open: s.unfolded.contains(song.folder) }) }
+    // The button of the versions shows the kept one, so that the list says it while it is shut.
+    if p.line is .Song { for v in 0..song.versions.len() { if song.versions[v].id == song.kept { row.chosen = .Some(version_mark(v)) } } }
     if p.line is .Version { v } {
         let one = song.versions[v]
         row.child = true
-        row.mark = .Some(controls.RowMark { text: version_letters(v), kind: v % 4 })
+        row.mark = .Some(version_mark(v))
         row.keep = .Some(song.kept == one.id)
         // Where it comes from, and since when.
         let from = if about.source is .Some(source) { s.say(source_text(source)) } else { "" }
