@@ -167,8 +167,9 @@ priv fn broken() needs { app.phone.Phone, Device, std.sys.Clock } {
 priv fn links() needs { app.phone.Phone, Device, std.sys.Clock } {
     let s = new_app()
     phone.suno.begin()
-    for bad in ["http://example.com/", "intent://example.com/#Intent;end", "file:///sdcard/example", "https://example.com/\n"] {
-        say("link", open(mut s, bad))
+    // Each line has its own name: Android drops a line of the log that repeats the one before.
+    for (what, bad) in [("plain", "http://example.com/"), ("intent", "intent://example.com/#Intent;end"), ("file", "file:///sdcard/example"), ("newline", "https://example.com/\n")] {
+        say(what, open(mut s, bad))
     }
     // Whether the emulator has a browser does not matter: Android logs what it was asked to start.
     say("note", open(mut s, "https://example.com/bloodlabel?state=$MARKER"))

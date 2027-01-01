@@ -128,10 +128,10 @@ worker=ended'
 
 start links
 check links 'c_link=not_opened
-link=not_opened
-link=not_opened
-link=not_opened
-link=not_opened
+plain=not_opened
+intent=not_opened
+file=not_opened
+newline=not_opened
 link=asked'
 # Android logs each activity that an app asks for, with who asked. Of the addresses only the https one
 # may have come that far.
