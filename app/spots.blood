@@ -281,17 +281,17 @@ pub fn App.scroller_of(s: App, spot: Spot) -> Spot {
 /// The stops of the Tab key from first to last.
 pub fn App.stops(s: App) -> Vec<Halt> {
     let out: Vec<Halt> = []
+    // The cross of a dialog comes first, as it is drawn at its top.
+    if s.dialog is .Some(_) { out.push(Halt { zone: .Above, spot: .CloseDialog }) }
     match s.dialog {
         .Some(.NewBand) => {
             let genre = if s.focus is .Genre { ix } { ix } else { s.draft.genre_chip() ?? 0 }
-            if s.is_phone() { out.push(Halt { zone: .Above, spot: .CloseDialog }) }
             for spot in [Spot.Name, Spot.GenreName, Spot.Genre { ix: genre }, Spot.MainStyle, Spot.Suggest] { out.push(Halt { zone: .Above, spot }) }
             if s.draft.sure { out.push(Halt { zone: .Above, spot: .SuggestYes }) }
             for spot in [Spot.About, Spot.Cancel, Spot.Sign] { out.push(Halt { zone: .Above, spot }) }
             return out
         }
         .Some(.Member) => {
-            if s.is_phone() { out.push(Halt { zone: .Above, spot: .CloseDialog }) }
             out.push(Halt { zone: .Above, spot: .MemberName })
             // One stop for each row of chips: the one that has the keyboard, else the one that is on.
             let on = s.member_chips()

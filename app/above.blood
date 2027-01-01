@@ -1,6 +1,10 @@
 /// What lies above the page: dialogs and messages.
 namespace app
 
+// The size of the cross of a dialog, and of the sign in it.
+priv const CROSS: f32 = 32.0
+priv const CROSS_SIGN: f32 = 18.0
+
 /// Draws the open dialog over the darkened window.
 pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
     let l = s.look
@@ -16,35 +20,59 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
         v.rect("dark", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ink(0).with_alpha(SCRIM)), opacity: come }) })
         v.decorative()
         v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: 0.0, top: rise * 2.0, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.col("panel", ui.Box { w: .Fixed(wide), pad: ui.Insets.xy(0.0, pad), gap: l.d.space.m.to_f32(), style: v.style(ui.Style {
-                overlay: true, opacity: come, group_opacity: true
-                bg: .Some(ink(l.p.panel)), border: .Some(ink(l.p.line)), border_w: l.d.line_width.to_f32(), radius: l.d.corners.large.to_f32()
-                shadow_blur: shadow.blur.to_f32(), shadow_dy: shadow.y.to_f32(), shadow_alpha: shadow.alpha.to_f32() / 100.0
-            }) }) { mut v =>
-                v.describe_dialog()
-                match which {
-                    .NewBand => { v.describe_label(s.band_title()); new_band(mut v, s, wide - pad * 2.0, pad) }
-                    .Member => { v.describe_label(s.member_title()); member_form(mut v, s, wide - pad * 2.0, pad) }
-                    .Discard => { v.describe_label(s.say(.DiscardTitle)); discard(mut v, s, pad) }
-                    .Theme => { v.describe_label(s.say(.ThemeTitle)); theme_dialog(mut v, s, wide - pad * 2.0, pad) }
-                    .Writer => { v.describe_label(s.say(.WriterTitle)); writer_dialog(mut v, s, wide - pad * 2.0, pad) }
-                    .FolderPath => { v.describe_label(s.say(.PathTitle)); path_dialog(mut v, s, wide - pad * 2.0, pad) }
-                    .FolderAsk => { v.describe_label(s.say(.FolderAsk)); folder_dialog(mut v, s, .FolderAsk, .FolderAskLine, .ChangeFolder, wide - pad * 2.0, pad) }
-                    .FolderCreate => { v.describe_label(s.say(.FolderCreate)); folder_dialog(mut v, s, .FolderCreate, .FolderCreateLine, .CreateLabel, wide - pad * 2.0, pad) }
-                    .Credit => { v.describe_label(s.credit_words()); credit_dialog(mut v, s, wide - pad * 2.0, pad) }
-                    .AddSongs => { v.describe_label(s.say(.AddTitle)); adding_dialog(mut v, s, wide - pad * 2.0, pad) }
-                    .FilePath => { v.describe_label(s.say(.FilePathTitle)); file_dialog(mut v, s, wide - pad * 2.0, pad) }
-                    .DropBand => {
-                        if s.open_band() is .Some(ix) { v.describe_label(s.language.fill(.DropTitle, "band", s.bands[ix].name)) }
-                        drop_dialog(mut v, s, wide - pad * 2.0, pad)
+            v.stack("holder", ui.Box { w: .Fixed(wide), h: .Hug }) { mut v =>
+                v.col("panel", ui.Box { w: .Fixed(wide), pad: ui.Insets.xy(0.0, pad), gap: l.d.space.m.to_f32(), style: v.style(ui.Style {
+                    overlay: true, opacity: come, group_opacity: true
+                    bg: .Some(ink(l.p.panel)), border: .Some(ink(l.p.line)), border_w: l.d.line_width.to_f32(), radius: l.d.corners.large.to_f32()
+                    shadow_blur: shadow.blur.to_f32(), shadow_dy: shadow.y.to_f32(), shadow_alpha: shadow.alpha.to_f32() / 100.0
+                }) }) { mut v =>
+                    v.describe_dialog()
+                    match which {
+                        .NewBand => { v.describe_label(s.band_title()); new_band(mut v, s, wide - pad * 2.0, pad) }
+                        .Member => { v.describe_label(s.member_title()); member_form(mut v, s, wide - pad * 2.0, pad) }
+                        .Discard => { v.describe_label(s.say(.DiscardTitle)); discard(mut v, s, pad) }
+                        .Theme => { v.describe_label(s.say(.ThemeTitle)); theme_dialog(mut v, s, wide - pad * 2.0, pad) }
+                        .Writer => { v.describe_label(s.say(.WriterTitle)); writer_dialog(mut v, s, wide - pad * 2.0, pad) }
+                        .FolderPath => { v.describe_label(s.say(.PathTitle)); path_dialog(mut v, s, wide - pad * 2.0, pad) }
+                        .FolderAsk => { v.describe_label(s.say(.FolderAsk)); folder_dialog(mut v, s, .FolderAsk, .FolderAskLine, .ChangeFolder, wide - pad * 2.0, pad) }
+                        .FolderCreate => { v.describe_label(s.say(.FolderCreate)); folder_dialog(mut v, s, .FolderCreate, .FolderCreateLine, .CreateLabel, wide - pad * 2.0, pad) }
+                        .Credit => { v.describe_label(s.credit_words()); credit_dialog(mut v, s, wide - pad * 2.0, pad) }
+                        .AddSongs => { v.describe_label(s.say(.AddTitle)); adding_dialog(mut v, s, wide - pad * 2.0, pad) }
+                        .FilePath => { v.describe_label(s.say(.FilePathTitle)); file_dialog(mut v, s, wide - pad * 2.0, pad) }
+                        .DropBand => {
+                            if s.open_band() is .Some(ix) { v.describe_label(s.language.fill(.DropTitle, "band", s.bands[ix].name)) }
+                            drop_dialog(mut v, s, wide - pad * 2.0, pad)
+                        }
+                        .Purge | .EmptyTrash => { v.describe_label(s.purge_words().0); purge_dialog(mut v, s, wide - pad * 2.0, pad) }
+                        .LeaveRelease => { v.describe_label(s.say(.LeaveReleaseTitle)); leave_release_dialog(mut v, s, wide - pad * 2.0, pad) }
                     }
-                    .Purge | .EmptyTrash => { v.describe_label(s.purge_words().0); purge_dialog(mut v, s, wide - pad * 2.0, pad) }
-                    .LeaveRelease => { v.describe_label(s.say(.LeaveReleaseTitle)); leave_release_dialog(mut v, s, wide - pad * 2.0, pad) }
                 }
+                cross(mut v, s, come, wide, pad)
             }
         }
     }
 }
+
+// The cross at the top right of a dialog. It does what Escape does.
+priv fn cross(mut v: ui.View<Msg>, s: App, come: f32, wide: f32, pad: f32) {
+    let l = s.look
+    // Level with the first line of the title, and as far from the edge as its sign looks from it.
+    let top = std.f32.max(pad - (CROSS - l.font(.Title, "").line_height) / 2.0, 0.0)
+    let room = ui.Insets { left: 0.0, top, right: std.f32.max(pad - (CROSS - CROSS_SIGN) / 2.0, 0.0), bottom: 0.0 }
+    v.row("corner", ui.Box { w: .Fixed(wide), h: .Hug, justify: .End, pad: room, style: v.style(ui.Style { overlay: true, blocks_input: false, opacity: come }) }) { mut v =>
+        let b = Shape { w: .Fixed(CROSS), h: CROSS, hover: .Some(l.p.raised), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, justify: .Center, pad: ui.Insets.zero() }
+        press_box(mut v, s, .CloseDialog, "close", s.say(.WindowClose), s.say(.WindowClose), b) { mut v => icon(mut v, "cross", .Close, CROSS_SIGN, ink(l.p.quiet)) }
+    }
+}
+
+/// The padding of the title of a dialog, which leaves room for the cross. The forms that fill a phone
+/// have their cross in a bar of their own.
+pub fn App.head_pad(s: App, pad: f32) -> ui.Insets { ui.Insets { left: pad, top: 0.0, right: pad + s.cross_room(), bottom: 0.0 } }
+
+/// How wide the text of the title of a dialog that is `wide` inside can be.
+pub fn App.head_wide(s: App, wide: f32) -> f32 { wide - s.cross_room() }
+
+priv fn App.cross_room(s: App) -> f32 { if s.is_phone() && (s.dialog is .Some(.NewBand) || s.dialog is .Some(.Member)) { 0.0 } else { CROSS } }
 
 // The form for a new band or a member on a phone: a cross at the top, and the buttons at the bottom.
 priv fn full_dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
@@ -72,7 +100,7 @@ priv fn full_dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
 }
 
 priv fn discard(mut v: ui.View<Msg>, s: App, pad: f32) {
-    v.row("title", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v => write(mut v, s, "text", s.say(.DiscardTitle), .Title, s.look.p.text); v.describe_heading() }
+    v.row("title", ui.Box { pad: s.head_pad(pad) }) { mut v => write(mut v, s, "text", s.say(.DiscardTitle), .Title, s.look.p.text); v.describe_heading() }
     v.row("buttons", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
         button(mut v, s, .KeepWriting, "keep", s.say(.KeepWriting), false)
         v.spacer("room", .Fill, .Hug)
@@ -124,8 +152,8 @@ priv fn new_band(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     let editing = d.editing is .Some(_)
     let title = s.band_title()
     let done = s.say(if editing { .Save } else { .SignBand })
-    v.col("title", ui.Box { pad: side }) { mut v =>
-        let _ = write_lines(mut v, "title", title, l.font(.Title, title), l.p.text, wide, 3)
+    v.col("title", ui.Box { pad: s.head_pad(pad) }) { mut v =>
+        let _ = write_lines(mut v, "title", title, l.font(.Title, title), l.p.text, s.head_wide(wide), 3)
         v.describe_heading()
         write(mut v, s, "line", s.say(if editing { .EditBandLine } else { .NewLine }), .Text, l.p.quiet)
     }

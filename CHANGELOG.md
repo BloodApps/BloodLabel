@@ -11,6 +11,7 @@ The first version that installs like any other program.
 ### Fixed
 
 - A new window no longer shows an empty strip below the player.
+- Every dialog has a cross at its top right, which closes it. With text in it the cross asks first, as Escape does.
 - After pause or the end of a song, going on no longer leaves a short gap in the sound.
 
 ### Changed
