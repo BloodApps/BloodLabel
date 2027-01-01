@@ -61,6 +61,12 @@ pub enum Spot {
     /// The format of a row where it is a button, and a line of the choice it opens.
     SongFormat { ix: u64 },
     SongBin { ix: u64 },
+    /// The button that opens and shuts the versions of the song in the row.
+    SongFold { ix: u64 },
+    /// The button that keeps the version of the row.
+    SongKeep { ix: u64 },
+    /// The button below the versions that adds one.
+    SongAdd { ix: u64 },
     // The button of a band page that drops the band, and the trash.
     DropBand,
     Trash,
@@ -185,6 +191,9 @@ pub fn Spot.place(spot: Spot) -> Option<u64> {
         .SongLink { ix } => .Some(ix),
         .SongFormat { ix } => .Some(ix),
         .SongBin { ix } => .Some(ix),
+        .SongFold { ix } => .Some(ix),
+        .SongKeep { ix } => .Some(ix),
+        .SongAdd { ix } => .Some(ix),
         .TrashRestore { ix } => .Some(ix),
         .TrashPurge { ix } => .Some(ix),
         .FormatItem { ix } => .Some(ix),
@@ -212,6 +221,9 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
         .SongLink { ix: _ } => .SongLink { ix },
         .SongFormat { ix: _ } => .SongFormat { ix },
         .SongBin { ix: _ } => .SongBin { ix },
+        .SongFold { ix: _ } => .SongFold { ix },
+        .SongKeep { ix: _ } => .SongKeep { ix },
+        .SongAdd { ix: _ } => .SongAdd { ix },
         .TrashRestore { ix: _ } => .TrashRestore { ix },
         .TrashPurge { ix: _ } => .TrashPurge { ix },
         .FormatItem { ix: _ } => .FormatItem { ix },
@@ -233,7 +245,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
     match spot {
         .Band { ix: _ } => .SideScroll,
         .MenuBand { ix: _ } => .MenuScroll,
-        .SignNew | .RosterSearch | .ClearRosterSearch | .ClearRosterSearchHere | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .ClearFiltersHere | .DropBand | .EditBand | .CopyBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
+        .SignNew | .RosterSearch | .ClearRosterSearch | .ClearRosterSearchHere | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .SongFold { ix: _ } | .SongKeep { ix: _ } | .SongAdd { ix: _ } | .ClearFiltersHere | .DropBand | .EditBand | .CopyBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Update | .Key | .KeyButton | .Address => .PageScroll,
         .Name | .GenreName | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story => .DialogScroll,
@@ -434,7 +446,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
 /// The row of the list of songs that has the keyboard, on its button, its format or its link.
 pub fn App.focused_row(s: App) -> Option<u64> {
     match s.focus {
-        .Song { ix } | .SongFormat { ix } | .SongLink { ix } | .SongBin { ix } => .Some(ix),
+        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongFormat { ix } | .SongLink { ix } | .SongBin { ix } | .SongAdd { ix } => .Some(ix),
         _ => .None,
     }
 }
@@ -445,21 +457,27 @@ pub fn App.same_column(s: App, places: Vec<Place>, ix: u64) -> Spot { s.same_col
 
 /// `same_column` for the column of `spot`.
 pub fn App.same_column_as(s: App, spot: Spot, places: Vec<Place>, ix: u64) -> Spot {
-    if spot is .SongLink { ix: _ } && ix < places.len() && s.has_link(places[ix]) { .SongLink { ix } }
+    if ix < places.len() && places[ix].line is .Add { .SongAdd { ix } }
+    else if spot is .SongFold { ix: _ } && ix < places.len() && s.has_fold(places[ix]) { .SongFold { ix } }
+    else if spot is .SongKeep { ix: _ } && ix < places.len() && s.has_keep(places[ix]) { .SongKeep { ix } }
+    else if spot is .SongLink { ix: _ } && ix < places.len() && s.has_link(places[ix]) { .SongLink { ix } }
     else if spot is .SongFormat { ix: _ } && ix < places.len() && s.has_format(places[ix]) { .SongFormat { ix } }
     else if spot is .SongBin { ix: _ } { .SongBin { ix } }
     else { .Song { ix } }
 }
 
-// The list of songs has up to four stops: the button, the format, the link and the bin of the row
-// that has the keyboard, or of the first one with a button.
+// The list of songs has up to six stops: the button, the fold or the keeping, the format, the
+// link and the bin of the row that has the keyboard, or of the first one with a button.
 priv fn App.row_stop(s: App, mut out: Vec<Halt>) {
-    let places = s.shown_songs()
+    let places = s.shown_rows()
     if places.is_empty() { return }
     let at: u64 = if s.focused_row() is .Some(held) && held < places.len() { held } else {
         s.next_usable(places, 0, false) ?? 0
     }
+    if places[at].line is .Add { out.push(Halt { zone: .Page, spot: .SongAdd { ix: at } }); return }
     if s.can_use(places[at]) { out.push(Halt { zone: .Page, spot: .Song { ix: at } }) }
+    if s.has_fold(places[at]) { out.push(Halt { zone: .Page, spot: .SongFold { ix: at } }) }
+    if s.has_keep(places[at]) { out.push(Halt { zone: .Page, spot: .SongKeep { ix: at } }) }
     if s.has_format(places[at]) { out.push(Halt { zone: .Page, spot: .SongFormat { ix: at } }) }
     if s.has_link(places[at]) { out.push(Halt { zone: .Page, spot: .SongLink { ix: at } }) }
     out.push(Halt { zone: .Page, spot: .SongBin { ix: at } })
@@ -515,7 +533,7 @@ pub fn App.roved(s: App, to: Rove) -> Spot {
     let .Some(ix) = s.focus.place() else { return s.focus }
     // Rows without a button are passed over, and among the links those without one.
     if s.focused_row() is .Some(_) {
-        let places = s.shown_songs()
+        let places = s.shown_rows()
         if places.is_empty() { return s.focus }
         let last = places.len() - 1
         let next: Option<u64> = match to {

@@ -11,6 +11,20 @@ pub struct ListedSong {
     pub state: library.State = .Draft,
     /// Source, sound and length, see `library.About`.
     pub about: library.About = library.About { source: .None, page: .None, sound: .None, seconds: .None },
+    /// Every version of the song, the oldest first. The marks of their rows count in this order.
+    pub versions: Vec<ListedVersion> = [],
+    /// The id of the version to keep, empty while none is.
+    pub kept: str = "",
+}
+
+/// What the row of one version shows.
+@derive(Eq, Show)
+pub struct ListedVersion {
+    /// See `library.Version.key`.
+    pub id: str,
+    pub about: library.About = library.About { source: .None, page: .None, sound: .None, seconds: .None },
+    /// When it was made, such as "2026-01-31T18:00:00Z", or empty.
+    pub made_at: str = "",
 }
 
 /// What the user searches for. The empty filter leaves every song.
@@ -27,11 +41,23 @@ pub struct Filter {
     pub missing: bool = false,
 }
 
-/// The place of a song in `App.bands`.
+/// The place of a row of the list: a song in `App.bands`, or a row under one that is open.
 @derive(Copy, Eq, Show)
 pub struct Place {
     pub band: u64,
     pub song: u64,
+    pub line: RowKind = .Song,
+}
+
+/// Which row of a song this is.
+@derive(Copy, Eq, Show)
+pub enum RowKind {
+    /// The song itself.
+    Song,
+    /// One of its versions, by its index in `ListedSong.versions`.
+    Version { v: u64 },
+    /// The button that adds another version, below the last one.
+    Add,
 }
 
 /// Whether the search or a filter leaves anything out.

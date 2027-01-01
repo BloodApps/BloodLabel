@@ -112,7 +112,7 @@ test "a download sent while a sign-in waits is not lost" {
                     let _ = jobs.try_send(.SignIn)
                     let .Ok(first) = try answers.recv() else { assert false; return }
                     assert first is .Suno { state: _ }
-                    let _ = jobs.try_send(.Download { job: .Get { label: label.clone(), song: song.folder(), format: .Wav, yes: false, version: "" } })
+                    let _ = jobs.try_send(.Download { job: .Get { label: label.clone(), song: song.folder(), format: .Wav, yes: false, version: "", target: "" } })
                     assert outcome(answers) == .DownloadFailed { song: song.folder(), problem: .SignedOut }
                     let _ = jobs.try_send(.Quit)
                     std.tasks.Task.join_ok(move worker)
@@ -149,7 +149,7 @@ test "closing the app ends a download that runs" {
                 let began = std.sys.Clock.now()
                 scope {
                     let worker = fork { suno_work(jobs, answers) }
-                    let _ = jobs.try_send(.Download { job: .Get { label: label.clone(), song: song.folder(), format: .Wav, yes: false, version: "" } })
+                    let _ = jobs.try_send(.Download { job: .Get { label: label.clone(), song: song.folder(), format: .Wav, yes: false, version: "", target: "" } })
                     while !suno_fake.Fake.seen().any({ s => s.tool == "audio-download" }) { blink() }
                     let _ = jobs.try_send(.Quit)
                     std.tasks.Task.join_ok(move worker)
@@ -186,7 +186,7 @@ test "cancelling a sign-in does not end a download that runs" {
                 defer std.sync.Channel.release(move answers)
                 scope {
                     let worker = fork { suno_work(jobs, answers) }
-                    let _ = jobs.try_send(.Download { job: .Get { label: label.clone(), song: song.folder(), format: .Wav, yes: false, version: "" } })
+                    let _ = jobs.try_send(.Download { job: .Get { label: label.clone(), song: song.folder(), format: .Wav, yes: false, version: "", target: "" } })
                     while !suno_fake.Fake.seen().any({ s => s.path.starts_with("/file/") }) { blink() }
                     let _ = jobs.try_send(.SignOut)
                     let _ = jobs.try_send(.SignIn)

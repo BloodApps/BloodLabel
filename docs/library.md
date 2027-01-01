@@ -334,7 +334,7 @@ An app that knows only format 1 brings back only the `.json` file when it undoes
 
 To undo by hand, move the folder back. Nothing empties the trash by itself.
 
-The trash page shows the deleted artists, and the deleted songs of the artists who are not deleted. A song that was deleted before its artist stays in the artist's folder and shows again when the artist is back. Deleted versions and replaced sounds are not on the page.
+The trash page shows the deleted artists, the deleted songs of the artists who are not deleted, and the deleted versions of their songs (`Library.trashed_versions`). A song that was deleted before its artist stays in the artist's folder and shows again when the artist is back. Replaced sounds are not on the page.
 
 Deleting for good (`Library.purge`) removes one numbered folder with everything in it and cannot be undone. It first moves the folder into `.bloodlabel-tmp` in one step, so that the trash never holds half of it. A link inside is removed itself, never what it points to. Nothing outside of the library changes, and nothing at Suno. A number of the trash is used again once it is the highest free one, so the app checks that the folder is still the one it showed. To free the space of what the page does not show, delete the `.trash` folders in a file manager.
 
