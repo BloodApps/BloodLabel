@@ -1,0 +1,642 @@
+namespace sync
+
+// One run: look at both sides, decide for every file, and do it. See docs/sync.md.
+
+/// Fetched files wait here until they are whole.
+priv const STAGE: str = ".bloodlabel-sync"
+
+/// Why a run ended early. What was done until then stays done, and the next run finds the rest.
+@derive(Eq, Show)
+pub enum Error {
+    /// Another run of this library is going on.
+    Busy,
+    /// `halt` was set.
+    Stopped,
+    /// Google cannot be used, for example offline or signed out.
+    Google { why: drive.Error },
+    /// The library folder is missing or cannot be read or written.
+    Disk { kind: std.sys.IoKind },
+    /// The library refused to move something into its trash.
+    Library { why: library.Error },
+}
+
+/// Why a file was left as it is. The other files go on.
+@derive(Copy, Eq, Show)
+pub enum Why {
+    /// It changed while the run was going on. The next run looks again.
+    Changed,
+    /// Drive's list no longer shows it, but it still exists there.
+    OutOfSight,
+    /// Google has no checksum for it yet.
+    NoChecksum,
+    /// A name in Drive cannot be the name of a file here.
+    BadName,
+    /// The user's Google storage has no room left.
+    DriveFull,
+    Google { why: drive.Error },
+    /// The file cannot be read or written here.
+    Disk,
+    /// Something is in the way in the library, such as a folder where a file should be, or a link.
+    InTheWay,
+    /// It is gone on one side and leaves the other one later: what takes its place has not arrived
+    /// yet, or its folder still holds something that has to stay.
+    Held,
+}
+
+/// A file that a run left as it is.
+@derive(Eq, Show)
+pub struct Left { pub path: str, pub why: Why }
+
+/// A folder that moved to make room for another one of its name, as paths in the library. What the
+/// app holds open of it has to be read again from the new place.
+@derive(Eq, Show)
+pub struct Renamed { pub from: str, pub to: str }
+
+/// What a run has done.
+@derive(Eq, Show)
+pub struct Report {
+    /// Files that went up.
+    pub sent: u64
+    /// Files that came down.
+    pub fetched: u64
+    /// Files that went into Drive's bin because the library no longer has them.
+    pub binned: u64
+    /// Files that went into the library's trash because Drive no longer has them.
+    pub removed: u64
+    pub left: Vec<Left>
+    pub renamed: Vec<Renamed> = []
+}
+
+/// How far a run is, one message for each file that it moves. `total` counts those.
+@derive(Eq, Show)
+pub struct Progress { pub done: u64, pub total: u64, pub path: str }
+
+/// What goes wrong with one file.
+priv enum Trouble {
+    Skip { why: Why },
+    End { error: Error },
+}
+
+/// One file to deal with.
+priv struct Task { step: Step, path: str }
+
+/// What a run carries along.
+priv struct Work {
+    root: str
+    folder: str
+    shelf: Shelf
+    cloud: Cloud
+    memory: Memory
+    /// Where a content lies in the library, by SHA-256.
+    copies: Map<str, str>
+    /// The ids of folders in Drive, by path.
+    folders: Map<str, str>
+    full: bool
+    report: Report
+}
+
+/// Brings the library and the folder `BloodLabel` in Drive to the same state. Nothing is deleted
+/// for good, see docs/sync.md. Waits for the network, so call it in a background task. `told` gets
+/// the progress, best through a channel made with `unbounded`. Set `halt` to end the run after the
+/// file that it is busy with; `drive.Drive.stop` also ends the request that is waiting.
+pub fn run(lib: library.Library, told: std.sync.Channel<Progress>, halt: std.sync.Atomic<bool>) -> Report needs { drive.Drive, std.sys.Fs } fails { Error } {
+    try { synced(lib, told, halt)? } catch {
+        std.sys.IoError { kind, .. } => fail Error.Disk { kind },
+        why => fail why,
+    }
+}
+
+priv fn synced(lib: library.Library, told: std.sync.Channel<Progress>, halt: std.sync.Atomic<bool>) -> Report needs { drive.Drive, std.sys.Fs } fails { std.sys.IoError, Error } {
+    let root = lib.path()
+    let lock = std.sys.Fs.try_lock_path("$root/$STAGE")?
+    let .Some(lock) = move lock else { fail .Busy }
+    defer std.sys.Fs.Lock.release(move lock)
+    check_halt(halt)?
+
+    let folder = drive.Drive.app_folder() catch { why => fail Error.Google { why } }
+    let entries = drive.Drive.list() catch { why => fail Error.Google { why } }
+    let memory = recall(root, folder.id)?
+    let shelf = look(root, memory)?
+    // Nothing is left, but the memory is: the files were moved away in a file manager, or a disk is
+    // missing. Only what the user threw away in the app counts as deleted then.
+    if shelf.files.is_empty() && shelf.blocked.is_empty() { forget_all_but(mut memory, trashed_names(root)?) }
+    let cloud = survey(folder.id, entries)
+    let report = Report { sent: 0, fetched: 0, binned: 0, removed: 0, left: cloud.odd.clone() }
+    for path in shelf.unread { report.left.push(Left { path: path.clone(), why: .Disk }) }
+    for path in shelf.odd { report.left.push(Left { path: path.clone(), why: .BadName }) }
+    let work = Work { root: root.clone(), folder: folder.id.clone(), shelf: move shelf, cloud: move cloud, memory: move memory, copies: Map.new(), folders: Map.new(), full: false, report: move report }
+    for path in work.shelf.files.keys_view() {
+        if work.shelf.files.lookup(path) is .Some(file) { work.copies.insert(file.sha256.clone(), path.clone()) }
+    }
+    std.sys.Fs.make_dir_all("$root/$STAGE")?
+    settle_twins(lib, mut work, halt)?
+    make_room(lib, mut work)?
+    let tasks = plan(mut work)
+    keep(root, work.memory)?
+    let total = tasks.len()
+    // What should have left and is still there, from the start what cannot be synced.
+    let stayed: Vec<str> = work.shelf.odd.clone()
+    for path in work.shelf.blocked { stayed.push(path.clone()) }
+    // Where content moves to, and what did not go up or come down.
+    let moves = moves_of(work, tasks)
+    let failed: Vec<str> = []
+    for i in 0..tasks.len() {
+        check_halt(halt)?
+        let _ = std.sync.Channel.try_send(told, Progress { done: i, total, path: tasks[i].path.clone() })
+        let leaving = tasks[i].step == .Remove || tasks[i].step == .Bin
+        if leaving && (waits(moves, failed, tasks[i].path) || holds_any(tasks[i].path, stayed)) {
+            work.report.left.push(Left { path: tasks[i].path.clone(), why: .Held })
+            stayed.push(tasks[i].path.clone())
+            continue
+        }
+        try { carry_out(lib, mut work, tasks[i])? } catch {
+            Trouble.Skip { why } => {
+                work.report.left.push(Left { path: tasks[i].path.clone(), why })
+                if leaving { stayed.push(tasks[i].path.clone()) } else { failed.push(tasks[i].path.clone()) }
+            },
+            Trouble.End { error } => fail error,
+        }
+        keep(root, work.memory)?
+    }
+    let _ = std.sync.Channel.try_send(told, Progress { done: total, total, path: "" })
+    retire(lib, mut work, tasks)
+    work.report.clone()
+}
+
+priv fn check_halt(halt: std.sync.Atomic<bool>) fails { Error } {
+    if halt.load(.SeqCst) { fail .Stopped }
+}
+
+/// Drops from the memory every file whose artist is not named in `keep`.
+priv fn forget_all_but(mut memory: Memory, keep: Vec<str>) {
+    let paths: Vec<str> = []
+    for path in memory.files.keys_view() { paths.push(path.clone()) }
+    for path in paths {
+        if !keep.contains(path.split("/")[0]) { let _ = memory.files.remove(path) }
+    }
+}
+
+// --- Two of one name ---
+
+/// A song or a release that was made on two devices under one title is two of them, not one with
+/// two changes. The one here moves to "<name> (2)" before anything is decided, so both stay.
+priv fn make_room(lib: library.Library, mut work: Work) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let twice: Vec<str> = []
+    for path in work.shelf.files.keys_view() {
+        if made_twice(work, path) && marked_folder(path) is .Some(folder) { twice.push(folder) }
+    }
+    twice.sort()
+    for folder in twice {
+        let parts = folder.split("/")
+        let n: u64 = 2
+        let name = "${parts[2]} ($n)"
+        while name_taken(work, "${parts[0]}/${parts[1]}/$name")? {
+            n += 1
+            name = "${parts[2]} ($n)"
+        }
+        try { lib.rename_folder_in(folder, name)? } catch {
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+            problem => {
+                // Without room nothing is decided about either of the two.
+                work.shelf.blocked.push(folder.clone())
+                work.report.left.push(Left { path: folder.clone(), why: if problem is .Link { .. } { .InTheWay } else { .Disk } })
+                continue
+            },
+        }
+        let to = "${parts[0]}/${parts[1]}/$name"
+        rename_on_shelf(mut work, folder, to)
+        work.report.renamed.push(Renamed { from: folder.clone(), to: move to })
+    }
+}
+
+/// Whether `path` is the `.json` file of a song or a release that is new here, while Drive already
+/// holds another one in a folder of that name, whole or still arriving, and none of the files is the
+/// same on both.
+priv fn made_twice(work: Work, path: str) -> bool {
+    let parts = path.split("/")
+    let marked = parts.len() == 4 && ((parts[1] == "songs" && parts[3] == "song.json") || (parts[1] == "releases" && parts[3] == "release.json"))
+    if !marked { return false }
+    let .Some(mine) = work.shelf.files.lookup(path) else { return false }
+    if work.cloud.files.lookup(path) is .Some(theirs) && mine.sha256 == theirs.sha256 { return false }
+    let start = "${parts[0]}/${parts[1]}/${parts[2]}/"
+    let there = false
+    for other in work.cloud.files.keys_view() {
+        if other.starts_with(start) { there = true }
+    }
+    if !there { return false }
+    for known in work.memory.files.keys_view() {
+        if known.starts_with(start) { return false }
+    }
+    for other in work.shelf.files.keys_view() {
+        if !other.starts_with(start) { continue }
+        if work.shelf.files.lookup(other) is .Some(m) && work.cloud.files.lookup(other) is .Some(t) && m.sha256 == t.sha256 { return false }
+    }
+    true
+}
+
+/// Whether anything lies or lay at the folder `rel`, here or in Drive.
+priv fn name_taken(work: Work, rel: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    let start = "$rel/"
+    for path in work.cloud.files.keys_view() {
+        if path.starts_with(start) { return true }
+    }
+    std.sys.Fs.exists("${work.root}/$rel")?
+}
+
+/// What was looked at under `from` lies under `to` now.
+priv fn rename_on_shelf(mut work: Work, from: str, to: str) {
+    let start = "$from/"
+    let moved: Vec<str> = []
+    for path in work.shelf.files.keys_view() {
+        if path.starts_with(start) { moved.push(path.clone()) }
+    }
+    for path in moved {
+        let new = "$to/${path[start.len()..path.len()]}"
+        if work.shelf.files.remove(path) is .Some(file) {
+            work.copies.insert(file.sha256.clone(), new.clone())
+            work.shelf.files.insert(move new, move file)
+        }
+    }
+    for i in 0..work.shelf.blocked.len() {
+        if work.shelf.blocked[i].starts_with(start) {
+            let new = "$to/${work.shelf.blocked[i][start.len()..work.shelf.blocked[i].len()]}"
+            work.shelf.blocked[i] = move new
+        }
+    }
+}
+
+// --- Deciding ---
+
+/// Decides for every path, remembers what needs no work and returns the rest in the order in which
+/// it is done.
+priv fn plan(mut work: Work) -> Vec<Task> {
+    let seen: Set<str> = Set.new()
+    let paths: Vec<str> = []
+    for path in work.shelf.files.keys_view() { add_once(mut seen, mut paths, path) }
+    for path in work.cloud.files.keys_view() { add_once(mut seen, mut paths, path) }
+    for path in work.memory.files.keys_view() { add_once(mut seen, mut paths, path) }
+
+    let tasks: Vec<Task> = []
+    // The files that are there after the run.
+    let staying: Vec<str> = []
+    // Those that were changed on one side while the other one deleted them.
+    let revived: Vec<str> = []
+    for path in paths {
+        if is_within(work.shelf.blocked, path) || is_within(work.cloud.blocked, path) { continue }
+        let mine = work.shelf.files.lookup(path)
+        let theirs = work.cloud.files.lookup(path)
+        let base = work.memory.files.lookup(path)
+        let step = decide(
+            if mine is .Some(m) { .Some(Side { sha256: m.sha256.clone(), modified_ms: m.mtime_ns / 1000000 }) } else { .None },
+            if theirs is .Some(t) { .Some(Side { sha256: t.sha256.clone(), modified_ms: t.modified_ms }) } else { .None },
+            if base is .Some(k) { .Some(k.sha256.clone()) } else { .None },
+        )
+        match step {
+            .Rest | .Remember => if mine is .Some(m) && theirs is .Some(t) {
+                remember(mut work, path, m.sha256, t.id, m)
+                staying.push(path.clone())
+            },
+            .Forget => { let _ = work.memory.files.remove(path) },
+            .Remove | .Bin => tasks.push(Task { step, path: path.clone() }),
+            .Add | .Send | .SendOverTheirs | .Fetch => {
+                tasks.push(Task { step, path: path.clone() })
+                staying.push(path.clone())
+                if base.is_some() && ((step == .Add && theirs.is_none()) || (step == .Fetch && mine.is_none())) { revived.push(path.clone()) }
+            },
+        }
+    }
+    restore_markers(mut tasks, mut staying, mut revived)
+    revive(mut tasks, revived)
+    // Inner folders first among the `.json` files that leave.
+    tasks.sort_by { a, b =>
+        if rank(a) != rank(b) {
+            rank(a).cmp(rank(b))
+        } else if a.path.split("/").len() != b.path.split("/").len() {
+            b.path.split("/").len().cmp(a.path.split("/").len())
+        } else {
+            a.path.cmp(b.path)
+        }
+    }
+    tasks
+}
+
+/// The file that says that its folder is a song, an artist or a release, and the folder.
+priv fn marked_folder(path: str) -> Option<str> {
+    let parts = path.split("/")
+    let name = parts[parts.len() - 1].clone()
+    if name != "artist.json" && name != "song.json" && name != "release.json" { return .None }
+    .Some(path[0..path.len() - name.len() - 1].clone())
+}
+
+/// A folder in which a file stays keeps what says what it is, even if that was deleted on one side:
+/// it was changed on the other one, and without it the change would lie in a broken folder.
+priv fn restore_markers(mut tasks: Vec<Task>, mut staying: Vec<str>, mut revived: Vec<str>) {
+    // Inner folders first, so that a song that comes back keeps its artist.
+    tasks.sort_by { a, b => b.path.split("/").len().cmp(a.path.split("/").len()) }
+    for i in 0..tasks.len() {
+        if tasks[i].step != .Remove && tasks[i].step != .Bin { continue }
+        let .Some(folder) = marked_folder(tasks[i].path) else { continue }
+        let start = "$folder/"
+        if !staying.any({ path => path.starts_with(start) }) { continue }
+        tasks[i].step = back(tasks[i].step)
+        staying.push(tasks[i].path.clone())
+        revived.push(tasks[i].path.clone())
+    }
+}
+
+/// What undoes a deletion that has not been passed on yet.
+priv fn back(step: Step) -> Step {
+    match step {
+        .Remove => .Add,
+        .Bin => .Fetch,
+        other => other,
+    }
+}
+
+/// A song, a release or a version that comes back brings along all of it: half a song is of no use.
+priv fn revive(mut tasks: Vec<Task>, revived: Vec<str>) {
+    // The beginnings of the paths that belong together.
+    let wholes: Vec<str> = []
+    for path in revived {
+        let parts = path.split("/")
+        if parts.len() == 4 && (parts[3] == "song.json" || parts[3] == "release.json") {
+            wholes.push("${parts[0]}/${parts[1]}/${parts[2]}/")
+        } else if parts.len() == 5 && parts[1] == "songs" && parts[3] == "versions" {
+            let stem = parts[4].split(".")[0].clone()
+            wholes.push("${parts[0]}/songs/${parts[2]}/versions/$stem.")
+        }
+    }
+    for i in 0..tasks.len() {
+        if wholes.any({ start => tasks[i].path.starts_with(start) }) { tasks[i].step = back(tasks[i].step) }
+    }
+}
+
+priv fn add_once(mut seen: Set<str>, mut paths: Vec<str>, path: str) {
+    if seen.insert(path.clone()) { paths.push(path.clone()) }
+}
+
+/// Fetches first and removes last, so that a file that has moved is still there to be copied. A
+/// `.json` file says that its artist, song or version exists, so it arrives after what it
+/// describes. A version's leaves before its sound, and what says that a folder is an artist, a song
+/// or a release leaves last of all: a run that stops in between leaves no folder that looks broken.
+priv fn rank(task: Task) -> u64 {
+    let json = task.path.ends_with(".json")
+    let marker = marked_folder(task.path).is_some()
+    match task.step {
+        .Fetch => if json { 1 } else { 0 },
+        .Add | .Send | .SendOverTheirs => if json { 3 } else { 2 },
+        .Remove => if marker { 8 } else if json { 4 } else { 5 },
+        _ => if marker { 9 } else if json { 6 } else { 7 },
+    }
+}
+
+/// The folder that a move takes along: the artist, or the song or release when the artist stays.
+priv fn unit(path: str, other: str) -> str {
+    let parts = path.split("/")
+    if parts.len() < 4 || parts[0] != other.split("/")[0] { return "${parts[0]}/" }
+    "${parts[0]}/${parts[1]}/${parts[2]}/"
+}
+
+/// From which folder to which one something moves: content leaves the one and is new in the other,
+/// as after a rename.
+priv fn moves_of(work: Work, tasks: Vec<Task>) -> Vec<(str, str)> {
+    // Where each content is new, by SHA-256.
+    let new: Map<str, str> = Map.new()
+    for task in tasks {
+        if work.memory.files.contains(task.path) { continue }
+        if work.shelf.files.lookup(task.path) is .Some(m) { new.insert(m.sha256.clone(), task.path.clone()) }
+        if work.cloud.files.lookup(task.path) is .Some(t) { new.insert(t.sha256.clone(), task.path.clone()) }
+    }
+    let moves: Vec<(str, str)> = []
+    for task in tasks {
+        if task.step != .Remove && task.step != .Bin { continue }
+        if work.memory.files.lookup(task.path) is .Some(known) && new.lookup(known.sha256) is .Some(to) {
+            let pair = (unit(task.path, to), unit(to, task.path))
+            if !moves.any({ m => m.0 == pair.0 && m.1 == pair.1 }) { moves.push(move pair) }
+        }
+    }
+    moves
+}
+
+/// Whether `path` lies in a folder that is moving and has not arrived whole: then it stays, so that
+/// nothing goes before what takes its place is there.
+priv fn waits(moves: Vec<(str, str)>, failed: Vec<str>, path: str) -> bool {
+    moves.any({ m => path.starts_with(m.0) && failed.any({ other => other.starts_with(m.1) }) })
+}
+
+/// Whether `path` says what its folder is, and one of `paths` lies in that folder.
+priv fn holds_any(path: str, paths: Vec<str>) -> bool {
+    let .Some(folder) = marked_folder(path) else { return false }
+    let start = "$folder/"
+    paths.any({ other => other.starts_with(start) })
+}
+
+priv fn remember(mut work: Work, path: str, sha256: str, id: str, mine: Here) {
+    // Other content than was looked at: no size and time, so that the next run reads it again.
+    let same = sha256 == mine.sha256
+    work.memory.files.insert(path.clone(), Known {
+        path: path.clone(), sha256: sha256.clone(), id: id.clone(),
+        size: if same { mine.size } else { 0 }, mtime_ns: if same { mine.mtime_ns } else { 0 },
+    })
+}
+
+// --- Doing ---
+
+priv fn carry_out(lib: library.Library, mut work: Work, task: Task) needs { drive.Drive, std.sys.Fs } fails { Trouble } {
+    match task.step {
+        .Fetch => fetch(lib, mut work, task.path)?,
+        .Add => add(mut work, task.path)?,
+        .Send => send(mut work, task.path)?,
+        .SendOverTheirs => {
+            if work.full { fail .Skip { why: .DriveFull } }
+            let .Some(theirs) = work.cloud.files.lookup(task.path) else { fail .Skip { why: .Changed } }
+            set_aside(lib, work, task.path, theirs)?
+            send(mut work, task.path)?
+        },
+        .Bin => {
+            let .Some(theirs) = work.cloud.files.lookup(task.path) else { return () }
+            bin(theirs)?
+            let _ = work.memory.files.remove(task.path)
+            work.report.binned += 1
+        },
+        .Remove => remove(lib, mut work, task.path)?,
+        .Rest | .Remember | .Forget => {},
+    }
+}
+
+/// What the run does about an error of `drive`.
+priv fn trouble(why: drive.Error) -> Trouble {
+    match why {
+        .DriveFull => .Skip { why: .DriveFull },
+        .Changed | .Damaged => .Skip { why: .Changed },
+        .NotFound | .LocalFile | .BadAnswer | .Refused { .. } => .Skip { why: .Google { why } },
+        _ => .End { error: .Google { why } },
+    }
+}
+
+/// The same for an error of `library`.
+priv fn refused(why: library.Error) -> Trouble {
+    match why {
+        .ChangedOnDisk { .. } => .Skip { why: .Changed },
+        .Link { .. } | .Damaged { .. } => .Skip { why: .InTheWay },
+        _ => .End { error: .Library { why: why.clone() } },
+    }
+}
+
+/// Brings the content of `theirs` to a file of its own in the staging folder.
+priv fn stage(work: Work, theirs: drive.Entry) -> str needs { drive.Drive, std.sys.Fs } fails { Trouble } {
+    let staged = "${work.root}/$STAGE/${theirs.sha256}"
+    // The same content may lie in the library already, under the name that it had before.
+    if work.copies.lookup(theirs.sha256) is .Some(other) {
+        let copied: Option<str> = try copy_of("${work.root}/$other", staged)
+        if copied == .Some(theirs.sha256.clone()) { return staged }
+    }
+    let told = std.sync.Channel.unbounded<u64>()
+    defer std.sync.Channel.release(move told)
+    drive.Drive.download(theirs, staged, told) catch { why => fail trouble(why) }
+    staged
+}
+
+/// Copies a file and returns the checksum of the copy, which is on the disk when this returns: a
+/// rename of it must not be kept by a power cut that loses what is in it.
+priv fn copy_of(from: str, to: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = std.sys.Fs.copy_file(from, to)?
+    let file = std.sys.Fs.open(to, .ReadWrite)?
+    defer std.sys.Fs.close_quiet(move file)
+    std.sys.Fs.sync(file, std.os.SyncMode.Stable)?
+    library.file_sha256(to)?
+}
+
+priv fn fetch(lib: library.Library, mut work: Work, path: str) needs { drive.Drive, std.sys.Fs } fails { Trouble } {
+    let .Some(theirs) = work.cloud.files.lookup(path) else { return () }
+    let staged = stage(work, theirs)?
+    let was: Option<str> = if work.shelf.files.lookup(path) is .Some(m) { .Some(m.sha256.clone()) } else { .None }
+    // The file keeps the time that it had on the other device.
+    std.sys.Fs.set_times(staged, .Now, .At { value: std.time.Timestamp { ns: theirs.modified_ms * 1000000 } }) catch { std.sys.IoError { .. } => fail .Skip { why: .Disk } }
+    // Looked at before it moves: what the app saves right after must not pass for what came down.
+    let stat = std.sys.Fs.stat(staged) catch { std.sys.IoError { .. } => fail .Skip { why: .Disk } }
+    try { lib.take_in(path, staged, was)? } catch {
+        std.sys.IoError { .. } => fail Trouble.Skip { why: .Disk },
+        why => fail refused(why),
+    }
+    remember(mut work, path, theirs.sha256, theirs.id, Here { sha256: theirs.sha256.clone(), size: stat.len, mtime_ns: stat.modified.ns })
+    work.report.fetched += 1
+}
+
+/// Keeps Drive's file in the library's trash as what lay at `path`.
+priv fn set_aside(lib: library.Library, work: Work, path: str, theirs: drive.Entry) needs { drive.Drive, std.sys.Fs } fails { Trouble } {
+    let staged = stage(work, theirs)?
+    try { lib.keep_aside(path, staged)? } catch {
+        std.sys.IoError { .. } => fail Trouble.Skip { why: .Disk },
+        why => fail refused(why),
+    }
+}
+
+/// The folder in Drive for `path`, made as far as it is missing, and the name of the file.
+priv fn folder_for(mut work: Work, path: str) -> (str, str) needs { drive.Drive } fails { Trouble } {
+    let parts = path.split("/")
+    let id = work.folder.clone()
+    let so_far = ""
+    for i in 0..parts.len() - 1 {
+        so_far = "$so_far/${parts[i]}"
+        if work.folders.lookup(so_far) is .Some(known) {
+            id = move known
+        } else {
+            let folder = drive.Drive.folder(id, parts[i]) catch { why => fail trouble(why) }
+            id = folder.id.clone()
+            work.folders.insert(so_far.clone(), id.clone())
+        }
+    }
+    (id, parts[parts.len() - 1].clone())
+}
+
+priv fn upload(mut work: Work, path: str, to: drive.Place) needs { drive.Drive } fails { Trouble } {
+    let .Some(mine) = work.shelf.files.lookup(path) else { return () }
+    let told = std.sync.Channel.unbounded<u64>()
+    defer std.sync.Channel.release(move told)
+    let entry = drive.Drive.upload("${work.root}/$path", to, told) catch { why => {
+        if why == .DriveFull { work.full = true }
+        fail trouble(why)
+    } }
+    // What Google has now. Should that be other content, the next run sends the file again.
+    let sha256 = if entry.sha256.is_empty() { mine.sha256.clone() } else { entry.sha256.clone() }
+    remember(mut work, path, sha256, entry.id, mine)
+    work.report.sent += 1
+}
+
+priv fn add(mut work: Work, path: str) needs { drive.Drive } fails { Trouble } {
+    if work.full { fail .Skip { why: .DriveFull } }
+    let (parent, name) = folder_for(mut work, path)?
+    upload(mut work, path, .New { parent, name })?
+}
+
+priv fn send(mut work: Work, path: str) needs { drive.Drive } fails { Trouble } {
+    if work.full { fail .Skip { why: .DriveFull } }
+    let .Some(theirs) = work.cloud.files.lookup(path) else { fail .Skip { why: .Changed } }
+    upload(mut work, path, .Replace { id: theirs.id.clone(), was: theirs.sha256.clone() })?
+}
+
+/// Moves a file to Drive's bin, if it still is as the list had it. One that is gone already is
+/// fine.
+priv fn bin(file: drive.Entry) needs { drive.Drive } fails { Trouble } {
+    drive.Drive.bin_unchanged(file.id, file.sha256) catch { why => if why != .NotFound { fail trouble(why) } }
+}
+
+priv fn remove(lib: library.Library, mut work: Work, path: str) needs { drive.Drive, std.sys.Fs } fails { Trouble } {
+    let .Some(mine) = work.shelf.files.lookup(path) else { return () }
+    let .Some(known) = work.memory.files.lookup(path) else { return () }
+    // It has moved only if it has arrived at its new place here. Otherwise only the bin counts.
+    let arrived = false
+    for other in work.memory.files.keys_view() {
+        if other != path && work.memory.files.lookup(other) is .Some(k) && k.id == known.id { arrived = true }
+    }
+    if !arrived {
+        let gone = drive.Drive.gone(known.id) catch { why => fail trouble(why) }
+        if !gone { fail .Skip { why: .OutOfSight } }
+    }
+    try { lib.take_out(path, mine.sha256)? } catch {
+        std.sys.IoError { .. } => fail Trouble.Skip { why: .Disk },
+        why => fail refused(why),
+    }
+    let _ = work.memory.files.remove(path)
+    work.report.removed += 1
+}
+
+/// Drive can hold two files at one path. The one that does not count goes into the library's trash,
+/// unless it is the same, and then into Drive's bin.
+priv fn settle_twins(lib: library.Library, mut work: Work, halt: std.sync.Atomic<bool>) needs { drive.Drive, std.sys.Fs } fails { Error } {
+    let twins = work.cloud.twins.clone()
+    for (path, twin) in twins {
+        check_halt(halt)?
+        let .Some(first) = work.cloud.files.lookup(path) else { continue }
+        try {
+            if twin.sha256 != first.sha256 { set_aside(lib, work, path, twin)? }
+            bin(twin)?
+        } catch {
+            Trouble.Skip { why } => work.report.left.push(Left { path: path.clone(), why }),
+            Trouble.End { error } => fail error,
+        }
+    }
+}
+
+/// A song, an artist or a release whose `.json` file has left goes as a whole if nothing else is
+/// in its folder, also when an earlier run removed that file. What cannot be moved stays and is
+/// reported.
+priv fn retire(lib: library.Library, mut work: Work, tasks: Vec<Task>) needs { std.sys.Fs } {
+    let folders: Vec<str> = []
+    let seen: Set<str> = Set.new()
+    for task in tasks {
+        if task.step != .Remove || work.memory.files.contains(task.path) { continue }
+        let parts = task.path.split("/")
+        if parts.len() > 3 && (parts[1] == "songs" || parts[1] == "releases") { add_once(mut seen, mut folders, "${parts[0]}/${parts[1]}/${parts[2]}") }
+        add_once(mut seen, mut folders, parts[0].clone())
+    }
+    // Inner folders first.
+    folders.sort_by { a, b => b.split("/").len().cmp(a.split("/").len()) }
+    for folder in folders {
+        try { lib.retire(folder)? } catch {
+            std.sys.IoError { .. } => work.report.left.push(Left { path: folder.clone(), why: .Disk }),
+            problem => work.report.left.push(Left { path: folder.clone(), why: if problem is .Link { .. } { .InTheWay } else { .Disk } }),
+        }
+    }
+}
