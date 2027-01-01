@@ -6,7 +6,7 @@ The first version that installs like any other program.
 
 ### Added
 
-- Comments and hearts in the player: the line above the progress shows the comments of the song, and a comment or a heart can be set there, also for a whole part. Comments pop up when the song comes to them, and hearts rise where you love it. The eye in the player turns that down or off. C writes a comment where the song is, H sets a heart.
+- Comments and hearts in the player: the line above the progress shows the comments of the song, and a comment or a heart can be set there, also for a whole part. Comments pop up when the song comes to them, and hearts rise where you love it. The eye in the player turns that down or off. The eye also changes the progress into the waveform of the song. C writes a comment where the song is, H sets a heart.
 - "Words and sound" has "Voice" to pick who sings and "More settings" for the Suno model, weirdness and style strength.
 - "Make 2 versions" in "Create music" asks Suno for the songs of a draft. The balance is shown and nothing is spent before the yes. The app waits for the versions in the background, also after a restart, and an order whose answer was lost can be checked without paying twice.
 - In the lyrics of "Create music", parts in square brackets such as "[Chorus]" stand out, and the next ones are offered below the field. Typing "[" and the first letters narrows them, and Enter takes the first.
@@ -23,6 +23,7 @@ The first version that installs like any other program.
 - The side bar folds to a narrow column of signs and unfolds again, with the button beside it in the window bar or with Ctrl+B. The choice is kept.
 - A window menu, opened by the button at the top left or with F10: a search on top, the groups on the left and their entries on the right.
 - Ctrl+Q closes the window.
+- Settings show how many Suno credits are left, and a sign-in that you cancel says so.
 - Singles, EPs and albums: the page of a band lists its releases, and a form puts the songs in order, by dragging or with the keyboard. A deleted release goes to the trash, and its songs stay.
 
 ### Changed

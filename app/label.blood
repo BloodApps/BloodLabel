@@ -183,6 +183,8 @@ pub enum Answer {
     Sent { song: str, problem: Option<OrderProblem>, kept: bool },
     /// One round of waiting for the songs of Suno is over.
     Waited { song: str, done: bool, problem: Option<OrderProblem> },
+    /// How many credits are left, `.None` if Suno did not say it. `number` is the one of the `SunoJob`.
+    Credits { number: u64, left: Option<u64> },
     /// What Suno said about the links of the dialog. `number` is the one of the `SunoJob`.
     LookedUp { number: u64, found: Result<Found, LinkProblem> },
     /// The links were written, see `App.links_added`.
