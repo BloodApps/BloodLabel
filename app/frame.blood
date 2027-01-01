@@ -3,10 +3,12 @@ namespace app
 
 /// Draws the whole window.
 pub fn draw(s: App, mut v: ui.View<Msg>) {
-    if s.top_inset <= 0.0 { screen(mut v, s); return }
-    // The strip beside the camera has the colour of the bar below it, and nothing lies in it.
+    if s.above() <= 0.0 { screen(mut v, s); return }
     v.col("window", ui.Box { h: .Fill }) { mut v =>
-        v.rect("camera", ui.Box { h: .Fixed(s.top_inset), style: v.style(ui.Style { bg: .Some(ink(s.look.p.side)) }) })
+        // The strip beside the camera has the colour of the bar below it, and nothing lies in it.
+        if s.top_inset > 0.0 { v.rect("camera", ui.Box { h: .Fixed(s.top_inset), style: v.style(ui.Style { bg: .Some(ink(s.look.p.side)) }) }) }
+        // The window bar lies above every layer, so the window can be moved and closed at any time.
+        if s.own_frame { window_strip(mut v, s) }
         v.col("below", ui.Box { h: .Fill }) { mut v => screen(mut v, s) }
     }
 }
@@ -130,13 +132,18 @@ priv fn brand_font(mut v: ui.View<Msg>, s: App, room: f32) -> ui.Font {
     if wide <= room { font } else { ui.Font { size_pt: std.f32.floor(font.size_pt * room / wide), ..font } }
 }
 
-priv fn brand_wide(mut v: ui.View<Msg>, font: ui.Font) -> f32 { std.f32.ceil(v.measure_text(title(), font)) + std.f32.ceil(v.measure_text(".", font)) + 1.0 }
+// The space between the logo and the name.
+priv const LOGO_GAP: f32 = 8.0
 
-/// The name of the app. The dot is in the accent.
+priv fn brand_wide(mut v: ui.View<Msg>, font: ui.Font) -> f32 { font.size_pt + LOGO_GAP + std.f32.ceil(v.measure_text(title(), font)) + std.f32.ceil(v.measure_text(".", font)) + 1.0 }
+
+/// The logo and the name of the app. The dot is in the accent.
 fn brand(mut v: ui.View<Msg>, s: App, font: ui.Font) {
     let l = s.look
     let dot = if contrast(l.p.accent, l.p.side) < 2.0 { l.p.side_text } else { l.p.accent }
-    v.row("brand", ui.Box { w: .Fixed(brand_wide(mut v, font)) }) { mut v =>
+    v.row("brand", ui.Box { w: .Fixed(brand_wide(mut v, font)), align: .Center }) { mut v =>
+        logo(mut v, "logo", font.size_pt)
+        v.spacer("after logo", .Fixed(LOGO_GAP), .Hug)
         v.text("name", title(), v.style(ui.Style { font, color: .Some(ink(l.p.side_text)) }))
         v.text("dot", ".", v.style(ui.Style { font, color: .Some(ink(dot)) }))
     }
@@ -238,7 +245,9 @@ pub fn App.side_step(s: App) -> f32 { TWO_LINES + s.look.d.space.s.to_f32() }
 /// How high the list of bands in the side bar is.
 pub fn App.side_list_high(s: App) -> f32 {
     let u = s.look.d.space.s.to_f32()
-    let around = s.look.d.space.m.to_f32() * 2.0 + s.look.font(.Title, "").line_height + u * 2.0 + u + TWO_LINES * 2.0 + u * 2.0
+    // The name stands here or, higher, in the window bar, which `size` does not count.
+    let name = if s.name_in_bar() { 0.0 } else { s.look.font(.Title, "").line_height + u * 2.0 + u }
+    let around = s.look.d.space.m.to_f32() * 2.0 + name + TWO_LINES * 2.0 + u * 2.0
         + s.look.font(.SmallLabel, "").line_height + u + u + s.look.d.control_height.to_f32() * 3.0 + u * 3.0 + s.look.font(.Small, "").line_height + u + RING_ROOM
         + if s.new_version() { s.update_card_high() + u } else { 0.0 }
     std.f32.max(std.f32.min(s.side_step() * s.bands.len().to_f32(), s.size.h - s.player_high() - around), s.side_step())
@@ -252,7 +261,7 @@ priv fn side_bar(mut v: ui.View<Msg>, s: App) {
     let side = ui.Insets.xy(m, 0.0)
     v.row("side", ui.Box { w: .Fixed(SIDE_WIDE), h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
         v.col("items", ui.Box { h: .Fill, gap: u, pad: ui.Insets.xy(0.0, m) }) { mut v =>
-            v.row("top", ui.Box { pad: ui.Insets.xy(m + u, u) }) { mut v => brand(mut v, s, brand_font(mut v, s, inner - u * 2.0)) }
+            if !s.name_in_bar() { v.row("top", ui.Box { pad: ui.Insets.xy(m + u, u) }) { mut v => brand(mut v, s, brand_font(mut v, s, inner - u * 2.0)) } }
             v.row("first", ui.Box { pad: side }) { mut v => roster_item(mut v, s, .Fill, inner - u * 2.0) }
             v.row("songs", ui.Box { pad: side }) { mut v => songs_item(mut v, s, .Fill, inner - u * 2.0) }
             if !s.bands.is_empty() {

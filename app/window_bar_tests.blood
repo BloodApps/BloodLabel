@@ -1,0 +1,100 @@
+/// The window bar that the app draws itself: where it is, what it leaves to the screen below and
+/// what its parts do.
+namespace app
+
+// An app with some bands whose window has no frame of the system.
+priv fn framed(size: ui.Size) -> (Desk, App) {
+    let s = label(3)
+    s.own_frame = true
+    let d = desk(ui.Size { w: size.w, h: size.h + controls.WINDOW_BAR_HEIGHT })
+    d.turn(mut s)
+    (d, s)
+}
+
+// The button of the bar that does `action`.
+priv fn bar_button(action: controls.WindowAction) -> ui.Id {
+    controls.window_button_id(ui.Id.root().child("window").child("strip"), "bar", action)
+}
+
+priv fn Desk.press_id(mut d: Desk, mut s: App, id: ui.Id) {
+    let .Some(r) = d.w.rect_of(id) else { assert false; return }
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    d.send(mut s, .Move { x, y })
+    d.send(mut s, .Down { x, y })
+    d.send(mut s, .Up { x, y })
+}
+
+priv fn has_text(d: Desk, text: str, top: f32, bottom: f32) -> bool {
+    for (t, r) in texts_of(d.w) { if t == text && r.y >= top && r.y < bottom { return true } }
+    false
+}
+
+test "the screen below the window bar is as high as the window was without it" {
+    for size in [WINDOW_MIN, WINDOW] {
+        let (d, s) = framed(size)
+        assert s.size.h == size.h && s.size.w == size.w
+        assert s.above() == controls.WINDOW_BAR_HEIGHT
+        let .Some(close) = d.w.rect_of(bar_button(.Close)) else { assert false; return }
+        assert close.y == 0.0 && close.x + close.w == size.w
+    }
+}
+
+test "with the side bar, the name of the app stands at its head in the window bar" {
+    let (d, s) = framed(WINDOW)
+    assert s.name_in_bar()
+    assert has_text(d, title(), 0.0, controls.WINDOW_BAR_HEIGHT)
+    assert !has_text(d, title(), controls.WINDOW_BAR_HEIGHT, 200.0)
+}
+
+test "without the side bar, the name stays in the bar of the app" {
+    let (d, s) = framed(WINDOW_MIN)
+    assert !s.is_wide() && !s.name_in_bar()
+    assert !has_text(d, title(), 0.0, controls.WINDOW_BAR_HEIGHT)
+    assert has_text(d, title(), controls.WINDOW_BAR_HEIGHT, controls.WINDOW_BAR_HEIGHT + TOP_HIGH)
+}
+
+test "where the system draws its buttons, the app draws none and keeps its name below them" {
+    let s = label(3)
+    s.own_frame = true
+    s.system_buttons = true
+    let d = desk(ui.Size { w: WINDOW.w, h: WINDOW.h + controls.WINDOW_BAR_HEIGHT })
+    d.turn(mut s)
+    assert d.w.rect_of(bar_button(.Close)) is .None
+    assert !s.name_in_bar()
+    assert has_text(d, title(), controls.WINDOW_BAR_HEIGHT, 200.0)
+}
+
+test "minimize and maximize wait for the window loop" {
+    let (d, s) = framed(WINDOW)
+    d.press_id(mut s, bar_button(.Minimize))
+    d.press_id(mut s, bar_button(.Maximize))
+    assert s.frame_orders.len() == 2 && s.frame_orders[0] == .Minimize && s.frame_orders[1] == .Maximize
+    assert !s.gone
+}
+
+test "the bar closes the app" {
+    let (d, s) = framed(WINDOW)
+    d.press_id(mut s, bar_button(.Close))
+    assert s.gone
+}
+
+test "the bar asks about a new band before it closes, and stays over that question" {
+    let (d, s) = framed(WINDOW)
+    say(mut s, .Press { spot: .AddBand })
+    assert s.dialog is .Some(.NewBand)
+    s.draft.name.set("A")
+    d.turn(mut s)
+    d.press_id(mut s, bar_button(.Close))
+    assert !s.gone
+    assert s.dialog is .Some(.Discard)
+    // The bar still answers while the dialog is open.
+    d.press_id(mut s, bar_button(.Minimize))
+    assert s.frame_orders.len() == 1
+}
+
+test "the window bar speaks German" {
+    let (d, s) = framed(WINDOW)
+    s.language = .German
+    d.turn(mut s)
+    assert d.w.a11y.speak(bar_button(.Close)) == "Schliessen, button"
+}

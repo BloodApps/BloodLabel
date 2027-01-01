@@ -8,6 +8,8 @@
 
 ### Changed
 
+- On a computer BloodLabel draws its own window bar instead of the title bar of the system: the side bar reaches the top of the window with the name of the app, and the window buttons are at the top right. On macOS the buttons of the system stay.
+- The name of the app stands beside its logo, a record with a drop.
 - BloodLabel is built with Blood 0.0.30. A notch of the mouse wheel scrolls further than before, and smoothly. On Linux with Wayland the window follows fractional scaling.
 - BloodTheme 0.2.1: cards cast a shadow and fade in, their buttons are pills, a highlight glides through menus, and the player bar is a card like the others.
 - The player bar is BloodTheme's music player. Play, pause, seeking, the states and the languages work as before.
