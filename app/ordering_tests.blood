@@ -49,7 +49,7 @@ test "an order is sent once, and the songs are waited for" {
             provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
                 suno.Suno.sign_in()?
                 let song = label_with_draft(label)?
-                assert balance(1) == .Balanced { number: 1, credits: .Ok(.Some(500)) }
+                assert balance(1) == .Balanced { number: 1, credits: .Ok(.Some(500)), models: ["example-1"] }
                 assert send_new(label, song) == .Sent { song: song.clone(), problem: .None, kept: false }
                 let sent = suno_fake.Fake.seen().filter(|s| s.tool == "audio-create")
                 assert sent.len() == 1 && sent[0].arguments.contains("Paper boats") && sent[0].arguments.contains("\"vocal_gender\":\"female\"")
@@ -129,7 +129,7 @@ priv fn ready_to_make() -> App needs { std.sys.Random, std.sys.Clock, std.sys.Fs
 }
 
 // The balance that the question waits for.
-priv fn told(mut s: App, credits: u64) { s.answer(.Balanced { number: s.balance_asks, credits: .Ok(.Some(credits)) }) }
+priv fn told(mut s: App, credits: u64) { s.answer(.Balanced { number: s.balance_asks, credits: .Ok(.Some(credits)), models: [] }) }
 
 priv fn orders(s: App) -> Vec<OrderJob> {
     let out: Vec<OrderJob> = []
@@ -201,5 +201,65 @@ test "an order in doubt offers to check again, and forgetting it asks first" {
         // Only one at a time.
         say(mut s, .Press { spot: .CheckAgain })
         assert orders(s).len() == 1
+    }
+}
+
+test "the model, how freely Suno may work and the voice of the band go with the order" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("order")?
+            defer drop_dir(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_draft(label)?
+                let (lib, entry) = made(label)?
+                let band = lib.artists()?.entries[0].clone()
+                band.value.voice_id = .Some("example-voice")
+                lib.save(mut band)?
+                entry.value.model = "example-1"
+                entry.value.set_setting_number("weirdness", .Some(0.25))
+                entry.value.set_setting_number("style_influence", .Some(1.0))
+                lib.save(mut entry)?
+                assert send_new(label, song) == .Sent { song: song.clone(), problem: .None, kept: false }
+                let sent = suno_fake.Fake.seen().filter(|s| s.tool == "audio-create")
+                assert sent.len() == 1
+                for part in ["\"model\":\"example-1\"", "\"weirdness\":0.25", "\"style_influence\":1", "\"voice_id\":\"example-voice\""] { assert sent[0].arguments.contains(part) }
+            }
+        }
+    }
+}
+
+test "more settings are chosen on the words and sound and kept with the draft" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = ready_to_make()?
+        let d = shown_page(mut s)
+        d.click(mut s, .MakingMore)
+        let asked = orders(s)
+        assert asked == [.Balance { number: 1 }]
+        s.answer(.Balanced { number: 1, credits: .Ok(.Some(120)), models: ["example-1", "example-2"] })
+        assert s.dialog is .None && s.model_choices() == ["", "example-1", "example-2"]
+        d.turn(mut s)
+        d.click(mut s, .MakingModel { ix: 2 })
+        d.turn(mut s)
+        d.click(mut s, .MakingWeird { ix: 2 })
+        d.turn(mut s)
+        d.click(mut s, .MakingStrength { ix: 5 })
+        assert s.makings[0].model == "example-2" && s.makings[0].weirdness == .Some(25) && s.makings[0].strength == .Some(100)
+        say(mut s, .Press { spot: .MakingSave })
+        disk_work(mut s)
+        let song = only_song()?
+        assert song.value.model == "example-2"
+        assert song.value.setting_number("weirdness") == .Some(0.25) && song.value.setting_number("style_influence") == .Some(1.0)
+        // The draft comes back with them, and Auto takes the key away again.
+        say(mut s, .Press { spot: .ContinueDraft { ix: 0 } })
+        disk_work(mut s)
+        assert s.makings[0].model == "example-2" && s.makings[0].weirdness == .Some(25) && !s.makings[0].is_touched()
+        say(mut s, .Press { spot: .MakingWeird { ix: 0 } })
+        say(mut s, .Press { spot: .MakingSave })
+        disk_work(mut s)
+        assert only_song()?.value.setting_number("weirdness") is .None
     }
 }

@@ -94,6 +94,18 @@ pub fn Song.setting_on(song: Song, key: str) -> bool {
     song.settings.get_view(key) is .Some(value) && value.encode() == "true"
 }
 
+/// The number at `key` of the settings, or `.None` if there is none.
+pub fn Song.setting_number(song: Song, key: str) -> Option<f64> {
+    let value = song.settings.get_view(key)?
+    value.as_f64()
+}
+
+/// Puts the number `value` at `key` of the settings, and takes the key away with `.None`. Save the
+/// song afterwards.
+pub fn Song.set_setting_number(mut song: Song, key: str, value: Option<f64>) {
+    set_setting(mut song, key, if value is .Some(x) { .Some(std.json.Value.from_f64(x).encode()) } else { .None })
+}
+
 /// Puts the text `value` at `key` of the settings, and takes the key away with "". The other keys
 /// stay. Save the song afterwards.
 pub fn Song.set_setting_text(mut song: Song, key: str, value: str) {

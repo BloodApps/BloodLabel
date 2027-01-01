@@ -132,7 +132,7 @@ test "a mark is moved with the arrow keys and with the mouse, and a part keeps i
     let (d, s) = marked_song(5_000)
     let old = library.Comment { at_ms: 62_000, text: "the bridge" }
     let part = library.Comment { until_ms: .Some(70_000), ..old.clone() }
-    s.put_comment((0, 0, 0), .Some(old), .Some(part.clone()))
+    s.put_comment((0, 0, 0), .Some(old), .Some(part))
     s.jobs = []
     d.turn(mut s)
     s.go_to(.MarkSign { id: s.only_mark() })

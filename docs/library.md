@@ -254,13 +254,15 @@ Only the lyrics, exactly as written.
 
 Making songs at Suno costs credits, so the app writes down what was asked for before it sends it. `suno-order.json` in the song folder holds it, from the user's yes until Suno has named the new songs. The package `suno` makes and reads the text, the library only keeps it (`Library.save_order`, `order`, `remove_order`). A song has one order at most: a second one is refused, because the first may have cost credits.
 
-"Create music" keeps what its two pages ask in `idea`, `style`, `lyrics.txt`, `title` and these keys of `settings`. A key that has nothing to say is not written.
+"Create music" keeps what its two pages ask in `idea`, `style`, `model`, `lyrics.txt`, `title` and these keys of `settings`. A key that has nothing to say is not written.
 
 | Key in `settings` | Value |
 |---|---|
 | `mood` | `"dreamy"`, `"uplifting"`, `"dark"`, `"calm"` or `"wild"` |
 | `singer` | the name of the member who sings |
 | `vocal_gender` | `"female"` or `"male"`, as that member's `vocals` |
+| `weirdness` | a number from 0 to 1, how far Suno may stray from the usual |
+| `style_influence` | a number from 0 to 1, how closely Suno follows the style |
 | `lyrics_by` | `"me"` when the user writes the lyrics |
 | `instrumental` | `true` for a song without lyrics |
 | `negative_style` | what the song should stay away from |

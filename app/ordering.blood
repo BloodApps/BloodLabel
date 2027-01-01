@@ -77,7 +77,8 @@ pub fn App.ask_price(mut s: App, m: u64) {
 }
 
 /// Suno told the balance. The question is only asked while its form is still open.
-pub fn App.balanced(mut s: App, number: u64, credits: Result<Option<u64>, OrderProblem>) {
+pub fn App.balanced(mut s: App, number: u64, credits: Result<Option<u64>, OrderProblem>, move models: Vec<str>) {
+    if !models.is_empty() { s.suno_models = models }
     let found: Option<u64> = .None
     for i in 0..s.makings.len() { if s.makings[i].pricing == number { found = .Some(i) } }
     let .Some(m) = found else { return }

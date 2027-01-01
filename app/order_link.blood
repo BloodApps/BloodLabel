@@ -90,9 +90,18 @@ pub fn order_work(jobs: std.sync.Channel<OrderJob>, answers: std.sync.Channel<An
 /// The balance that the question before "Make" names.
 pub fn balance(number: u64) -> Answer needs { suno.Suno } {
     match move (try suno.Suno.account()) {
-        .Ok(account) => .Balanced { number, credits: .Ok(account.credits) },
-        .Err(e) => .Balanced { number, credits: .Err(order_problem(e)) },
+        .Ok(account) => .Balanced { number, credits: .Ok(account.credits), models: account.models.clone() },
+        .Err(e) => .Balanced { number, credits: .Err(order_problem(e)), models: [] },
     }
+}
+
+// The voice of the artist whose song lies in the folder `song`.
+priv fn voice_of(lib: library.Library, song: str) -> Option<str> needs { std.sys.Fs } {
+    let .Ok(found) = try lib.artists() else { return .None }
+    for artist in found.entries {
+        if song.starts_with("${artist.folder()}/") && artist.value.voice_id is .Some(id) && !id.is_empty() { return .Some(id.clone()) }
+    }
+    .None
 }
 
 /// Writes a new order for the song in the folder `song` and sends it.
@@ -103,6 +112,11 @@ pub fn send_new(label: str, song: str) -> Answer needs { suno.Suno, std.sys.Fs, 
     let value = entry.value
     let instrumental = value.setting_on("instrumental")
     let gender = value.setting("vocal_gender")
+    let model = value.model.clone()
+    let weirdness = value.setting_number("weirdness")
+    let style_influence = value.setting_number("style_influence")
+    // The band's own voice at Suno, if it has one.
+    let voice_id = if instrumental { Option<str>.None } else { voice_of(lib, song) }
     let wish = suno.NewSong {
         title: value.title.clone()
         lyrics: if instrumental { "" } else { lyrics.text.clone() }
@@ -110,6 +124,10 @@ pub fn send_new(label: str, song: str) -> Answer needs { suno.Suno, std.sys.Fs, 
         negative_style: value.setting("negative_style")
         vocal_gender: if gender == "female" { .Some(.Female) } else if gender == "male" { .Some(.Male) } else { .None }
         instrumental
+        model: if model.is_empty() { .None } else { .Some(move model) }
+        weirdness
+        style_influence
+        voice_id
     }
     let order = match move (try suno.Order.new(wish)) {
         .Ok(o) => o,

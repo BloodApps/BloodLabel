@@ -226,6 +226,42 @@ priv fn words_right(mut v: ui.View<Msg>, s: App, form: Making, wide: f32) {
         part_label(mut v, s, .StayAway)
         line_field(mut v, s, .MakingAvoid, form.avoid, true, .StayAwayHint, .StayAway, wide)
     }
+    let who = if s.nav_band() is .Some(b) { singers(s.bands[b]) } else { [] }
+    if !who.is_empty() && form.writes != .Nobody {
+        v.col("voice", ui.Box { gap: u }) { mut v =>
+            part_label(mut v, s, .VoiceLabel)
+            let names: Vec<str> = []
+            for one in who { names.push(one.name.clone()) }
+            chip_rows(mut v, s, names, wide) { mut v, ix => chip(mut v, s, .MakingSinger { ix }, "voice$ix", names[ix], who[ix].name == form.singer) }
+        }
+    }
+    more_settings(mut v, s, form, wide)
+}
+
+// The model and how freely Suno may work, behind a button.
+priv fn more_settings(mut v: ui.View<Msg>, s: App, form: Making, wide: f32) {
+    let u = s.look.d.space.s.to_f32()
+    v.col("more", ui.Box { gap: u }) { mut v =>
+        v.row("open", ui.Box { gap: u }) { mut v =>
+            button(mut v, s, .MakingMore, "more", s.say(if form.more { .LessSettings } else { .MoreSettings }), false)
+            v.describe(if form.more { ui.EXPANDED } else { 0u8 }, "")
+        }
+        if !form.more { return }
+        let models = s.model_choices()
+        let names: Vec<str> = []
+        for one in models { names.push(if one.is_empty() { s.say(.ModelDefault) } else { one.clone() }) }
+        part_label(mut v, s, .ModelLabel)
+        chip_rows(mut v, s, names, wide) { mut v, ix => chip(mut v, s, .MakingModel { ix }, "model$ix", names[ix], models[ix] == form.model) }
+        let weird = s.weirdness_choices()
+        let strong = s.strength_choices()
+        let auto = s.say(.Auto)
+        let weird_names = weird.map(|one| if one is .Some(p) { "$p %" } else { auto.clone() })
+        let strong_names = strong.map(|one| if one is .Some(p) { "$p %" } else { auto.clone() })
+        part_label(mut v, s, .WeirdnessLabel)
+        chip_rows(mut v, s, weird_names, wide) { mut v, ix => chip(mut v, s, .MakingWeird { ix }, "weird$ix", weird_names[ix], weird[ix] == form.weirdness) }
+        part_label(mut v, s, .StrengthLabel)
+        chip_rows(mut v, s, strong_names, wide) { mut v, ix => chip(mut v, s, .MakingStrength { ix }, "strong$ix", strong_names[ix], strong[ix] == form.strength) }
+    }
 }
 
 // The field for the title or, with `avoid`, for what to stay away from.
