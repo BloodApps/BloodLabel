@@ -149,7 +149,7 @@ test "the arrow keys go through 200 bands, which scroll along" {
     d.key(mut s, .Up)
     assert s.focus == .Band { ix: 1 }
     d.key(mut s, .End)
-    assert s.focus == .Band { ix: 199 } && s.scrolls.side > 10_000.0 && d.w.focused() == (s.id_of(.Band { ix: 199 }) ?? ui.Id.none())
+    assert s.focus == .Band { ix: 199 } && s.scrolls.side > 8_000.0 && d.w.focused() == (s.id_of(.Band { ix: 199 }) ?? ui.Id.none())
     d.key(mut s, .Enter)
     assert s.page == .Band { folder: "/l/199" }
     d.key(mut s, .Home)

@@ -1,0 +1,120 @@
+/// The window menu: how it opens and closes, what it offers and what its entries do.
+namespace app
+
+// An app with some bands whose window has no frame of the system.
+priv fn menu_framed(size: ui.Size) -> (Desk, App) {
+    let s = label(3)
+    s.own_frame = true
+    let d = desk(ui.Size { w: size.w, h: size.h + controls.WINDOW_BAR_HEIGHT })
+    d.turn(mut s)
+    (d, s)
+}
+
+// The menu button at the top left of a window with a side bar.
+priv fn burger() -> ui.Id { controls.window_button_id(ui.Id.root().child("window").child("strip"), "side", .Menu) }
+
+priv fn menu_press(mut d: Desk, mut s: App, id: ui.Id) {
+    let .Some(r) = d.w.rect_of(id) else { assert false; return }
+    let (x, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    d.send(mut s, .Move { x, y })
+    d.send(mut s, .Down { x, y })
+    d.send(mut s, .Up { x, y })
+}
+
+// The line of the open menu, counted from 0 in the chosen group.
+priv fn menu_line(n: u64) -> ui.Id { controls.window_menu_line_id(ui.Id.root().child("window"), "menu", n) }
+
+priv fn menu_shows(d: Desk, text: str) -> bool {
+    for (t, _) in texts_of(d.w) { if t == text { return true } }
+    false
+}
+
+priv fn open_menu(mut d: Desk, mut s: App) {
+    menu_press(mut d, mut s, burger())
+    d.turn(mut s)
+}
+
+test "the button opens the menu with the keyboard in its search, and Escape closes it" {
+    let (d, s) = menu_framed(WINDOW)
+    open_menu(mut d, mut s)
+    assert s.window_menu is .Some(_) && s.focus == .MenuSearch
+    assert menu_shows(d, "New band …") && menu_shows(d, "Ctrl+N") && menu_shows(d, "Quit")
+    d.key(mut s, .Escape)
+    assert s.window_menu is .None && s.focus == .MenuButton
+    assert !menu_shows(d, "Quit")
+}
+
+test "F10 opens the menu, and a searched entry is picked with Enter" {
+    let (d, s) = menu_framed(WINDOW)
+    d.key(mut s, .F { n: 10 })
+    d.turn(mut s)
+    assert s.focus == .MenuSearch
+    d.send(mut s, .Commit { text: "trash" })
+    assert s.window_menu is .Some(menu) && menu.query == "trash"
+    d.key(mut s, .Enter)
+    assert s.window_menu is .None && s.page is .Trash
+}
+
+test "a press on an entry does what it says" {
+    let (d, s) = menu_framed(WINDOW)
+    open_menu(mut d, mut s)
+    let file = s.sections()
+    let n: u64 = 0
+    while file[0].commands[n] != .Settings { n += 1 }
+    menu_press(mut d, mut s, menu_line(n))
+    assert s.window_menu is .None && s.page is .Settings
+}
+
+test "a new band from the menu gives the keyboard back to the menu button when it is left" {
+    let (d, s) = menu_framed(WINDOW)
+    open_menu(mut d, mut s)
+    menu_press(mut d, mut s, menu_line(0))
+    assert s.window_menu is .None && s.dialog is .Some(.NewBand)
+    d.key(mut s, .Escape)
+    assert s.dialog is .None && s.focus == .MenuButton
+}
+
+test "a press beside the menu closes it and does nothing else" {
+    let (d, s) = menu_framed(WINDOW)
+    open_menu(mut d, mut s)
+    let (x, y) = (WINDOW.w - 40.0, WINDOW.h - 40.0)
+    d.send(mut s, .Move { x, y })
+    d.send(mut s, .Down { x, y })
+    d.send(mut s, .Up { x, y })
+    assert s.window_menu is .None && s.page is .Roster && s.dialog is .None
+}
+
+test "the menu leaves out what cannot be done now" {
+    let (d, s) = menu_framed(WINDOW)
+    s.setup = true
+    d.turn(mut s)
+    let names: Vec<Text> = []
+    let entries: Vec<Command> = []
+    for section in s.sections() { names.push(section.name); for c in section.commands { entries.push(c) } }
+    assert !names.contains(.MenuGo) && !names.contains(.MenuHelp)
+    assert !entries.contains(.NewBand) && !entries.contains(.Settings) && entries.contains(.Quit)
+}
+
+test "the menu speaks German" {
+    let (d, s) = menu_framed(WINDOW)
+    s.language = .German
+    d.turn(mut s)
+    open_menu(mut d, mut s)
+    assert menu_shows(d, "Datei") && menu_shows(d, "Neue Band …") && menu_shows(d, "Strg+N")
+}
+
+test "a narrow window has the button in its bar" {
+    let (d, s) = menu_framed(WINDOW_MIN)
+    let .Some(id) = s.id_of(.MenuButton) else { assert false; return }
+    menu_press(mut d, mut s, id)
+    d.turn(mut s)
+    assert s.window_menu is .Some(_) && menu_shows(d, "Quit")
+    d.key(mut s, .Escape)
+    assert s.window_menu is .None
+}
+
+test "Ctrl+Q closes the app" {
+    let (d, s) = menu_framed(WINDOW)
+    d.ctrl(mut s, .Char { ch: 113 })
+    assert s.gone
+}

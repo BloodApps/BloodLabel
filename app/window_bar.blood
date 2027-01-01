@@ -1,6 +1,7 @@
 /// The window bar that the app draws itself on a computer, in place of the title bar of the system.
 /// It is BloodTheme's `controls.window_bar`. With the side bar, that bar lies over the page only, so
-/// that the side bar reaches the top of the window, and the name of the app stands in the middle of the window.
+/// that the side bar reaches the top of the window, and the name of the app stands in the middle of the
+/// window. The buttons of the window menu and of the side bar are at the top left.
 namespace app
 
 /// How much of the window lies above the screen: the camera strip of a phone, or the window bar of a
@@ -31,18 +32,28 @@ pub fn window_strip(mut v: ui.View<Msg>, s: App) {
         close: s.say(.WindowClose)
         show_left: s.say(.SideShow)
         hide_left: s.say(.SideHide)
+        menu: s.say(.MenuButton)
     }
+    let menu: Option<bool> = .Some(s.window_menu is .Some(_))
     v.row("strip", ui.Box { w: .Fixed(s.size.w), h: .Fixed(high) }) { mut v =>
         if !s.is_wide() {
             // Without the side bar, the buttons of macOS lie at the start of this bar.
-            let bar = controls.WindowBar { buttons: !s.system_buttons, system: s.system_buttons, maximized: s.maximized }
+            let bar = controls.WindowBar { menu, buttons: !s.system_buttons, system: s.system_buttons, maximized: s.maximized }
             v.row("page", ui.Box { w: .Fixed(s.size.w), h: .Fixed(high), style: v.style(ui.Style { bg: .Some(ink(l.p.bg)) }) }) { mut v =>
                 controls.window_bar(mut v, "bar", bar, words, look, s.size.w) { move action => .Window { action } }
+                mark(mut v, controls.window_button_id(v.scope_id(), "bar", .Menu), .MenuButton, "")
             }
         } else {
             // The side bar reaches the top, also while it folds or unfolds.
             let side = s.side_across(mut v)
-            v.rect("side", ui.Box { w: .Fixed(side), h: .Fixed(high) })
+            // On macOS the buttons of the system lie over the side bar, so ours stand beside it.
+            let head = controls.WindowBar { menu, left: .Some(!s.side_folded()), buttons: false }
+            if s.system_buttons {
+                v.rect("side", ui.Box { w: .Fixed(side), h: .Fixed(high) })
+            } else {
+                controls.window_bar(mut v, "side", head, words, look, side) { move action => .Window { action } }
+                mark(mut v, controls.window_button_id(v.scope_id(), "side", .Menu), .MenuButton, "")
+            }
             // A dialog lies over the whole window, so this part of the bar has to lie over it in turn.
             v.row("page", ui.Box { w: .Fixed(std.f32.max(s.size.w - side, 0.0)), h: .Fixed(high), style: v.style(ui.Style { overlay: true, bg: .Some(ink(l.p.bg)) }) }) { mut v =>
                 // The name stands in the middle of the window, whatever the width of the side bar.
@@ -50,8 +61,9 @@ pub fn window_strip(mut v: ui.View<Msg>, s: App) {
                 let word = std.f32.ceil(v.measure_text(title(), font)) + 1.0 + l.d.space.m.to_f32() * 2.0
                 let buttons = if s.system_buttons { 0.0f32 } else { controls.WINDOW_BUTTON_WIDTH * 3.0 }
                 let before = std.f32.max(std.f32.round((s.size.w - word) / 2.0) - side, 0.0)
-                let start = controls.WindowBar { left: .Some(!s.side_folded()), buttons: false }
+                let start = if s.system_buttons { head } else { controls.WindowBar { buttons: false } }
                 controls.window_bar(mut v, "start", start, words, look, before) { move action => .Window { action } }
+                if s.system_buttons { mark(mut v, controls.window_button_id(v.scope_id(), "start", .Menu), .MenuButton, "") }
                 window_name(mut v, s, font, word)
                 let rest = controls.WindowBar { buttons: false }
                 controls.window_bar(mut v, "rest", rest, words, look, std.f32.max(s.size.w - side - before - word - buttons, 0.0)) { move action => .Window { action } }
@@ -87,7 +99,8 @@ pub fn App.window_action(mut s: App, action: controls.WindowAction) {
         .Close => if s.may_close() { s.gone = true },
         .Minimize | .Maximize | .Drag => s.frame_orders.push(action),
         .ToggleLeft => s.toggle_side(),
-        // There is no side area on the right, and the bar shows no button for a window menu.
-        .ToggleRight | .Menu => (),
+        .Menu => s.toggle_window_menu(),
+        // There is no side area on the right.
+        .ToggleRight => (),
     }
 }

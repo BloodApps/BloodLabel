@@ -1,0 +1,106 @@
+/// The window menu: the button at the top left, or F10, opens BloodTheme's `controls.window_menu`,
+/// one panel with a search on top, the groups on the left and their entries on the right. An entry does
+/// what its own part of the app does, so nothing can be reached only through the menu.
+namespace app
+
+/// What an entry of the window menu does.
+@derive(Copy, Eq, Show)
+pub enum Command {
+    NewBand,
+    AddFiles,
+    AddLink,
+    Settings,
+    Quit,
+    SideBar,
+    Roster,
+    AllSongs,
+    Trash,
+    Minimize,
+    Maximize,
+    Licences,
+}
+
+/// One group of the menu.
+pub struct Section {
+    pub name: Text,
+    pub commands: Vec<Command>,
+}
+
+/// The groups as things are now. An entry that could do nothing is left out, and so is a group
+/// without entries.
+pub fn App.sections(s: App) -> Vec<Section> {
+    let file: Vec<Command> = []
+    if s.can_sign() {
+        file.push(.NewBand)
+        if s.has(.AddFiles) && !s.bands.is_empty() { file.push(.AddFiles); file.push(.AddLink) }
+    }
+    if !s.setup { file.push(.Settings) }
+    file.push(.Quit)
+    let view: Vec<Command> = []
+    if s.is_wide() { view.push(.SideBar) }
+    let go: Vec<Command> = []
+    if !s.setup { go.push(.Roster); go.push(.AllSongs); go.push(.Trash) }
+    let window: Vec<Command> = [.Minimize, .Maximize]
+    let help: Vec<Command> = []
+    if !s.notices.is_empty() { help.push(.Licences) }
+    let out: Vec<Section> = []
+    out.push(Section { name: .MenuFile, commands: move file })
+    if !view.is_empty() { out.push(Section { name: .MenuView, commands: move view }) }
+    if !go.is_empty() { out.push(Section { name: .MenuGo, commands: move go }) }
+    out.push(Section { name: .MenuWindow, commands: move window })
+    if !help.is_empty() { out.push(Section { name: .MenuHelp, commands: move help }) }
+    move out
+}
+
+// An entry as the menu shows it, with its words and the keys that do the same.
+priv fn App.entry(s: App, command: Command) -> controls.MenuItem {
+    let text: Text = match command {
+        .NewBand => .CmdNewBand,
+        .AddFiles => .CmdAddFiles,
+        .AddLink => .CmdAddLink,
+        .Settings => .Settings,
+        .Quit => .CmdQuit,
+        .SideBar => if s.side_folded() { .SideShow } else { .SideHide },
+        .Roster => .LabelRoster,
+        .AllSongs => .AllSongs,
+        .Trash => .TrashTitle,
+        .Minimize => .WindowMinimize,
+        .Maximize => if s.maximized { .WindowRestore } else { .WindowMaximize },
+        .Licences => .Licences,
+    }
+    let key: str = match command {
+        .NewBand => "N",
+        .Settings => ",",
+        .Quit => "Q",
+        .SideBar => "B",
+        _ => "",
+    }
+    // macOS names the key Command.
+    let held = if s.system_buttons { "Cmd" } else { s.say(.KeyCtrl) }
+    let keys = if key.is_empty() { "" } else { "$held+$key" }
+    // Settings and Quit stand apart from what adds something.
+    controls.MenuItem { label: s.say(text), keys, divided: command == .Settings }
+}
+
+/// The groups with their words, as `controls.window_menu` takes them.
+pub fn App.menu_groups(s: App, sections: Vec<Section>) -> Vec<controls.MenuGroup> {
+    let out: Vec<controls.MenuGroup> = []
+    for section in sections {
+        let items: Vec<controls.MenuItem> = []
+        for command in section.commands { items.push(s.entry(command)) }
+        out.push(controls.MenuGroup { name: s.say(section.name), items: move items })
+    }
+    move out
+}
+
+/// Draws the open menu over the whole window. Call it last in the stack that holds the window.
+pub fn window_menu_layer(mut v: ui.View<Msg>, s: App) {
+    let .Some(menu) = s.window_menu else { return }
+    let sections = s.sections()
+    let words = controls.MenuWords { menu: s.say(.MenuLabel), search: s.say(.MenuSearch), nothing: s.say(.MenuNothing) }
+    let look = s.look.controls_for(title(), s.less_motion)
+    let window = ui.Size { w: s.size.w, h: s.size.h + s.above() }
+    let at = s.window_menu_at
+    controls.window_menu(mut v, "menu", s.menu_groups(sections), menu, words, look, at, window) { move action => .WindowMenu { action } }
+    if at.w > 0.0 { mark(mut v, controls.window_menu_field_id(v.scope_id(), "menu"), .MenuSearch, "") }
+}

@@ -2,7 +2,7 @@
 # Builds the website of BloodLabel with the template of BloodTheme: site/build.sh [folder]
 # The texts are in site/app.json, the pictures of the app in site/light.png and site/dark.png.
 set -eu
-BLOODTHEME=d018909d942ccc7bf44dafda6f5614869b2b1286
+BLOODTHEME=5753ddd322d25c3727267f4e380814bd88d84aa3
 cd "$(dirname "$0")/.."
 template=$(mktemp -d)
 trap 'rm -rf "$template"' EXIT

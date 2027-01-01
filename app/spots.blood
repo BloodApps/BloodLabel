@@ -10,6 +10,9 @@ namespace app
 @derive(Copy, Eq, Show)
 pub enum Spot {
     Nothing,
+    // The button of the window menu and the search of the open menu.
+    MenuButton,
+    MenuSearch,
     // Side bar or top bar.
     Roster,
     AllSongs,

@@ -16,10 +16,14 @@ priv fn bar_button(action: controls.WindowAction) -> ui.Id {
     controls.window_button_id(strip_page(), "bar", action)
 }
 
-// The button of the bar that folds the side bar.
-priv fn strip_page() -> ui.Id { ui.Id.root().child("window").child("strip").child("page") }
+priv fn strip() -> ui.Id { ui.Id.root().child("window").child("strip") }
 
-priv fn side_button() -> ui.Id { controls.window_button_id(strip_page(), "start", .ToggleLeft) }
+priv fn strip_page() -> ui.Id { strip().child("page") }
+
+// The buttons at the top left, over the side bar: the window menu and the one that folds the side bar.
+priv fn top_menu_button() -> ui.Id { controls.window_button_id(strip(), "side", .Menu) }
+
+priv fn side_button() -> ui.Id { controls.window_button_id(strip(), "side", .ToggleLeft) }
 
 priv fn Desk.press_id(mut d: Desk, mut s: App, id: ui.Id) {
     let .Some(r) = d.w.rect_of(id) else { assert false; return }
@@ -40,27 +44,22 @@ test "the side bar reaches the top of the window, and the window bar lies over t
         assert s.above() == 0.0 && s.size.h == size.h + controls.WINDOW_BAR_HEIGHT
         let .Some(first) = s.id_of(.Roster) else { assert false; return }
         let .Some(item) = d.w.rect_of(first) else { assert false; return }
-        assert item.y == s.look.d.space.m.to_f32()
+        // A little below the two buttons at the head of the side bar.
+        assert item.y == controls.WINDOW_BAR_HEIGHT + s.look.d.space.s.to_f32()
+        let .Some(menu) = d.w.rect_of(top_menu_button()) else { assert false; return }
         let .Some(fold) = d.w.rect_of(side_button()) else { assert false; return }
-        assert fold.x >= s.side_wide()
+        assert menu.x == 0.0 && menu.y == 0.0 && fold.x == menu.w && fold.x + fold.w <= s.side_wide()
         let .Some(close) = d.w.rect_of(bar_button(.Close)) else { assert false; return }
         assert close.y == 0.0 && close.x + close.w == size.w
     }
 }
 
-test "the top of the first item of the side bar can be pressed beside the window bar" {
+test "the buttons at the top left fit on the folded side bar, too" {
     let (d, s) = framed(WINDOW)
-    let .Some(songs) = s.id_of(.AllSongs) else { assert false; return }
-    d.press_id(mut s, songs)
-    assert s.page is .Songs
-    let .Some(first) = s.id_of(.Roster) else { assert false; return }
-    let .Some(item) = d.w.rect_of(first) else { assert false; return }
-    let (x, y) = (item.x + item.w / 2.0, item.y + 4.0)
-    assert y < controls.WINDOW_BAR_HEIGHT
-    d.send(mut s, .Move { x, y })
-    d.send(mut s, .Down { x, y })
-    d.send(mut s, .Up { x, y })
-    assert s.page is .Roster
+    d.press_id(mut s, side_button())
+    d.turn(mut s)
+    let .Some(fold) = d.w.rect_of(side_button()) else { assert false; return }
+    assert s.side_folded() && fold.x + fold.w <= s.side_wide()
 }
 
 test "without the side bar, the screen begins below the window bar" {
@@ -258,4 +257,29 @@ test "the name stands in the middle of the window" {
         let .Some(word) = d.w.rect_of(name) else { assert false; return }
         assert std.f32.abs(word.x + word.w / 2.0 - size.w / 2.0) <= 1.5
     }
+}
+
+// Takes the edge of the side bar and lets it go at `x`.
+priv fn Desk.drag_edge(mut d: Desk, mut s: App, x: f32) {
+    let column = ui.Id.root().child("window").child("below").child("root").child("frame").child("over").child("side")
+    let .Some(r) = d.w.rect_of(controls.side_handle_id(column, "edge")) else { assert false; return }
+    let (from, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    d.send(mut s, .Move { x: from, y })
+    d.send(mut s, .Down { x: from, y })
+    d.send(mut s, .Move { x, y })
+    d.send(mut s, .Up { x, y })
+}
+
+test "the edge of the side bar is dragged wider, up to its widest, and shut to fold it" {
+    let (d, s) = framed(WINDOW)
+    d.drag_edge(mut s, 340.0)
+    assert s.side_wide() == 340.0 && !s.settings.side_folded
+    d.drag_edge(mut s, 900.0)
+    assert s.side_wide() == SIDE_MAX
+    d.drag_edge(mut s, 190.0)
+    assert s.side_wide() == SIDE_MIN && !s.settings.side_folded
+    d.drag_edge(mut s, 10.0)
+    assert s.settings.side_folded && s.side_wide() == s.side_rail()
+    d.drag_edge(mut s, 300.0)
+    assert !s.settings.side_folded && s.side_wide() == 300.0
 }

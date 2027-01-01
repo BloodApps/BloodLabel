@@ -3,29 +3,38 @@ namespace app
 
 /// Draws the whole window.
 pub fn draw(s: App, mut v: ui.View<Msg>) {
-    if s.name_in_bar() {
-        // The side bar reaches the top. The window bar lies over the page and above every layer.
+    if s.own_frame {
+        // The window menu lies over everything, the window bar too.
         v.stack("window", ui.Box { h: .Fill }) { mut v =>
-            v.col("below", ui.Box { h: .Fill }) { mut v => screen(mut v, s) }
-            window_strip(mut v, s)
+            if s.name_in_bar() {
+                // The side bar reaches the top. The window bar lies over it and over the page.
+                v.col("below", ui.Box { h: .Fill }) { mut v => screen(mut v, s) }
+                window_strip(mut v, s)
+            } else {
+                v.col("narrow", ui.Box { h: .Fill }) { mut v => below_bar(mut v, s) }
+            }
+            window_menu_layer(mut v, s)
         }
         return
     }
     if s.above() <= 0.0 { screen(mut v, s); return }
-    v.col("window", ui.Box { h: .Fill }) { mut v =>
-        // The strip beside the camera has the colour of the bar below it, and nothing lies in it.
-        if s.top_inset > 0.0 { v.rect("camera", ui.Box { h: .Fixed(s.top_inset), style: v.style(ui.Style { bg: .Some(ink(s.look.p.side)) }) }) }
-        // The window bar lies above every layer, so the window can be moved and closed at any time.
-        if s.own_frame { window_strip(mut v, s) }
-        v.col("below", ui.Box { h: .Fill }) { mut v => screen(mut v, s) }
-    }
+    v.col("window", ui.Box { h: .Fill }) { mut v => below_bar(mut v, s) }
+}
+
+// What lies above the screen, and the screen.
+priv fn below_bar(mut v: ui.View<Msg>, s: App) {
+    // The strip beside the camera has the colour of the bar below it, and nothing lies in it.
+    if s.top_inset > 0.0 { v.rect("camera", ui.Box { h: .Fixed(s.top_inset), style: v.style(ui.Style { bg: .Some(ink(s.look.p.side)) }) }) }
+    // The window bar lies above every layer, so the window can be moved and closed at any time.
+    if s.own_frame { window_strip(mut v, s) }
+    v.col("below", ui.Box { h: .Fill }) { mut v => screen(mut v, s) }
 }
 
 // Everything the app shows.
 priv fn screen(mut v: ui.View<Msg>, s: App) {
     let l = s.look
     v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.bg)) }) }) { mut v =>
-        if s.dialog is .None && !s.menu && !s.tongues && s.open_filter is .None && s.format_menu is .None && s.song_menu is .None { shortcuts(mut v, s) }
+        if s.dialog is .None && !s.menu && !s.tongues && s.open_filter is .None && s.format_menu is .None && s.song_menu is .None && s.window_menu is .None { shortcuts(mut v, s) }
         v.col("frame", ui.Box { h: .Fill }) { mut v =>
             if s.is_wide() {
                 v.row("over", ui.Box { h: .Fill }) { mut v =>
@@ -70,6 +79,8 @@ pub fn shortcuts(mut v: ui.View<Msg>, s: App) {
     let shift = ui.Mods { shift: true }
     // Ctrl+B folds and unfolds the side bar, as in other programs.
     if s.is_wide() { v.key(.Char { ch: 98 }, ui.Mods { cmd: true }, .Window { action: .ToggleLeft }) }
+    // Ctrl+Q closes the window like its button, which asks first about what would be lost.
+    if s.own_frame { v.key(.Char { ch: 'q' }, ui.Mods { cmd: true }, .Window { action: .Close }) }
     v.key(.Tab, ui.Mods {}, .Step { back: false })
     v.key(.Tab, shift, .Step { back: true })
     // On the roster of a phone the back key is left to Android, which leaves the app with it.
@@ -99,6 +110,7 @@ pub fn shortcuts(mut v: ui.View<Msg>, s: App) {
         v.key(.PageDown, ui.Mods {}, .Turn { up: false })
     }
     if s.dialog is .Some(_) || s.menu || s.tongues { return }
+    if s.own_frame { v.key(.F { n: 10 }, ui.Mods {}, .Window { action: .Menu }) }
     v.key(.F { n: 6 }, ui.Mods {}, .Zones { back: false })
     v.key(.F { n: 6 }, shift, .Zones { back: true })
     v.key(.PageUp, ui.Mods {}, .Turn { up: true })
@@ -126,6 +138,9 @@ pub fn second_line(s: App, b: Band) -> str {
 
 // How large the picture of a band is in the side bar.
 priv const SIDE_BADGE: f32 = 28.0
+
+// The room before the sign of an item.
+priv const ITEM_LEAD: f32 = 6.0
 
 // The space between the parts of an item.
 priv const ITEM_GAP: f32 = 10.0
@@ -189,17 +204,35 @@ pub fn add_text(mut v: ui.View<Msg>, s: App, room: f32) -> str {
     if v.measure_text(long, s.look.font(.Label, long)) + 2.0 <= room { long } else { s.say(.AddBandShort) }
 }
 
-// The label of an item in one line, with `note` at the right edge where there is one.
-priv fn one_line(mut v: ui.View<Msg>, s: App, label: str, note: str, width: f32, colours: (u32, u32)) {
+priv fn two_lines(mut v: ui.View<Msg>, s: App, first: str, second: str, width: f32, colours: (u32, u32)) -> bool {
     let l = s.look
+    let cut = false
+    v.col("lines", ui.Box { w: .Fixed(width) }) { mut v =>
+        cut = write_cut(mut v, "first", first, l.tight(.Label, first), colours.0, width)
+        if !second.is_empty() { cut = write_cut(mut v, "second", second, l.tight(.Small, second), colours.1, width) || cut }
+    }
+    cut
+}
+
+// The colour behind an item of the side bar as it looks in this picture, which long text fades into.
+priv fn item_ground(s: App, spot: Spot, on: bool) -> ui.Color {
+    let l = s.look
+    ink(if on { l.p.raised } else { mix(l.p.side, l.p.raised, s.movement.at(spot, .Hover, 0.0)) })
+}
+
+// The label of an item of the side bar in one line, with `note` at the right edge where there is room
+// for both. A screen reader has the note either way. A label that does not fit fades out.
+priv fn one_line(mut v: ui.View<Msg>, s: App, label: str, note: str, width: f32, colours: (u32, u32), ground: ui.Color) {
+    let l = s.look
+    let font = l.tight(.Label, label)
     let small = l.tight(.Small, note)
-    let aside = if note.is_empty() { 0.0 } else { std.f32.min(std.f32.ceil(v.measure_text(note, small)) + 1.0, width * 0.45) }
-    let room = std.f32.max(width - aside - if note.is_empty() { 0.0 } else { ITEM_GAP }, 1.0)
+    let named = std.f32.ceil(v.measure_text(label, font)) + 1.0
+    let noted = std.f32.ceil(v.measure_text(note, small)) + 1.0
     v.row("line", ui.Box { w: .Fixed(width), align: .Center }) { mut v =>
-        let _ = write_cut(mut v, "first", label, l.tight(.Label, label), colours.0, room)
-        if !note.is_empty() {
+        controls.faded_text(mut v, "first", label, font, colours.0, std.f32.min(named, width), ground)
+        if !note.is_empty() && named + ITEM_GAP + noted <= width {
             v.spacer("between", .Fill, .Hug)
-            let _ = write_cut(mut v, "second", note, small, colours.1, aside)
+            v.text("second", note, v.style(ui.Style { font: small, color: .Some(ink(colours.1)) }))
         }
     }
 }
@@ -208,24 +241,32 @@ priv fn one_line(mut v: ui.View<Msg>, s: App, label: str, note: str, width: f32,
 priv fn App.item_high(s: App) -> f32 { s.look.d.control_height.to_f32() }
 
 // The sign before the text of an item of the side bar. It lies where the pictures of the bands do,
-// so that it stays there when the bar folds. The items of the top bar have none.
-priv fn item_sign(mut v: ui.View<Msg>, w: ui.Sizing, kind: controls.Icon, colour: u32) {
-    if !(w is .Fill) { return }
+// so that it stays there when the bar folds.
+priv fn item_sign(mut v: ui.View<Msg>, kind: controls.Icon, colour: u32) {
     v.row("mark", ui.Box { w: .Fixed(BADGE_SIDE), align: .Center, justify: .Center }) { mut v => controls.icon(mut v, "sign", kind, SIGN, ink(colour)) }
 }
 
-// How wide the text of an item is that has `inner` for its sign and its text.
-priv fn beside_sign(w: ui.Sizing, inner: f32) -> f32 { if w is .Fill { inner - BADGE_SIDE - ITEM_GAP } else { inner } }
+// The room for the text of an item that has `inner` for itself, its padding included.
+priv fn beside_sign(s: App, inner: f32) -> f32 { inner + s.look.d.space.s.to_f32() * 2.0 - ITEM_LEAD * 2.0 - BADGE_SIDE - ITEM_GAP }
+
+// The shape of an item with its sign, in the side bar, or without one, in the top bar.
+priv fn item_shape(s: App, w: ui.Sizing, on: bool) -> Shape {
+    if w is .Fill { Shape { pad: ui.Insets.xy(ITEM_LEAD, 0.0), ..nav_shape(s, s.item_high(), on) } } else { nav_shape(s, TWO_LINES, on) }
+}
 
 priv fn roster_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing, inner: f32) {
     let off = s.setup
     let on = !off && s.page is .Roster
     let count = count_line(s)
-    let b = Shape { w, off, hover: .Some(if off { s.look.p.side } else { s.look.p.raised }), pad: ui.Insets.xy(s.look.d.space.s.to_f32(), 0.0), ..nav_shape(s, s.item_high(), on) }
+    let b = Shape { w, off, hover: .Some(if off { s.look.p.side } else { s.look.p.raised }), ..item_shape(s, w, on) }
     press_box(mut v, s, .Roster, "roster", "${s.say(.LabelRoster)}, $count", "", b) { mut v =>
         let colours = nav_texts(s, .Roster, on, off)
-        item_sign(mut v, w, .Home, colours.0)
-        one_line(mut v, s, s.say(.LabelRoster), if w is .Fill { count } else { "" }, beside_sign(w, inner), colours)
+        if w is .Fill {
+            item_sign(mut v, .Home, colours.0)
+            one_line(mut v, s, s.say(.LabelRoster), count, beside_sign(s, inner), colours, item_ground(s, .Roster, on))
+        } else {
+            let _ = two_lines(mut v, s, s.say(.LabelRoster), count, inner, colours)
+        }
     }
     if on { v.describe(ui.SELECTED, "") }
 }
@@ -241,11 +282,15 @@ priv fn songs_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing, inner: f32) {
     let off = s.setup
     let on = !off && s.page is .Songs
     let count = song_count_line(s)
-    let b = Shape { w, off, hover: .Some(if off { s.look.p.side } else { s.look.p.raised }), pad: ui.Insets.xy(s.look.d.space.s.to_f32(), 0.0), ..nav_shape(s, s.item_high(), on) }
+    let b = Shape { w, off, hover: .Some(if off { s.look.p.side } else { s.look.p.raised }), ..item_shape(s, w, on) }
     press_box(mut v, s, .AllSongs, "all songs", "${s.say(.AllSongs)}, $count", "", b) { mut v =>
         let colours = nav_texts(s, .AllSongs, on, off)
-        item_sign(mut v, w, .Note, colours.0)
-        one_line(mut v, s, s.say(.AllSongs), if w is .Fill { count } else { "" }, beside_sign(w, inner), colours)
+        if w is .Fill {
+            item_sign(mut v, .Note, colours.0)
+            one_line(mut v, s, s.say(.AllSongs), count, beside_sign(s, inner), colours, item_ground(s, .AllSongs, on))
+        } else {
+            let _ = two_lines(mut v, s, s.say(.AllSongs), count, inner, colours)
+        }
     }
     if on { v.describe(ui.SELECTED, "") }
 }
@@ -261,10 +306,10 @@ priv fn settings_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing) {
     let off = s.setup
     let on = !off && s.page is .Settings
     let l = s.look
-    let b = Shape { w, off, hover: .Some(if off { l.p.side } else { l.p.raised }), pad: ui.Insets.xy(if w is .Fill { l.d.space.s.to_f32() } else { l.d.space.m.to_f32() }, 0.0), ..nav_shape(s, l.d.control_height.to_f32(), on) }
+    let b = Shape { w, off, hover: .Some(if off { l.p.side } else { l.p.raised }), pad: ui.Insets.xy(if w is .Fill { ITEM_LEAD } else { l.d.space.m.to_f32() }, 0.0), ..nav_shape(s, l.d.control_height.to_f32(), on) }
     press_box(mut v, s, .Settings, "settings", s.say(.Settings), "", b) { mut v =>
         let colour = nav_texts(s, .Settings, on, off).0
-        item_sign(mut v, w, .Gear, colour)
+        if w is .Fill { item_sign(mut v, .Gear, colour) }
         write(mut v, s, "text", s.say(.Settings), .Label, colour)
     }
     if on { v.describe(ui.SELECTED, "") }
@@ -274,10 +319,10 @@ priv fn trash_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing) {
     let off = s.setup
     let on = !off && s.page is .Trash
     let l = s.look
-    let b = Shape { w, off, hover: .Some(if off { l.p.side } else { l.p.raised }), pad: ui.Insets.xy(if w is .Fill { l.d.space.s.to_f32() } else { l.d.space.m.to_f32() }, 0.0), ..nav_shape(s, l.d.control_height.to_f32(), on) }
+    let b = Shape { w, off, hover: .Some(if off { l.p.side } else { l.p.raised }), pad: ui.Insets.xy(if w is .Fill { ITEM_LEAD } else { l.d.space.m.to_f32() }, 0.0), ..nav_shape(s, l.d.control_height.to_f32(), on) }
     press_box(mut v, s, .Trash, "trash", s.say(.TrashTitle), "", b) { mut v =>
         let colour = nav_texts(s, .Trash, on, off).0
-        item_sign(mut v, w, .Bin, colour)
+        if w is .Fill { item_sign(mut v, .Bin, colour) }
         write(mut v, s, "text", s.say(.TrashTitle), .Label, colour)
     }
     if on { v.describe(ui.SELECTED, "") }
@@ -321,13 +366,25 @@ priv fn side_bar(mut v: ui.View<Msg>, s: App) {
     let l = s.look
     let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
     let line = l.d.line_width.to_f32()
-    let folded = s.side_folded()
     // The items keep their own width while the bar moves, which cuts off what does not fit.
     let items = s.side_wide() - line
     let inner = items - m * 2.0
-    let side = ui.Insets.xy(m, 0.0)
     let across = s.side_across(mut v)
-    v.row("side", ui.Box { w: .Fixed(across), h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
+    let edge = l.controls_for(title(), s.less_motion)
+    v.stack("side", ui.Box { w: .Fixed(across), h: .Fill }) { mut v =>
+        side_column(mut v, s, across, items, inner)
+        // Its edge is dragged to make it wider, narrower, or to fold it.
+        controls.side_handle(mut v, "edge", .Left, 0.0, edge) { move wanted => .SideDragged { wanted } }
+    }
+}
+
+priv fn side_column(mut v: ui.View<Msg>, s: App, across: f32, items: f32, inner: f32) {
+    let l = s.look
+    let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
+    let line = l.d.line_width.to_f32()
+    let folded = s.side_folded()
+    let side = ui.Insets.xy(m, 0.0)
+    v.row("column", ui.Box { w: .Fixed(across), h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
         v.col("window", ui.Box { w: .Fixed(across - line), h: .Fill, style: v.style(ui.Style { clip_children: true }) }) { mut v =>
             // At the top of the window, the room above the first item moves the window.
             let pad = ui.Insets { left: 0.0, top: if s.name_in_bar() { 0.0 } else { m }, right: 0.0, bottom: m }
@@ -341,9 +398,8 @@ priv fn side_bar(mut v: ui.View<Msg>, s: App) {
                 }
                 v.col("head", ui.Box { w: .Fill }) { mut v =>
                     if s.name_in_bar() {
-                        // macOS has its buttons here, so they keep their room.
-                        let high = if s.system_buttons { controls.WINDOW_BAR_HEIGHT } else { m }
-                        v.row("move", ui.Box { w: .Fill, h: .Fixed(high) }) { mut v =>
+                        // The head of the window bar lies here, and on macOS the buttons of the system.
+                        v.row("move", ui.Box { w: .Fill, h: .Fixed(controls.WINDOW_BAR_HEIGHT + s.look.d.space.s.to_f32()) }) { mut v =>
                             v.on_drag({ ev => if ev.kind == .Start { .Some(.Window { action: .Drag }) } else { .None } })
                         }
                     }
@@ -387,10 +443,15 @@ priv fn side_bar(mut v: ui.View<Msg>, s: App) {
 /// Whether the side bar is a narrow rail of signs. Only a wide window has a side bar at all.
 pub fn App.side_folded(s: App) -> bool { s.is_wide() && s.settings.side_folded }
 
-/// How wide the side bar is once it has arrived. The rail leaves the pictures of the bands where
-/// they are in the wide bar, with the same room on both sides.
-pub fn App.side_wide(s: App) -> f32 {
-    if !s.side_folded() { return SIDE_WIDE }
+/// How wide the side bar is once it has arrived.
+pub fn App.side_wide(s: App) -> f32 { if s.side_folded() { s.side_rail() } else { s.side_open() } }
+
+// The open side bar, as wide as the user dragged it.
+priv fn App.side_open(s: App) -> f32 { std.f32.max(std.f32.min(s.settings.side_width.to_f32(), SIDE_MAX), SIDE_MIN) }
+
+/// The folded side bar. It leaves the pictures of the bands where they are in the open one, with the
+/// same room on both sides.
+pub fn App.side_rail(s: App) -> f32 {
     let d = s.look.d
     (d.space.m.to_f32() + d.space.s.to_f32()) * 2.0 + BADGE_SIDE + d.line_width.to_f32()
 }
@@ -400,8 +461,8 @@ pub fn App.side_wide(s: App) -> f32 {
 pub fn App.side_across(s: App, mut v: ui.View<Msg>) -> f32 {
     let spring = motion.Spring { duration: s.move_ms().to_f32() / 1000.0, bounce: 0.0 }
     let open = v.spring("side", if s.side_folded() { 0.0 } else { 1.0 }, motion.Token { enter: spring, exit: spring })
-    let narrow = (s.look.d.space.m.to_f32() + s.look.d.space.s.to_f32()) * 2.0 + BADGE_SIDE + s.look.d.line_width.to_f32()
-    std.f32.round(narrow + (SIDE_WIDE - narrow) * open)
+    let narrow = s.side_rail()
+    std.f32.round(narrow + (s.side_open() - narrow) * open)
 }
 
 // An item of the folded side bar: a square or a row of the height of the wide item, with a sign in
@@ -467,16 +528,16 @@ priv fn band_list(mut v: ui.View<Msg>, s: App, inner: f32) {
 
 priv fn band_item(mut v: ui.View<Msg>, s: App, ix: u64, on: bool, inner: f32) {
     let b = s.bands[ix]
-    let width = inner - s.look.d.space.s.to_f32() * 2.0 - BADGE_SIDE - ITEM_GAP
+    let width = inner - ITEM_LEAD * 2.0 - BADGE_SIDE - ITEM_GAP
     // What kind of band it is shows only on hover, so that an item is one line.
     let second = second_line(s, b)
     let folded = s.side_folded()
-    let shape = Shape { pad: ui.Insets.xy(s.look.d.space.s.to_f32(), 0.0), ..nav_shape(s, s.item_high(), on) }
+    let shape = Shape { pad: ui.Insets.xy(ITEM_LEAD, 0.0), ..nav_shape(s, s.item_high(), on) }
     press_box(mut v, s, .Band { ix }, "band", "${b.name}, $second", "${b.name}\n$second", shape) { mut v =>
         v.row("mark", ui.Box { w: .Fixed(BADGE_SIDE), align: .Center, justify: .Center }) { mut v =>
             badge(mut v, s, "badge", b.name, b.colour, s.logo_of(b.folder), SIDE_BADGE)
         }
-        if !folded { let _ = write_cut(mut v, "name", b.name, s.look.tight(.Label, b.name), nav_texts(s, .Band { ix }, on, false).0, width) }
+        if !folded { controls.faded_text(mut v, "name", b.name, s.look.tight(.Label, b.name), nav_texts(s, .Band { ix }, on, false).0, width, item_ground(s, .Band { ix }, on)) }
     }
     if on { v.describe(ui.SELECTED, "") }
 }

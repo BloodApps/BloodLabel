@@ -20,6 +20,8 @@ The first version that installs like any other program.
 - The player floats as an island at the bottom, which rises in when a song starts. The name of the song in it leads to the song in the list, the name of the band to the band.
 - While nothing plays, the island is small: the button, the song and the band. When a song plays it grows and shows the progress. The arrow at its end hides and shows the progress by hand; hiding it while a song plays is kept.
 - The side bar folds to a narrow column of signs and unfolds again, with the button beside it in the window bar or with Ctrl+B. The choice is kept.
+- A window menu, opened by the button at the top left or with F10: a search on top, the groups on the left and their entries on the right.
+- Ctrl+Q closes the window.
 - Singles, EPs and albums: the page of a band lists its releases, and a form puts the songs in order, by dragging or with the keyboard. A deleted release goes to the trash, and its songs stay.
 
 ### Changed
@@ -28,6 +30,9 @@ The first version that installs like any other program.
 - The open side bar shows a sign before "Overview", "All songs", the trash and "Settings".
 - An item of the side bar is one line, and the chosen one is filled and has no frame. What kind a band is
   shows on hover.
+- The side bar can be dragged wider or narrower at its edge. Dragged shut, it folds.
+- A name that is too long for the side bar fades out instead of ending in dots.
+- On a computer the buttons for the window menu and the side bar are at the top left.
 
 ### Fixed
 
