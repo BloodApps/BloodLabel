@@ -250,6 +250,8 @@ pub fn exchange(mut s: App, jobs: std.sync.Channel<Job>, answers: std.sync.Chann
             }
         }
     }
+    // Once for each song, as soon as it is loaded.
+    if playing is .Some(song) && s.deck.complete && s.deck.wave is .None { s.deck.wave = .Some(p.waveform(song, WAVE_PARTS)) }
     let info: Option<player.SongInfo> = if playing is .Some(song) { p.song_info(song) } else { .None }
     s.follow(p.moment(), info) || changed
 }

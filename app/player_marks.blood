@@ -21,7 +21,9 @@ priv const REPEAT_NS: u64 = 700_000_000
 // How long hearts wait for the card they rise from to be drawn.
 priv const PLACE_WITHIN_NS: u64 = 200_000_000
 /// The lines of the menu of the eye.
-pub const MARK_MENU_LINES: u64 = 5
+pub const MARK_MENU_LINES: u64 = 7
+/// In how many parts the waveform of a song is measured, as many as the line of the player can show.
+pub const WAVE_PARTS: u64 = 160
 
 /// The comment that is being written.
 pub struct MarkEdit {
@@ -189,6 +191,14 @@ pub fn App.is_marking(s: App) -> bool {
     m.edit is .Some(_) || m.open is .Some(_) || m.menu || m.stretch is .Some(_)
 }
 
+/// The waveform in the line of the player, if it was chosen. It is flat until the song is loaded, so
+/// that the player does not change its height then.
+pub fn App.wave_shown(s: App) -> Vec<f32> { 
+    if s.settings.player_line != "wave" { return [] }
+    if s.deck.wave is .Some(wave) { if !wave.is_empty() { return wave.clone() } }
+    [0.0]
+}
+
 // Whether hearts may fly: they are the liveliest thing the player does.
 priv fn App.hearts_fly(s: App) -> bool { s.settings.show_hearts && s.settings.popups == "animated" && !s.less_motion }
 
@@ -209,7 +219,7 @@ pub fn App.player_marks(s: App) -> Option<controls.PlayerMarks> {
     else if m.held is .Some(h) && h.mark is .None && s.held_long(h) { part = .Some((h.at_ms, s.deck.shown_ms())) }
     let loved = m.held is .Some(_)
     if s.playing_mark(false) is .Some((_, c)) && c.loved { loved = true }
-    .Some(controls.PlayerMarks { marks: out, now: m.open, carried: m.carried, part, loved })
+    .Some(controls.PlayerMarks { marks: out, now: m.open, carried: m.carried, part, loved, loudness: s.wave_shown() })
 }
 
 // What a screen reader says for a mark.
@@ -493,6 +503,8 @@ pub fn App.mark_menu(s: App) -> Vec<controls.Choice> {
         controls.Choice { label: s.say(.PopupsOff), on: .Some(how == "off") },
         controls.Choice { label: s.say(.ShowComments), on: .Some(s.settings.show_comments) },
         controls.Choice { label: s.say(.ShowHearts), on: .Some(s.settings.show_hearts) },
+        controls.Choice { label: s.say(.ViewLane), on: .Some(s.settings.player_line == "lane") },
+        controls.Choice { label: s.say(.ViewWave), on: .Some(s.settings.player_line == "wave") },
     ]
 }
 
@@ -506,7 +518,9 @@ pub fn App.take_mark_menu(mut s: App, action: controls.ChoiceAction) {
                 1 => s.settings.popups = "subtle",
                 2 => s.settings.popups = "off",
                 3 => s.settings.show_comments = !s.settings.show_comments,
-                _ => s.settings.show_hearts = !s.settings.show_hearts,
+                4 => s.settings.show_hearts = !s.settings.show_hearts,
+                5 => s.settings.player_line = "lane",
+                _ => s.settings.player_line = "wave",
             }
             if !s.hearts_fly() { s.marking.bursts = [] }
             s.keep()

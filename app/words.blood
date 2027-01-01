@@ -469,6 +469,8 @@ pub enum Text {
     PopupsOff,
     ShowComments,
     ShowHearts,
+    ViewLane,
+    ViewWave,
     KeptVersion,
     AddVersion,
     // Links to Suno.
@@ -1407,6 +1409,8 @@ pub fn Text.both(t: Text) -> (str, str) {
         .PopupsOff => ("Comments do not pop up", "Kommentare nicht aufploppen"),
         .ShowComments => ("Show comments", "Kommentare zeigen"),
         .ShowHearts => ("Show hearts", "Herzen zeigen"),
+        .ViewLane => ("View: own lane", "Ansicht: Eigene Spur"),
+        .ViewWave => ("View: waveform", "Ansicht: Wellenform"),
         .KeptVersion => ("Kept version", "Behaltene Version"),
         .AddVersion => ("Add a version", "Version hinzufügen"),
         .AddLink => ("Suno link", "Suno-Link"),

@@ -221,3 +221,24 @@ test "while the player is small, writing a comment shows the line" {
     d.key(mut s, .Escape)
     assert s.player_compact()
 }
+
+test "the eye changes the progress into the waveform, which is flat until the song is loaded" {
+    let (d, s) = marked_song(5_000)
+    assert s.wave_shown().is_empty()
+    d.click(mut s, .MarkLook)
+    d.click(mut s, .MarkMenuItem { ix: 6 })
+    assert s.settings.player_line == "wave" && s.wave_shown() == [0.0]
+    let high = s.island_high()
+    s.deck.wave = .Some([0.5, 1.0, 0.25])
+    d.turn(mut s)
+    assert s.wave_shown() == [0.5, 1.0, 0.25] && s.island_high() == high
+    assert read_settings(s.settings.to_text(), Settings {}) == .Some(s.settings.clone())
+    // The marks stay where they can be pressed.
+    d.key(mut s, .Escape)
+    d.click(mut s, .MarkSign { id: s.only_mark() })
+    assert s.is_marking()
+    d.key(mut s, .Escape)
+    d.click(mut s, .MarkLook)
+    d.click(mut s, .MarkMenuItem { ix: 5 })
+    assert s.settings.player_line == "lane" && s.wave_shown().is_empty()
+}
