@@ -1,0 +1,33 @@
+namespace sync
+
+// Which files of a library take part in a sync. A path is relative to the library folder, with `/`
+// between its parts. Names that come from Drive can hold anything, so they are checked here before
+// one becomes the name of a local file.
+
+/// The most bytes that the usual file systems allow in one name.
+priv const MAX_NAME: u64 = 255
+
+/// An open order at Suno stays on the device that made it: a second device that found it could
+/// send it again, and that costs credits.
+priv const ORDER_FILE: str = "suno-order.json"
+
+/// Whether the file at `path` is synced. It has to lie in a folder (of an artist), no part of the
+/// path may start with a dot, which also leaves out the trash folders, the staging folder and the
+/// lock file, and no part may be a name that a disk cannot hold.
+pub fn is_synced(path: str) -> bool {
+    let parts = path.split("/")
+    if parts.len() < 2 || parts[parts.len() - 1] == ORDER_FILE { return false }
+    for part in parts {
+        if !is_name(part) { return false }
+    }
+    true
+}
+
+/// Whether `name` can be the name of one file or folder.
+priv fn is_name(name: str) -> bool {
+    if name.is_empty() || name.len() > MAX_NAME || name.starts_with(".") || name.contains("/") { return false }
+    for c in name.chars() {
+        if c == '\\' || c < 0x20 || (c >= 0x7f && c < 0xa0) { return false }
+    }
+    true
+}

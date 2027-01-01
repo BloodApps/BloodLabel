@@ -1,0 +1,76 @@
+namespace sync
+
+// One test per case of "The rules" in docs/sync.md. The checksums are made up.
+
+priv const OLD: str = "old"
+
+priv fn side(sha256: str, modified_ms: i64) -> Option<Side> { .Some(Side { sha256: sha256.clone(), modified_ms }) }
+
+priv fn nothing() -> Option<Side> { .None }
+
+priv fn was() -> Option<str> { .Some(OLD.clone()) }
+
+test "nothing changed" {
+    assert decide(side(OLD, 1), side(OLD, 2), was()) == .Rest
+    assert decide(nothing(), nothing(), .None) == .Rest
+}
+
+test "new on one side" {
+    assert decide(side("a", 1), nothing(), .None) == .Add
+    assert decide(nothing(), side("a", 1), .None) == .Fetch
+}
+
+test "changed on one side" {
+    // The times do not matter here: only one side has changed.
+    assert decide(side("a", 1), side(OLD, 9), was()) == .Send
+    assert decide(side(OLD, 9), side("a", 1), was()) == .Fetch
+}
+
+test "the same content on both sides is only remembered" {
+    assert decide(side("a", 1), side("a", 2), .None) == .Remember
+    assert decide(side("a", 1), side("a", 2), was()) == .Remember
+}
+
+test "changed on both sides, the newer one counts" {
+    assert decide(side("a", 5), side("b", 4), was()) == .SendOverTheirs
+    assert decide(side("a", 4), side("b", 5), was()) == .Fetch
+    assert decide(side("a", 5), side("b", 5), was()) == .SendOverTheirs
+}
+
+test "two devices that meet for the first time" {
+    assert decide(side("a", 5), side("b", 4), .None) == .SendOverTheirs
+    assert decide(side("a", 4), side("b", 5), .None) == .Fetch
+}
+
+test "deleted on one side" {
+    assert decide(nothing(), side(OLD, 1), was()) == .Bin
+    assert decide(side(OLD, 1), nothing(), was()) == .Remove
+    assert decide(nothing(), nothing(), was()) == .Forget
+}
+
+test "a change wins over a deletion" {
+    assert decide(nothing(), side("a", 1), was()) == .Fetch
+    assert decide(side("a", 1), nothing(), was()) == .Add
+}
+
+test "files of an artist are synced" {
+    for path in ["Mira Muster/artist.json", "Mira Muster/songs/Paper Boats/lyrics.txt", "Mira Muster/songs/Paper Boats/versions/file-1.wav",
+            "Mira Muster/releases/Harbour/release.json", "Grüße/pictures/Ærø 🎵.png"] {
+        assert is_synced(path)
+    }
+}
+
+test "dot names, the trash and orders at Suno stay on the device" {
+    for path in [".trash/1/Mira Muster/artist.json", ".bloodlabel-tmp/1/file", ".bloodlabel.lock", "Mira Muster/songs/.trash/1/x/song.json",
+            "Mira Muster/.hidden", "Mira Muster/songs/Paper Boats/suno-order.json"] {
+        assert !is_synced(path)
+    }
+}
+
+test "a path that a disk could misread is not synced" {
+    let long = Vec.filled<u8>(256, 'a')
+    let name = std.text.from_utf8(long)?
+    for path in ["notes.txt", "", "/etc/passwd", "a//b", "a/../b", "a/./b", "a/b/", "a\\b/c", "a/b\nc", "a/$name"] {
+        assert !is_synced(path)
+    }
+}
