@@ -578,6 +578,25 @@ test "a theme shows at once, and Cancel or Escape go back" {
     assert s.dialog is .None && s.settings.theme == "rescue" && s.jobs.len() == 1
 }
 
+test "one theme fades into the other, and with less motion it is there at once" {
+    let s = in_settings(.English)
+    let d = desk(WINDOW_MIN)
+    d.turn(mut s)
+    let was = s.look.p.bg
+    let now = theme.find("vein").light.bg
+    s.settings.mode = "light"
+    s.apply_look()
+    assert s.look.light && s.look.p.bg == was
+    assert s.tick(d.now + s.look.d.motion.switch_ms.to_u64() * 500_000)
+    assert s.look.p.bg != was && s.look.p.bg != now
+    d.turn(mut s)
+    assert s.look.p.bg == now && s.look.p.radius == theme.find("vein").light.radius
+    s.less_motion = true
+    s.settings.mode = "dark"
+    s.apply_look()
+    assert s.look.p.bg == was
+}
+
 // Who writes the lyrics. Nothing here reaches a keyring or a network.
 
 /// Not a real key.

@@ -498,14 +498,14 @@ priv fn band_menu(mut v: ui.View<Msg>, s: App) {
     let (from, to) = seen_rows(s.bands.len(), step, high, s.scrolls.menu)
     let open = s.nav_band()
     let shadow = l.shadows.window
-    v.stack("menu", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true }) }) { mut v =>
+    v.stack("menu", ui.Box { h: .Fill, style: v.style(ui.Style { overlay: true, blocks_input: true, ..s.leaves() }) }) { mut v =>
         shortcuts(mut v, s)
         v.rect("behind", ui.Box { h: .Fill })
         v.on_click(.Press { spot: .BandsMenu })
         v.decorative()
         v.col("place", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left, top: TOP_HIGH - u + rise, right: 0.0, bottom: 0.0 } }) { mut v =>
             v.col("panel", ui.Box { w: .Fixed(MENU_WIDE), pad: ui.Insets.all(MENU_PAD), style: v.style(ui.Style {
-                overlay: true, opacity: come, group_opacity: true, fade_exit: true
+                overlay: true, opacity: come, group_opacity: true
                 bg: .Some(ink(l.p.panel)), border: .Some(ink(l.p.line)), border_w: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32()
                 shadow_blur: shadow.blur.to_f32(), shadow_dy: shadow.y.to_f32(), shadow_alpha: shadow.alpha.to_f32() / 100.0
             }) }) { mut v =>
