@@ -31,7 +31,7 @@ It lies with the files that it describes, and it counts only there. The memory c
 - the file is missing or damaged
 - the id of the app folder is another one, for example after signing in with another account
 - the library folder has another number: it is a copy, or it was restored from a backup
-- the library holds none of the files any more and none of its artists is in the app's trash: they were moved away in a file manager, or a disk is not there
+- the library holds none of the files any more: they were moved away in a file manager, or a disk is not there. Only the memory of artists that lie in the app's trash counts then
 
 So none of these looks like a deletion. One artist that is moved out of the library while others stay does count as deleted, as in any synced folder. It then lies in the trash of the other devices and in Drive's bin.
 
@@ -58,15 +58,15 @@ So none of these looks like a deletion. One artist that is moved out of the libr
 
 **Half a song is of no use.** When a song or a release comes back, because something in it was changed on one side while the other one deleted it, all of it comes back. The same goes for one version: its `.json` file and its sound stay together.
 
-**Two of one name.** A song or a release that is new on both sides under one folder name, and shares no file, is not one with two changes but two of them. The one on the device that syncs moves to `<name> (2)` first, and both stay.
+**Two of one name.** A song or a release that is new here while Drive already holds another one under its folder name, whole or still arriving, and that shares no file with it, is not one with two changes but two of them. The one on the device that syncs moves to `<name> (2)` first, and both stay. The run lists what it moved (`Report.renamed`): an app has to read what it holds open of it again.
 
 "Newer" goes by the time of the file, which an upload and a download keep. Devices with a wrong clock can therefore choose the other one. Both stay: the loser is in the trash. At the same time the library's file counts.
 
 **Deleted in Drive** is only what is in Drive's bin or gone. A file that is merely missing from the list, because somebody moved it into a folder that BloodLabel may not see, stays in the library and is reported. The same goes for one that was renamed or moved to a place that cannot be synced.
 
-**Nothing goes before its replacement is there.** Fetching and sending come first. If one of them fails, the run removes nothing and bins nothing: those files are reported and wait for a later run. A file goes into Drive's bin only if it still has the content that the list showed.
+**Nothing goes before its replacement is there.** Fetching and sending come first. Where content moves from one artist, song or release to another, as after a rename, and something does not arrive at the new place, nothing leaves the old one: those files are reported and wait for a later run. Other deletions go on. A file goes into Drive's bin only if it still has the content that the list showed.
 
-**What is taken out goes in an order that never looks broken.** The `.json` file of an artist, a song or a release leaves last, and stays if something else in its folder could not leave.
+**What is taken out goes in an order that never looks broken.** The `.json` file of an artist, a song or a release leaves last, and stays if something else in its folder could not leave or cannot be synced.
 
 **Renaming** an artist or a song moves its folder. To the sync, the files under the old name are deleted and those under the new name are new. Nothing is lost, but the files go up again. A file that comes down and already lies in the library under another name is copied instead of fetched.
 
@@ -83,13 +83,16 @@ What the sync replaces or removes is kept in `<library>/.trash/sync/<number>/` w
 - A broken connection, a crash or a closed app: each file is remembered when it is done. The next run finds the rest, and a download goes on where it stopped.
 - Every change to the library happens under the library's lock, in one step, and only if the file is still what the run has read. If the user has changed it meanwhile, it waits for the next run.
 - A full Drive: nothing more goes up, the rest of the run goes on.
-- A file that fails is reported, and the others go on. Only deletions wait, see above.
+- A file that fails is reported, and the others go on.
 - Only one run at a time for one library.
 
 ## Not yet
 
 - A renamed artist or song whose file was changed on another device before that device synced comes back under its old name, beside the new one.
 - When another device renames an artist or a song, what only lives on this device, which is its open orders and its trash, does not move to the new name. It goes into the trash of the sync with the old folder.
-- A disk that does not tell `Kiss` from `KISS` has not been tried (#146).
+- Deleting the only artist and then deleting it for good from the trash before the next sync, or renaming it and then deleting it, looks like a library that was moved away: the artist comes back.
+- A draft that is only a `song.json`, edited on a copy of the library that was made by hand, becomes two songs.
+- A song that one device changes while the deletion of another one was cut off can come back without some of its files. They are in the trash.
+- A disk that does not tell `Kiss` from `KISS`, and one that gives its folders new numbers each time it is mounted, as FAT and some network and phone storage may do, have not been tried (#146). On the second kind the memory would never count.
 - Sound files are fetched with everything else. Fetching them only when they are first needed, for phones, comes with #146.
 - A renamed artist goes up again, as `drive` cannot rename yet.

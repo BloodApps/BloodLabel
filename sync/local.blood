@@ -84,16 +84,15 @@ priv fn here(root: str, memory: Memory, path: str) -> Here needs { std.sys.Fs } 
     Here { sha256, size: stat.len, mtime_ns: stat.modified.ns }
 }
 
-/// Whether an artist that the memory knows lies in the app's trash: then the user has deleted it,
-/// and an empty library is what they want.
-priv fn in_trash(root: str, memory: Memory) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
-    if !std.sys.Fs.exists("$root/.trash")? { return false }
+/// The names of what lies in the trash of the app: an artist of that name was deleted by the user
+/// there.
+priv fn trashed_names(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    if !std.sys.Fs.exists("$root/.trash")? { return names }
     for slot in std.sys.Fs.list("$root/.trash")? {
         // `sync` holds what the sync itself has moved away.
         if !(slot.kind is .Dir) || slot.name == "sync" { continue }
-        for item in std.sys.Fs.list("$root/.trash/${slot.name}")? {
-            if remembers(memory, item.name) { return true }
-        }
+        for item in std.sys.Fs.list("$root/.trash/${slot.name}")? { names.push(item.name.clone()) }
     }
-    false
+    names
 }
