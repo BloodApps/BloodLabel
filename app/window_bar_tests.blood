@@ -145,3 +145,18 @@ test "Ctrl+B folds the side bar, and a narrow window has none to fold" {
     small.ctrl(mut t, .Char { ch: 98 })
     assert !t.settings.side_folded && small.w.rect_of(bar_button(.ToggleLeft)) is .None
 }
+
+test "on a very wide screen the page stands in the middle of the room it has" {
+    let s = label(3)
+    let d = desk(ui.Size { w: 3440.0, h: 1440.0 })
+    for page in [Page.Roster, .Songs, .Settings] {
+        s.page = page.clone()
+        d.turn(mut s)
+        // The list of all songs has no column of its own: its rows stand for it.
+        let spot: Spot = if page is .Songs { .PageScroll } else { .PageColumn }
+        let .Some(r) = d.w.rect_of(s.id_of(spot) ?? ui.Id.none()) else { assert false; return }
+        let middle = (s.side_wide() + s.size.w) / 2.0
+        assert std.f32.abs(r.x + r.w / 2.0 - middle) <= 1.0
+        assert r.w <= CARDS_WIDE + s.page_pad() * 2.0
+    }
+}
