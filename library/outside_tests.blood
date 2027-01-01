@@ -146,6 +146,22 @@ test "orders go with their folder, and a song named like their folder does not" 
     }
 }
 
+test "a folder gets another name only if that one is free" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        write("/l/$SONG", "words")?
+        write("/l/Mira Muster/songs/Harbour/lyrics.txt", "other")?
+        assert try { lib.rename_folder_in("Mira Muster/songs/Paper Boats", "Harbour")?; false } catch {
+            std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+            why => why == Error.Exists { path: "/l/Mira Muster/songs/Harbour" },
+        }
+        assert there("/l/$SONG")?
+        lib.rename_folder_in("Mira Muster/songs/Paper Boats", "Paper Boats (2)")?
+        assert text("/l/Mira Muster/songs/Paper Boats (2)/lyrics.txt")? == "words"
+        assert !there("/l/Mira Muster/songs/Paper Boats")?
+    }
+}
+
 test "the checksum of a file is its SHA-256" {
     provide { std.sys.MemFs } {
         write("/f", "words")?

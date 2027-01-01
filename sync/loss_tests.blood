@@ -1,0 +1,579 @@
+namespace sync
+
+// The ways in which an independent review made a run lose or break something (#141), one test each.
+// Devices, the fake Drive and the helpers are those of run_tests.blood.
+
+/// Starts a run and stops it after its first file.
+priv fn stopped_after_first(lib: library.Library) needs { drive.Drive, drive_fake.Fake, std.sys.Fs, std.tasks.Tasks } {
+    let told = std.sync.Channel.unbounded<Progress>()
+    defer std.sync.Channel.release(move told)
+    let halt = std.sync.Atomic.new(false)
+    scope {
+        drive_fake.Fake.fault("file", .Slow { ms: 500 })
+        let job = fork { try run(lib, told, halt) }
+        let _ = (try std.sync.Channel.recv(told)).ok()
+        halt.store(true, .SeqCst)
+        let _ = job.join()
+    }
+}
+
+/// The app saves the lyrics right after the sync has put its file there.
+layer SaveAfterMove: std.sys.Fs needs { std.sys.Fs } {
+    fn rename(from: str, to: str) fails { std.sys.IoError } {
+        std.sys.Fs.rename(from, to)?
+        if to == "/b/$LYRICS" { std.sys.write_text(to, "my own edit")? }
+    }
+    ..
+}
+
+priv fn cut() -> std.sys.IoError { std.sys.IoError { kind: std.sys.IoKind.Invalid, path: "" } }
+
+/// What a run does with a content that lies in the library under another name: copy it and take it
+/// in, here over an older file.
+layer CopyCut: std.sim.CutSweepTarget needs { std.sys.Fs } {
+    fn setup() fails { std.sys.IoError } {
+        std.sys.Fs.make_dir_all("/l/A")?
+        std.sys.Fs.make_dir_all("/l/$STAGE")?
+        std.sys.Fs.write_durable("/l/A/from.txt", std.bytes.of_str("the good words").view_of(), std.os.SyncMode.Stable)?
+        std.sys.Fs.write_durable("/l/A/to.txt", std.bytes.of_str("old").view_of(), std.os.SyncMode.Stable)?
+    }
+    fn run() fails { std.sys.IoError } {
+        try {
+            let lib = library.Library.open("/l")?
+            let _ = copy_of("/l/A/from.txt", "/l/$STAGE/s")?
+            lib.take_in("A/to.txt", "/l/$STAGE/s", .Some(library.file_sha256("/l/A/to.txt")?))?
+        } catch { _ => fail cut() }
+    }
+    fn verify() -> bool fails { std.sys.IoError } {
+        let now = text("/l/A/to.txt")
+        now == "old" || now == "the good words"
+    }
+}
+
+test "a power cut while a copied file is taken in leaves a whole file" {
+    provide { std.sim.SimDisk, std.sys.SimFs, CopyCut } {
+        let sweep = std.sim.sim_fs_cut_sweep()?
+        assert sweep.edges() > 0 && sweep.passed()
+    }
+}
+
+test "a library that holds nothing any more, but still its memory, deletes nothing" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                let all = content("/a")?
+                // Moved away in a file manager: the hidden memory file stays behind.
+                std.sys.Fs.rename("/a/$ARTIST", "/other-disk")?
+                let one = sync(a)?
+                assert one.binned == 0 && one.fetched == 4
+                assert content("/a")? == all
+            }
+        }
+    }
+}
+
+test "a library copied in part with its memory to another place deletes nothing" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                let c = library.Library.create("/c")?
+                std.sys.write_text("/c/.bloodlabel-sync.json", text("/a/.bloodlabel-sync.json"))?
+                write_at("/c/$ARTIST/artist.json", text("/a/$ARTIST/artist.json"), 10)?
+                let one = sync(c)?
+                assert one.binned == 0 && one.fetched == 3
+                assert content("/c")? == content("/a")?
+            }
+        }
+    }
+}
+
+test "a folder renamed in Drive to a name that no disk takes removes nothing" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                drive_fake.Fake.change_file(id_of("Mira Muster"), .Rename { name: "Mira/Muster" })
+                let one = sync(a)?
+                assert one.removed == 0 && content("/a")?.len() == 4
+            }
+        }
+    }
+}
+
+test "a file dragged up into the app folder in Drive stays here" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                drive_fake.Fake.change_file(id_of("lyrics.txt"), .Move { parent: id_of("BloodLabel") })
+                let one = sync(a)?
+                assert one.removed == 0 && text("/a/$LYRICS") == "first words"
+                assert one.left == [Left { path: LYRICS.clone(), why: .OutOfSight }]
+            }
+        }
+    }
+}
+
+test "a file in folders too deep to follow is not removed" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let deep = "/a/$ARTIST"
+                for _ in 0..66 { deep = "$deep/d" }
+                write_at("$deep/note.txt", "deep note", 10)?
+                let _ = sync(a)?
+                let one = sync(a)?
+                assert one.removed == 0 && text("$deep/note.txt") == "deep note"
+            }
+        }
+    }
+}
+
+test "the old name of a renamed artist stays until the new one has arrived in Drive" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                let b = library.Library.create("/b")?
+                let _ = sync(b)?
+                let artist = a.artists()?.entries[0].clone()
+                artist.value.name = "Nora Nord"
+                a.rename_artist(mut artist)?
+                drive_fake.Fake.set(.Room { bytes: 0 })
+                let one = sync(a)?
+                assert one.binned == 0 && standing("file-1.wav") == 1
+                let _ = sync(b)?
+                assert content("/b")?.len() == 4
+            }
+        }
+    }
+}
+
+test "the old name of a renamed artist stays until the new one has arrived here" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                let b = library.Library.create("/b")?
+                let _ = sync(b)?
+                let artist = a.artists()?.entries[0].clone()
+                artist.value.name = "Nora Nord"
+                a.rename_artist(mut artist)?
+                let _ = sync(a)?
+                drive_fake.Fake.fault("content", .Status { code: 404, reason: "notFound", retry_after_s: .None })
+                let one = sync(b)?
+                assert one.removed == 0 && b.artists()?.entries.len() >= 1
+                let _ = sync(b)?
+                assert content("/b")? == content("/a")? && b.artists()?.entries.len() == 1
+            }
+        }
+    }
+}
+
+test "a file changed in Drive while a run is on its way stays out of the bin" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                std.sys.Fs.remove("/a/$LYRICS")?
+                // The bin asks for the file first: until that answer the other device saves.
+                drive_fake.Fake.fault("file", .Slow { ms: 300 })
+                let id = id_of("lyrics.txt")
+                let told = std.sync.Channel.unbounded<Progress>()
+                defer std.sync.Channel.release(move told)
+                let halt = std.sync.Atomic.new(false)
+                scope {
+                    let job = fork { try run(a, told, halt) }
+                    // The first message comes after the list and before the work.
+                    let _ = (try std.sync.Channel.recv(told)).ok()
+                    drive_fake.Fake.change_file(id, .Write { text: "new work elsewhere" })
+                    let _ = job.join()
+                }
+                assert standing("lyrics.txt") == 1
+                let next = sync(a)?
+                assert next.fetched == 1 && text("/a/$LYRICS") == "new work elsewhere"
+            }
+        }
+    }
+}
+
+test "two new songs with one title both stay" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                let b = library.Library.create("/b")?
+                let _ = sync(b)?
+                let here = a.create_song(a.artists()?.entries[0], library.Song { title: "Demo", idea: "about the sea" })?
+                let there = b.create_song(b.artists()?.entries[0], library.Song { title: "Demo", idea: "about a train" })?
+                write_at("${here.folder()}/lyrics.txt", "sea words", 100)?
+                write_at("${there.folder()}/lyrics.txt", "train words", 200)?
+                let _ = sync(a)?
+                let _ = sync(b)?
+                let _ = sync(a)?
+                assert song_count(a)? == 3 && song_count(b)? == 3
+                assert content("/a")? == content("/b")?
+            }
+        }
+    }
+}
+
+test "a song edited here and deleted there comes back with all of it" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                let b = library.Library.create("/b")?
+                let _ = sync(b)?
+                let _ = a.delete_song(a.songs(a.artists()?.entries[0])?.entries[0])?
+                let song = b.songs(b.artists()?.entries[0])?.entries[0].clone()
+                song.value.idea = "still at work on it"
+                b.save(mut song)?
+                let _ = sync(a)?
+                let _ = sync(b)?
+                let _ = sync(a)?
+                for root in ["/a", "/b"] {
+                    assert text("$root/$LYRICS") == "first words" && there("$root/$SONG/versions/file-1.wav")?
+                }
+            }
+        }
+    }
+}
+
+test "a version rated here and deleted there comes back with its sound" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                write_at("/a/$SONG/versions/file-1.json", "{\"format\":2,\"id\":\"file-1\",\"source\":\"file\",\"name\":\"Kitchen\"}", 10)?
+                let _ = sync(a)?
+                let b = library.Library.create("/b")?
+                let _ = sync(b)?
+                let song = a.songs(a.artists()?.entries[0])?.entries[0]
+                let _ = a.delete_version(a.versions(song)?.entries[0])?
+                let other = b.songs(b.artists()?.entries[0])?.entries[0]
+                let version = b.versions(other)?.entries[0].clone()
+                version.value.rating = .Some(5)
+                b.save(mut version)?
+                let _ = sync(a)?
+                let _ = sync(b)?
+                let _ = sync(a)?
+                for root in ["/a", "/b"] { assert there("$root/$SONG/versions/file-1.wav")? }
+            }
+        }
+    }
+}
+
+test "a song that cannot leave as a whole stays whole" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                // One file is moved out of sight, then the rest of the song is deleted.
+                drive_fake.Fake.change_file(id_of("lyrics.txt"), .Move { parent: drive_fake.MY_DRIVE.clone() })
+                drive_fake.Fake.change_file(id_of("Paper Boats"), .Bin)
+                let _ = sync(a)?
+                let songs = a.songs(a.artists()?.entries[0])?
+                assert songs.entries.len() == 1 && songs.problems.is_empty()
+            }
+        }
+    }
+}
+
+test "a deletion that a stopped run began is finished without leftovers" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                let b = library.Library.create("/b")?
+                let _ = sync(b)?
+                let _ = a.delete_song(a.songs(a.artists()?.entries[0])?.entries[0])?
+                let _ = sync(a)?
+                stopped_after_first(b)
+                let _ = sync(b)?
+                assert !there("/b/$SONG")?
+                assert b.songs(b.artists()?.entries[0])?.problems.is_empty()
+            }
+        }
+    }
+}
+
+test "a deletion that stops on its way up does not come back as an empty song" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                let b = library.Library.create("/b")?
+                let _ = sync(b)?
+                let _ = a.delete_song(a.songs(a.artists()?.entries[0])?.entries[0])?
+                stopped_after_first(a)
+                let _ = sync(b)?
+                let _ = sync(a)?
+                let _ = sync(b)?
+                let _ = sync(a)?
+                assert content("/a")?.len() == 1 && content("/b")?.len() == 1
+                assert !there("/a/$SONG")? && !there("/b/$SONG")?
+            }
+        }
+    }
+}
+
+test "a file renamed to a name that cannot be synced is reported" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                std.sys.Fs.rename("/a/$LYRICS", "/a/$SONG/lyrics\told.txt")?
+                let one = sync(a)?
+                assert one.left == [Left { path: "$SONG/lyrics\told.txt", why: .BadName }]
+            }
+        }
+    }
+}
+
+test "what the app saves right after a file came down goes up with the next run" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                let b = library.Library.create("/b")?
+                let _ = sync(b)?
+                write_at("/a/$LYRICS", "words of a", 20)?
+                let _ = sync(a)?
+                let _ = provide { SaveAfterMove } { sync(b)? }
+                let second = sync(b)?
+                let third = sync(a)?
+                assert second.sent == 1 && third.fetched == 1
+                assert text("/a/$LYRICS") == "my own edit"
+            }
+        }
+    }
+}
+
+test "two new releases with one title both stay" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                let b = library.Library.create("/b")?
+                let _ = sync(b)?
+                let _ = a.create_release(a.artists()?.entries[0], library.Release { title: "Small Fires", kind: .Ep, planned: "2027-03-01" })?
+                let _ = b.create_release(b.artists()?.entries[0], library.Release { title: "Small Fires", kind: .Single })?
+                let _ = sync(a)?
+                let _ = sync(b)?
+                let _ = sync(a)?
+                for lib in [a, b] { assert release_count(lib)? == 2 }
+            }
+        }
+    }
+}
+
+priv fn release_count(lib: library.Library) -> u64 needs { std.sys.Fs } fails { std.sys.IoError } {
+    lib.releases(lib.artists()?.entries[0])?.entries.len()
+}
+
+test "a deletion that would make room in a full Drive is not held back" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                std.sys.Fs.remove("/a/$SONG/versions/file-1.wav")?
+                write_at("/a/$SONG/note.txt", "a note that does not fit", 20)?
+                drive_fake.Fake.set(.Room { bytes: 3 })
+                let one = sync(a)?
+                assert one.binned == 1 && standing("file-1.wav") == 0
+            }
+        }
+    }
+}
+
+test "a file that became a folder does not stop the sync for good" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                write_at("/a/$SONG/demo", "a file", 10)?
+                let _ = sync(a)?
+                let b = library.Library.create("/b")?
+                let _ = sync(b)?
+                std.sys.Fs.remove("/a/$SONG/demo")?
+                write_at("/a/$SONG/demo/one.txt", "in a folder", 20)?
+                let _ = sync(a)?
+                std.sys.Fs.remove("/a/$LYRICS")?
+                let _ = sync(a)?
+                for _ in 0..3 { let _ = sync(b)? }
+                assert content("/a")? == content("/b")?
+            }
+        }
+    }
+}
+
+test "two songs of one title both stay when the first upload was cut off" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                let b = library.Library.create("/b")?
+                let _ = sync(b)?
+                let here = a.create_song(a.artists()?.entries[0], library.Song { title: "Demo", idea: "about the sea" })?
+                let other = b.create_song(b.artists()?.entries[0], library.Song { title: "Demo", idea: "about a train" })?
+                write_at("${here.folder()}/lyrics.txt", "sea words", 100)?
+                write_at("${other.folder()}/lyrics.txt", "train words", 200)?
+                stopped_after_first(a)
+                let two = sync(b)?
+                assert two.renamed == [Renamed { from: "$ARTIST/songs/Demo", to: "$ARTIST/songs/Demo (2)" }]
+                let _ = sync(a)?
+                let _ = sync(b)?
+                assert song_count(a)? == 3 && song_count(b)? == 3
+                assert content("/a")? == content("/b")?
+            }
+        }
+    }
+}
+
+test "artists that were moved away stay in Drive though another one was deleted in the app" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = a.create_artist(library.Artist { name: "Otto Old" })?
+                let _ = sync(a)?
+                for e in a.artists()?.entries {
+                    if e.value.name == "Otto Old" { let _ = a.delete_artist(e)? }
+                }
+                std.sys.Fs.rename("/a/$ARTIST", "/other-disk")?
+                let one = sync(a)?
+                // Only what was deleted in the app goes into the bin.
+                assert one.binned == 1 && one.fetched == 4
+                assert standing("lyrics.txt") == 1
+            }
+        }
+    }
+}
+
+test "a file that cannot be synced keeps its deleted song whole" {
+    provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let site = ready()?
+            provide { drive.Drive.Live(site) } {
+                drive.Drive.connect()?
+                let a = filled("/a")?
+                let _ = sync(a)?
+                let b = library.Library.create("/b")?
+                let _ = sync(b)?
+                write("/b/$SONG/my\tnote.txt", "x")?
+                let _ = a.delete_song(a.songs(a.artists()?.entries[0])?.entries[0])?
+                let _ = sync(a)?
+                let _ = sync(b)?
+                let _ = sync(b)?
+                assert b.songs(b.artists()?.entries[0])?.problems.is_empty()
+            }
+        }
+    }
+}

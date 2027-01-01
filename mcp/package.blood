@@ -1,0 +1,14 @@
+Package {
+    name: "bloodlabel_mcp"
+    // `.Stdio` talks to the assistant, `.Env` finds the home folder. The others are for `flstudio`.
+    // No `.Net`: the server opens no network connection and no port.
+    caps: [.Clock, .Env, .Fs, .Process, .Random, .Stdio]
+    deps: [
+        Dep { name: "flstudio", allow_ffi: true, caps: [.Clock, .Fs, .Process, .Random] }
+        Dep { name: "score", caps: [] }
+        // Blood's own MCP server core and its transport over standard input and output.
+        Dep { name: "mcp", source: .Blood, caps: [] }
+        Dep { name: "mcp.stdio", source: .Blood, caps: [.Stdio] }
+    ]
+    test_deps: [Dep { name: "flstudio_fake", allow_ffi: true, caps: [.Clock, .Fs, .Process, .Random] }]
+}

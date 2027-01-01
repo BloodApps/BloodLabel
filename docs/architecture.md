@@ -18,6 +18,7 @@ The caps of planned packages are a first proposal. The task that creates a packa
 | `drive` | exists, not yet used by `app` | #136 | Signs in at Google, connects and disconnects Google Drive, and works with folders and files there, see [drive.md](drive.md) | `[.Clock, .Fs, .Net, .Process, .Random]`: `.Fs` only for the client file and the files that go up and down, the rest passed on from `web`; tests also `[.Env, .Scheduler]` |
 | `drive_fake` | exists | #136 | A fake Google on this computer for tests | `[.Clock, .Net, .Process, .Random, .Scheduler]`, `.Process` only because it depends on `web` |
 | `drive_try` | exists | #136 | A command to try `drive`: a tour against the fake server, or the real Google | `[.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]` |
+| `sync` | exists, not yet used by `app` | #138 | Keeps the library and the folder in Drive the same, see [sync.md](sync.md) | `[.Clock, .Fs, .Net, .Process, .Random]`: `.Fs` for the library, the rest only passed on to `drive`; tests also `[.Env, .Scheduler]` |
 | `secrets` | exists | #3 | Keeps tokens and keys in the system keyring, in memory without one | `[]`, reaches the keyring through C; tests also `[.Env]` |
 | `scene` | exists | #4 | Draws 3D scenes in the window, see [scene.md](scene.md); `scene/example` (`[.Env, .Stdio]`) shows it | `[]`, reaches the graphics device and X11 through C |
 | `library` | exists | #5 | Stores artists, songs and versions in the user's data folder, see [library.md](library.md) | `[.Clock, .Fs, .Random]`: `.Random` for the ids of songs and of own files; tests also `[.Env]` |
@@ -26,6 +27,7 @@ The caps of planned packages are a first proposal. The task that creates a packa
 | `flstudio_fake` | exists | #87 | A fake FL Studio and Wine for tests | `[.Clock, .Fs, .Process, .Random]`, `.Process` and `.Random` only because it depends on `flstudio` |
 | `flstudio_try` | exists | #87 | A command to try `flstudio`: a tour against the fake, or the real FL Studio | `[.Clock, .Env, .Fs, .Process, .Random, .Stdio]` |
 | `score` | exists, not yet used by `app` | #89 | The format of a song as notes, and its checks, see [score.md](score.md) | `[]` |
+| `bloodlabel_mcp` (folder `mcp/`) | exists | #94 | The MCP server: lets an AI assistant make a song in FL Studio, see [mcp.md](mcp.md) | `[.Clock, .Env, .Fs, .Process, .Random, .Stdio]`, no `.Net`; all but `.Env` and `.Stdio` only for `flstudio` |
 | `visuals` | exists, not yet used by `app` | #220 | One way to ask providers for images and videos, and the orders that are saved before they are sent | `[.Random]` |
 | `visuals_fake` | exists | #220 | Providers that cost nothing, for tests | `[.Fs, .Random]`: `.Fs` to write the fetched files, `.Random` only because it depends on `visuals` |
 | `visuals_suno` | exists, not yet used by `app` | #229 | Suno as a provider of `visuals`, not tried with a paid order | `[.Clock, .Fs, .Net, .Process, .Random]`, all only because it depends on `suno`; tests also `[.Env, .Scheduler]` |

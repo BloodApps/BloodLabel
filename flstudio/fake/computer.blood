@@ -25,6 +25,14 @@ pub layer Fake.Computer: flstudio.Machine needs { Fake, std.sys.Fs } {
         let token: Option<str> = .None
         for word in words { if word.starts_with("BLOODLABEL_FL=") { token = .Some(word[14..word.len()].clone()) } }
         let .Some(at) = words.find_index({ w => w.ends_with("/FL64.exe") }) else { return () }
+        // `FL64.exe /R /Ewav project`: renders beside the project.
+        if at + 3 < words.len() && words[at + 1] == "/R" {
+            let project = unix(prefix_of(words), words[at + 3])
+            if Fake.render(token) && std.sys.Fs.exists(project)? {
+                std.sys.Fs.write("${project[0..project.len() - 4]}.wav", sound())?
+            }
+            return ()
+        }
         let file: Option<str> = .None
         // A file that is not there opens nothing.
         if at + 1 < words.len() && std.sys.Fs.exists(unix(prefix_of(words), words[at + 1]))? { file = .Some(words[at + 1].clone()) }
@@ -40,6 +48,25 @@ pub layer Fake.Computer: flstudio.Machine needs { Fake, std.sys.Fs } {
         Fake.after_wine(command)
         move ran
     }
+}
+
+/// A WAV file with half a second of a square wave, mono, 16 bit, 1000 frames per second.
+priv fn sound() -> Vec<u8> {
+    let data: u32 = 1000
+    let bytes: Vec<u8> = []
+    bytes.append_cloned(b"RIFF".to_vec())
+    put_le(mut bytes, 36 + data, 4)
+    bytes.append_cloned(b"WAVEfmt ".to_vec())
+    for (value, size) in [(16u32, 4u32), (1, 2), (1, 2), (1000, 4), (2000, 4), (2, 2), (16, 2)] { put_le(mut bytes, value, size) }
+    bytes.append_cloned(b"data".to_vec())
+    put_le(mut bytes, data, 4)
+    for i in 0..500u32 { put_le(mut bytes, if i % 2 == 0 { 8000 } else { 57536 }, 2) }
+    bytes
+}
+
+/// `size` bytes of `value`, the lowest first.
+priv fn put_le(mut bytes: Vec<u8>, value: u32, size: u32) {
+    for i in 0..size { bytes.push(((value >> (8 * i)) & 0xff).to_u8()) }
 }
 
 /// The fake FL Studio adds this to a project file when it saves.

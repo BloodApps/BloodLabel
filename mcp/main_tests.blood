@@ -1,0 +1,19 @@
+namespace bloodlabel_mcp
+
+test "the words on the command line" {
+    assert asked([]) == .Some(Asked { what: "serve", read_only: false, chosen: "" })
+    assert asked(["--read-only", "--fl", "/p"]) == .Some(Asked { what: "serve", read_only: true, chosen: "/p" })
+    assert asked(["setup", "--fl", "/p"]) == .Some(Asked { what: "setup", read_only: false, chosen: "/p" })
+    assert asked(["remove"]) == .Some(Asked { what: "remove", read_only: false, chosen: "" })
+    let wrong: Vec<Vec<str>> = [["--fl"], ["--port", "80"], ["serve"], ["setup", "--read-only"], ["--read-only", "setup"]]
+    for words in wrong {
+        assert asked(words) == .None
+    }
+}
+
+test "the data folder comes from the usual variables" {
+    assert data_folder("", "/home/a") == .Some("/home/a/.local/share/bloodlabel")
+    assert data_folder("/data", "/home/a") == .Some("/data/bloodlabel")
+    assert data_folder("relative", "/home/a") == .Some("/home/a/.local/share/bloodlabel")
+    assert data_folder("", "") == .None
+}

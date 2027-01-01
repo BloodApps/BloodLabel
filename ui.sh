@@ -9,7 +9,7 @@ cd "$(dirname "$0")"
 commit=c28f09053cb2fdabfd3bd6ee6aa8222ad3614309
 # The commit of BloodTheme that `theme` and `controls` come from. Git checks what it downloads
 # against the id.
-theme_commit=61594b24c86b1ce86b3da10347e269753a9e3c8f
+theme_commit=32b57290d88aaa6d429456ee3244111aee67791f
 wgpu=29.0.1.1
 wgpu_sha256=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
 
@@ -68,8 +68,9 @@ END
   mv build/theme-src/theme build/theme-src/controls build/deps/
   mv build/theme-src/LICENSE build/deps/theme/
   rm -rf build/theme-src
-  # `controls` asks for the `ui` of Blood itself. Here it gets the one beside it, with our patch.
-  sed 's/, source: \.Blood, allow_ffi: true, allow_callbacks: \[[^]]*\]/, allow_ffi: true/' build/deps/controls/package.blood > build/controls.package
+  # `controls` asks for `ui` and `motion` of Blood itself. Here they are the ones beside it, `ui`
+  # with our patch.
+  sed -e 's/, source: \.Blood, allow_ffi: true, allow_callbacks: \[[^]]*\]/, allow_ffi: true/' -e 's/, source: \.Blood }/ }/' build/deps/controls/package.blood > build/controls.package
   mv build/controls.package build/deps/controls/package.blood
   echo "$want" > build/deps/.installed
 fi

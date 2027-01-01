@@ -1,0 +1,35 @@
+namespace flstudio
+
+// Rendering with the fake FL Studio, and measuring the sound file.
+
+/// Left and right alternating: `seconds` of a square wave of this height, at 1000 frames per second.
+priv fn square(height: f32, seconds: u64) -> Vec<f32> {
+    let samples: Vec<f32> = []
+    for i in 0..seconds * 1000 {
+        let value = if i % 2 == 0 { height } else { -height }
+        samples.push(value)
+        samples.push(value)
+    }
+    samples
+}
+
+test "the length and loudness of a sound are measured" {
+    let loud = measure(1000, square(0.5, 2))
+    assert loud.seconds == 2.0
+    // Half of full scale is 6 dB below it, and a square wave is as loud as its peak.
+    assert loud.peak_db > -6.03 && loud.peak_db < -6.01
+    assert loud.rms_db > -6.03 && loud.rms_db < -6.01
+    assert loud.clipped == 0
+    assert !loud.is_silent()
+}
+
+test "samples at full scale count as clipped" {
+    assert measure(1000, square(1.0, 1)).clipped == 2000
+}
+
+test "silence and an empty file are silent" {
+    for samples in [square(0.0, 1), Vec.new()] {
+        let loud = measure(1000, samples)
+        assert loud.is_silent() && loud.peak_db == -120.0 && loud.rms_db == -120.0 && loud.clipped == 0
+    }
+}
