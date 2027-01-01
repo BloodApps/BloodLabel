@@ -170,7 +170,7 @@ priv fn export(keys: Vec<Key>) -> str {
             // Long binary data has a line break after a comma.
             let parts: Vec<str> = if value.1.starts_with("hex") { value.1.split(",") } else { Vec.filled<str>(1, value.1.clone()) }
             for i in 0..parts.len() {
-                line.push(if i + 1 < parts.len() { "${parts[i]}," } else { parts[i] })
+                line.push(if i + 1 < parts.len() { "${parts[i]}," } else { parts[i].clone() })
                 if line.len() > 76 && i + 1 < parts.len() {
                     out.push("$line\\\r\n")
                     line = "  "
