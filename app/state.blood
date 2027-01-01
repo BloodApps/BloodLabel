@@ -1517,5 +1517,7 @@ priv fn App.take_row(mut s: App, folder: str, action: controls.RowAction) {
         }
         // The ring of a download that runs: there is nothing to do.
         .Wait => (),
+        // Only rows with versions send these, and no row shows versions yet.
+        .Fold | .Keep => (),
     }
 }
