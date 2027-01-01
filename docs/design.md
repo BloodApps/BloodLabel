@@ -88,12 +88,13 @@ All looks come from BloodTheme's package `theme`, at the commit that `ui.sh` nam
 | Dialog, menu and message open | fade in and rise `open_distance` | `open_ms` |
 | They close | fade out only, faster than they came | `switch_ms` |
 | Messages and cards make room | slide to the new place | `move_ms` |
-| Page change, focus ring, typing, scrolling to focus | at once | 0 |
+| Another page, another theme, light or dark | the new page fades in, all colours fade | `switch_ms` |
+| Focus ring, typing, scrolling to focus | at once | 0 |
 
 - A reversed movement starts from where the part is now. Input is never blocked by a movement.
 - `ui` moves styles with springs and cannot take the curve. Use `motion.curve_window` with `.Bezier` and the frame time. Where only a spring fits, use `motion.Spring { duration: ms / 1000, bounce: 0 }`.
 
-**Less motion** (a setting, off at first; `ui` cannot read the setting of the system): `ui.MotionPref.Reduced`, `open_distance` 0, `press_scale` 100, `move_ms` 0. Only colours and fades stay. The progress of the player stands still and still shows the position, the glass stands still, and 3D scenes stand still (`docs/scene.md`).
+**Less motion** (a setting, off at first; `ui` cannot read the setting of the system): `ui.MotionPref.Reduced`, `open_distance` 0, `press_scale` 100, `move_ms` 0. Only colours and fades stay, and another page or theme is there at once. The progress of the player stands still and still shows the position, the glass stands still, and 3D scenes stand still (`docs/scene.md`).
 
 ## Layout
 

@@ -40,6 +40,8 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App) {
         match action {
             .Play | .Pause => .Press { spot: .Play },
             .Seek { ms } => .Seek { ms },
+            // The bar sends these only with `title_opens` and `subtitle_opens`.
+            .Title | .Subtitle => .Press { spot: .Nothing },
         }
     }
     let scope = v.scope_id()

@@ -518,7 +518,7 @@ pub fn songs_page(mut v: ui.View<Msg>, s: App, wide: f32) {
     let pad = s.page_pad()
     let inner = std.f32.max(std.f32.min(wide - pad * 2.0, CARDS_WIDE), 1.0)
     let gap = s.look.d.space.l.to_f32()
-    v.col("songs page", ui.Box { h: .Fill, pad: ui.Insets { left: pad, top: pad, right: pad, bottom: 0.0 }, gap }) { mut v =>
+    v.col("songs page", ui.Box { h: .Fill, pad: ui.Insets { left: pad, top: pad, right: pad, bottom: 0.0 }, gap, style: v.style(s.page_comes()) }) { mut v =>
         if !songs_top(mut v, s, inner) { return }
         // The names of the columns stay above the rows.
         v.col("table", ui.Box { h: .Fill }) { mut v =>

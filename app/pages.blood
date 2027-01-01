@@ -10,7 +10,7 @@ pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
     let pad = s.page_pad()
     let inner = std.f32.max(wide - pad * 2.0, 1.0)
     let key = match s.page { .Roster => "roster", .Songs => "songs", .Settings => "settings", .Trash => "trash", .Band { folder } => "band $folder", .Release { band, release } => "release $band $release" }
-    v.scroll(key, ui.Box { h: .Fill }) { mut v =>
+    v.scroll(key, ui.Box { h: .Fill, style: v.style(s.page_comes()) }) { mut v =>
         mark(mut v, v.scope_id(), .PageScroll, "")
         v.col("page", ui.Box { pad: ui.Insets.all(pad), gap: l.d.space.l.to_f32() }) { mut v =>
             mark(mut v, v.scope_id(), .PageColumn, "")
