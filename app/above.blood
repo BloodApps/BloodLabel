@@ -3,10 +3,12 @@ namespace app
 
 /// Draws the open dialog over the darkened window.
 pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
+    // This one comes from BloodTheme, with its own frame.
+    if which == .DriveSignIn { drive_sign_in(mut v, s); return }
     let l = s.look
     let come = s.movement.at(.Dialog, .Open, 1.0)
     let rise = if s.less_motion { 0.0 } else { l.d.motion.open_distance.to_f32() * (1.0 - come) }
-    let wide = std.f32.min(match which { .NewBand | .Member | .Theme | .Writer | .FolderPath | .AddSongs | .FilePath | .SunoLink | .Licences => DIALOG_WIDE, .Discard | .FolderAsk | .FolderCreate | .Credit | .DropBand | .Purge | .EmptyTrash | .LeaveRelease => QUESTION_WIDE }, s.size.w - DIALOG_ROOM * 2.0)
+    let wide = std.f32.min(match which { .NewBand | .Member | .Theme | .Writer | .FolderPath | .AddSongs | .FilePath | .SunoLink | .Licences => DIALOG_WIDE, .Discard | .FolderAsk | .FolderCreate | .Credit | .DropBand | .Purge | .EmptyTrash | .LeaveRelease | .DriveSignIn => QUESTION_WIDE }, s.size.w - DIALOG_ROOM * 2.0)
     let shadow = l.shadows.window
     let pad = l.d.space.l.to_f32()
     // The forms for a new band and for a member fill a phone.
@@ -42,6 +44,7 @@ pub fn dialog(mut v: ui.View<Msg>, s: App, which: Dialog) {
                     .Purge | .EmptyTrash => { v.describe_label(s.purge_words().0); purge_dialog(mut v, s, wide - pad * 2.0, pad) }
                     .Licences => { v.describe_label(s.say(.Licences)); licences_dialog(mut v, s, wide - pad * 2.0, pad) }
                     .LeaveRelease => { v.describe_label(s.say(.LeaveReleaseTitle)); leave_release_dialog(mut v, s, wide - pad * 2.0, pad) }
+                    .DriveSignIn => (),
                 }
             }
         }

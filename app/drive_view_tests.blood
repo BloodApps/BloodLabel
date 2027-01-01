@@ -1,0 +1,152 @@
+/// What the app shows of Google Drive, and what its buttons ask for. Nothing here talks to anyone.
+namespace app
+
+priv fn drive_label() -> App {
+    let s = App.new(.English, "/l", "", false, 0)
+    s.answer(.Bands { bands: [], unreadable: 0, songs: 0 })
+    s.jobs = []
+    s.show(.Settings)
+    s
+}
+
+priv fn drive_press(mut s: App, spot: Spot) { let _ = on(mut s, .Press { spot }, ui.Cmds.new<Msg>()) }
+
+priv fn drive_choose(mut s: App, action: controls.SignInAction) { let _ = on(mut s, .DriveSignIn { action }, ui.Cmds.new<Msg>()) }
+
+priv fn drive_signed(connection: drive.Connection) -> DriveAccess { .SignedIn { who: "ada@example.org", drive: connection, kept: .Keyring } }
+
+priv fn drive_nobody() -> DriveAccess { .SignedOut { locked: false } }
+
+priv fn drive_seen(move access: DriveAccess) -> DriveAnswer { .State { access, step: .None } }
+
+priv fn drive_trying(move step: drive.Step) -> DriveAnswer { .State { access: drive_nobody(), step: .Some(step) } }
+
+priv fn drive_tell(mut s: App, move answer: DriveAnswer) { s.answer(.Drive { answer }) }
+
+priv fn drive_report(fetched: u64, move left: Vec<sync.Left>) -> sync.Report {
+    sync.Report { sent: 0, fetched, binned: 0, removed: 0, left }
+}
+
+test "Connect opens the dialog and asks for the sign-in" {
+    let s = drive_label()
+    drive_tell(mut s, drive_seen(move drive_nobody()))
+    drive_press(mut s, .Drive)
+    assert s.dialog == .Some(.DriveSignIn)
+    assert s.drive.step == .Some(.Waiting { address: "", copied: false })
+    assert s.drive_jobs == [.Connect { folder: "/l" }]
+}
+
+test "the dialog shows the address only when no browser opened, and can copy it" {
+    let s = drive_label()
+    drive_tell(mut s, drive_seen(move drive_nobody()))
+    drive_press(mut s, .Drive)
+    drive_tell(mut s, drive_trying(.InBrowser { url: "https://accounts.example/x", opened: true }))
+    assert s.drive.step == .Some(.Waiting { address: "", copied: false })
+    drive_tell(mut s, drive_trying(.InBrowser { url: "https://accounts.example/x", opened: false }))
+    assert s.drive.step == .Some(.Waiting { address: "https://accounts.example/x", copied: false })
+    drive_choose(mut s, .CopyAddress)
+    assert s.drive.step == .Some(.Waiting { address: "https://accounts.example/x", copied: true })
+    assert s.clip is .Some(.Copy { text: _ })
+    drive_tell(mut s, drive_trying(.Finishing))
+    assert s.drive.step == .Some(.Finishing)
+}
+
+test "a sign-in that worked says so, and Continue closes the dialog" {
+    let s = drive_label()
+    drive_tell(mut s, drive_seen(move drive_nobody()))
+    drive_press(mut s, .Drive)
+    drive_tell(mut s, .SignInEnded { access: drive_signed(.On), problem: .None })
+    assert s.drive.step == .Some(.Worked)
+    drive_choose(mut s, .Close)
+    assert s.dialog is .None && s.drive.step is .None
+}
+
+test "a sign-in that failed says why, and Try again starts over" {
+    let s = drive_label()
+    drive_tell(mut s, drive_seen(move drive_nobody()))
+    drive_press(mut s, .Drive)
+    drive_tell(mut s, .SignInEnded { access: drive_nobody(), problem: .Some(.Offline) })
+    assert s.drive.step == .Some(.Failed { problem: "Google cannot be reached. Check your internet connection." })
+    s.drive_jobs = []
+    drive_choose(mut s, .Retry)
+    assert s.drive.step == .Some(.Waiting { address: "", copied: false }) && s.drive_jobs == [.Connect { folder: "/l" }]
+}
+
+test "Cancel closes the dialog and stops the sign-in" {
+    let s = drive_label()
+    drive_tell(mut s, drive_seen(move drive_nobody()))
+    drive_press(mut s, .Drive)
+    s.drive_jobs = []
+    drive_choose(mut s, .Cancel)
+    assert s.dialog is .None && s.drive.step is .None && s.drive_jobs == [.Cancel]
+    // What still arrives opens nothing.
+    drive_tell(mut s, .SignInEnded { access: drive_nobody(), problem: .None })
+    assert s.dialog is .None && s.drive.step is .None
+}
+
+test "Escape cancels the sign-in too" {
+    let s = drive_label()
+    drive_tell(mut s, drive_seen(move drive_nobody()))
+    drive_press(mut s, .Drive)
+    s.drive_jobs = []
+    let _ = on(mut s, .Escape, ui.Cmds.new<Msg>())
+    assert s.dialog is .None && s.drive_jobs == [.Cancel]
+}
+
+test "connected, the buttons sync and disconnect" {
+    let s = drive_label()
+    drive_tell(mut s, drive_seen(move drive_signed(.On)))
+    drive_press(mut s, .Drive)
+    assert s.dialog is .None && s.drive_jobs == [.Sync { folder: "/l" }]
+    // While one runs, no second one is asked for.
+    s.drive_jobs = []
+    drive_tell(mut s, .Syncing { done: 1, total: 3 })
+    drive_press(mut s, .Drive)
+    assert s.drive_jobs.is_empty() && s.drive_line() == "Syncing: 1 of 3."
+    drive_press(mut s, .DriveLeave)
+    assert s.drive_jobs == [.Disconnect]
+}
+
+test "signed in without Drive, the buttons connect and sign out" {
+    let s = drive_label()
+    drive_tell(mut s, drive_seen(move drive_signed(.Off)))
+    assert s.drive_line() == "Signed in as ada@example.org, but Drive is not connected."
+    drive_press(mut s, .DriveLeave)
+    assert s.drive_jobs == [.SignOut]
+}
+
+test "a sync says when it ran, and what came from Drive is read again" {
+    let s = drive_label()
+    drive_tell(mut s, drive_seen(move drive_signed(.On)))
+    drive_tell(mut s, .Synced { report: drive_report(0, []), at: "17:40" })
+    assert s.drive_line() == "Connected as ada@example.org. Up to date at 17:40." && s.jobs.is_empty()
+    drive_tell(mut s, .Synced { report: drive_report(2, [sync.Left { path: "Ada/artist.json", why: .Disk }]), at: "17:41" })
+    assert s.drive_line() == "Connected as ada@example.org. Synced at 17:41, 1 file left out: Ada/artist.json"
+    assert s.jobs == [.Read { folder: "/l" }]
+}
+
+test "a sync that failed says what to do" {
+    let s = drive_label()
+    drive_tell(mut s, drive_seen(move drive_signed(.On)))
+    drive_tell(mut s, .Syncing { done: 0, total: 0 })
+    assert s.drive_line() == "Comparing with Drive."
+    drive_tell(mut s, .NotSynced { why: .Google { why: .SeveralAppFolders } })
+    assert s.drive.running is .None
+    assert s.drive_line() == "There is more than one BloodLabel folder in your Drive. Move all but one of them to the bin."
+}
+
+test "signing out forgets what was shown" {
+    let s = drive_label()
+    drive_tell(mut s, drive_seen(move drive_signed(.On)))
+    drive_tell(mut s, .Syncing { done: 1, total: 3 })
+    drive_tell(mut s, .Parted { access: drive_nobody(), stuck: false })
+    assert s.drive.running is .None && s.drive.last is .None
+    assert s.drive_line() == "Not connected. Connect to keep your label in Google Drive, too."
+}
+
+test "with Drive connected, Settings does not say that everything stays here" {
+    let s = drive_label()
+    assert s.settings_line() == .SettingsLine
+    drive_tell(mut s, drive_seen(move drive_signed(.On)))
+    assert s.settings_line() == .SettingsLineDrive
+}

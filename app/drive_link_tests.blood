@@ -1,0 +1,196 @@
+/// Google sign-in and the Drive sync on their own task, against the fake Google. The real one is
+/// never asked. Everything in it is invented.
+namespace app
+
+priv const LYRICS: str = "Mira Muster/songs/Paper Boats/lyrics.txt"
+
+/// A label with one artist and one song with lyrics: three files.
+priv fn label_with_a_song(root: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let _ = library.Library.create(root)?
+    std.sys.Fs.make_dir_all("$root/Mira Muster/songs/Paper Boats")?
+    std.sys.write_text("$root/Mira Muster/artist.json", "{\"format\":1,\"name\":\"Mira Muster\"}")?
+    std.sys.write_text("$root/Mira Muster/songs/Paper Boats/song.json", "{\"format\":1,\"title\":\"Paper Boats\"}")?
+    std.sys.write_text("$root/$LYRICS", "first words")?
+}
+
+/// The next answer that says how something ended: no state and no progress.
+priv fn ending(answers: std.sync.Channel<Answer>) -> Option<DriveAnswer> {
+    loop {
+        let .Ok(a) = try answers.recv() else { return .None }
+        if a is .Drive { answer } {
+            if !(answer is .State { access: _, step: _ } || answer is .Syncing { done: _, total: _ }) { return .Some(answer) }
+        }
+    }
+}
+
+test "connecting brings the label to Drive" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("app-drive")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let client = dir.join("google-client.json")?
+            std.sys.write_text(client, drive_fake.client_file())?
+            let label = dir.join("label")?
+            label_with_a_song(label)?
+            provide { drive.Drive.Live(drive.Site.local(drive_fake.Fake.port(), [client])) } {
+                let jobs: std.sync.Channel<DriveJob> = std.sync.Channel.unbounded()
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                defer std.sync.Channel.release(move answers)
+                scope {
+                    let worker = fork { drive_work(jobs, answers) }
+                    let _ = jobs.try_send(.Connect { folder: label.clone() })
+                    let signed = ending(answers)
+                    assert signed is .Some(.SignInEnded { access: _, problem: .None })
+                    if signed is .Some(.SignInEnded { access, problem: _ }) { assert access is .SignedIn { who: _, drive: .On, kept: _ } }
+                    let done = ending(answers)
+                    assert done is .Some(.Synced { report: _, at: _ })
+                    if done is .Some(.Synced { report, at: _ }) { assert report.sent == 3 && report.left.is_empty() }
+                    // Nothing is left to do.
+                    let _ = jobs.try_send(.Sync { folder: label.clone() })
+                    let again = ending(answers)
+                    assert again is .Some(.Synced { report: _, at: _ })
+                    if again is .Some(.Synced { report, at: _ }) { assert report.sent == 0 && report.fetched == 0 }
+                    let _ = jobs.try_send(.Quit)
+                    std.tasks.Task.join_ok(move worker)
+                }
+            }
+        }
+    }
+}
+
+test "a start without a sign-in says so and does not sync" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("app-drive")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let client = dir.join("google-client.json")?
+            std.sys.write_text(client, drive_fake.client_file())?
+            let label = dir.join("label")?
+            label_with_a_song(label)?
+            provide { drive.Drive.Live(drive.Site.local(drive_fake.Fake.port(), [client])) } {
+                let jobs: std.sync.Channel<DriveJob> = std.sync.Channel.unbounded()
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                defer std.sync.Channel.release(move answers)
+                let _ = jobs.try_send(.Start { folder: label.clone() })
+                let _ = jobs.try_send(.Sync { folder: label.clone() })
+                let _ = jobs.try_send(.Quit)
+                drive_work(jobs, answers)
+                while answers.try_recv() is .Ok(a) {
+                    assert a is .Drive { answer: .State { access: _, step: _ } }
+                }
+            }
+        }
+    }
+}
+
+test "Cancel ends a sign-in that waits" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Never) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("app-drive")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let client = dir.join("google-client.json")?
+            std.sys.write_text(client, drive_fake.client_file())?
+            provide { drive.Drive.Live(drive.Site.local(drive_fake.Fake.port(), [client])) } {
+                let jobs: std.sync.Channel<DriveJob> = std.sync.Channel.unbounded()
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                defer std.sync.Channel.release(move answers)
+                scope {
+                    let worker = fork { drive_work(jobs, answers) }
+                    let _ = jobs.try_send(.Connect { folder: "/nowhere" })
+                    // Wait until the sign-in waits for the browser.
+                    loop {
+                        let .Ok(a) = try answers.recv() else { break }
+                        if a is .Drive { answer: .State { access: _, step } } {
+                            if step is .Some(.InBrowser { url: _, opened: _ }) { break }
+                        }
+                    }
+                    let _ = jobs.try_send(.Cancel)
+                    let ended = ending(answers)
+                    assert ended is .Some(.SignInEnded { access: _, problem: .None })
+                    if ended is .Some(.SignInEnded { access, problem: _ }) { assert access is .SignedOut { locked: _ } }
+                    let _ = jobs.try_send(.Quit)
+                    std.tasks.Task.join_ok(move worker)
+                }
+            }
+        }
+    }
+}
+
+test "closing the app ends a sync that runs" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("app-drive")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let client = dir.join("google-client.json")?
+            std.sys.write_text(client, drive_fake.client_file())?
+            let label = dir.join("label")?
+            label_with_a_song(label)?
+            provide { drive.Drive.Live(drive.Site.local(drive_fake.Fake.port(), [client])) } {
+                drive.Drive.connect()?
+                drive_fake.Fake.fault("list", .Slow { ms: 20000 })
+                let jobs: std.sync.Channel<DriveJob> = std.sync.Channel.unbounded()
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                defer std.sync.Channel.release(move answers)
+                let began = std.sys.Clock.now()
+                scope {
+                    let worker = fork { drive_work(jobs, answers) }
+                    let _ = jobs.try_send(.Sync { folder: label.clone() })
+                    // Until Google has the request that it will answer late.
+                    while drive_fake.Fake.seen().len() < 3 { blink() }
+                    let _ = jobs.try_send(.Quit)
+                    std.tasks.Task.join_ok(move worker)
+                }
+                // The request would answer after its own time limit: closing does not wait for that.
+                assert std.sys.Clock.now() - began < 2500000000
+            }
+        }
+    }
+}
+
+test "signing out forgets the account, also while a sync runs" {
+    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), drive_fake.Fake.Live, drive_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { drive_fake.serve() }
+            defer drive_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("app-drive")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let client = dir.join("google-client.json")?
+            std.sys.write_text(client, drive_fake.client_file())?
+            let label = dir.join("label")?
+            label_with_a_song(label)?
+            provide { drive.Drive.Live(drive.Site.local(drive_fake.Fake.port(), [client])) } {
+                drive.Drive.connect()?
+                drive_fake.Fake.fault("list", .Slow { ms: 20000 })
+                let jobs: std.sync.Channel<DriveJob> = std.sync.Channel.unbounded()
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                defer std.sync.Channel.release(move answers)
+                scope {
+                    let worker = fork { drive_work(jobs, answers) }
+                    let _ = jobs.try_send(.Sync { folder: label.clone() })
+                    // Until Google has the request that it will answer late.
+                    while drive_fake.Fake.seen().len() < 3 { blink() }
+                    let _ = jobs.try_send(.SignOut)
+                    // The sync that was cut short is no failure to tell.
+                    let parted = ending(answers)
+                    assert parted is .Some(.Parted { access: _, stuck: false })
+                    if parted is .Some(.Parted { access, stuck: _ }) { assert access == .SignedOut { locked: false } }
+                    let _ = jobs.try_send(.Quit)
+                    std.tasks.Task.join_ok(move worker)
+                }
+            }
+        }
+    }
+}

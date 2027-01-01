@@ -1,0 +1,212 @@
+/// Google sign-in and the sync of the label with Drive, on a task of its own.
+///
+/// A sign-in waits for the browser and a sync waits for the network, so the window never calls
+/// either itself: it puts a `DriveJob` into a queue, `drive_work` does it, and `Answer.Drive`
+/// comes back. While something waits, the task still takes jobs: `Cancel` ends a sign-in, and
+/// closing the app, leaving the account or opening another label ends a sync. See docs/sync.md.
+namespace app
+
+/// Something to do with Google Drive.
+@derive(Eq, Show)
+pub enum DriveJob {
+    /// Say whether somebody is signed in, and if Drive is connected, sync the label in `folder`.
+    Start { folder: str },
+    /// Sign in, connect Drive, then sync the label in `folder`.
+    Connect { folder: str },
+    /// Stop a sign-in that waits.
+    Cancel,
+    /// Bring the label in `folder` and Drive to the same state. Without a connection nothing happens.
+    Sync { folder: str },
+    /// End the connection to Drive. The account stays signed in.
+    Disconnect,
+    /// Forget the account on this computer.
+    SignOut,
+    Quit,
+}
+
+/// Who is signed in, as far as the app shows it.
+@derive(Eq, Show)
+pub enum DriveAccess {
+    /// Nothing is read yet.
+    Unread,
+    /// Google cannot be asked without a client file.
+    NotSetUp,
+    /// Nobody is signed in. `locked`: the keyring could not be read, so somebody may be.
+    SignedOut { locked: bool },
+    /// `who` is the address of the account, or its name.
+    SignedIn { who: str, drive: drive.Connection, kept: secrets.Kept },
+}
+
+/// What came out of a `DriveJob`.
+@derive(Eq, Show)
+pub enum DriveAnswer {
+    /// Who is signed in, and how far a sign-in is while one runs.
+    State { access: DriveAccess, step: Option<drive.Step> },
+    /// A sign-in ended. `problem` is `None` when it worked or the user stopped it.
+    SignInEnded { access: DriveAccess, problem: Option<drive.Error> },
+    /// Disconnected or signed out. `stuck` says that the keyring did not remove the sign-in.
+    Parted { access: DriveAccess, stuck: bool },
+    /// A sync moves its files: `done` of `total` are over.
+    Syncing { done: u64, total: u64 },
+    /// A sync ran to its end. `at` is the time of day as `HH:MM`, or "".
+    Synced { report: sync.Report, at: str },
+    /// A sync ended early.
+    NotSynced { why: sync.Error },
+}
+
+// How long the task waits before it looks again while something else runs.
+priv const DRIVE_LOOK_MS: i64 = 20
+
+/// Does jobs until `DriveJob.Quit`.
+pub fn drive_work(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channel<Answer>) needs { drive.Drive, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    // A job that arrived while another one ran.
+    let next: Option<DriveJob> = .None
+    loop {
+        let job = match std.mem.replace(mut next, .None) {
+            .Some(job) => job,
+            .None => { let .Ok(job) = try jobs.recv() else { return }; job },
+        }
+        match move job {
+            .Start { folder } => {
+                drive.Drive.load()
+                say_state(answers)
+                if connected() { next = .Some(.Sync { folder }) }
+            }
+            .Connect { folder } => next = connect_drive(jobs, answers, mut folder),
+            .Sync { folder } => if connected() { next = sync_label(jobs, answers, folder) },
+            .Disconnect => part(answers, false),
+            .SignOut => part(answers, true),
+            .Cancel => (),
+            .Quit => return,
+        }
+    }
+}
+
+priv fn connected() -> bool needs { drive.Drive } {
+    access() is .SignedIn { who: _, drive: .On, kept: _ }
+}
+
+priv fn access() -> DriveAccess needs { drive.Drive } {
+    match drive.Drive.state().access {
+        .Unread => .Unread,
+        .NotSetUp { why: _ } => .NotSetUp,
+        .SignedOut { keyring } => .SignedOut { locked: keyring == .Some(.Locked) },
+        .SignedIn { account, drive, kept } => .SignedIn { who: if account.email.is_empty() { account.name.clone() } else { account.email.clone() }, drive, kept },
+    }
+}
+
+priv fn say_state(answers: std.sync.Channel<Answer>) needs { drive.Drive } {
+    let _ = answers.try_send(.Drive { answer: .State { access: access(), step: .None } })
+}
+
+priv fn part(answers: std.sync.Channel<Answer>, whole: bool) needs { drive.Drive } {
+    // Only this device: ending the access at Google would sign out the user's other devices, too.
+    let parted = if whole { drive.Drive.sign_out(.ThisDevice) } else { drive.Drive.disconnect(.ThisDevice) }
+    let _ = answers.try_send(.Drive { answer: .Parted { access: access(), stuck: parted.keyring is .Some(_) } })
+}
+
+// Waits for the sign-in and passes on how it goes. Answers what is to be done next.
+priv fn connect_drive(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channel<Answer>, mut folder: str) -> Option<DriveJob> needs { drive.Drive, std.sys.Clock, std.tasks.Tasks } {
+    let done = std.sync.Atomic.new(false)
+    let problem: Option<drive.Error> = .None
+    let cancelled = false
+    let next: Option<DriveJob> = .None
+    scope {
+        let waiting = fork {
+            let failed: Option<drive.Error> = .None
+            try { drive.Drive.connect()? } catch { why => failed = .Some(why) }
+            done.store(true, .SeqCst)
+            failed
+        }
+        let shown: Option<drive.Step> = .None
+        while !done.load(.SeqCst) {
+            while jobs.try_recv() is .Ok(job) {
+                match move job {
+                    .Cancel => cancelled = true,
+                    .Quit => { cancelled = true; next = .Some(.Quit) }
+                    // Leaving the account ends the sign-in first.
+                    .Disconnect => { cancelled = true; next = .Some(.Disconnect) }
+                    .SignOut => { cancelled = true; next = .Some(.SignOut) }
+                    // The sync after the sign-in takes the label that is open by then.
+                    .Start { folder: other } | .Sync { folder: other } | .Connect { folder: other } => folder = other,
+                }
+            }
+            // Again and again: a stop before the sign-in has begun would be lost.
+            if next is .Some(.Quit) { drive.Drive.stop() } else if cancelled { drive.Drive.stop_sign_in() }
+            let step: Option<drive.Step> = match drive.Drive.state().attempt {
+                .Some(attempt) => .Some(attempt.step.clone()),
+                .None => .None,
+            }
+            if !cancelled && step != shown {
+                let _ = answers.try_send(.Drive { answer: .State { access: access(), step: step.clone() } })
+                shown = step
+            }
+            std.sys.Clock.sleep(std.time.millis(DRIVE_LOOK_MS))
+        }
+        problem = std.tasks.Task.join_ok(move waiting)
+    }
+    if cancelled || problem == .Some(.Stopped) { problem = .None }
+    let _ = answers.try_send(.Drive { answer: .SignInEnded { access: access(), problem } })
+    if next is .None && connected() { next = .Some(.Sync { folder: folder.clone() }) }
+    next
+}
+
+// Syncs the label and passes on how far it is. Answers what is to be done next.
+priv fn sync_label(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channel<Answer>, folder: str) -> Option<DriveJob> needs { drive.Drive, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+    let lib: Option<library.Library> = try library.Library.open(folder)
+    let .Some(lib) = move lib else {
+        let _ = answers.try_send(.Drive { answer: .NotSynced { why: .Disk { kind: .NotFound } } })
+        return .None
+    }
+    // Comparing the two sides takes a while before the first file moves.
+    let _ = answers.try_send(.Drive { answer: .Syncing { done: 0, total: 0 } })
+    let told: std.sync.Channel<sync.Progress> = std.sync.Channel.unbounded()
+    defer std.sync.Channel.release(move told)
+    let done = std.sync.Atomic.new(false)
+    let halt = std.sync.Atomic.new(false)
+    let next: Option<DriveJob> = .None
+    let again = false
+    let ended: Option<DriveAnswer> = .None
+    scope {
+        let running = fork {
+            let answer = try {
+                let report = sync.run(lib, told, halt)?
+                DriveAnswer.Synced { report, at: time_of_day() }
+            } catch { why => .NotSynced { why } }
+            done.store(true, .SeqCst)
+            answer
+        }
+        while !done.load(.SeqCst) {
+            while jobs.try_recv() is .Ok(job) {
+                match move job {
+                    .Quit => { halt.store(true, .SeqCst); next = .Some(.Quit) }
+                    .Disconnect => { halt.store(true, .SeqCst); next = .Some(.Disconnect) }
+                    .SignOut => { halt.store(true, .SeqCst); next = .Some(.SignOut) }
+                    // Another label ends this run. The same one runs once more afterwards.
+                    .Start { folder: other } | .Sync { folder: other } => {
+                        if other == folder { again = true } else { halt.store(true, .SeqCst); next = .Some(.Sync { folder: other }) }
+                    }
+                    .Connect { folder: _ } | .Cancel => (),
+                }
+            }
+            // Again and again: a request that starts just now would be missed.
+            if halt.load(.SeqCst) { drive.Drive.stop() }
+            forward(told, answers)
+            std.sys.Clock.sleep(std.time.millis(DRIVE_LOOK_MS))
+        }
+        ended = .Some(std.tasks.Task.join_ok(move running))
+    }
+    forward(told, answers)
+    // A run that was ended on purpose is no failure.
+    if !halt.load(.SeqCst) {
+        if ended is .Some(answer) { let _ = answers.try_send(.Drive { answer }) }
+        // Google may have taken the access back.
+        say_state(answers)
+    }
+    if next is .None && again { next = .Some(.Sync { folder: folder.clone() }) }
+    next
+}
+
+priv fn forward(told: std.sync.Channel<sync.Progress>, answers: std.sync.Channel<Answer>) {
+    while told.try_recv() is .Ok(p) { let _ = answers.try_send(.Drive { answer: .Syncing { done: p.done, total: p.total } }) }
+}

@@ -37,6 +37,9 @@ pub enum Spot {
     ChangeFolder,
     Suno,
     CopyAddress,
+    /// The two buttons of Google Drive in Settings: the main one and the one that ends it.
+    Drive,
+    DriveLeave,
     SkipSetup,
     Finish,
     Writer,
@@ -282,7 +285,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
         .SignNew | .RosterSearch | .ClearRosterSearch | .ClearRosterSearchHere | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .SongFold { ix: _ } | .SongKeep { ix: _ } | .SongAdd { ix: _ } | .SongAddLink { ix: _ } | .ClearFiltersHere | .DropBand | .EditBand | .CopyBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
         .ReleaseNew | .ReleaseOpen { ix: _ } | .ReleaseKind { ix: _ } | .ReleaseTitle | .ReleasePlanned | .ReleaseMove { ix: _ } | .ReleaseRemove { ix: _ } | .ReleaseAdd | .ReleaseDelete | .ReleaseCancel | .ReleaseSave => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
-        .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Update | .Licences | .Key | .KeyButton | .Address => .PageScroll,
+        .ChangeFolder | .Suno | .CopyAddress | .Drive | .DriveLeave | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Update | .Licences | .Key | .KeyButton | .Address => .PageScroll,
         .Name | .GenreName | .Swatch { ix: _ } | .ColourName | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story | .LinkField | .LinkTitle | .LinkBand => .DialogScroll,
         _ => .Nothing,
     }
@@ -350,6 +353,10 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         }
         .Some(.Licences) => {
             out.push(Halt { zone: .Above, spot: .Cancel })
+            return out
+        }
+        .Some(.DriveSignIn) => {
+            for spot in s.drive_dialog_stops() { out.push(Halt { zone: .Above, spot }) }
             return out
         }
         .Some(.DropBand) | .Some(.Purge) | .Some(.EmptyTrash) | .Some(.LeaveRelease) => {
@@ -507,6 +514,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         .Settings => {
             out.push(Halt { zone: .Page, spot: .Suno })
             if s.address() is .Some(_) { out.push(Halt { zone: .Page, spot: .CopyAddress }) }
+            for spot in s.drive_stops() { out.push(Halt { zone: .Page, spot }) }
             for spot in [Spot.Writer, Spot.Landr, Spot.ThemeChange, Spot.LessMotion, Spot.LanguageMenu] { out.push(Halt { zone: .Page, spot }) }
             if s.has(.LabelFolder) { out.push(Halt { zone: .Page, spot: .ChangeFolder }) }
             if s.is_phone() { out.push(Halt { zone: .Page, spot: .Trash }) }

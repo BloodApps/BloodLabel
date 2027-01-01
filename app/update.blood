@@ -167,7 +167,7 @@ pub fn update_work(program: str, jobs: std.sync.Channel<UpdateJob>, answers: std
     }
 }
 
-priv fn time_of_day() -> str needs { std.sys.Clock } {
+fn time_of_day() -> str needs { std.sys.Clock } {
     let now: Option<std.time.DateTime> = try std.time.local(std.sys.Clock.wall())
     if now is .Some(t) { std.time.format_civil(t, "%H:%M") } else { "" }
 }

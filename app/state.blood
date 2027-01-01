@@ -63,6 +63,8 @@ pub enum Dialog {
     Licences,
     /// Asks before the changes to a release are thrown away.
     LeaveRelease,
+    /// How the sign-in at Google goes, see `App.drive`.
+    DriveSignIn,
 }
 
 /// Whether the bands were read.
@@ -240,6 +242,8 @@ pub enum Msg {
     Here { part: Seen },
     /// A press or a drag on the window bar.
     Window { action: controls.WindowAction },
+    /// A button of the dialog of the Google sign-in.
+    DriveSignIn { action: controls.SignInAction },
 }
 
 /// A part that is on the screen, with its name in `ui`.
@@ -419,6 +423,9 @@ pub struct App {
     pub linking: Option<Linking> = .None
     /// How often Suno was asked about links, which tells its answers apart.
     pub lookups: u64 = 0
+    /// What is known of Google Drive, and what is to be done there.
+    pub drive: DriveView = DriveView {}
+    pub drive_jobs: Vec<DriveJob> = []
     pub folder_jobs: Vec<FolderJob> = []
 
     pub notes: Vec<Note> = []
@@ -947,6 +954,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
             let _ = s.notify(.Ok, move text)
             if s.closing { s.gone = true }
         }
+        .Drive { answer } => s.take_drive(move answer),
         .Suno { state } => {
             if state is .SignedOut { keyring: .Some(.Locked) } { let _ = s.notify(.Warn, s.say(.KeyringLocked)) }
             s.take_suno(move state)
@@ -1020,6 +1028,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
                 s.show(.Roster)
                 s.read()
                 s.go_to(.Roster)
+                s.start_drive()
             } else { let _ = s.notify(.Bad, s.say(.FolderNotMade)) }
             if later is .Some(picked) { s.take_picked(move picked) }
         }
@@ -1032,6 +1041,10 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.folder = move folder
             s.known = true
             s.bands = []
+            // Another label: what was said about the last sync is about the old one.
+            s.drive.last = .None
+            s.drive.running = .None
+            s.start_drive()
             s.tidy_loads()
             s.told_unreadable = 0
             s.told_songs = 0
@@ -1254,6 +1267,7 @@ priv fn App.done(mut s: App) {
         .Some(.DropBand) => s.drop_band(),
         .Some(.Purge) | .Some(.EmptyTrash) => s.purge(),
         .Some(.LeaveRelease) => s.discard_release(),
+        .Some(.DriveSignIn) => s.take_drive_sign_in(if s.drive.step is .Some(.Failed { problem: _ }) { .Retry } else { .Close }),
         .Some(.FilePath) => match typed_folder(s.path.value, s.home) {
             .Some(file) => {
                 s.close_dialog()
@@ -1287,6 +1301,7 @@ priv fn App.cancel(mut s: App) {
         .Some(.DropBand) | .Some(.Licences) => s.close_dialog(),
         .Some(.Purge) | .Some(.EmptyTrash) => { s.doomed = []; s.close_dialog() }
         .Some(.LeaveRelease) => { s.closing = false; s.close_dialog() }
+        .Some(.DriveSignIn) => s.leave_drive_sign_in(),
         _ => (),
     }
 }
@@ -1369,6 +1384,8 @@ priv fn App.act(mut s: App, spot: Spot) {
         .AddBand | .SignNew | .AddCard => { s.focus = spot; s.open_new_band() }
         .ConnectSuno => { s.show(.Settings); s.go_to(.Suno) }
         .Suno => if s.dialog is .None { s.press_suno() },
+        .Drive => if s.dialog is .None { s.press_drive() },
+        .DriveLeave => if s.dialog is .None { s.press_drive_leave() },
         .CopyAddress => if s.address() is .Some(url) { s.clip = .Some(.Copy { text: url }) },
         .ChangeFolder => if s.dialog is .None && !s.picking {
             s.picking = true
@@ -1450,6 +1467,7 @@ priv fn App.act(mut s: App, spot: Spot) {
 pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     match move msg {
         .Window { action } => s.window_action(action),
+        .DriveSignIn { action } => s.take_drive_sign_in(action),
         .Press { spot } => s.act(spot),
         .Step { back } => { s.by_key = true; s.go_to(s.next_stop(back)) }
         .Zones { back } => if s.dialog is .None && !s.menu && !s.tongues && s.song_menu is .None { s.by_key = true; s.go_to(s.next_zone(back)) },

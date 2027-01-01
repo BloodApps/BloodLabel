@@ -249,10 +249,14 @@ priv fn writer_step(mut v: ui.View<Msg>, s: App, wide: f32) {
 /// Draws the page with the settings, `wide` points wide.
 pub fn settings_page(mut v: ui.View<Msg>, s: App, wide: f32) {
     let l = s.look
-    header(mut v, s, wide, "", s.say(.Settings), s.say(.SettingsLine), .None)
+    header(mut v, s, wide, "", s.say(.Settings), s.say(s.settings_line()), .None)
     group(mut v, s, "connections", s.say(.Connections))
     v.col("connections card", ui.Box { w: .Fixed(wide), pad: ui.Insets.all(1.0), style: v.style(card_style(s)) }) { mut v =>
         suno_row(mut v, s, wide - 2.0)
+        if s.has(.Drive) {
+            divider(mut v, "drive line", l.d.line_width.to_f32(), l.p.line)
+            drive_row(mut v, s, wide - 2.0)
+        }
         divider(mut v, "one", l.d.line_width.to_f32(), l.p.line)
         let writer = s.say(WRITERS[writer_ix(s.settings.writer)].0)
         let reach = button_wide(mut v, s, writer)
