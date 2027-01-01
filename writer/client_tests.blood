@@ -147,7 +147,7 @@ priv fn run(job: u64) -> Run needs { Writer } {
 }
 
 test "Claude writes a song piece by piece with the newest Opus, and the key goes only into its header" {
-    provide { std.sys.Host, std.tasks.PoolTasks, web.Curl, secrets.Secrets.Test(.None) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None) } {
         let listener = listen()?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -182,7 +182,7 @@ test "Claude writes a song piece by piece with the newest Opus, and the key goes
 }
 
 test "a named model is used as it is, and a model that can decline gets a fallback" {
-    provide { std.sys.Host, std.tasks.PoolTasks, web.Curl, secrets.Secrets.Test(.None) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None) } {
         let listener = listen()?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -203,7 +203,7 @@ test "a named model is used as it is, and a model that can decline gets a fallba
 }
 
 test "a broken rule is repaired once, and the tokens of both attempts count" {
-    provide { std.sys.Host, std.tasks.PoolTasks, web.Curl, secrets.Secrets.Test(.None) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None) } {
         let listener = listen()?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -240,7 +240,7 @@ test "a broken rule is repaired once, and the tokens of both attempts count" {
 }
 
 test "errors of Claude are told apart and carry no text of the server" {
-    provide { std.sys.Host, std.tasks.PoolTasks, web.Curl, secrets.Secrets.Test(.None) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None) } {
         let listener = listen()?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -276,7 +276,7 @@ test "errors of Claude are told apart and carry no text of the server" {
 }
 
 test "without a key or with a bad one nothing is sent" {
-    provide { std.sys.Host, std.tasks.PoolTasks, web.Curl, secrets.Secrets.Test(.None) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None) } {
         // Nothing listens on port 1, so a request would end in another error.
         provide { Writer.Live(Site.local(1)) } {
             assert !Writer.has_key()?
@@ -296,7 +296,7 @@ test "without a key or with a bad one nothing is sent" {
 }
 
 test "a local model writes without any key, and only downloaded models count" {
-    provide { std.sys.Host, std.tasks.PoolTasks, web.Curl, secrets.Secrets.Test(.None) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None) } {
         let listener = listen()?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -321,7 +321,7 @@ test "a local model writes without any key, and only downloaded models count" {
 }
 
 test "stop ends a job while its answer arrives" {
-    provide { std.sys.Host, std.tasks.PoolTasks, web.Curl, secrets.Secrets.Test(.None) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None) } {
         let listener = listen()?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -350,7 +350,7 @@ test "stop ends a job while its answer arrives" {
 }
 
 test "stop ends a job while the list of models loads, and a finished job sends nothing again" {
-    provide { std.sys.Host, std.tasks.PoolTasks, web.Curl, secrets.Secrets.Test(.None) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None) } {
         let listener = listen()?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?
@@ -382,7 +382,7 @@ test "stop ends a job while the list of models loads, and a finished job sends n
 }
 
 test "a main style is suggested for a genre" {
-    provide { std.sys.Host, std.tasks.PoolTasks, web.Curl, secrets.Secrets.Test(.None) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None) } {
         let listener = listen()?
         defer std.sys.Net.close_quiet(move listener)
         let port = std.sys.Net.local_port(listener)?

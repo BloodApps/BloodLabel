@@ -16,6 +16,8 @@ Package {
         Dep { name: "sound", allow_ffi: true, caps: [] }
         Dep { name: "ui", allow_ffi: true }
         Dep { name: "writer", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }
+        // Reaches Suno, Anthropic and local models with Blood's own TLS.
+        Dep { name: "web.tls", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "ui.doc", caps: [] }
         Dep { name: "ui.tokens", caps: [] }
         Dep { name: "theme" }

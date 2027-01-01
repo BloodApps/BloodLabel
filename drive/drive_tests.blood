@@ -3,7 +3,7 @@ namespace drive
 // Sign-in, renewal and sign-out against `drive_fake`, which answers on 127.0.0.1. Files are only in memory.
 
 /// Everything but the keyring, the browser and `Drive` itself.
-priv bundle Desk = { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.MemFs, std.tasks.PoolTasks, web.Curl, drive_fake.Fake.Live }
+priv bundle Desk = { std.sys.MemFs, std.tasks.PoolTasks, web.tls.Blood, drive_fake.Fake.Live }
 
 priv const CLIENT: str = "/google-client.json"
 

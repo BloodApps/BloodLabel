@@ -3,7 +3,7 @@ namespace sync
 // Whole runs with two libraries, "/a" and "/b", as two devices, and one fake Drive. Files are only
 // in memory. Only invented names.
 
-priv bundle Desk = { std.sys.Net.Live, std.sys.Clock.Live, std.sys.Random.Live, std.sys.MemFs, std.tasks.PoolTasks, web.Curl, drive_fake.Fake.Live }
+priv bundle Desk = { std.sys.MemFs, std.tasks.PoolTasks, web.tls.Blood, drive_fake.Fake.Live }
 
 priv const CLIENT: str = "/google-client.json"
 priv const ARTIST: str = "Mira Muster"

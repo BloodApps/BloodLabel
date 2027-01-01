@@ -273,7 +273,6 @@ pub enum Text {
     SignInTooLong,
     SignInRefused,
     SignInFailed,
-    NoSunoLibrary,
     KeyringLocked,
     KeyringMemory,
     KeyringStuck,
@@ -942,10 +941,6 @@ pub fn Text.both(t: Text) -> (str, str) {
         .SignInTooLong => ("The sign-in took too long. Try again.", "Die Anmeldung hat zu lange gedauert. Versuch es nochmal."),
         .SignInRefused => ("Suno did not sign you in. Try again.", "Suno hat dich nicht angemeldet. Versuch es nochmal."),
         .SignInFailed => ("The sign-in did not work. Try again later.", "Die Anmeldung hat nicht geklappt. Versuch es später nochmal."),
-        .NoSunoLibrary => (
-            "Connecting needs libcurl on this computer. Install it, then try again.",
-            "Zum Verbinden braucht dieser Computer libcurl. Installier es und versuch es nochmal.",
-        ),
         .KeyringLocked => ("Your keyring is locked. Unlock it, then try again.", "Dein Schlüsselbund ist gesperrt. Entsperr ihn und versuch es nochmal."),
         .KeyringMemory => (
             "This computer has no keyring that works. You sign in again after each start.",

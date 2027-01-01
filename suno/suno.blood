@@ -11,8 +11,6 @@ pub enum Error {
     SignInTimedOut,
     /// Another `sign_in` is waiting for the browser.
     AlreadySigningIn,
-    /// libcurl is not installed, or this is not Linux.
-    NoLibrary,
     /// Suno cannot be reached and has not seen the request.
     Offline,
     /// The encryption failed: no trusted certificate, or something in between.

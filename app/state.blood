@@ -974,7 +974,6 @@ pub fn App.answer(mut s: App, move a: Answer) {
                     .Offline => .SunoOffline,
                     .TooLong => .SignInTooLong,
                     .Refused => .SignInRefused,
-                    .NoLibrary => .NoSunoLibrary,
                     .Other => .SignInFailed,
                 }
                 let _ = s.notify(.Bad, s.say(text))

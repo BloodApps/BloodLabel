@@ -155,7 +155,7 @@ priv fn try_order(site: Site, tokens: std.sync.Mutex<Held>, view: std.sync.Mutex
             if ids.is_empty() { .Unclear { why: .BadAnswer } } else { .Made { ids } }
         }
         .Err(e) => match e {
-            .Offline | .Tls | .NoLibrary | .BadAddress | .SignedOut
+            .Offline | .Tls | .BadAddress | .SignedOut
             | .RateLimited { .. } | .DailyLimit | .NoCredits | .NeedsPlan | .NotAllowed | .NotFound | .Refused { .. } => .No { why: e.clone() },
             _ => .Unclear { why: e.clone() },
         },

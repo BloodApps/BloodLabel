@@ -266,7 +266,7 @@ test "linked songs are written to the label, and none twice" {
 }
 
 test "Suno says the id of a short link and the title of a song of the account" {
-    provide { std.sys.Host, std.tasks.PoolTasks, suno.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
         scope {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)

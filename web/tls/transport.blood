@@ -107,12 +107,16 @@ pub layer web.tls.Live: web.Transport needs { tls.Tls, http.HostLookup, std.sys.
     }
 }
 
+/// What `web.tls` adds to a program that reaches the network already, as one that provides
+/// `std.sys.Host` does. It is AWS-LC, built into the program, and the client in Blood.
+pub bundle Client = { tls.awslc.Sys, tls.awslc.Live, http.DnsLookup, web.tls.Live }
+
 /// Everything of `Blood` but the certificates that are trusted, for a program that brings its own
 /// `std.sys.TlsRoots`, as the tests do.
-pub bundle Unrooted = { tls.awslc.Sys, tls.awslc.Live, std.sys.Dns.Live, std.sys.Random.Live, std.sys.Poll.Live, std.sys.Net.Live, std.sys.Clock.Live, http.DnsLookup, web.tls.Live }
+pub bundle Unrooted = { std.sys.Dns.Live, std.sys.Random.Live, std.sys.Poll.Live, std.sys.Net.Live, std.sys.Clock.Live, Client }
 
-/// What a program provides to reach servers with Blood's TLS. It needs `tls.awslc`, which is AWS-LC
-/// built into the program, and trusts the certificates that the system trusts.
+/// What a program provides to reach servers with Blood's TLS when nothing else of the network is
+/// there. It trusts the certificates that the system trusts. With `std.sys.Host`, provide `Client`.
 pub bundle Blood = { Unrooted, std.sys.TlsRoots.Live }
 
 /// Refuses what must not be sent: a header with a line break, and an address that is not HTTPS,
