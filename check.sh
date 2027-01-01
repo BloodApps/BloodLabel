@@ -7,6 +7,8 @@ PATH="$(./setup.sh):$PATH"
 # On Linux ui.sh made a wrapper that knows where wgpu-native is.
 if [ -x build/cc/clang ]; then export BLOOD_CC="$PWD/build/cc/clang"; fi
 
+# The workspace first: the checks of the single files below then reuse its results, which is much faster.
+blood check
 # Blood silently skips files outside the packages in `members`, unless they are named. android/ is
 # outside on purpose: it needs `ui.android`, and android/build.sh checks it.
 for file in $(find . \( -path ./build -o -path ./android \) -prune -o -name '*.blood' ! -name package.blood ! -name workspace.blood -print); do
@@ -35,7 +37,6 @@ fi
 if grep -n 'SET(\|curl_easy_setopt' web/http.c | grep -v 'SET(OPT_[A-Z_]*, \|SET(option, value)\|curl_easy_setopt(r->easy, \(OPT_URL\|option\), \|X(int, curl_easy_setopt, '; then
   echo "web/http.c must name each libcurl option as OPT_..." >&2; exit 1
 fi
-blood check
 # Only our packages: ui is checked by its own project.
 ours=$(sed '/^ *\/\//d' workspace.blood | tr -d '\r\n' | sed 's/.*members: *\[\([^]]*\)\].*/\1/' | tr ',' '\n' | tr -d ' "' | grep -v '^build/deps/' | tr '\n' ' ')
 [ -n "$ours" ] || { echo "Cannot read our packages from workspace.blood" >&2; exit 1; }
