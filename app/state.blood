@@ -833,10 +833,12 @@ priv fn App.sign(mut s: App) {
 fn App.in_use(s: App, band: str) -> bool {
     for b in s.bands {
         if b.folder != band { continue }
-        for t in b.songs { if s.on_deck(t.folder) || s.load_of(t.folder) is .Some(_) { return true } }
+        // A reference of a song plays from its folder, too.
+        for t in b.songs { if s.on_deck(t.folder) || s.load_of(t.folder) is .Some(_) || s.deck.path.starts_with("${t.folder}/references/") { return true } }
     }
     // The files that are being chosen go to the song by its folder.
     if s.adding_version is .Some(song) && song.starts_with("$band/") { return true }
+    if s.adding_reference is .Some(song) && song.starts_with("$band/") { return true }
     // So does "Undo" of a deleted song, which looks for it in the trash of the band's folder.
     for n in s.notes { if n.undo is .Some(undo) && undo.folder.starts_with("$band/") { return true } }
     false
@@ -958,7 +960,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
         }
         .LookedInto { files } => s.take_looked(move files),
         .Deleted { undo } => { s.deleted(undo); s.read_again() }
-        .References { song, items, problem } => s.references_read(song, items.clone(), problem),
+        .References { song, items, problem } => s.references_read(song, items.clone(), problem.clone()),
         .NotDeleted => {
             let _ = s.notify(.Warn, s.say(.NotDeleted))
             // The list shows it again.
@@ -994,7 +996,8 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.picking = false
             // The files for the dialog of the references, which stays while they are chosen.
             if s.adding_reference is .Some(_) && s.dialog == .Some(.References) {
-                if picked is .NoFileDialog { s.close_references() }
+                // The field for a path opens in its place, and what was typed is kept.
+                if picked is .NoFileDialog { s.close_dialog() }
                 s.take_picked(move picked)
             } else if s.dialog is .Some(_) || s.finishing { s.later = .Some(picked) } else { s.take_picked(move picked) }
         }
@@ -1273,8 +1276,10 @@ priv fn App.cancel(mut s: App) {
         .Some(.References) => s.close_references(),
         .Some(.FilePath) => {
             s.adding_version = .None
-            s.adding_reference = .None
+            let asked = std.mem.replace(mut s.adding_reference, .None)
             s.close_dialog()
+            // Back to the references it was asked from.
+            if asked is .Some(_) && s.references is .Some(_) { s.open_form(.References, .ReferenceFile) }
         }
         // The file dialog can still be open behind this one, so what it was asked for stays.
         .Some(.DropBand) => s.close_dialog(),

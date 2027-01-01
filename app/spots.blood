@@ -285,7 +285,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
         .ReleaseNew | .ReleaseOpen { ix: _ } | .ReleaseKind { ix: _ } | .ReleaseTitle | .ReleasePlanned | .ReleaseMove { ix: _ } | .ReleaseRemove { ix: _ } | .ReleaseAdd | .ReleaseDelete | .ReleaseCancel | .ReleaseSave => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Update | .Key | .KeyButton | .Address => .PageScroll,
-        .Name | .GenreName | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story | .LinkField | .LinkTitle | .LinkBand | .ReferenceLink | .ReferenceName | .ReferenceAdd | .ReferenceFile | .ReferenceUse { ix: _ } | .ReferenceRemove { ix: _ } => .DialogScroll,
+        .Name | .GenreName | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story | .LinkField | .LinkTitle | .LinkBand | .ReferenceUse { ix: _ } | .ReferenceRemove { ix: _ } => .DialogScroll,
         _ => .Nothing,
     }
 }

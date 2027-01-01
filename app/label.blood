@@ -330,7 +330,7 @@ priv fn trash_of(label: str) -> Option<Vec<TrashItem>> needs { std.sys.Fs } {
             let removed: Option<Vec<library.TrashedReference>> = try lib.trashed_references(song)
             let .Some(references) = move removed else { return .None }
             for one in references {
-                out.push(TrashItem { item: one.item.clone(), kind: .Reference, name: one.name.clone(), band: artist.value.name.clone(), colour: tint })
+                out.push(TrashItem { item: one.item.clone(), kind: .Reference, name: one.name.clone(), band: artist.value.name.clone(), song: song.value.title.clone(), colour: tint })
             }
             let gone: Option<Vec<library.TrashedVersion>> = try lib.trashed_versions(song)
             let .Some(versions) = move gone else { return .None }

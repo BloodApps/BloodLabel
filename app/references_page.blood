@@ -11,24 +11,13 @@ pub fn references_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
         let line = s.language.fill(.ReferenceLine, "title", s.song_title(form.title))
         let _ = write_lines(mut v, "line", line, l.font(.Text, line), l.p.quiet, wide, 4)
     }
-    for ix in 0..form.items.len() {
-        let one = form.items[ix]
-        v.row("reference ${one.folder}", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0), align: .Center }) { mut v =>
-            let playing = !one.sound.is_empty() && s.deck.path == one.sound && s.deck.state is .Playing
-            let word = s.say(if !one.link.is_empty() { .ReferenceOpen } else if playing { .Pause } else { .Play })
-            let first = button_wide(mut v, s, word)
-            let remove = s.say(.ReferenceRemove)
-            let last = button_wide(mut v, s, remove)
-            let middle = std.f32.max(wide - first - last - l.d.space.s.to_f32() * 2.0, 60.0)
-            named_button(mut v, s, .ReferenceUse { ix }, "use", word, "$word: ${one.name}", first)
-            v.col("words", ui.Box { w: .Fixed(middle) }) { mut v =>
-                let _ = write_lines(mut v, "name", s.song_title(one.name), l.font(.Text, one.name), l.p.text, middle, 1)
-                let what = if !one.link.is_empty() { one.link.clone() }
-                    else if one.sound.is_empty() { s.say(.NoSoundFile) }
-                    else { s.say(.ReferenceFileWord) }
-                let _ = write_lines(mut v, "what", what, l.font(.Small, what), l.p.quiet, middle, 1)
+    if !form.items.is_empty() {
+        // Only the list scrolls, so that the fields and the buttons stay in the window.
+        v.scroll("items", ui.Box { h: .Fixed(s.references_high(form.items.len(), pad)) }) { mut v =>
+            mark(mut v, v.scope_id(), .DialogScroll, "")
+            v.col("in", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(0.0, ROOM) }) { mut v =>
+                for ix in 0..form.items.len() { reference_row(mut v, s, form.items[ix], ix, wide, pad) }
             }
-            named_button(mut v, s, .ReferenceRemove { ix }, "remove", remove, "$remove: ${one.name}", last)
         }
     }
     v.col("link", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
@@ -43,7 +32,7 @@ pub fn references_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     }
     // What is going on, or why nothing was added. A screen reader hears it.
     let state = match form.state {
-        .Failed { problem } => s.say(match problem { .NotHttps => .ReferenceNotHttps, .NotASound => .ReferenceNotASound, .NotDone => .ReferenceNotDone }),
+        .Failed { problem } => s.reference_words(problem),
         .Reading | .Writing => s.say(.ReferenceWorking),
         .Ready => if form.items.is_empty() { s.say(.ReferenceNone) } else { "" },
     }
@@ -57,6 +46,46 @@ pub fn references_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     v.row("buttons", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
         v.spacer("room", .Fill, .Hug)
         button(mut v, s, .Cancel, "cancel", s.say(.ReferenceClose), true)
+    }
+}
+
+// The room that the ring of the first and last button needs inside the part that scrolls.
+priv const ROOM: f32 = 5.0
+
+// How high the list of `count` references is: all of it, as far as the window has room.
+priv fn App.references_high(s: App, count: u64, pad: f32) -> f32 {
+    let l = s.look
+    let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
+    let high = l.d.control_height.to_f32()
+    let text = l.font(.Text, "").line_height
+    let small = l.font(.Small, "").line_height
+    let row = std.f32.max(high, text + small)
+    let full = row * count.to_f32() + u * (count.to_f32() - 1.0) + ROOM * 2.0
+    // Title and line, two fields with their names, the buttons, a line for the state and the gaps.
+    let fields = (l.font(.Label, "").line_height + high) * 2.0 + u * 3.0
+    let around = pad * 2.0 + l.font(.Title, "").line_height + text * 2.0 + fields + high * 2.0 + small * 2.0 + m * 5.0 + 2.0
+    std.f32.max(std.f32.min(full, s.size.h - DIALOG_ROOM * 2.0 - around), row + ROOM * 2.0)
+}
+
+priv fn reference_row(mut v: ui.View<Msg>, s: App, one: ListedReference, ix: u64, wide: f32, pad: f32) {
+    let l = s.look
+    v.row("reference ${one.folder}", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0), align: .Center }) { mut v =>
+        let sounding = s.deck.state is .Playing || s.deck.state is .Waiting
+        let playing = !one.sound.is_empty() && s.deck.path == one.sound && sounding
+        let word = s.say(if !one.link.is_empty() { .ReferenceOpen } else if playing { .Pause } else { .Play })
+        let first = button_wide(mut v, s, word)
+        let remove = s.say(.ReferenceRemove)
+        let last = button_wide(mut v, s, remove)
+        let middle = std.f32.max(wide - first - last - l.d.space.s.to_f32() * 2.0, 60.0)
+        named_button(mut v, s, .ReferenceUse { ix }, "use", word, "$word: ${one.name}", first)
+        v.col("words", ui.Box { w: .Fixed(middle) }) { mut v =>
+            let _ = write_lines(mut v, "name", s.song_title(one.name), l.font(.Text, one.name), l.p.text, middle, 1)
+            let what = if !one.link.is_empty() { one.link.clone() }
+                else if one.sound.is_empty() { s.say(.NoSoundFile) }
+                else { s.say(.ReferenceFileWord) }
+            let _ = write_lines(mut v, "what", what, l.font(.Small, what), l.p.quiet, middle, 1)
+        }
+        named_button(mut v, s, .ReferenceRemove { ix }, "remove", remove, "$remove: ${one.name}", last)
     }
 }
 

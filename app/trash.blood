@@ -17,6 +17,8 @@ pub struct TrashItem {
     pub name: str,
     /// The band of a song. "" for a band.
     pub band: str = "",
+    /// Of a reference: the title of its song. Two songs can each have one of the same name.
+    pub song: str = "",
     pub colour: Option<u32> = .None,
     /// How many songs a band holds.
     pub songs: u64 = 0,
@@ -247,7 +249,7 @@ pub fn App.trash_line(s: App, one: TrashItem) -> str {
         .Band => s.language.count(.TrashBandOne, .TrashBandMany, one.songs),
         .Song => "${one.band} · ${if one.format.is_empty() { s.say(.TrashSong) } else { one.format.clone() }}",
         .Release => "${one.band} · ${s.say(.TrashRelease)}",
-        .Reference => "${one.band} · ${s.say(.ReferenceWord)}",
+        .Reference => "${one.band} · ${s.song_title(one.song)} · ${s.say(.ReferenceWord)}",
         .Version => {
             let parts: Vec<str> = [one.band.clone()]
             if one.source is .Some(source) { parts.push(s.say(source_text(source))) }

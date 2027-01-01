@@ -299,10 +299,10 @@ A song that is made at Suno can be added by its link, without a file. It then pl
 Tracks that a song should sound like. They are kept beside the song and are no versions: its state, length and downloads never look at them. Nothing is sent to Suno, which would cost credits.
 
 - **Button:** "References" / "Referenzen" below the versions, with the number once there is one: "References (2)".
-- **Dialog** (700 wide) "References": a line with the title of the song, then one row per reference, the one added first on top: [Play] or [Pause] for a file, [Open] / [Öffnen] for a link, the name and below it the address or "Sound file" / "Tondatei", and [Remove] / [Entfernen]. Below, the fields "Link" and "Name (optional)" / "Name (freiwillig)", the buttons [Add link] [Add file] / [Link hinzufügen] [Datei hinzufügen], and [Close] / [Schliessen].
-- **Links** must begin with `https://`. Without a name, the host is the name. A link opens in the browser.
-- **Files** are copied, the original stays. The name is the name of the file. The dialog of the system chooses them; without one, a field takes a path.
-- **Removing** asks nothing: the reference goes to the trash of the app, where it is listed under "References" and can be restored or deleted for good.
+- **Dialog** (700 wide) "References": a line with the title of the song, then one row per reference, the one added first on top: [Play] or [Pause] for a file, [Open] / [Öffnen] for a link, the name and below it the address or "Sound file" / "Tondatei", and [Remove] / [Entfernen]. Below, the fields "Link" and "Name (optional)" / "Name (freiwillig)", the buttons [Add link] [Add file] / [Link hinzufügen] [Datei hinzufügen], and [Close] / [Schliessen]. With many references only the list scrolls.
+- **Links** must begin with `https://`. Without a name, the host is the name. A link opens in the browser. What was typed stays until the link is in the list.
+- **Files** are copied, the original stays. Only what the player can play is taken; the dialog says why a file is not added, and a message does once the dialog is closed. The name is the name of the file. The dialog of the system chooses them; without one, a field takes a path.
+- **Removing** asks nothing: the reference goes to the trash of the app, where it is listed under "References" and can be restored or deleted for good, with its song named.
 - Desktop only, like "Add files".
 
 ### What a screen reader is told

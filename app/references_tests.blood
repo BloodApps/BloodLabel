@@ -70,7 +70,9 @@ test "only an https address is sent, named after its host if no name is typed" {
     d.turn(mut s)
     d.click(mut s, .ReferenceAdd)
     assert s.jobs.len() == 1
-    s.answer(.References { song: AIMED.clone(), items: .Some(two_references()), problem: .None })
+    let all = two_references()
+    all.push(ListedReference { folder: "$AIMED/references/example.com", name: "example.com", link: "https://example.com/x" })
+    s.answer(.References { song: AIMED.clone(), items: .Some(all), problem: .None })
     assert (s.references is .Some(r) && r.link.value == "" && r.state == .Ready)
 }
 
@@ -111,6 +113,137 @@ test "chosen files are added while the dialog stays, also through the field for 
     assert s.jobs == [.ChangeReferences { folder: "/l", song: AIMED.clone(), change: .AddFiles { paths: ["/in/other.wav"] } }]
 }
 
+priv fn many(count: u64) -> Vec<ListedReference> {
+    let out: Vec<ListedReference> = []
+    for i in 0..count { out.push(ListedReference { folder: "$AIMED/references/$i", name: "Mood $i", link: "https://example.com/$i" }) }
+    move out
+}
+
+priv fn inside(s: App, d: Desk, spot: Spot) -> bool {
+    let .Some(id) = s.id_of(spot) else { return false }
+    let .Some(r) = d.w.rect_of(id) else { return false }
+    r.y >= 0.0 && r.y + r.h <= 700.0
+}
+
+test "many references fit the smallest window, and the list scrolls to the one with the keyboard" {
+    let s = App.new(.German, "/l", "/home/x", false, 0)
+    s.jobs = []
+    s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Copper Lanterns", songs: [ListedSong { folder: AIMED.clone(), title: "Paper Boats" }] }], unreadable: 0, songs: 0 })
+    s.page = .Songs
+    let d = desk(ui.Size { w: 1000.0, h: 700.0 })
+    d.turn(mut s)
+    d.click(mut s, .SongFold { ix: 0 })
+    d.click(mut s, .SongReferences { ix: 1 })
+    s.answer(.References { song: AIMED.clone(), items: .Some(many(30)), problem: .None })
+    d.turn(mut s)
+    assert inside(s, d, .ReferenceLink) && inside(s, d, .ReferenceFile) && inside(s, d, .Cancel)
+    s.go_to(.ReferenceRemove { ix: 29 })
+    d.turn(mut s)
+    assert inside(s, d, .ReferenceRemove { ix: 29 }) && inside(s, d, .Cancel)
+}
+
+test "files chosen while a change is written are added all the same" {
+    let (s, d) = aiming(.English)
+    s.answer(.References { song: AIMED.clone(), items: .Some(two_references()), problem: .None })
+    d.turn(mut s)
+    s.jobs = []
+    d.click(mut s, .ReferenceFile)
+    d.click(mut s, .ReferenceRemove { ix: 0 })
+    s.answer(.Picked { picked: .Files { paths: ["/in/tide.wav"], left_out: 0 } })
+    assert s.jobs.len() == 2 && s.jobs[1] == .ChangeReferences { folder: "/l", song: AIMED.clone(), change: .AddFiles { paths: ["/in/tide.wav"] } }
+    // The first answer does not end the wait for the second.
+    s.answer(.References { song: AIMED.clone(), items: .Some(two_references()), problem: .None })
+    assert (s.references is .Some(r) && r.state == .Writing)
+    s.answer(.References { song: AIMED.clone(), items: .Some(two_references()), problem: .None })
+    assert (s.references is .Some(r) && r.state == .Ready)
+}
+
+test "what was typed stays while a file is added, also without a file dialog" {
+    let (s, d) = aiming(.English)
+    s.answer(.References { song: AIMED.clone(), items: .Some([]), problem: .None })
+    write_link(mut s, "https://example.com/x", "Mood")
+    d.turn(mut s)
+    d.click(mut s, .ReferenceFile)
+    s.answer(.Picked { picked: .NoFileDialog })
+    assert s.dialog == .Some(.FilePath)
+    d.turn(mut s)
+    d.key(mut s, .Escape)
+    assert s.dialog == .Some(.References) && s.adding_reference is .None
+    assert (s.references is .Some(r) && r.link.value == "https://example.com/x")
+    s.answer(.References { song: AIMED.clone(), items: .Some(two_references()), problem: .None })
+    assert (s.references is .Some(r) && r.link.value == "https://example.com/x" && r.name.value == "Mood")
+}
+
+test "a file that was not added is told in a message after the dialog was closed" {
+    let (s, d) = aiming(.English)
+    s.close_references()
+    s.answer(.References { song: AIMED.clone(), items: .Some([]), problem: .Some(.Refused { name: "long.wav", why: .TooLong }) })
+    assert s.notes.len() == 1 && s.notes[0].text == s.language.refusal("long.wav", .TooLong)
+}
+
+test "a band keeps its folder while a reference of it plays or is chosen" {
+    let (s, d) = aiming(.English)
+    assert !s.in_use("/l/a")
+    s.deck.path = "$AIMED/references/Tide/sound.wav"
+    assert s.in_use("/l/a")
+    s.deck.path = ""
+    d.click(mut s, .ReferenceFile)
+    assert !s.picking
+    s.answer(.References { song: AIMED.clone(), items: .Some([]), problem: .None })
+    d.turn(mut s)
+    d.click(mut s, .ReferenceFile)
+    d.key(mut s, .Escape)
+    assert s.in_use("/l/a")
+}
+
+test "the bin waits for the change before, and the keyboard stays on the bins" {
+    let (s, d) = aiming(.English)
+    s.answer(.References { song: AIMED.clone(), items: .Some(two_references()), problem: .None })
+    d.turn(mut s)
+    s.jobs = []
+    s.deck.path = "$AIMED/references/Tide/sound.wav"
+    d.click(mut s, .ReferenceRemove { ix: 1 })
+    assert s.focus == .ReferenceRemove { ix: 0 } && s.orders == [.Stop]
+    s.orders = []
+    d.turn(mut s)
+    d.click(mut s, .ReferenceRemove { ix: 1 })
+    assert s.jobs.len() == 1 && s.orders == []
+}
+
+test "a file that is loading can be paused" {
+    let (s, d) = aiming(.English)
+    s.answer(.References { song: AIMED.clone(), items: .Some(two_references()), problem: .None })
+    d.turn(mut s)
+    s.deck.path = "$AIMED/references/Tide/sound.wav"
+    s.deck.state = .Waiting
+    d.turn(mut s)
+    assert says(d, "Pause")
+    d.click(mut s, .ReferenceUse { ix: 1 })
+    assert s.orders == [.Pause]
+}
+
+test "the keyboard comes back to the same song after a row above it left the list" {
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    let songs: Vec<ListedSong> = []
+    for n in ["Ash", "Birch", "Cedar"] { songs.push(ListedSong { folder: "/l/a/songs/$n", title: "$n" }) }
+    s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Copper Lanterns", songs }], unreadable: 0, songs: 0 })
+    s.page = .Songs
+    s.filter.missing = true
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.click(mut s, .SongFold { ix: 1 })
+    d.click(mut s, .SongReferences { ix: 2 })
+    s.answer(.References { song: "/l/a/songs/Birch", items: .Some([]), problem: .None })
+    d.turn(mut s)
+    // "Ash" gets its sound and is not missing any more, so "Birch" moves up.
+    let sound = library.Sound { path: "/l/a/songs/Ash/versions/x.wav", format: .Some(.Wav), seconds: .Some(9), bytes: 9 }
+    s.answer(.Arrived { song: "/l/a/songs/Ash", about: library.About { source: .Some(.Suno), page: .None, sound: .Some(sound), seconds: .Some(9) } })
+    d.turn(mut s)
+    d.key(mut s, .Escape)
+    d.turn(mut s)
+    assert s.dialog == .None && s.focus == .SongReferences { ix: 1 }
+}
+
 priv fn close_aim(move dir: std.r#test.TempDir) needs { std.sys.Fs } { std.r#test.TempDir.close_quiet(move dir) }
 
 test "references are written to the song, and a removed one is in the trash of the app" {
@@ -135,10 +268,18 @@ test "references are written to the song, and a removed one is in the trash of t
         let bad = perform(.ChangeReferences { folder: root.clone(), song: folder.clone(), change: .AddFiles { paths: [temp.join("none.wav")?] } })
         assert bad is .References { song: _, items: .Some(_), problem: .Some(_) }
 
+        // It begins like a sound and is cut off: the player could not play it.
+        let cut = temp.join("cut.wav")?
+        std.sys.Fs.write(cut, tiny_wav()[0..20].to_vec())?
+        let refused = perform(.ChangeReferences { folder: root.clone(), song: folder.clone(), change: .AddFiles { paths: [cut.clone()] } })
+        let .References { song: _, items: .Some(kept), problem: .Some(.Refused { name, why }) } = move refused else { assert false; return }
+        assert kept.len() == 2 && name == "cut.wav" && why == .Damaged
+
         let _ = perform(.ChangeReferences { folder: root.clone(), song: folder.clone(), change: .Remove { reference: items[0].folder.clone() } })
         let .Trash { items: gone } = perform(.ReadTrash { folder: root.clone() }) else { assert false; return }
         let .Some(trashed) = move gone else { assert false; return }
         assert trashed.len() == 1 && trashed[0].kind == .Reference && trashed[0].name == "tide"
+        assert App.new(.English, root, "/home/x", false, 0).trash_line(trashed[0]) == "Copper Lanterns · Paper Boats · Reference"
         let _ = lib.undo(trashed[0].item.clone())?
         assert lib.references(song)?.entries.len() == 2
     }

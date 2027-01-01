@@ -93,8 +93,13 @@ priv fn references_of(song: Entry<Song>) -> str needs { std.sys.Fs } fails { std
     folder
 }
 
-// An address that a browser may be sent to: https, with a host, and nothing that could end it.
-priv fn is_https(link: str) -> bool {
+/// Whether a browser may be sent to `link`: https, with a host, and without spaces and control
+/// characters.
+pub fn is_https(link: str) -> bool {
     let rest = std.text.strip_prefix(link, "https://") catch { std.NotFound => return false }
-    !rest.is_empty() && !rest.starts_with("/") && !link.contains(" ") && !link.contains("\n") && !link.contains("\r") && !link.contains("\t")
+    if rest.is_empty() { return false }
+    let first = rest.byte(0)
+    if first == '/' || first == '?' || first == '#' || first == '@' || first == ':' { return false }
+    for i in 0..link.len() { if link.byte(i) <= ' ' || link.byte(i) == 0x7f { return false } }
+    true
 }
