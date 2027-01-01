@@ -107,6 +107,9 @@ pub fn App.has_fold(s: App, p: Place) -> bool {
     p.line is .Song && (!song.versions.is_empty() || (song.about.sound is .None && song.about.source is .None))
 }
 
+/// Whether the row at `p` has the heart: likes belong to the song, not to one of its versions.
+pub fn App.has_like(s: App, p: Place) -> bool { p.line is .Song }
+
 /// Whether the row at `p` is a version, which can be kept.
 pub fn App.has_keep(s: App, p: Place) -> bool { p.line is .Version { v: _ } }
 
@@ -140,6 +143,7 @@ pub fn App.next_in_column(s: App, places: Vec<Place>, from: u64, back: bool, col
         let there = match column {
             .SongFold { ix: _ } => s.has_fold(places[ix]),
             .SongKeep { ix: _ } => s.has_keep(places[ix]),
+            .SongLike { ix: _ } => s.has_like(places[ix]),
             .SongFormat { ix: _ } => s.has_format(places[ix]),
             .SongLink { ix: _ } => s.has_link(places[ix]),
             _ => true,
@@ -208,6 +212,8 @@ priv fn song_words(s: App) -> controls.RowWords {
         hide_versions: s.say(.HideVersions)
         keep: s.say(.KeepVersion)
         kept: s.say(.KeptVersion)
+        like: s.say(.LikeSong)
+        liked: s.say(.LikedSong)
     }
 }
 
@@ -262,6 +268,7 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
         title: s.song_title(song.title)
         subtitle: quiet.clone()
     }
+    if s.has_like(p) { row.like = .Some(song.liked) }
     if s.has_fold(p) { row.fold = .Some(controls.RowFold { count: song.versions.len(), open: s.unfolded.contains(song.folder) }) }
     if p.line is .Version { v } {
         let one = song.versions[v]
@@ -370,6 +377,7 @@ priv fn song_line(mut v: ui.View<Msg>, s: App, places: Vec<Place>, ix: u64, word
         mark(mut v, controls.media_fold_id(v.scope_id(), key), .SongFold { ix }, s.say(if open { .HideVersions } else { .ShowVersions }))
     }
     if s.has_keep(p) { mark(mut v, controls.media_keep_id(v.scope_id(), key), .SongKeep { ix }, s.say(if song.kept == version { .KeptVersion } else { .KeepVersion })) }
+    if s.has_like(p) { mark(mut v, controls.media_like_id(v.scope_id(), key), .SongLike { ix }, s.say(if song.liked { .LikedSong } else { .LikeSong })) }
     if s.has_format(p) { mark(mut v, controls.media_format_id(v.scope_id(), key), .SongFormat { ix }, fetch_tip) }
     if s.has_link(p) { mark(mut v, controls.media_link_id(v.scope_id(), key), .SongLink { ix }, s.say(.OpenAtSuno)) }
     mark(mut v, controls.media_delete_id(v.scope_id(), key), .SongBin { ix }, s.say(.Delete))
@@ -457,7 +465,7 @@ pub fn App.filters(s: App) -> controls.Filters {
             controls.FilterMenu { label: s.say(.FilterBand), options: bands, chosen: band },
             controls.FilterMenu { label: s.say(.FilterStatus), options: states, chosen: state },
         ]
-        toggles: [controls.FilterToggle { label: s.say(.SoundMissing), on: f.missing }]
+        toggles: [controls.FilterToggle { label: s.say(.SoundMissing), on: f.missing }, controls.FilterToggle { label: s.say(.LikedOnly), on: f.liked }]
         open: s.open_filter
     }
 }
@@ -550,6 +558,7 @@ priv fn songs_top(mut v: ui.View<Msg>, s: App, inner: f32) -> bool {
     mark(mut v, controls.filter_search_id(scope, "filters"), .Search, "")
     for ix in 0..FILTER_MENUS { mark(mut v, controls.filter_menu_id(scope, "filters", ix), .FilterChip { ix }, "") }
     mark(mut v, controls.filter_toggle_id(scope, "filters", 0), .Missing, "")
+    mark(mut v, controls.filter_toggle_id(scope, "filters", 1), .LikedOnly, "")
     true
 }
 

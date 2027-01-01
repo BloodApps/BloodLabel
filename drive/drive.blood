@@ -217,6 +217,10 @@ pub shareable service Drive {
     /// along everything in it, also what `list` cannot show, such as files that the user has put
     /// there without the app. The app folder itself is refused with `NotAllowed`.
     fn bin(id: str) fails { Error }
+    /// Like `bin` for a file, but only while its content still has the SHA-256 `was`: else it fails
+    /// with `Changed` and the file stays. So a change that came after `list` is not thrown away.
+    /// Drive has no such step of its own, so a change in the moment between is not seen.
+    fn bin_unchanged(id: str, was: str) fails { Error }
     /// Whether the file or folder `id` is in the bin, also with a folder around it, or deleted.
     /// For something that `list` no longer shows: false means that it still exists, for example in
     /// a folder that BloodLabel may not see.
@@ -276,6 +280,7 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
     }
     fn list() -> Vec<Entry> fails { Error } { list_all(site, held, view, calls, begin(calls, .Work))? }
     fn bin(id: str) fails { Error } { bin_entry(site, held, view, calls, begin(calls, .Work), id)? }
+    fn bin_unchanged(id: str, was: str) fails { Error } { bin_as_seen(site, held, view, calls, begin(calls, .Work), id, was)? }
     fn gone(id: str) -> bool fails { Error } { is_gone(site, held, view, calls, begin(calls, .Work), id)? }
     fn upload(path: str, to: Place, told: std.sync.Channel<u64>) -> Entry fails { Error } { upload_file(site, held, view, calls, begin(calls, .Work), sessions, path, to, told)? }
     fn download(file: Entry, path: str, told: std.sync.Channel<u64>) fails { Error } { download_file(site, held, view, calls, begin(calls, .Work), file, path, told)? }

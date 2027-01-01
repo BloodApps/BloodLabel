@@ -21,6 +21,8 @@ pub struct ListedSong {
     pub featured: Vec<str> = [],
     /// How many reference tracks it has.
     pub references: u64 = 0,
+    /// Whether the user marked the song with the heart of its row.
+    pub liked: bool = false,
 }
 
 /// What the row of one version shows.
@@ -45,6 +47,8 @@ pub struct Filter {
     pub state: Option<library.State> = .None,
     /// Only songs whose sound is not on the computer.
     pub missing: bool = false,
+    /// Only liked songs.
+    pub liked: bool = false,
 }
 
 /// The place of a row of the list: a song in `App.bands`, or a row under one that is open.
@@ -68,7 +72,7 @@ pub enum RowKind {
 
 /// Whether the search or a filter leaves anything out.
 pub fn Filter.is_on(f: Filter) -> bool {
-    !f.search.trim().is_empty() || f.source.is_some() || f.format.is_some() || f.band.is_some() || f.state.is_some() || f.missing
+    !f.search.trim().is_empty() || f.source.is_some() || f.format.is_some() || f.band.is_some() || f.state.is_some() || f.missing || f.liked
 }
 
 /// The songs that fit `f`, band by band as they are in the roster.
@@ -97,6 +101,7 @@ priv fn fits(f: Filter, t: ListedSong) -> bool {
         if found != .Some(wanted) { return false }
     }
     if f.state is .Some(wanted) && t.state != wanted { return false }
+    if f.liked && !t.liked { return false }
     !f.missing || t.about.sound.is_none()
 }
 

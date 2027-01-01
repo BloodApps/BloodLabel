@@ -262,7 +262,9 @@ test "references are written to the song, and a removed one is in the trash of t
         let added = perform(.ChangeReferences { folder: root.clone(), song: folder.clone(), change: .AddLink { name: "Mood", link: "https://example.com/a" } })
         let .References { song: _, items: .Some(items), problem } = move added else { assert false; return }
         assert problem is .None && items.len() == 2
-        assert items[0].name == "tide" && items[0].sound.ends_with("/sound.wav") && items[1].link == "https://example.com/a"
+        // Both can be added in the same millisecond, so the order is not looked at here.
+        let .Some(tide) = items.find({ one => one.name == "tide" }) else { assert false; return }
+        assert tide.sound.ends_with("/sound.wav") && items.find({ one => one.link == "https://example.com/a" }) is .Some(_)
         assert song_listed(lib, song).references == 2 && lib.about(song).sound is .None
 
         let bad = perform(.ChangeReferences { folder: root.clone(), song: folder.clone(), change: .AddFiles { paths: [temp.join("none.wav")?] } })
@@ -275,7 +277,7 @@ test "references are written to the song, and a removed one is in the trash of t
         let .References { song: _, items: .Some(kept), problem: .Some(.Refused { name, why }) } = move refused else { assert false; return }
         assert kept.len() == 2 && name == "cut.wav" && why == .Damaged
 
-        let _ = perform(.ChangeReferences { folder: root.clone(), song: folder.clone(), change: .Remove { reference: items[0].folder.clone() } })
+        let _ = perform(.ChangeReferences { folder: root.clone(), song: folder.clone(), change: .Remove { reference: tide.folder.clone() } })
         let .Trash { items: gone } = perform(.ReadTrash { folder: root.clone() }) else { assert false; return }
         let .Some(trashed) = move gone else { assert false; return }
         assert trashed.len() == 1 && trashed[0].kind == .Reference && trashed[0].name == "tide"

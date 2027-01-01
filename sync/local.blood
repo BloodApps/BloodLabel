@@ -1,0 +1,98 @@
+namespace sync
+
+// What the library folder holds, see "What is synced" in docs/sync.md.
+
+/// One file of the library.
+priv struct Here { sha256: str, size: u64, mtime_ns: i64 }
+
+/// The files by path. Nothing is decided about a `blocked` path and what lies below it: it is there,
+/// but it cannot be synced, so it must not look deleted either. `odd` are files whose names cannot
+/// be synced.
+priv struct Shelf { files: Map<str, Here>, blocked: Vec<str>, unread: Vec<str>, odd: Vec<str> }
+
+priv fn is_within(blocked: Vec<str>, path: str) -> bool {
+    for b in blocked {
+        if path == b || path.starts_with("$b/") { return true }
+    }
+    false
+}
+
+/// Whether the memory has a file in the folder `name`.
+priv fn remembers(memory: Memory, name: str) -> bool {
+    let start = "$name/"
+    for path in memory.files.keys_view() {
+        if path.starts_with(start) { return true }
+    }
+    false
+}
+
+/// Reads the folders of all artists. A folder that cannot be listed fails the whole: what lies in
+/// it would look deleted.
+priv fn look(root: str, memory: Memory) -> Shelf needs { std.sys.Fs } fails { std.sys.IoError } {
+    let shelf = Shelf { files: Map.new(), blocked: [], unread: [], odd: [] }
+    let folders: Vec<str> = []
+    for entry in std.sys.Fs.list(root)? {
+        if entry.name.starts_with(".") { continue }
+        let known = remembers(memory, entry.name)
+        if entry.kind is .Dir {
+            if known || std.sys.Fs.exists("$root/${entry.name}/artist.json")? { folders.push(entry.name.clone()) }
+        } else if known {
+            shelf.blocked.push(entry.name.clone())
+        }
+    }
+    let at: u64 = 0
+    while at < folders.len() {
+        let folder = folders[at].clone()
+        at += 1
+        for entry in std.sys.Fs.list("$root/$folder")? {
+            if entry.name.starts_with(".") { continue }
+            let path = "$folder/${entry.name}"
+            match entry.kind {
+                .Dir => folders.push(path),
+                .File => {
+                    if is_synced(path) {
+                        shelve(root, memory, path, mut shelf)
+                    } else if !path.split("/").all({ part => is_name(part) }) {
+                        shelf.odd.push(path)
+                    }
+                },
+                .Symlink | .Other => shelf.blocked.push(path),
+            }
+        }
+    }
+    shelf
+}
+
+priv fn shelve(root: str, memory: Memory, path: str, mut shelf: Shelf) needs { std.sys.Fs } {
+    let read: Option<Here> = try here(root, memory, path)
+    match move read {
+        .Some(file) => shelf.files.insert(path.clone(), file),
+        .None => {
+            shelf.blocked.push(path.clone())
+            shelf.unread.push(path.clone())
+        },
+    }
+}
+
+/// The checksum of the memory counts as long as size and time are the same.
+priv fn here(root: str, memory: Memory, path: str) -> Here needs { std.sys.Fs } fails { std.sys.IoError } {
+    let stat = std.sys.Fs.stat("$root/$path")?
+    let sha256 = match memory.files.lookup(path) {
+        .Some(k) if k.size == stat.len && k.mtime_ns == stat.modified.ns => k.sha256.clone(),
+        _ => library.file_sha256("$root/$path")?,
+    }
+    Here { sha256, size: stat.len, mtime_ns: stat.modified.ns }
+}
+
+/// The names of what lies in the trash of the app: an artist of that name was deleted by the user
+/// there.
+priv fn trashed_names(root: str) -> Vec<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let names: Vec<str> = []
+    if !std.sys.Fs.exists("$root/.trash")? { return names }
+    for slot in std.sys.Fs.list("$root/.trash")? {
+        // `sync` holds what the sync itself has moved away.
+        if !(slot.kind is .Dir) || slot.name == "sync" { continue }
+        for item in std.sys.Fs.list("$root/.trash/${slot.name}")? { names.push(item.name.clone()) }
+    }
+    names
+}

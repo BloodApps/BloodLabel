@@ -57,6 +57,10 @@ pub enum Fault {
     DialogAfterChange { title: str },
     /// The next FL Studio that starts ends at once.
     EndsAtOnce,
+    /// The next render ends without a sound file.
+    RendersNothing,
+    /// The next render does not end.
+    RenderHangs,
     /// The next file that is handed to a running FL Studio gets lost.
     HandOverLost,
     /// The next time FL Studio opens a project it shows a dialog with this title, until
@@ -259,6 +263,8 @@ pub shareable service Fake {
     /// For `Fake.Computer`: BloodLabel starts one, with a file or without. `saved`: the file is what a
     /// fake FL Studio has saved last, or a copy of it.
     fn start(token: Option<str>, file: Option<str>, saved: bool)
+    /// For `Fake.Computer`: BloodLabel starts one that renders and then ends. False: it writes no file.
+    fn render(token: Option<str>) -> bool
     /// For `Fake.Computer`: ends the one that runs from the start.
     fn turn_off()
     /// For `Fake.Computer`: the files that FL Studio has saved since the last time, as in Windows.
@@ -384,6 +390,10 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
     fn start(token: Option<str>, file: Option<str>, saved: bool) {
         let now = std.sys.Clock.now()
         state.with { mut s => start_ours(mut s, token, file, saved, now) }
+    }
+    fn render(token: Option<str>) -> bool {
+        let now = std.sys.Clock.now()
+        state.with { mut s => start_render(mut s, token, now) }
     }
     fn turn_off() { state.with { mut s => s.programs = [] } }
     fn written() -> Vec<str> { state.with { mut s => std.mem.take(mut s.written) } }
@@ -603,6 +613,22 @@ priv fn start_ours(mut s: State, token: Option<str>, file: Option<str>, saved: b
         if saved && s.saved is .Some(project) { take_project(mut s.programs[at].fl, project) }
         open_project(mut s.programs[at].fl, parts[parts.len() - 1], dialog, now)
     }
+}
+
+/// How long a render of the fake takes.
+priv const RENDER_MS: u64 = 3000
+
+priv fn start_render(mut s: State, token: Option<str>, now: u64) -> bool {
+    s.starts += 1
+    // The user was faster: ours hands over and ends.
+    if meets(mut s, { f => f is .UserIsFirst }) {
+        user_starts(mut s, false, now)
+        return false
+    }
+    launch(mut s, token, now)
+    let at = s.programs.len() - 1
+    if !meets(mut s, { f => f is .RenderHangs }) { s.programs[at].ends_at = .Some(now + RENDER_MS * 1_000_000) }
+    !meets(mut s, { f => f is .RendersNothing })
 }
 
 priv fn user_opens(mut s: State, title: str) {

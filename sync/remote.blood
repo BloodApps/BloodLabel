@@ -1,0 +1,64 @@
+namespace sync
+
+// What Drive holds, as paths. Names there are the user's and other devices', so each is checked
+// before it becomes part of a path.
+
+/// `twins` are further files at a path of `files`, which Drive allows.
+priv struct Cloud { files: Map<str, drive.Entry>, twins: Vec<(str, drive.Entry)>, ids: Set<str>, blocked: Vec<str>, odd: Vec<Left> }
+
+/// Deeper folders than this are not followed.
+priv const MAX_DEPTH: u64 = 64
+
+/// `entries` is everything below the app folder `root`.
+priv fn survey(root: str, entries: Vec<drive.Entry>) -> Cloud {
+    let cloud = Cloud { files: Map.new(), twins: [], ids: Set.new(), blocked: [], odd: [] }
+    let by_id: Map<str, drive.Entry> = Map.new()
+    for entry in entries {
+        by_id.insert(entry.id.clone(), entry.clone())
+        let _ = cloud.ids.insert(entry.id.clone())
+    }
+    for entry in entries {
+        if entry.folder { continue }
+        let (path, sound) = path_of(root, entry, by_id)
+        if !sound {
+            cloud.odd.push(Left { path, why: .BadName })
+        } else if !is_synced(path) {
+            // Lies in the app folder itself, or is an order at Suno.
+        } else if entry.sha256.is_empty() {
+            cloud.blocked.push(path.clone())
+            cloud.odd.push(Left { path, why: .NoChecksum })
+        } else {
+            place(mut cloud, path, entry)
+        }
+    }
+    cloud
+}
+
+/// The names from the app folder down to `entry`, and whether each of them is a name for a disk.
+priv fn path_of(root: str, entry: drive.Entry, by_id: Map<str, drive.Entry>) -> (str, bool) {
+    let path = entry.name.clone()
+    let sound = is_name(entry.name)
+    let parent = entry.parent.clone()
+    for _ in 0..MAX_DEPTH {
+        if parent == root { return (path, sound) }
+        let .Some(folder) = by_id.lookup(parent) else { break }
+        path = "${folder.name}/$path"
+        sound = sound && is_name(folder.name)
+        parent = folder.parent.clone()
+    }
+    (path, false)
+}
+
+/// Of two files at one path the newer one counts. With the same time, the smaller id.
+priv fn place(mut cloud: Cloud, path: str, entry: drive.Entry) {
+    let .Some(other) = cloud.files.lookup(path) else {
+        cloud.files.insert(path.clone(), entry.clone())
+        return ()
+    }
+    if entry.modified_ms > other.modified_ms || (entry.modified_ms == other.modified_ms && entry.id < other.id) {
+        cloud.files.insert(path.clone(), entry.clone())
+        cloud.twins.push((path.clone(), move other))
+    } else {
+        cloud.twins.push((path.clone(), entry.clone()))
+    }
+}
