@@ -1,0 +1,79 @@
+namespace app
+
+test "a long line is broken at spaces, and a long word is cut" {
+    assert wrapped("", 10) == [""]
+    assert wrapped("  kept as is", 20) == ["  kept as is"]
+    assert wrapped("one two three four", 9) == ["one two", "three", "four"]
+    assert wrapped("abcdefghij", 4) == ["abcd", "efgh", "ij"]
+    for piece in wrapped("Copyright © 2013 Rafael Antognolli and others", 12) { assert piece.len() <= 12 }
+}
+
+test "the notices are the files of the folder by name, each under its name" {
+    provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("bloodlabel")?
+        defer std.r#test.TempDir.close_quiet(move dir)
+        let folder = dir.join("licenses")?
+        assert notices_in(folder).is_empty()
+        std.sys.Fs.make_dir_all(folder)?
+        std.sys.write_text("$folder/b part.txt", "second\n")?
+        std.sys.write_text("$folder/a part.txt", "first\nline\n")?
+        std.sys.write_text("$folder/other.md", "not a notice\n")?
+        assert notices_in(folder) == [
+            NoticeLine { text: "a part", head: true }, NoticeLine { text: "first" }, NoticeLine { text: "line" },
+            NoticeLine { text: "" }, NoticeLine { text: "b part", head: true }, NoticeLine { text: "second" },
+        ]
+    }
+}
+
+// A label with more lines of notices than a dialog can show.
+priv fn noticed(language: Language) -> App {
+    let s = label(2)
+    s.language = language
+    s.page = .Settings
+    s.notices = [NoticeLine { text: "a part", head: true }]
+    for i in 1..400u64 { s.notices.push(NoticeLine { text: "line $i" }) }
+    s
+}
+
+priv fn drawn(d: Desk, text: str) -> bool {
+    for (said, _) in texts_of(d.w) { if said == text { return true } }
+    false
+}
+
+test "without notices the settings offer none" {
+    let s = label(2)
+    s.page = .Settings
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    assert !round(mut d, mut s, false).contains(.Licences)
+    assert !drawn(d, "Licences")
+}
+
+test "the notices open from the settings, move with Page Down and close with Escape" {
+    provide { std.sys.MemFs } {
+        for language in [Language.English, .German] {
+            for size in [PHONE, WINDOW_MIN, WINDOW] {
+                let s = noticed(language)
+                s.size = size
+                let d = desk(size)
+                d.turn(mut s)
+                assert round(mut d, mut s, false).contains(.Licences)
+                s.go_to(.Licences)
+                d.turn(mut s)
+                d.key(mut s, .Enter)
+                d.turn(mut s)
+                assert s.dialog == .Some(.Licences) && s.focus == .Cancel
+                assert drawn(d, "a part") && drawn(d, "line 1") && !drawn(d, "line 300")
+                let report = ""
+                for f in ui.lint_layout(d.w, ui.LayoutLintConfig {}) { if f.rule.slug() != "pill_pad_asymmetry" { report.push("${size.w} ${f.rule.slug()}: ${f.detail}; ") } }
+                assert report == ""
+                for _i in 0..4u64 { d.key(mut s, .PageDown) }
+                d.turn(mut s)
+                assert s.scrolls.dialog > 0.0 && !drawn(d, "a part")
+                d.key(mut s, .Escape)
+                d.turn(mut s)
+                assert s.dialog is .None && s.focus == .Licences
+            }
+        }
+    }
+}

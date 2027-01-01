@@ -51,6 +51,8 @@ pub enum Dialog {
     /// Asks before `App.doomed` is deleted for good: one thing, or all that the trash shows.
     Purge,
     EmptyTrash,
+    /// The licence notices, see `App.notices`.
+    Licences,
 }
 
 /// Whether the bands were read.
@@ -231,6 +233,7 @@ pub struct Scrolls {
     pub page: f32 = 0.0
     pub side: f32 = 0.0
     pub menu: f32 = 0.0
+    pub dialog: f32 = 0.0
 }
 
 /// The whole state.
@@ -320,6 +323,8 @@ pub struct App {
 
     /// The choices of the user.
     pub settings: Settings = Settings {}
+    /// The licence notices that came with the app, see `read_notices`.
+    pub notices: Vec<NoticeLine> = []
     /// The file that keeps them, or "" when nothing is saved.
     pub config: str = ""
     /// The first start is not done yet.
@@ -1205,7 +1210,7 @@ priv fn App.cancel(mut s: App) {
             s.close_dialog()
         }
         // The file dialog can still be open behind this one, so what it was asked for stays.
-        .Some(.DropBand) => s.close_dialog(),
+        .Some(.DropBand) | .Some(.Licences) => s.close_dialog(),
         .Some(.Purge) | .Some(.EmptyTrash) => { s.doomed = []; s.close_dialog() }
         _ => (),
     }
@@ -1282,6 +1287,7 @@ priv fn App.act(mut s: App, spot: Spot) {
         .Choice { ix } => if ix < s.ways() && (s.dialog == .Some(.Writer) || (s.setup && s.dialog is .None)) { s.choose_writer(ix) },
         .KeyButton => s.press_key_button(),
         .Writer => if s.dialog is .None { s.open_writer(); s.open_form(.Writer, .Choice { ix: s.pen.way }) },
+        .Licences => if s.dialog is .None && !s.notices.is_empty() { s.open_form(.Licences, .Cancel) },
         .ThemeChange => {
             s.old_theme = s.settings.theme.clone()
             s.old_mode = s.settings.mode.clone()
