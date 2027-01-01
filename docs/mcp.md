@@ -23,7 +23,7 @@
    claude mcp add bloodlabel -- "$PWD/build/bin/bloodlabel_mcp"
    ```
 
-`--read-only` after the path offers only the tools that change nothing. With several FL Studios, add `--fl` and the Wine prefix or `FL64.exe` that you mean. `bloodlabel_mcp remove` takes the script out of FL Studio again.
+`--read-only` after the path offers only `score_format`, `check_score` and `status`. With several FL Studios, add `--fl` and the Wine prefix or `FL64.exe` that you mean. `bloodlabel_mcp remove` takes the script out of FL Studio again.
 
 ## Tools
 
@@ -43,15 +43,16 @@
 
 Ask for example: "Make a calm 16-bar beat from my template `beat.flp`, with my channels Kick and Bass." The assistant reads the format, writes a score, opens the template and builds the song.
 
-**You still have to press keys.** FL Studio lets no script put notes into the piano roll by itself. After each `write_notes`, run the prepared script in the piano roll that is shown: the first time since FL Studio started, menu > Tools > Scripting > BloodLabel notes, then Ctrl+Alt+Y for each further channel. Tell the assistant when it is done.
+**You still have to press keys.** FL Studio lets no script put notes into the piano roll by itself. After each `write_notes`, check that the title of the piano roll names the right channel, then run the prepared script in the piano roll that is shown: the first time since FL Studio started, menu > Tools > Scripting > BloodLabel notes, then Ctrl+Alt+Y for each further channel. Tell the assistant when it is done.
 
 ## What it protects
 
 - It opens only files of the `templates` folder, by name, and works on a copy. The template stays as it is.
 - It drives only an FL Studio that it has started itself, as `flstudio` does.
-- A score is limited in size, length and number of notes, and unknown keys or arguments are refused.
+- A score is limited in size, length and number of notes, and unknown keys or arguments are refused. Two tracks for the same channel are refused too.
+- `render_song` says so when the copy was not saved with `save_and_close`, for example because you closed FL Studio yourself.
 - The assistant, and with it the company that runs it, gets to see the file names of your templates and the names of the channels and patterns of the open copy. It does not get paths, window titles or the list of your plugins.
-- Names that come from a project can hold any text. The server tells the assistant that they are data, but cannot make sure that it treats them so. `--read-only` limits what could follow from that.
+- Names that come from a project can hold any text. The server tells the assistant that they are data, but cannot make sure that it treats them so. `--read-only` opens no project, so no names reach the assistant apart from those of the templates.
 
 ## Not there yet
 

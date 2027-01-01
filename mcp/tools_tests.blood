@@ -97,6 +97,32 @@ test "a channel that the project does not have changes nothing" {
     }
 }
 
+test "a copy that the user closed is rendered, with a warning that it was not saved" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { flstudio.Studio.Live(place, "$DATA/flstudio", flstudio.Limits.short()) } {
+            let m = new_memory(place, DATA, false)
+            let _ = ask(mut m, "open_template", r#"{"template":"beat.flp"}"#)
+            flstudio_fake.Fake.user(.ClosesFl)
+            let rendered = ask(mut m, "render_song", "{}")
+            assert rendered.contains(".wav") && rendered.contains("not saved with save_and_close")
+        }
+    }
+}
+
+test "two tracks for one channel change nothing" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
+        let place = furnish()?
+        provide { flstudio.Studio.Live(place, "$DATA/flstudio", flstudio.Limits.short()) } {
+            let m = new_memory(place, DATA, false)
+            let _ = ask(mut m, "open_template", r#"{"template":"beat.flp"}"#)
+            let answer = ask(mut m, "build_song", "{\"score\":${SONG.replace("Bass", "KICK")}}")
+            assert answer.starts_with("no: ") && answer.contains("the same channel")
+            assert flstudio_fake.Fake.world().patterns.is_empty()
+        }
+    }
+}
+
 test "only files of the templates folder are opened" {
     provide { std.sys.MemFs, std.sys.Clock.Test, Dice, flstudio_fake.Fake.Live, flstudio_fake.Fake.Cable, flstudio_fake.Fake.Computer, flstudio_fake.Fake.Screen } {
         let place = furnish()?
@@ -117,13 +143,14 @@ test "a server that only reads changes nothing" {
         let place = furnish()?
         provide { flstudio.Studio.Live(place, "$DATA/flstudio", flstudio.Limits.short()) } {
             let m = new_memory(place, DATA, true)
-            for name in ["open_template", "build_song", "write_notes", "save_and_close", "render_song"] {
+            for name in ["read_project", "open_template", "build_song", "write_notes", "save_and_close", "render_song"] {
                 assert ask(mut m, name, "{}") == "no: this server was started with --read-only"
             }
             assert flstudio_fake.Fake.world().starts == 0
         }
     }
-    assert [t.name.clone() for t in tools(true)?] == ["score_format", "check_score", "status", "read_project"]
+    // `read_project` needs a copy that only a changing tool opens.
+    assert [t.name.clone() for t in tools(true)?] == ["score_format", "check_score", "status"]
     assert tools(false)?.len() == 9
 }
 
