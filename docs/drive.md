@@ -72,6 +72,7 @@ A program provides `{ web.Curl, web.Browser.System, secrets.Host, drive.Drive.Li
 | `folder(parent, name)` | Finds a folder in another one by its exact name, or makes it. `NotFound`: the other one is missing or in the bin |
 | `list()` | Everything below the app folder, whole or not at all. `NotFound`: there is no app folder. `SeveralAppFolders`: there is more than one |
 | `bin(id)` | Moves a file or a folder to Drive's bin, where Google keeps it for 30 days. Not the app folder: `NotAllowed` |
+| `gone(id)` | Whether a file that `list` no longer shows is in the bin or deleted, and not only out of sight |
 | `upload(path, to, told)` | Sends a file into a folder (`New`) or in place of another content (`Replace`). `told` gets the bytes that Google has so far |
 | `download(file, path, told)` | Fetches the content of an entry of `list` and checks it. Only then it takes the place of what lies at `path`. Goes on with a part that is there |
 | `stop_sign_in()` | Ends a sign-in, whether it waits for the user or for Google |

@@ -116,9 +116,8 @@ priv fn font_folder() -> str needs { std.sys.Fs } {
 
 /// Opens the window and starts the tasks behind it. Answers the exit code.
 pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, player.Decoder, sound.Native, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, suno.Suno, suno.Browser, Folders, writer.Writer, std.sys.Process } {
-    // The window bar is drawn inside the window, so the window is that much higher.
-    let bar = controls.WINDOW_BAR_HEIGHT
-    let sh = ui.Window.open(WINDOW.w, WINDOW.h + bar, title(), app.look.window_theme(), .Standard { min_w_pt: WINDOW_MIN.w, min_h_pt: WINDOW_MIN.h + bar })
+    let first = opening_size()
+    let sh = ui.Window.open(first.w, first.h, title(), app.look.window_theme(), .Standard { min_w_pt: WINDOW_MIN.w, min_h_pt: WINDOW_MIN.h + controls.WINDOW_BAR_HEIGHT })
     if !sh.is_open() {
         std.sys.Stdio.eprintln("Cannot open a window. On Linux this needs Vulkan and Wayland or X11.")
         return 1
@@ -289,7 +288,7 @@ pub fn fit(mut s: App, mut w: ui.Scene<Msg>, measure: |str| -> f32) {
 }
 
 priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, suno_jobs: std.sync.Channel<SunoJob>, folder_jobs: std.sync.Channel<FolderJob>, writer_jobs: std.sync.Channel<WriterJob>, style_jobs: std.sync.Channel<StyleJob>, dropped: std.sync.Atomic<u64>, update_jobs: std.sync.Channel<UpdateJob>, p: player.Player, o: Options, fonts: str) -> u8 needs { ui.WindowHost, std.sys.Stdio, Folders } {
-    let w = ui.Scene.open<Msg>(1024, WINDOW.w, WINDOW.h)
+    let w = ui.Scene.open<Msg>(1024, opening_size().w, opening_size().h)
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let playing: Option<player.Song> = .None
     let work: Vec<u64> = []

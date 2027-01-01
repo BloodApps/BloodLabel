@@ -25,7 +25,9 @@ import ui
 
 HEAD = b"\xf0}BL1"
 ROOM = 1980  # for results, so that a whole message stays below 2048 bytes
-MODULES = {"channels": channels, "mixer": mixer, "patterns": patterns, "plugins": plugins, "transport": transport}
+MODULES = {
+    "channels": channels, "mixer": mixer, "patterns": patterns, "plugins": plugins, "transport": transport, "ui": ui,
+}
 READS = {
     "mixer.getCurrentTempo", "mixer.getTrackCount", "mixer.getTrackName", "mixer.getTrackVolume",
     "mixer.getTrackPan", "mixer.isTrackMuted", "mixer.getSlotCount",
@@ -34,7 +36,7 @@ READS = {
     "patterns.getPatternName", "patterns.getPatternLength",
     "channels.channelCount", "channels.getChannelName", "channels.getChannelType",
     "channels.getChannelVolume", "channels.getChannelPan", "channels.isChannelMuted",
-    "channels.getTargetFxTrack",
+    "channels.getTargetFxTrack", "channels.selectedChannel", "ui.getVisible",
     "plugins.isValid", "plugins.getPluginName", "plugins.getParamCount", "plugins.getParamName",
     "plugins.getParamValue", "plugins.getParamValueString",
 }
@@ -46,6 +48,7 @@ CHANGES = {
     "channels.setChannelName", "channels.setChannelVolume", "channels.setChannelPan",
     "channels.muteChannel", "channels.setTargetFxTrack",
     "plugins.setParamValue",
+    "channels.selectOneChannel", "ui.showWindow", "ui.hideWindow",
     "save",
 }
 

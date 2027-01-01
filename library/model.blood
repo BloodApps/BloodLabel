@@ -154,6 +154,8 @@ pub struct Song {
     /// kept by name, so a song stays whole when one of them is renamed or deleted.
     pub featured: Vec<Person> = [],
     pub ai_use: AiUse = AiUse { lyrics: .None, music: .None, voice: .None },
+    /// Whether the user likes the song.
+    pub liked: bool = false,
 }
 
 /// What `release.json` holds: songs of one artist put together. See docs/library.md for the file.
@@ -192,6 +194,45 @@ pub struct Version {
     pub rating: Option<u8> = .None,
     /// How long it is, or `.None` for unknown. Useful while the sound is not on the computer.
     pub seconds: Option<u32> = .None,
+    /// What the user wrote to moments of this recording. `Version.comment` keeps them in the order
+    /// of their time, a file changed by hand may not.
+    pub comments: Vec<Comment> = [],
+}
+
+/// A text at a moment of one version. Another take is another recording, so it is not carried over.
+@derive(Eq, Show, std.Json)
+@std.Json(deny_unknown_fields)
+pub struct Comment {
+    /// The moment, in milliseconds from the start.
+    pub at_ms: u32,
+    pub text: str,
+}
+
+/// Puts a comment in its place by time, behind the others of the same moment. `Library.save` writes
+/// it. To change one, take it out with `Version.uncomment` and put the new one in.
+pub fn Version.comment(mut version: Version, at_ms: u32, move text: str) {
+    let out: Vec<Comment> = []
+    let put = false
+    for old in version.comments {
+        if !put && old.at_ms > at_ms {
+            out.push(Comment { at_ms, text: text.clone() })
+            put = true
+        }
+        out.push(old.clone())
+    }
+    if !put { out.push(Comment { at_ms, text }) }
+    version.comments = move out
+}
+
+/// Takes out the first comment that is the same as `comment`. Answers whether there was one.
+pub fn Version.uncomment(mut version: Version, comment: Comment) -> bool {
+    let out: Vec<Comment> = []
+    let found = false
+    for old in version.comments {
+        if !found && old == comment { found = true } else { out.push(old.clone()) }
+    }
+    version.comments = move out
+    found
 }
 
 /// The id of the version, whatever its source. It names the file, and `Song.chosen_version`

@@ -3,22 +3,22 @@ namespace flstudio_fake
 // `flstudio.SCRIPT` in Blood, part by part and with the same names. A test compares the lists and
 // holds the hash of the Python text, so nobody changes one without the other.
 
-priv const READS: [str; 28] = [
+priv const READS: [str; 30] = [
     "mixer.getCurrentTempo", "mixer.getTrackCount", "mixer.getTrackName", "mixer.getTrackVolume",
     "mixer.getTrackPan", "mixer.isTrackMuted", "mixer.getSlotCount", "transport.isPlaying",
     "transport.getLoopMode", "transport.getSongPos", "patterns.patternNumber", "patterns.patternMax",
     "patterns.isPatternDefault", "patterns.getPatternName", "patterns.getPatternLength",
     "channels.channelCount", "channels.getChannelName", "channels.getChannelType",
     "channels.getChannelVolume", "channels.getChannelPan", "channels.isChannelMuted",
-    "channels.getTargetFxTrack", "plugins.isValid", "plugins.getPluginName", "plugins.getParamCount",
+    "channels.getTargetFxTrack", "channels.selectedChannel", "ui.getVisible", "plugins.isValid", "plugins.getPluginName", "plugins.getParamCount",
     "plugins.getParamName", "plugins.getParamValue", "plugins.getParamValueString",
 ]
-priv const CHANGES: [str; 19] = [
+priv const CHANGES: [str; 22] = [
     "mixer.setCurrentTempo", "mixer.setTrackName", "mixer.setTrackVolume", "mixer.setTrackPan",
     "mixer.muteTrack", "transport.start", "transport.stop", "transport.setLoopMode", "transport.setSongPos",
     "patterns.jumpToPattern", "patterns.setPatternName", "patterns.setPatternLength",
     "channels.setChannelName", "channels.setChannelVolume", "channels.setChannelPan", "channels.muteChannel",
-    "channels.setTargetFxTrack", "plugins.setParamValue", "save",
+    "channels.setTargetFxTrack", "plugins.setParamValue", "channels.selectOneChannel", "ui.showWindow", "ui.hideWindow", "save",
 ]
 
 /// Bytes for the results of one answer.

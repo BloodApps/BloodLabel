@@ -1,0 +1,156 @@
+namespace library
+
+// Changes that come from elsewhere, such as a sync. Only invented names.
+
+priv const SONG: str = "Mira Muster/songs/Paper Boats/lyrics.txt"
+
+priv fn write(path: str, text: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "")?
+    std.sys.write_text(path, text)?
+}
+
+priv fn text(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } { std.sys.Fs.read_text(path)? }
+
+priv fn there(path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } { std.sys.Fs.exists(path)? }
+
+priv fn sum(content: str) -> str { std.enc.hex_str(std.crypto.sha256(std.bytes.of_str(content))) }
+
+priv fn take_in_error(lib: Library, rel: str, from: str, was: Option<str>) -> Option<Error> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { lib.take_in(rel, from, was)? } catch {
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+        why => return .Some(why),
+    }
+    .None
+}
+
+priv fn take_out_error(lib: Library, rel: str, was: str) -> Option<Error> needs { std.sys.Fs } fails { std.sys.IoError } {
+    try { lib.take_out(rel, was)? } catch {
+        std.sys.IoError { kind, path } => fail std.sys.IoError { kind, path },
+        why => return .Some(why),
+    }
+    .None
+}
+
+test "a new file takes its place, with its folders" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        write("/l/.in/1", "words")?
+        lib.take_in(SONG, "/l/.in/1", .None)?
+        assert text("/l/$SONG")? == "words"
+        assert !there("/l/.in/1")?
+        assert !there("/l/.trash")?
+    }
+}
+
+test "what is replaced or taken out stays in the trash with its path" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        write("/l/$SONG", "old")?
+        write("/l/.in/1", "new")?
+        lib.take_in(SONG, "/l/.in/1", .Some(sum("old")))?
+        assert text("/l/$SONG")? == "new"
+        assert text("/l/.trash/sync/1/$SONG")? == "old"
+        lib.take_out(SONG, sum("new"))?
+        assert !there("/l/$SONG")?
+        assert text("/l/.trash/sync/2/$SONG")? == "new"
+        // The trash page lists deleted artists, not these.
+        assert lib.deleted_artists()?.is_empty()
+    }
+}
+
+test "a file that has changed meanwhile is left alone" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        write("/l/$SONG", "mine")?
+        write("/l/.in/1", "theirs")?
+        let changed: Option<Error> = .Some(.ChangedOnDisk { path: "/l/$SONG" })
+        assert take_in_error(lib, SONG, "/l/.in/1", .Some(sum("old")))? == changed
+        assert take_in_error(lib, SONG, "/l/.in/1", .None)? == changed
+        assert take_out_error(lib, SONG, sum("old"))? == changed
+        assert text("/l/$SONG")? == "mine"
+        assert text("/l/.in/1")? == "theirs"
+        // Gone meanwhile is a change, too.
+        std.sys.Fs.remove("/l/$SONG")?
+        assert take_in_error(lib, SONG, "/l/.in/1", .Some(sum("mine")))? == changed
+        assert take_out_error(lib, SONG, sum("mine"))? == changed
+    }
+}
+
+test "a path cannot lead out of the library or into its own folders" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        write("/l/.in/1", "x")?
+        for rel in ["../x", "a/../../x", "/x", "", "a//b", "a/.", ".trash/1/x", "a/.bloodlabel.lock", "a/"] {
+            assert take_in_error(lib, rel, "/l/.in/1", .None)?.is_some()
+            assert take_out_error(lib, rel, sum("x"))?.is_some()
+        }
+        assert text("/l/.in/1")? == "x"
+        assert !there("/x")?
+    }
+}
+
+test "a link on the way is never followed" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        write("/elsewhere/lyrics.txt", "keep")?
+        std.sys.Fs.make_dir_all("/l/Mira Muster")?
+        std.sys.Fs.symlink("/elsewhere", "/l/Mira Muster/songs")?
+        write("/l/.in/1", "x")?
+        let rel = "Mira Muster/songs/lyrics.txt"
+        assert take_in_error(lib, rel, "/l/.in/1", .Some(sum("keep")))? == .Some(.Link { path: "/l/Mira Muster/songs" })
+        assert take_out_error(lib, rel, sum("keep"))? == .Some(.Link { path: "/l/Mira Muster/songs" })
+        assert text("/elsewhere/lyrics.txt")? == "keep"
+    }
+}
+
+test "a file can be kept in the trash as what lay at a path" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        write("/l/.in/1", "the other one")?
+        lib.keep_aside(SONG, "/l/.in/1")?
+        assert text("/l/.trash/sync/1/$SONG")? == "the other one"
+        assert !there("/l/$SONG")? && !there("/l/.in/1")?
+    }
+}
+
+test "a folder without a file goes into the trash as a whole" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        std.sys.Fs.make_dir_all("/l/Mira Muster/songs/Paper Boats/versions")?
+        write("/l/Mira Muster/songs/Paper Boats/.trash/1/old.wav", "sound")?
+        write("/l/Mira Muster/artist.json", "{}")?
+        // A file is left, so the artist stays.
+        lib.retire("Mira Muster")?
+        assert there("/l/Mira Muster/artist.json")?
+        lib.retire("Mira Muster/songs/Paper Boats")?
+        assert !there("/l/Mira Muster/songs/Paper Boats")?
+        assert text("/l/.trash/sync/1/Mira Muster/songs/Paper Boats/.trash/1/old.wav")? == "sound"
+        // Nothing there is nothing to do.
+        lib.retire("Mira Muster/songs/Paper Boats")?
+    }
+}
+
+test "orders go with their folder, and a song named like their folder does not" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        for rel in ["songs/Paper Boats/visual-orders/a.json", "songs/Paper Boats/suno-order.json", "releases/Small Fires/visual-orders/b.json", "visual-orders/c.json"] {
+            write("/l/Mira Muster/$rel", "{}")?
+        }
+        write("/l/Lio Beispiel/songs/visual-orders/song.json", "{}")?
+        // The song is still there, so its artist stays.
+        lib.retire("Lio Beispiel")?
+        assert there("/l/Lio Beispiel/songs/visual-orders/song.json")?
+        lib.retire("Mira Muster")?
+        assert !there("/l/Mira Muster")?
+        assert there("/l/.trash/sync/1/Mira Muster/songs/Paper Boats/visual-orders/a.json")?
+    }
+}
+
+test "the checksum of a file is its SHA-256" {
+    provide { std.sys.MemFs } {
+        write("/f", "words")?
+        assert file_sha256("/f")? == sum("words")
+        write("/empty", "")?
+        assert file_sha256("/empty")? == sum("")
+    }
+}

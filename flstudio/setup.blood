@@ -210,7 +210,10 @@ priv fn do_remove(place: Place, folder: str) -> Vec<Change> needs { std.sys.Fs, 
             for m in made { if (m == f || m == above(f, 1) || m == above(f, 2)) && !entries[i].folders_made.contains(m) { entries[i].folders_made.push(m.clone()) } }
             made.retain { m => !(m == f || m == above(f, 1) || m == above(f, 2)) }
             if hash_of("$f/$SCRIPT_FILE") is .Some(hash) { changes.push(Change { kind: .Left, place: "$f/$SCRIPT_FILE", before: .Some(hash.clone()), after: .Some(hash) }) }
-        } else { remove_script(f, made, mut changes)? }
+        } else {
+            remove_script(f, made, mut changes)?
+            remove_roll(f, mut changes)?
+        }
     }
     // The inner ones first.
     made.sort_by { a, b => b.len().cmp(a.len()) }
@@ -513,6 +516,16 @@ priv fn remove_script(folder: str, made: Vec<str>, mut changes: Vec<Change>) nee
     if made.contains(folder) {
         for entry in std.sys.Fs.list(folder)? { changes.push(Change { kind: .Left, place: "$folder/${entry.name}", before: .None, after: .None }) }
     }
+}
+
+/// Deletes the piano roll script that `Studio.write_notes` wrote. The folder stays, because it is
+/// FL Studio's own.
+priv fn remove_roll(hardware: str, mut changes: Vec<Change>) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = roll_file(hardware)
+    if !is_our_roll(file) { return () }
+    let before = hash_of(file)
+    std.sys.Fs.remove(file)?
+    changes.push(Change { kind: .File, place: file, before, after: .None })
 }
 
 // --- setup.json ---

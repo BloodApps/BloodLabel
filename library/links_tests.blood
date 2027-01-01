@@ -1,0 +1,29 @@
+namespace library
+
+priv const ONE: str = "0a0b0c0d-1111-2222-3333-444455556666"
+priv const TWO: str = "0a0b0c0d-1111-2222-3333-444455557777"
+
+test "a song from links has a version for each and no sound" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let lib = Library.create("/label")?
+        let artist = lib.create_artist(Artist { name: "Night Owls" })?
+        let song = lib.add_linked_song(artist, "Paper Boats", [ONE.clone(), TWO.clone()])?
+        let versions = lib.versions(song)?.entries
+        assert versions.len() == 2
+        assert versions[0].value.page() is .Some(_)
+        assert lib.about(song).sound is .None
+        assert lib.holder_of_suno(TWO)? == .Some("Paper Boats")
+        assert lib.holder_of_suno("other")? is .None
+    }
+}
+
+test "a link that cannot be a version leaves no song" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let lib = Library.create("/label")?
+        let artist = lib.create_artist(Artist { name: "Night Owls" })?
+        let added: Option<Entry<Song>> = try lib.add_linked_song(artist, "Paper Boats", [ONE.clone(), "../no"])
+        assert added is .None
+        assert lib.songs(artist)?.entries.is_empty()
+        assert lib.deleted_songs(artist)?.is_empty()
+    }
+}

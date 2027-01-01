@@ -114,8 +114,13 @@ pub fn App.has_keep(s: App, p: Place) -> bool { p.line is .Version { v: _ } }
 priv fn can_download(about: library.About) -> bool { about.source == .Some(.Suno) && about.page.is_some() }
 
 /// Whether the format of the row at `p` is a button: there is something to choose, the other
-/// format to download or to switch to.
-pub fn App.has_format(s: App, p: Place) -> bool { p.line is .Song && can_choose(s.bands[p.band].songs[p.song].about) }
+/// format to download or to switch to. A song that is only at Suno has the download there.
+pub fn App.has_format(s: App, p: Place) -> bool {
+    if p.line is .Add { return false }
+    let about = s.place_about(p)
+    if about.sound is .None { return can_download(about) }
+    p.line is .Song && can_choose(s.bands[p.band].songs[p.song].about)
+}
 
 priv fn can_choose(about: library.About) -> bool {
     // Without a known format the row shows none, and so has no button.
@@ -186,6 +191,7 @@ priv fn song_words(s: App) -> controls.RowWords {
         download: s.say(.Download)
         retry: s.say(.DownloadRetry)
         open: s.say(.OpenAtSuno)
+        play_elsewhere: s.say(.PlayAtSuno)
         unavailable: s.say(.NoSoundFile)
         loading: s.say(.Downloading)
         unknown: s.say(.Unknown)
@@ -298,7 +304,9 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
             _ => (),
         }
     } else if can_download(about) {
-        row.sound = .Missing
+        // The button plays at Suno, and the one in the place of the format downloads.
+        row.sound = .Elsewhere
+        row.fetch = true
         match s.load_at(p) {
             .Some(.Running { percent }) => {
                 row.sound = .Loading
@@ -331,6 +339,7 @@ priv fn App.sound_tip(s: App, row: controls.MediaRow) -> str {
         .Playing => .Pause,
         .Paused => .Resume,
         .Missing => .Download,
+        .Elsewhere => .PlayAtSuno,
         .Failed => .DownloadRetry,
         .Loading => if row.percent == 0 { .PreparingDownload } else { .Downloading },
         _ => .Play,
@@ -348,6 +357,8 @@ priv fn song_line(mut v: ui.View<Msg>, s: App, places: Vec<Place>, ix: u64, word
     let look = s.look.controls_for(song.title, s.less_motion)
     let row = s.song_row(p)
     let tip = if s.can_use(p) { s.sound_tip(row) } else { "" }
+    // The button in the place of the format downloads, while the one before plays at Suno.
+    let fetch_tip = if row.fetch { "${s.say(.Download)}: ${row.title}" } else { "" }
     if version.is_empty() {
         controls.media_row(mut v, key, row, words, look, wide) { action => .Row { folder: folder.clone(), action } }
     } else {
@@ -359,7 +370,7 @@ priv fn song_line(mut v: ui.View<Msg>, s: App, places: Vec<Place>, ix: u64, word
         mark(mut v, controls.media_fold_id(v.scope_id(), key), .SongFold { ix }, s.say(if open { .HideVersions } else { .ShowVersions }))
     }
     if s.has_keep(p) { mark(mut v, controls.media_keep_id(v.scope_id(), key), .SongKeep { ix }, s.say(if song.kept == version { .KeptVersion } else { .KeepVersion })) }
-    if s.has_format(p) { mark(mut v, controls.media_format_id(v.scope_id(), key), .SongFormat { ix }, "") }
+    if s.has_format(p) { mark(mut v, controls.media_format_id(v.scope_id(), key), .SongFormat { ix }, fetch_tip) }
     if s.has_link(p) { mark(mut v, controls.media_link_id(v.scope_id(), key), .SongLink { ix }, s.say(.OpenAtSuno)) }
     mark(mut v, controls.media_delete_id(v.scope_id(), key), .SongBin { ix }, s.say(.Delete))
 }
@@ -373,6 +384,9 @@ priv fn add_line(mut v: ui.View<Msg>, s: App, song: ListedSong, ix: u64, wide: f
         let room = std.f32.max(wide - indent * 2.0, 0.0)
         let needed = std.f32.min(button_wide(mut v, s, words), room)
         named_button(mut v, s, .SongAdd { ix }, "button", words, "$words: ${s.song_title(song.title)}", needed)
+        let link = s.say(.AddLink)
+        v.row("space", ui.Box { w: .Fixed(s.look.d.space.s.to_f32()) }) { mut _v => }
+        named_button(mut v, s, .SongAddLink { ix }, "link", link, "$link: ${s.song_title(song.title)}", std.f32.min(button_wide(mut v, s, link), room))
     }
 }
 
@@ -520,7 +534,10 @@ priv fn songs_top(mut v: ui.View<Msg>, s: App, inner: f32) -> bool {
     let on = s.filter.is_on()
     let phone = s.is_phone()
     let line = s.songs_line()
-    header(mut v, s, inner, if phone { "" } else { s.say(.Songs) }, s.say(.SongsTitle), line, if on { .Some((.ClearFilters, .ClearFilters)) } else if all > 0 && s.has(.AddFiles) { .Some((.AddFiles, .AddFiles)) } else { .None })
+    let actions: Vec<(Spot, Text)> = []
+    if on { actions.push((.ClearFilters, .ClearFilters)) }
+    else if all > 0 && s.has(.AddFiles) { actions.push((.AddFiles, .AddFiles)); actions.push((.AddLink, .AddLink)) }
+    header_with(mut v, s, inner, if phone { "" } else { s.say(.Songs) }, s.say(.SongsTitle), line, actions)
     if all == 0 {
         nothing(mut v, s, inner, .NoSongsTitle, if s.has(.AddFiles) { .NoSongsDropLine } else { .NoSongsLine }, false)
         return false
@@ -552,7 +569,12 @@ priv fn nothing(mut v: ui.View<Msg>, s: App, wide: f32, title: Text, line: Text,
             let _ = write_lines(mut v, "line", s.say(line), l.font(.Text, s.say(line)), l.p.quiet, text, 3)
             // The header has the button already. It is here, too, where the eye is.
             if clear { button(mut v, s, .ClearFiltersHere, "clear", s.say(.ClearFilters), true) }
-            else if s.has(.AddFiles) { button(mut v, s, .AddFiles, "add", s.say(.AddFiles), true) }
+            else if s.has(.AddFiles) {
+                v.row("ways", ui.Box { w: .Hug, gap: l.d.space.s.to_f32() }) { mut v =>
+                    button(mut v, s, .AddFiles, "add", s.say(.AddFiles), true)
+                    button(mut v, s, .AddLink, "link", s.say(.AddLink), false)
+                }
+            }
         }
     }
 }
