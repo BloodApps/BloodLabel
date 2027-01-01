@@ -43,14 +43,11 @@ priv fn screen(mut v: ui.View<Msg>, s: App) {
                         // The window bar lies here.
                         if s.name_in_bar() { v.rect("under bar", ui.Box { h: .Fixed(controls.WINDOW_BAR_HEIGHT) }) }
                         main_part(mut v, s, s.size.w - s.side_wide())
-                        player_bar(mut v, s, s.size.w - s.side_wide())
                     }
                 }
             } else {
                 if s.is_phone() { phone_top(mut v, s) } else { top_bar(mut v, s) }
                 main_part(mut v, s, s.size.w)
-                // The first start on a phone has none.
-                if !(s.is_phone() && s.setup) { player_bar(mut v, s, s.size.w) }
             }
             if s.is_phone() && !s.setup { tabs(mut v, s) }
         }
@@ -77,8 +74,23 @@ priv fn main_part(mut v: ui.View<Msg>, s: App, wide: f32) {
         v.col("page column", ui.Box { h: .Fill }) { mut v =>
             page(mut v, s, wide)
             if !s.setup { notes(mut v, s, wide) }
+            // Messages stand above the player, not below it.
+            if s.page_covered() <= 0.0 && s.player_high() > 0.0 { v.rect("under notes", ui.Box { h: .Fixed(s.player_high()) }) }
         }
-        if s.marking.open is .Some(_) || s.marking.edit is .Some(_) { controls.comment_behind(mut v, "beside", .Note { action: .Close }) }
+        // The player floats over the page, which goes on below it down to the bottom. The first start
+        // on a phone has none.
+        if !(s.is_phone() && s.setup) {
+            v.col("player area", ui.Box { h: .Fill }) { mut v =>
+                v.spacer("page", .Fill, .Fill)
+                player_bar(mut v, s, wide)
+            }
+        }
+        if s.marking.open is .Some(_) || s.marking.edit is .Some(_) {
+            v.col("beside area", ui.Box { h: .Fill }) { mut v =>
+                v.stack("beside", ui.Box { h: .Fill }) { mut v => controls.comment_behind(mut v, "beside", .Note { action: .Close }) }
+                v.rect("player", ui.Box { h: .Fixed(s.player_high()) })
+            }
+        }
     }
 }
 

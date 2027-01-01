@@ -5,11 +5,16 @@ Package {
     caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]
     deps: [
         Dep { name: "app", allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
+        Dep { name: "app.phone", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        // In the folder suno/ here, also part of the workspace that build.sh makes.
+        Dep { name: "phone.suno", allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "library", caps: [.Clock, .Fs, .Random] }
         Dep { name: "secrets", allow_ffi: true, caps: [] }
         // Its C code is what the host calls in ANativeActivity_onCreate, see host.patch.
         Dep { name: "secrets.phone", allow_ffi: true, caps: [.Fs] }
         Dep { name: "suno", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }
+        Dep { name: "web", caps: [.Clock, .Net, .Process, .Random] }
+        Dep { name: "web.tls", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
         Dep { name: "writer", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }
         Dep { name: "theme" }
         Dep { name: "ui", allow_ffi: true }
@@ -17,7 +22,7 @@ Package {
         Dep { name: "ui.tokens", caps: [] }
     ]
     ffi: Ffi {
-        symbols: ["blood_android_open", "blood_android_close", "blood_android_event", "blood_android_snapshot", "bloodlabel_android_top"]
+        symbols: ["blood_android_open", "blood_android_close", "blood_android_event", "blood_android_snapshot", "bloodlabel_android_top", "bloodlabel_phone_work"]
         common: Link {
             // Blood's own Android host. build.sh copies it here and applies host.patch.
             // compat.c is BloodLabel's: what Android 9 lacks.

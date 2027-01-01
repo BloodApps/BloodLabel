@@ -32,8 +32,8 @@ rm -rf "$out/ui-src"
 # Its tests, which are not built here, ask for packages of Blood that this workspace does not list.
 sed -i '/^    test_deps: \[/,/^    \]/d' "$ws/build/deps/ui/android/package.blood"
 
-sed -i 's|"build/deps/controls"\]|"build/deps/controls", "build/deps/ui/android", "android"]|' "$ws/workspace.blood"
-grep -q '"build/deps/ui/android", "android"' "$ws/workspace.blood" || { echo "workspace.blood has changed; update android/build.sh" >&2; exit 1; }
+sed -i 's|"build/deps/controls"\]|"build/deps/controls", "build/deps/ui/android", "android", "android/suno"]|' "$ws/workspace.blood"
+grep -q '"build/deps/ui/android", "android", "android/suno"' "$ws/workspace.blood" || { echo "workspace.blood has changed; update android/build.sh" >&2; exit 1; }
 # Android has pthread inside libc and no library of that name.
 sed -i 's/libs: \["dl", "pthread"\]/libs: ["dl"]/' "$ws"/{app,secrets,sound}/package.blood
 

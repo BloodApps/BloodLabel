@@ -565,6 +565,10 @@ pub enum Text {
     PurgeSunoVersionLinePhone,
     PurgeBandLinePhone,
     EmptyAskLinePhone,
+    WaitingBrowserPhone,
+    KeyringMemoryPhone,
+    KeyringStuckPhone,
+    OpenBrowserPhone,
     // Updating the app.
     Updates,
     CheckUpdates,
@@ -772,6 +776,17 @@ pub fn Text.on_phone(t: Text) -> Text {
     }
 }
 
+/// The text where the system itself is one of a phone, and not only the window narrow: a phone stops an
+/// app that is not in front, and has no keyring that the user knows or could unlock. Else `t` itself.
+pub fn Text.on_phone_system(t: Text) -> Text {
+    match t {
+        .WaitingBrowser => .WaitingBrowserPhone,
+        .KeyringMemory => .KeyringMemoryPhone,
+        .KeyringStuck => .KeyringStuckPhone,
+        _ => t,
+    }
+}
+
 /// How many names `Text` has.
 pub const TEXTS: u64 = Text.BrowserNotOpened.index() + 1
 
@@ -905,7 +920,7 @@ pub fn Text.both(t: Text) -> (str, str) {
         .CoverNone => ("No cover yet", "Noch kein Cover"),
         .CoverRemove => ("Remove cover", "Cover entfernen"),
         .CoverUnreadable => ("This file is no picture the app can read. Take a PNG or JPEG.", "Diese Datei ist kein Bild, das die App lesen kann. Nimm PNG oder JPEG."),
-        .CreateMusic => ("Create music", "Musik machen"),
+        .CreateMusic => ("New song", "Neuer Song"),
         .CreateMusicLine => ("An idea is enough. You hear every version before you keep one.", "Eine Idee genügt. Du hörst jede Version, bevor du eine behältst."),
         .IdeaLabel => ("What is the song about?", "Worum geht es im Song?"),
         .IdeaHint => ("e.g. The last ferry of the night, and who is not on it", "z. B. Die letzte Fähre der Nacht, und wer nicht darauf ist"),
@@ -1571,6 +1586,19 @@ pub fn Text.both(t: Text) -> (str, str) {
             "This removes {what}, with the sound files, from this phone. It cannot be undone.",
             "Das entfernt {what} mit den Tondateien von diesem Handy. Es lässt sich nicht rückgängig machen.",
         ),
+        .WaitingBrowserPhone => (
+            "Agree in your browser, then come back here, even if the page there keeps loading.",
+            "Stimm im Browser zu und komm dann hierher zurück, auch wenn die Seite dort noch lädt.",
+        ),
+        .KeyringMemoryPhone => (
+            "This phone cannot keep the sign-in. You sign in again after each start.",
+            "Dieses Handy kann die Anmeldung nicht behalten. Du meldest dich nach jedem Start neu an.",
+        ),
+        .KeyringStuckPhone => (
+            "The sign-in could not be removed from this phone. Try to sign out again.",
+            "Die Anmeldung liess sich nicht von diesem Handy entfernen. Versuch nochmal, dich abzumelden.",
+        ),
+        .OpenBrowserPhone => ("Open browser", "Browser öffnen"),
         .SettingsLinePhone => ("Everything here stays on this phone.", "Alles hier bleibt auf diesem Handy."),
         .SongsLineOnePhone => ("1 song, {m} with sound on this phone.", "1 Song, {m} davon mit Ton auf diesem Handy."),
         .SongsLinePhone => ("{n} songs, {m} with sound on this phone.", "{n} Songs, {m} davon mit Ton auf diesem Handy."),

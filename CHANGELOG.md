@@ -6,7 +6,9 @@ The first version that installs like any other program.
 
 ### Added
 
+- The player floats over the page, which reaches down to the bottom of the window. The button on the page of a band is now called "New song".
 - After Suno has made a song, one button loads both versions into the app. Each download credit is still asked for first.
+- The page of a new song shows a card for each version, to play it, keep it or open it at Suno.
 - Playing another version of the song in the player starts it at the same place, to compare two versions.
 - Comments and hearts in the player: the line above the progress shows the comments of the song, and a comment or a heart can be set there, also for a whole part. Comments pop up when the song comes to them, and hearts rise where you love it. The eye in the player turns that down or off. The eye also changes the progress into the waveform of the song. C writes a comment where the song is, H sets a heart.
 - "Words and sound" has "Voice" to pick who sings and "More settings" for the Suno model, weirdness and style strength.
@@ -25,6 +27,7 @@ The first version that installs like any other program.
 - The side bar folds to a narrow column of signs and unfolds again, with the button beside it in the window bar or with Ctrl+B. The choice is kept.
 - A window menu, opened by the button at the top left or with F10: a search on top, the groups on the left and their entries on the right.
 - Ctrl+Q closes the window.
+- The Android test build can sign in to Suno, show the credits, look up links to songs and open their pages in the browser. Downloading and making songs are not in it yet.
 - Settings show how many Suno credits are left, and a sign-in that you cancel says so.
 - Singles, EPs and albums: the page of a band lists its releases, and a form puts the songs in order, by dragging or with the keyboard. A deleted release goes to the trash, and its songs stay.
 

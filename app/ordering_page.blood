@@ -56,6 +56,55 @@ priv fn ready_versions(mut v: ui.View<Msg>, s: App, song: str, wide: f32) {
         let text: Text = if missing.len() > 1 { .LoadBoth } else { .LoadOne }
         v.row("load", ui.Box { w: .Fixed(wide) }) { mut v => button(mut v, s, .LoadVersions, "load", s.say(text), true) }
     }
+    version_cards(mut v, s, song, wide)
+}
+
+// The narrowest a card of a version is before the cards go below each other.
+priv const VERSION_CARD: f32 = 240.0
+
+// One card for each new version, side by side where there is room.
+priv fn version_cards(mut v: ui.View<Msg>, s: App, song: str, wide: f32) {
+    let made = s.made_versions(song)
+    if made.is_empty() { return }
+    let gap = s.look.d.space.m.to_f32()
+    let room = std.f32.min(wide, TEXT_WIDE)
+    let beside = made.len() > 1 && room >= VERSION_CARD * 2.0 + gap
+    let card = if beside { std.f32.floor((room - gap) / 2.0) } else { room }
+    if beside {
+        v.row("cards", ui.Box { w: .Fixed(room), gap }) { mut v => for ix in made { version_card(mut v, s, song, ix, card) } }
+    } else {
+        v.col("cards", ui.Box { w: .Fixed(room), gap }) { mut v => for ix in made { version_card(mut v, s, song, ix, card) } }
+    }
+}
+
+// What one version is, and what can be done with it.
+priv fn version_card(mut v: ui.View<Msg>, s: App, song: str, ix: u64, wide: f32) {
+    let .Some(one) = s.listed_song(song) else { return }
+    let version = one.versions[ix]
+    let l = s.look
+    let pad = l.d.space.m.to_f32() + 1.0
+    let inner = wide - pad * 2.0
+    let name = "${s.say(.VersionMark)} ${version_letters(ix)}"
+    let length = if version.about.seconds is .Some(seconds) { clock_text(seconds.to_u64() * 1000) } else { "" }
+    let day = day_text(version.made_at, s.language)
+    let about = if length.is_empty() { day.clone() } else if day.is_empty() { length.clone() } else { "$length · $day" }
+    // The kept one has the edge of the accent, so that it is seen at once.
+    let edge = if one.kept == version.id { ui.Style { border: .Some(ink(l.p.accent_text)), ..card_style(s) } } else { card_style(s) }
+    v.col("version $ix", ui.Box { w: .Fixed(wide), gap: l.d.space.s.to_f32(), pad: ui.Insets.all(pad), style: v.style(edge) }) { mut v =>
+        let _ = write_cut(mut v, "name", name, l.font(.SmallTitle, name), l.p.text, inner)
+        v.describe_heading()
+        if !about.is_empty() { let _ = write_cut(mut v, "about", about, l.font(.Text, about), l.p.quiet, inner) }
+        if version.about.sound is .Some(_) {
+            let words = s.say(if s.plays_made(song, ix) { .Pause } else { .Play })
+            named_button(mut v, s, .MadePlay { ix }, "play", words, "$words: $name", inner)
+        }
+        let keep = s.say(if one.kept == version.id { .KeptVersion } else { .KeepVersion })
+        named_button(mut v, s, .MadeKeep { ix }, "keep", keep, "$keep: $name", inner)
+        if version.about.page is .Some(_) {
+            let open = s.say(.OpenAtSuno)
+            named_button(mut v, s, .MadeOpen { ix }, "open", open, "$open: $name", inner)
+        }
+    }
 }
 
 priv fn ordered_line(mut v: ui.View<Msg>, s: App, key: str, text: str, wide: f32) {

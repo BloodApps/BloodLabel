@@ -167,8 +167,9 @@ priv fn broken() needs { app.phone.Phone, Device, std.sys.Clock } {
 priv fn links() needs { app.phone.Phone, Device, std.sys.Clock } {
     let s = new_app()
     phone.suno.begin()
-    for bad in ["http://example.com/", "intent://example.com/#Intent;end", "file:///sdcard/example", "https://example.com/\n"] {
-        say("link", open(mut s, bad))
+    // Each line has its own name: Android drops a line of the log that repeats the one before.
+    for (what, bad) in [("plain", "http://example.com/"), ("intent", "intent://example.com/#Intent;end"), ("file", "file:///sdcard/example"), ("newline", "https://example.com/\n")] {
+        say(what, open(mut s, bad))
     }
     // Whether the emulator has a browser does not matter: Android logs what it was asked to start.
     say("note", open(mut s, "https://example.com/bloodlabel?state=$MARKER"))
@@ -206,15 +207,21 @@ priv fn wait_for_end(mut s: app.App) needs { app.phone.Phone, std.sys.Clock } { 
 /// Lets the app and the worker talk until `done`, for at most a minute.
 priv fn wait(mut s: app.App, done: (app.App) -> bool) needs { app.phone.Phone, std.sys.Clock } {
     for _ in 0..3000 {
-        let _ = phone.suno.exchange(mut s)
+        talk(mut s)
         if done(s) { return }
         std.sys.Clock.sleep(std.time.millis(20))
     }
 }
 
+/// The probe looks again and again, so it needs no pictures.
+priv fn talk(mut s: app.App) needs { app.phone.Phone } {
+    let waits = phone.suno.Waits {}
+    let _ = phone.suno.exchange(mut s, mut waits)
+}
+
 priv fn wait_for_worker(mut s: app.App) needs { app.phone.Phone, std.sys.Clock } {
     for _ in 0..3000 {
-        let _ = phone.suno.exchange(mut s)
+        talk(mut s)
         if app.phone.Phone.ended() { return }
         std.sys.Clock.sleep(std.time.millis(20))
     }

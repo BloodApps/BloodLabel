@@ -7,7 +7,26 @@ name: android
 on:
   workflow_dispatch:
   pull_request:
-    paths: [android/**, app/phone/**, app/suno_link.blood, suno/**, web/**, secrets/**, workspace.blood, package.lock, setup.sh, ui.sh, .github/workflows/android.yml]
+    # The APK holds `app` and every package that it needs. Their tests are not in it.
+    paths:
+      - android/**
+      - app/**
+      - drive/**
+      - library/**
+      - player/**
+      - secrets/**
+      - sound/**
+      - suno/**
+      - sync/**
+      - web/**
+      - writer/**
+      - "!**/*_tests.blood"
+      - workspace.blood
+      - package.lock
+      - setup.sh
+      - ui.sh
+      - ui-patch/**
+      - .github/workflows/android.yml
 
 permissions:
   contents: read

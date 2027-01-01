@@ -164,6 +164,23 @@ test "a no or a failed download ends the loading of both" {
     assert s.next_loads.is_empty() && s.to_load(SONG) == ["song-1", "song-2"]
 }
 
+test "each new version has a card that keeps it, opens it and plays it once it is loaded" {
+    let s = made_label()
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    assert seen_text(d, "Version A") && seen_text(d, "Version B")
+    d.click(mut s, .MadeKeep { ix: 1 })
+    assert s.jobs == [.KeepVersion { folder: "/l", song: SONG.clone(), version: "song-2", keep: true }]
+    d.click(mut s, .MadeOpen { ix: 0 })
+    assert s.suno_jobs == [.Open { url: "https://suno.com/song/song-1" }]
+    // Without sound there is nothing to play.
+    assert s.orders.is_empty()
+    s.bands[0].songs[0].versions = [version_entry("song-1", true), version_entry("song-2", true)]
+    d.turn(mut s)
+    d.click(mut s, .MadePlay { ix: 1 })
+    assert s.orders == [.Play { path: "$SONG/versions/song-2.wav", title: "Paper Boats", band: s.bands[0].name.clone() }]
+}
+
 test "keeping is asked for the version of the row, and the kept one lets go" {
     let s = versions_label(.English)
     let d = versions_page(mut s)
