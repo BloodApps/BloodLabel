@@ -1,0 +1,56 @@
+namespace app
+
+// The parts of lyrics in square brackets.
+
+test "brackets are found in a line" {
+    assert tag_spans("[Verse 1]") == [(0u64, 9u64)]
+    assert tag_spans("la [Hook] la [[Break] [open") == [(3u64, 9u64), (14u64, 21u64)]
+    assert tag_spans("no part here]").is_empty()
+}
+
+test "a part is being typed behind an open bracket" {
+    assert open_tag("[Ch", 3) == .Some((0u64, "Ch"))
+    assert open_tag("one\n[", 5) == .Some((4u64, ""))
+    // Closed already, on this line or behind the caret.
+    assert open_tag("[Chorus]", 8) is .None && open_tag("[Chorus]", 3) is .None
+    // The bracket of another line does not count.
+    assert open_tag("[\ntwo", 5) is .None
+}
+
+test "the next verse is counted and the parts fit what is typed" {
+    assert offered_tags("", "") == ["Verse 1", "Chorus", "Bridge", "Intro", "Outro"]
+    assert offered_tags("[Verse 1]\nla\n[Verse 2]", "")[0] == "Verse 3"
+    assert offered_tags("", "ch") == ["Chorus"]
+    assert offered_tags("", "p") == ["Pre-Chorus"]
+    assert offered_tags("", "xyz").is_empty()
+}
+
+// A form on the words of a song, typed by the user.
+priv fn writing() -> App needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, library.Error } {
+    let s = with_idea()?
+    s.makings[0].writes = .Me
+    s.makings[0].words = true
+    s
+}
+
+priv fn typing(mut s: App, text: str) { say(mut s, .Edit { field: .MakingLyrics, edit: .Put { text: text.clone() } }) }
+
+test "a part is put on a line of its own, and Enter finishes a typed one" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = writing()?
+        let d = shown_page(mut s)
+        d.click(mut s, .LyricsPart { ix: 0 })
+        assert s.makings[0].lyrics.text() == "[Verse 1]\n" && s.focus == .MakingLyrics
+        typing(mut s, "One by one")
+        say(mut s, .Press { spot: .LyricsPart { ix: 1 } })
+        assert s.makings[0].lyrics.text() == "[Verse 1]\nOne by one\n\n[Chorus]\n"
+        typing(mut s, "[br")
+        assert s.offered_parts() == ["Bridge", "Break"]
+        typing(mut s, "\n")
+        assert s.makings[0].lyrics.text() == "[Verse 1]\nOne by one\n\n[Chorus]\n[Bridge]\n"
+        // Enter is a line end everywhere else.
+        typing(mut s, "la")
+        typing(mut s, "\n")
+        assert s.makings[0].lyrics.text().ends_with("[Bridge]\nla\n")
+    }
+}

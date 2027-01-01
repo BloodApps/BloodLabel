@@ -25,6 +25,8 @@ pub struct Settings {
     pub landr: bool = false
     /// The side bar is folded to a narrow rail of signs.
     pub side_folded: bool = false
+    /// The player hides the progress while a song plays.
+    pub bar_hidden: bool = false
 }
 
 /// Whether the light mode was chosen.
@@ -52,6 +54,7 @@ pub fn read_settings(text: str, base: Settings) -> Option<Settings> {
     if flag_of(v, "less_motion") is .Some(on) { out.less_motion = on }
     if flag_of(v, "landr") is .Some(on) { out.landr = on }
     if flag_of(v, "side_folded") is .Some(on) { out.side_folded = on }
+    if flag_of(v, "bar_hidden") is .Some(on) { out.bar_hidden = on }
     .Some(out)
 }
 

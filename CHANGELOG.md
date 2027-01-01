@@ -6,7 +6,8 @@ The first version that installs like any other program.
 
 ### Added
 
-- "Create music" on the page of a band starts a song from an idea: what it is about, its mood, who sings and who writes the lyrics, then title, lyrics, style and what to stay away from. It is saved as a draft that can be opened again. It asks nothing of Suno yet.
+- In the lyrics of "Create music", parts in square brackets such as "[Chorus]" stand out, and the next ones are offered below the field. Typing "[" and the first letters narrows them, and Enter takes the first.
+- "Create music" on the page of a band starts a song from an idea: what it is about, its mood, who sings and who writes the lyrics, then title, lyrics, style and what to stay away from. It is saved as a draft that can be opened again. "Write the lyrics" asks the writer of the settings for them; for Claude, which costs money, only a second button sends. It asks nothing of Suno yet.
 - A song can have a cover: "Cover" below its versions takes a PNG or JPEG, and the list shows it on the button that plays the song.
 - Further artists of a song: "Featured artists" below the versions adds them by name, or from the bands of the label, and the list shows "feat." behind the band.
 - Songs can be liked with the heart in their row, and the list of songs can show the liked ones only.
@@ -15,6 +16,7 @@ The first version that installs like any other program.
 - The badge of a band can have its own colour: one of seven, or any other one typed as `#rrggbb`.
 - Google Drive on Linux: connect it in Settings, and your label lies there too. BloodLabel compares both sides when it starts and when you press "Sync now". A label folder that was never synced is joined with Drive only when you press it. While it syncs, a bar shows how far it is and the button waits. Whoever already has a label in Drive can fetch it at the first start. What is deleted on one side goes to a bin on the other, not away for good. It needs the Google client file on the computer, see [docs/drive.md](docs/drive.md).
 - The player floats as an island at the bottom, which rises in when a song starts. The name of the song in it leads to the song in the list, the name of the band to the band.
+- While nothing plays, the island is small: the button, the song and the band. When a song plays it grows and shows the progress. The arrow at its end hides and shows the progress by hand; hiding it while a song plays is kept.
 - The side bar folds to a narrow column of signs and unfolds again, with the button beside it in the window bar or with Ctrl+B. The choice is kept.
 - Singles, EPs and albums: the page of a band lists its releases, and a form puts the songs in order, by dragging or with the keyboard. A deleted release goes to the trash, and its songs stay.
 

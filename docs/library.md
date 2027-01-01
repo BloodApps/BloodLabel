@@ -187,7 +187,7 @@ A version has one of three sources. The file has the name of the version's id, o
 
 | Key | Value | Default |
 |---|---|---|
-| `format` | `1` for Suno, `2` for the other sources | required |
+| `format` | `1` for Suno, `2` for the other sources, `3` with a marked part or a heart in `comments` | required |
 | `suno_id` | Suno only: the id of the song at Suno | required for Suno |
 | `id` | other sources only: the id of the version, made by the app | required for them |
 | `source` | `"fl_studio"` or `"file"`, missing for Suno | |
@@ -195,7 +195,7 @@ A version has one of three sources. The file has the name of the version's id, o
 | `made_at` | when it was made, such as `"2026-01-31T18:00:00Z"` | `""` |
 | `rating` | `1` to `5`, or `null` for not rated | `null` |
 | `seconds` | how long it is, in whole seconds, or `null` for unknown | `null` |
-| `comments` | list of `{"at_ms": 42500, "text": "..."}`: what the user wrote to a moment of this recording, in the order of the time. `at_ms` counts milliseconds from the start | `[]`, and the key is not added while empty |
+| `comments` | list of `{"at_ms": 42500, "text": "..."}`: what the user wrote to a moment of this recording, in the order of the time. `at_ms` counts milliseconds from the start. A comment on a part also has its end, `until_ms`, and one with a heart has `"loved": true`. With a heart the text may be empty. What a comment does not say is not written | `[]`, and the key is not added while empty |
 
 ```json
 {
@@ -387,4 +387,6 @@ Files are readable for all users of the computer (mode 0644), unless the folders
 - A new key at the top level that may be missing does not raise `format`. Older apps keep it.
 - Anything else does: a new key in `members`, `credits` or `ai_use`, a new allowed value, or a new meaning. Older apps then report the file as Newer and leave it alone.
 
-Version 2 added versions from FL Studio and own files, and later the details about a member. Only their version files and those `artist.json` files have it, so a library with Suno songs alone and without such details is still in version 1, and nothing had to be converted. An app that knows only version 1 reports the new files as Newer. It reads a `chosen_version` such as `file-1`, finds no sound for it, and can lose nothing.
+Version 2 added versions from FL Studio and own files, and later the details about a member. Only their version files and those `artist.json` files have it, so a library with Suno songs alone and without such details is still in version 1, and nothing had to be converted. Version 3 added the end and the heart of a comment. Only version files with such a comment have it, and they go back once it is removed.
+
+An app that knows only version 1 reports the new files as Newer. It reads a `chosen_version` such as `file-1`, finds no sound for it, and can lose nothing.

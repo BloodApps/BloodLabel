@@ -88,6 +88,18 @@ test "a comment is changed and removed" {
     assert s.focus == .MomentText && seen_in(d, "Hinzufügen")
 }
 
+test "a changed comment keeps its part and its heart" {
+    let s = commented(.English)
+    let d = desk(WINDOW)
+    d.opened(mut s)
+    let old = library.Comment { at_ms: 62_000, until_ms: .Some(70_000), text: "the bridge", loved: true }
+    for b in mut s.bands { for song in mut b.songs { for v in mut song.versions { if v.id == "file-1" { v.comments = [old.clone()] } } } }
+    d.click(mut s, .MomentEdit { ix: 0 })
+    d.send(mut s, .Commit { text: ", louder" })
+    d.click(mut s, .Done)
+    assert s.moment_list() == [library.Comment { text: "the bridge, louder", ..old }]
+}
+
 test "a time that cannot be read is asked for again and nothing is written" {
     let s = commented(.English)
     let d = desk(WINDOW)

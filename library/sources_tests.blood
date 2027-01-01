@@ -264,7 +264,7 @@ test "version files that cannot be used" {
             ("file-4", r#"{"format":2,"id":"file-9","source":"file"}"#, "id"),
             ("file-5", r#"{"format":2,"id":"file-5","source":"file","suno_id":"a"}"#, "suno_id"),
             ("file-6", r#"{"format":1,"suno_id":"file-6"}"#, "suno_id"),
-            ("file-8", r#"{"format":3}"#, "newer 3"),
+            ("file-8", r#"{"format":4}"#, "newer 4"),
             ("y", r#"{"format":1}"#, "suno_id"),
         ]
         for (name, text, wanted) in cases {

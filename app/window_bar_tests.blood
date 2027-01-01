@@ -199,3 +199,24 @@ test "the name of the song in the player leads to it, and the name of the band t
     let rows = s.shown_rows()
     assert s.focus is .Song { ix } && ix < rows.len() && rows[ix].band == 0 && rows[ix].song == 0
 }
+
+test "while a song plays the player shows the progress, and it can be hidden by hand" {
+    let (d, s) = playing(WINDOW)
+    assert !s.player_compact() && s.id_of(.Progress) is .Some(_)
+    d.click(mut s, .PlayerFold)
+    assert s.settings.bar_hidden && s.player_compact()
+    d.click(mut s, .PlayerFold)
+    assert !s.settings.bar_hidden && !s.player_compact()
+}
+
+test "while nothing plays the player is small, until the progress is opened by hand" {
+    let (d, s) = playing(WINDOW)
+    s.deck.state = .Paused
+    d.turn(mut s)
+    assert s.player_compact()
+    d.click(mut s, .PlayerFold)
+    assert !s.player_compact() && !s.settings.bar_hidden
+    // Playing on shows the player as usual again.
+    d.click(mut s, .Play)
+    assert !s.bar_peek
+}

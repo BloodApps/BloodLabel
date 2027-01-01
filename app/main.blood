@@ -146,6 +146,10 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
     let style_jobs: std.sync.Channel<StyleJob> = std.sync.Channel.unbounded()
     // The job of the writer that `style_work` waits for, 0 for none.
     let suggesting: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    // The same for the songs, which have a task of their own.
+    let song_jobs: std.sync.Channel<StyleJob> = std.sync.Channel.unbounded()
+    let writing_song: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    let songs_dropped: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
     scope {
         let playing = fork { p.run() }
         let working = fork { work(jobs, answers) }
@@ -154,8 +158,9 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
         let choosing = fork { folder_work(folder_jobs, answers) }
         let writing = fork { writer_work(writer_jobs, answers, closing) }
         let styling = fork { style_work(style_jobs, answers, suggesting, dropped, closing) }
+        let songwriting = fork { style_work(song_jobs, answers, writing_song, songs_dropped, closing) }
         let updating = fork { update_work(updater, update_jobs, answers, closing) }
-        code = window(mut sh, mut app, jobs, answers, suno_jobs, folder_jobs, writer_jobs, style_jobs, dropped, update_jobs, drive_jobs, p, o, fonts)
+        code = window(mut sh, mut app, jobs, answers, suno_jobs, folder_jobs, writer_jobs, style_jobs, dropped, song_jobs, songs_dropped, update_jobs, drive_jobs, p, o, fonts)
         // Gone at once: a task may still wait for the keyring.
         sh.close()
         closing.store(true, .SeqCst)
@@ -170,6 +175,9 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
         // Ends a suggestion that the writer still works on.
         let waiting = suggesting.load(.SeqCst)
         if waiting != 0 { writer.Writer.stop(waiting) }
+        let _ = song_jobs.try_send(.Quit)
+        let waiting = writing_song.load(.SeqCst)
+        if waiting != 0 { writer.Writer.stop(waiting) }
         // Ends what still waits for Suno or for the dialog of the system.
         suno.Suno.stop()
         drive.Drive.stop()
@@ -183,6 +191,7 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
         std.tasks.Task.join_ok(move syncing)
         std.tasks.Task.join_ok(move writing)
         std.tasks.Task.join_ok(move styling)
+        std.tasks.Task.join_ok(move songwriting)
         std.tasks.Task.join_ok(move playing)
         std.tasks.Task.join_ok(move updating)
     }
@@ -195,6 +204,7 @@ pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, p
     std.sync.Channel.release(move drive_jobs)
     std.sync.Channel.release(move writer_jobs)
     std.sync.Channel.release(move style_jobs)
+    std.sync.Channel.release(move song_jobs)
     std.sync.Channel.release(move update_jobs)
     app.exit_code(code)
 }
@@ -309,7 +319,7 @@ pub fn fit(mut s: App, mut w: ui.Scene<Msg>, measure: |str| -> f32) {
     }
 }
 
-priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, suno_jobs: std.sync.Channel<SunoJob>, folder_jobs: std.sync.Channel<FolderJob>, writer_jobs: std.sync.Channel<WriterJob>, style_jobs: std.sync.Channel<StyleJob>, dropped: std.sync.Atomic<u64>, update_jobs: std.sync.Channel<UpdateJob>, drive_jobs: std.sync.Channel<DriveJob>, p: player.Player, o: Options, fonts: str) -> u8 needs { ui.WindowHost, std.sys.Stdio, Folders } {
+priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, answers: std.sync.Channel<Answer>, suno_jobs: std.sync.Channel<SunoJob>, folder_jobs: std.sync.Channel<FolderJob>, writer_jobs: std.sync.Channel<WriterJob>, style_jobs: std.sync.Channel<StyleJob>, dropped: std.sync.Atomic<u64>, song_jobs: std.sync.Channel<StyleJob>, songs_dropped: std.sync.Atomic<u64>, update_jobs: std.sync.Channel<UpdateJob>, drive_jobs: std.sync.Channel<DriveJob>, p: player.Player, o: Options, fonts: str) -> u8 needs { ui.WindowHost, std.sys.Stdio, Folders } {
     let w = ui.Scene.open<Msg>(1024, opening_size().w, opening_size().h)
     let ev: buf<ui.engine.HostEvent> = std.buf.filled<ui.engine.HostEvent>(32, ui.engine.HostEvent { kind: 0u32, mods: 0u32, a: 0, b: 0, t_ns: 0u64 })
     let playing: Option<player.Song> = .None
@@ -325,6 +335,8 @@ priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, ans
         send_out(mut app, suno_jobs, folder_jobs, writer_jobs)
         dropped.store(app.style_dropped, .SeqCst)
         for job in move std.mem.replace(mut app.style_jobs, []) { let _ = style_jobs.try_send(move job) }
+        songs_dropped.store(app.song_dropped, .SeqCst)
+        for job in move std.mem.replace(mut app.song_jobs, []) { let _ = song_jobs.try_send(move job) }
         for job in move std.mem.replace(mut app.update_jobs, []) { let _ = update_jobs.try_send(move job) }
         for job in move std.mem.replace(mut app.drive_jobs, []) { let _ = drive_jobs.try_send(move job) }
         let dropped = take_drop(mut app)

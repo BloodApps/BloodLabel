@@ -115,6 +115,11 @@ pub enum Spot {
     MakingAvoid,
     MakingBack,
     MakingSave,
+    /// A part such as "[Chorus]", offered below the lyrics.
+    LyricsPart { ix: u64 },
+    /// "Write the lyrics", and the yes to its cost.
+    MakingWrite,
+    MakingWriteYes,
     Trash,
     EmptyTrash,
     TrashRestore { ix: u64 },
@@ -130,6 +135,7 @@ pub enum Spot {
     Play,
     /// The name and the band of the song in the player, which lead to it.
     NowTitle,
+    PlayerFold,
     NowArtist,
     Progress,
     // The open menu.
@@ -350,7 +356,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
         .MenuBand { ix: _ } => .MenuScroll,
         .SignNew | .RosterSearch | .ClearRosterSearch | .ClearRosterSearchHere | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .SongFold { ix: _ } | .SongKeep { ix: _ } | .SongLike { ix: _ } | .SongComments { ix: _ } | .SongAdd { ix: _ } | .SongAddLink { ix: _ } | .SongReferences { ix: _ } | .SongFeatured { ix: _ } | .SongCover { ix: _ } | .ClearFiltersHere | .DropBand | .EditBand | .CopyBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
         .ReleaseNew | .ReleaseOpen { ix: _ } | .ReleaseKind { ix: _ } | .ReleaseTitle | .ReleasePlanned | .ReleaseMove { ix: _ } | .ReleaseRemove { ix: _ } | .ReleaseAdd | .ReleaseDelete | .ReleaseCancel | .ReleaseSave => .PageScroll,
-        .MakeMusic | .ContinueDraft { ix: _ } | .MakingIdea | .MakingMood { ix: _ } | .MakingSinger { ix: _ } | .MakingWrites { ix: _ } | .MakingCancel | .MakingGo | .MakingTitle | .MakingLyrics | .MakingStyle | .MakingAvoid | .MakingBack | .MakingSave => .PageScroll,
+        .MakeMusic | .ContinueDraft { ix: _ } | .MakingIdea | .MakingMood { ix: _ } | .MakingSinger { ix: _ } | .MakingWrites { ix: _ } | .MakingCancel | .MakingGo | .MakingTitle | .MakingLyrics | .MakingStyle | .MakingAvoid | .MakingBack | .MakingSave | .MakingWrite | .MakingWriteYes | .LyricsPart { ix: _ } => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Drive | .DriveLeave | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Update | .Licences | .Key | .KeyButton | .Address => .PageScroll,
         .Name | .GenreName | .Swatch { ix: _ } | .ColourName | .LogoPick | .LogoRemove | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story | .LinkField | .LinkTitle | .LinkBand | .MomentPlay { ix: _ } | .MomentEdit { ix: _ } | .MomentRemove { ix: _ } | .ReferenceUse { ix: _ } | .ReferenceRemove { ix: _ } | .FeaturedRemove { ix: _ } | .FeaturedBand { ix: _ } => .DialogScroll,
@@ -583,6 +589,9 @@ pub fn App.stops(s: App) -> Vec<Halt> {
                 let buttons: Vec<Spot> = if form.words {
                     out.push(Halt { zone: .Page, spot: .MakingTitle })
                     if form.writes != .Nobody { out.push(Halt { zone: .Page, spot: .MakingLyrics }) }
+                    if form.writes != .Nobody { for part in 0..s.offered_parts().len() { out.push(Halt { zone: .Page, spot: .LyricsPart { ix: part } }) } }
+                    if form.writes == .Writer { out.push(Halt { zone: .Page, spot: .MakingWrite }) }
+                    if form.writes == .Writer && form.sure { out.push(Halt { zone: .Page, spot: .MakingWriteYes }) }
                     for spot in [Spot.MakingStyle, Spot.MakingAvoid] { out.push(Halt { zone: .Page, spot }) }
                     if s.is_phone() { [.MakingSave, .MakingBack] } else { [.MakingBack, .MakingSave] }
                 } else {
@@ -725,7 +734,8 @@ priv fn App.last_stops(s: App, mut out: Vec<Halt>) {
     }
     if s.deck.can_play() { out.push(Halt { zone: .Player, spot: .Play }) }
     if s.playing_song() is .Some(_) { for spot in [Spot.NowTitle, Spot.NowArtist] { out.push(Halt { zone: .Player, spot }) } }
-    if s.deck.can_jump() { out.push(Halt { zone: .Player, spot: .Progress }) }
+    if s.deck.can_jump() && !s.player_compact() { out.push(Halt { zone: .Player, spot: .Progress }) }
+    if s.deck.can_play() && !(s.deck.state is .Idle || s.deck.state is .Failed) { out.push(Halt { zone: .Player, spot: .PlayerFold }) }
 }
 
 /// Where Tab leads from the focus, or Shift+Tab with `back`. After the last stop comes the first.
