@@ -30,14 +30,18 @@ fail() { echo "$*" >&2; exit 1; }
 # Runs a command as the app, in its data folder. The command holds no single quote.
 in_app() { timeout 60 adb shell "run-as $app sh -c '$1'" | tr -d '\r'; }
 
-# Starts the app anew for one step and compares its answers.
+# Starts the app anew for one step and compares its answers. `logcat -c` does not always empty the
+# log of the emulator, so a mark goes into it before the app starts: only what follows counts.
+runs=0
 step() {
+  runs=$((runs + 1))
+  local mark="run-$runs-$1"
   timeout 30 adb shell am force-stop "$app"
   in_app "mkdir -p files && echo $1 >files/step"
-  timeout 30 adb logcat -b all -c
+  timeout 30 adb shell log -t blvault "$mark"
   timeout 60 adb shell am start -n "$app/android.app.NativeActivity"
   SECONDS=0
-  until got=$(timeout 30 adb logcat -d -v raw -s blvault | tr -d '\r'); grep -qx 'done' <<<"$got"; do
+  until got=$(timeout 30 adb logcat -d -v raw -s blvault | tr -d '\r' | sed -n "/^$mark\$/,\$p" | tail -n +2); grep -qx 'done' <<<"$got"; do
     [ "$SECONDS" -lt 180 ] || fail "The step $1 gave no answer in 3 minutes"
     sleep 2
   done
