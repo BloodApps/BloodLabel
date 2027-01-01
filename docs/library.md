@@ -28,11 +28,17 @@ The library folder is never inside the source code repository.
         lyrics.txt                optional, no file means no lyrics
         cover.png                 optional
         suno-order.json           only while it is open whether Suno made songs, see "Orders at Suno"
+        visual-orders/            only while images or videos are ordered, see "Orders for images and videos"
         versions/
           <id>.json               one small file per version
           <id>.wav, .mp3, .flac, .aiff, .ogg or .opus   the sound of that version, optional for Suno
           .trash/                 see "Trash"
         .trash/                   sounds that were replaced
+      .trash/
+    releases/
+      Small Fires/                one folder per single, EP or album
+        release.json
+        cover.png                 optional
       .trash/
   .trash/
   .bloodlabel-tmp/                unfinished writes, only the app uses it
@@ -41,8 +47,9 @@ The library folder is never inside the source code repository.
 
 - A folder in `<library>` is an artist if it holds `artist.json`. A folder without `artist.json` but with a `songs` folder is reported as a problem. Other folders and files are ignored, so the library can share a folder with other things.
 - Every folder in `songs` is a song. One without `song.json` is reported as a problem.
+- The same holds for `releases` and `release.json`.
 - Names that start with a dot are ignored, and so are file names that are not valid UTF-8.
-- Extra files in an artist or song folder stay where they are. They move with the folder.
+- Extra files in an artist, song or release folder stay where they are. They move with the folder.
 
 ## Text files
 
@@ -106,6 +113,7 @@ The last four are details. A key that says nothing is not written. A file that h
 |---|---|---|
 | `format` | `1` | required |
 | `title` | the title, may be empty | required |
+| `id` | `"song-"` and a random UUID, which releases keep. The app gives it when the song is put in a release for the first time | not written |
 | `state` | `"draft"`, `"in_progress"`, `"ready"`, `"kept"` or `"released"` | `"draft"` |
 | `idea` | what the song is about, as the user wrote it | `""` |
 | `style` | the style prompt for Suno | `""` |
@@ -144,6 +152,22 @@ The last four are details. A key that says nothing is not written. A file that h
   }
 }
 ```
+
+### `release.json`
+
+A single, an EP or an album: songs of one artist put together.
+
+| Key | Value | Default |
+|---|---|---|
+| `format` | `1` | required |
+| `title` | the title, may be empty | required |
+| `kind` | `"single"`, `"ep"` or `"album"`. A label only: nothing counts the songs against it | required |
+| `planned` | when it is meant to come out, such as `"2027-03-01"`, any text, not checked | `""` |
+| `songs` | the `id` of the songs, in their order | `[]` |
+
+An id without a song stays in the list: the song can be in the trash and come back. If a song folder was copied by hand, two songs have the same id, and a release means the first of them in the list of songs.
+
+The folder of a release is named after its title, like the folder of a song. The cover is `cover.png`.
 
 ### `versions/<id>.json`
 
@@ -224,6 +248,10 @@ Two keys of `settings` belong to this:
 4. With a version that did not fail it is `"ready"`.
 5. Else it is a `"draft"`.
 
+### Orders for images and videos
+
+Making an image or a video costs money or credits, so the app writes the order down before it sends it: `visual-orders/<id>.json` in the folder of the artist, song or release it is for. The package `visuals` makes and reads the text, the library only keeps it (`Library.keep_visual_order`, `visual_orders`, `remove_visual_order`). There can be many at once. A change names the text it replaces, so that two apps never send the same order. A file that cannot be read is listed with an empty text, because it may be an order that was paid.
+
 ## Pictures and sound
 
 Pictures are PNG. The logo of an artist is `logo.png`; without one, an app shows the initials of the name on the first of `colours`. Removing the logo deletes this copy, not the file it was added from.
@@ -266,7 +294,7 @@ The name of an artist or the title of a song is in the `.json` file. The folder 
 
 So `AC/DC?` becomes `AC_DC_`, and `..` becomes `Unnamed`. Renaming in the app changes the `.json` file first and the folder second. Renaming a folder by hand is allowed and does not change the name in the app.
 
-`Library.copy_artist` copies an artist under a new name. The copy has the same `artist.json` except the name, the picture and other files in the artist folder. Songs stay with the original, so the copy starts with an empty `songs` folder. Names that start with a dot and links are left out. The original is not changed. If the folder name is taken, the copy gets ` (2)` and so on, like a new artist.
+`Library.copy_artist` copies an artist under a new name. The copy has the same `artist.json` except the name, the picture and other files in the artist folder. Songs and releases stay with the original, so the copy starts with an empty `songs` folder. Names that start with a dot and links are left out. The original is not changed. If the folder name is taken, the copy gets ` (2)` and so on, like a new artist.
 
 ## Editing by hand
 
@@ -295,17 +323,18 @@ Deleting moves the folder or file, complete, into the `.trash` folder next to it
 
 - an artist into `<library>/.trash/<number>/`
 - a song into `<artist>/songs/.trash/<number>/`
+- a release into `<artist>/releases/.trash/<number>/`, without its songs
 - a version into `<song>/versions/.trash/<number>/`, together with its sound
 
 A sound that a new download replaces is kept in `<song>/.trash/<number>/`. The app does not list it there; the name of the file is the id of its version.
 
-The highest number was deleted last. Undo moves it back. If the name is taken by then, an artist or song gets ` (2)`; a version with the same id is refused. If the sound of a deleted Suno version was downloaded again since, Undo keeps the newer file and leaves the older one in the trash. Because the trash of an artist's songs lies in the artist's folder, undo still works after the artist was renamed.
+The highest number was deleted last. Undo moves it back. If the name is taken by then, an artist, song or release gets ` (2)`; a version with the same id is refused. If the sound of a deleted Suno version was downloaded again since, Undo keeps the newer file and leaves the older one in the trash. Because the trash of an artist's songs lies in the artist's folder, undo still works after the artist was renamed.
 
 An app that knows only format 1 brings back only the `.json` file when it undoes the deletion of a version that has its own sound. The sound stays in the same numbered folder of the trash; move it back by hand. The same goes for the download of a Suno version in an app written before downloads moved to `versions`, which also does not find it there.
 
 To undo by hand, move the folder back. Nothing empties the trash by itself.
 
-The trash page shows the deleted artists, and the deleted songs of the artists who are not deleted. A song that was deleted before its artist stays in the artist's folder and shows again when the artist is back. Deleted versions and replaced sounds are not on the page.
+The trash page shows the deleted artists, the deleted songs of the artists who are not deleted, and the deleted versions of their songs (`Library.trashed_versions`). A song that was deleted before its artist stays in the artist's folder and shows again when the artist is back. Replaced sounds are not on the page.
 
 Deleting for good (`Library.purge`) removes one numbered folder with everything in it and cannot be undone. It first moves the folder into `.bloodlabel-tmp` in one step, so that the trash never holds half of it. A link inside is removed itself, never what it points to. Nothing outside of the library changes, and nothing at Suno. A number of the trash is used again once it is the highest free one, so the app checks that the folder is still the one it showed. To free the space of what the page does not show, delete the `.trash` folders in a file manager.
 

@@ -1,0 +1,57 @@
+namespace visuals_fake
+
+// Providers that cost nothing, for tests. Suno is connected, fal.ai has no key and BloodModels is
+// not set up, as on a computer where only Suno was signed in.
+//
+// Two prompts behave badly: "refuse" is refused, and "lose" is taken but its answer gets lost.
+
+/// A picture of one pixel is not needed by any test, only how a PNG begins.
+priv fn picture() -> Vec<u8> { [0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0] }
+
+/// The orders that were paid, by id, in the order in which they came.
+priv fn nothing_paid() -> std.sync.Mutex<Vec<str>> {
+    let none: Vec<str> = []
+    std.sync.Mutex.new(move none)
+}
+
+/// The job of the order `id`. The same order again is the same job, so it is paid once.
+priv fn job_of(mut paid: Vec<str>, id: str) -> str {
+    for i in 0..paid.len() { if paid[i] == id { return "job-${i + 1}" } }
+    paid.push(id.clone())
+    "job-${paid.len()}"
+}
+
+pub layer Studio.Fake: visuals.Studio {
+    let paid: std.sync.Mutex<Vec<str>> = nothing_paid()
+
+    fn readiness(provider: visuals.Provider, _medium: visuals.Medium) -> visuals.Readiness {
+        match provider {
+            .Suno => .Connected,
+            .Fal => .NoKey,
+            .BloodModels => .NotSetUp,
+        }
+    }
+
+    fn price(provider: visuals.Provider, wish: visuals.Wish) -> visuals.Price fails { visuals.Error } {
+        if provider != .Suno { fail .NotConnected }
+        visuals.Price { amount: if wish.medium == .Image { 1u64 } else { 10u64 }, unit: .Credits }
+    }
+
+    fn send(order: visuals.Order) -> str fails { visuals.Error } {
+        if order.provider != .Suno { fail .NotConnected }
+        if order.wish.prompt == "refuse" { fail .Refused { text: "The prompt is not allowed." } }
+        let job = paid.with { mut all => job_of(mut all, order.id) }
+        if order.wish.prompt == "lose" { fail .Lost }
+        move job
+    }
+
+    fn look(_provider: visuals.Provider, job: str) -> visuals.Progress fails { visuals.Error } {
+        if !job.starts_with("job-") { fail .NotFound }
+        .Done { files: 1 }
+    }
+
+    fn fetch(_provider: visuals.Provider, job: str, index: u64) -> Vec<u8> fails { visuals.Error } {
+        if !job.starts_with("job-") || index != 0 { fail .NotFound }
+        picture()
+    }
+}

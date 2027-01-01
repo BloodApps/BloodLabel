@@ -27,24 +27,95 @@ pub fn App.shown_songs(s: App) -> Vec<Place> {
     }
 }
 
+/// The rows of the open page: each song of `shown_songs`, and below an open one its versions and
+/// the button that adds one.
+pub fn App.shown_rows(s: App) -> Vec<Place> {
+    let songs = s.shown_songs()
+    if s.unfolded.is_empty() { return move songs }
+    let add = s.has(.AddFiles)
+    let out: Vec<Place> = []
+    for p in songs {
+        out.push(p)
+        let song = s.bands[p.band].songs[p.song]
+        if !s.has_fold(p) || !s.unfolded.contains(song.folder) { continue }
+        for v in 0..song.versions.len() { out.push(Place { band: p.band, song: p.song, line: .Version { v } }) }
+        if add { out.push(Place { band: p.band, song: p.song, line: .Add }) }
+    }
+    out
+}
+
+// What a version row and the button below the versions are called beside the folder of their song.
+// An id has only letters, digits, `-` and `_`.
+priv const ADD_ROW: str = "+"
+
+/// Which row `p` is, in a way that stays when the list changes: the folder of its song, and then ""
+/// for the song, the id of a version or the sign of the button below them.
+pub fn App.row_name(s: App, p: Place) -> (str, str) {
+    let song = s.bands[p.band].songs[p.song]
+    let tail = match p.line {
+        .Song => "",
+        .Version { v } => song.versions[v].id.clone(),
+        .Add => ADD_ROW.clone(),
+    }
+    (song.folder.clone(), tail)
+}
+
+/// Where the row of that name is now. A version that is not there any more leaves its song.
+pub fn App.row_of(s: App, row: (str, str)) -> Option<u64> {
+    let (folder, tail) = row
+    let places = s.shown_rows()
+    let song: Option<u64> = .None
+    for ix in 0..places.len() {
+        let (at, found) = s.row_name(places[ix])
+        if at != folder { continue }
+        if found == tail { return .Some(ix) }
+        if found.is_empty() { song = .Some(ix) }
+    }
+    song
+}
+
 /// The name of the row of a song. It stays with the song when the list changes.
 pub fn row_key(folder: str) -> str { "song $folder" }
 
-/// Whether the row of a song has a button: its sound is on the computer, or can be downloaded.
+/// The same for the row of a version.
+pub fn version_key(folder: str, id: str) -> str { "version $folder $id" }
+
+// How the row at `p` is: its song, or one version of it.
+priv fn App.place_about(s: App, p: Place) -> library.About {
+    let song = s.bands[p.band].songs[p.song]
+    match p.line {
+        .Version { v } => song.versions[v].about.clone(),
+        _ => song.about.clone(),
+    }
+}
+
+/// Whether the row at `p` has a button: its sound is on the computer, or can be downloaded, or it
+/// adds a version.
 pub fn App.can_use(s: App, p: Place) -> bool {
-    let about = s.bands[p.band].songs[p.song].about
+    if p.line is .Add { return true }
+    let about = s.place_about(p)
     about.sound.is_some() || can_download(about)
 }
 
 /// Whether the row at `p` has a link to the page of its song.
-pub fn App.has_link(s: App, p: Place) -> bool { s.bands[p.band].songs[p.song].about.page.is_some() }
+pub fn App.has_link(s: App, p: Place) -> bool { !(p.line is .Add) && s.place_about(p).page.is_some() }
+
+/// Whether the row at `p` opens and shuts versions.
+pub fn App.has_fold(s: App, p: Place) -> bool {
+    let song = s.bands[p.band].songs[p.song]
+    // A song that lost its last version has no sound, and opens to add one.
+    p.line is .Song && (!song.versions.is_empty() || (song.about.sound is .None && song.about.source is .None))
+}
+
+/// Whether the row at `p` is a version, which can be kept.
+pub fn App.has_keep(s: App, p: Place) -> bool { p.line is .Version { v: _ } }
 
 // Only a song from Suno can be downloaded, and only one with a page has an id that Suno knows.
 priv fn can_download(about: library.About) -> bool { about.source == .Some(.Suno) && about.page.is_some() }
 
 /// Whether the format of the row at `p` is a button: there is something to choose, the other
 /// format to download or to switch to.
-pub fn App.has_format(s: App, p: Place) -> bool { can_choose(s.bands[p.band].songs[p.song].about) }
+pub fn App.has_format(s: App, p: Place) -> bool { p.line is .Song && can_choose(s.bands[p.band].songs[p.song].about) }
 
 priv fn can_choose(about: library.About) -> bool {
     // Without a known format the row shows none, and so has no button.
@@ -55,12 +126,15 @@ priv fn can_choose(about: library.About) -> bool {
 pub fn App.next_in_column(s: App, places: Vec<Place>, from: u64, back: bool, column: Spot) -> Option<u64> {
     let at = from
     loop {
-        // Every row has a bin, also one whose sound cannot be had.
+        // Every row has a bin, also one whose sound cannot be had. The one below the versions has
+        // only its button, which `same_column` finds.
         let ix = if column is .SongBin { ix: _ } { at } else {
             let .Some(found) = s.next_usable(places, at, back) else { return .None }
             found
         }
         let there = match column {
+            .SongFold { ix: _ } => s.has_fold(places[ix]),
+            .SongKeep { ix: _ } => s.has_keep(places[ix]),
             .SongFormat { ix: _ } => s.has_format(places[ix]),
             .SongLink { ix: _ } => s.has_link(places[ix]),
             _ => true,
@@ -82,7 +156,7 @@ pub fn App.next_usable(s: App, places: Vec<Place>, from: u64, back: bool) -> Opt
     }
 }
 
-priv fn source_text(source: library.Source) -> Text {
+pub fn source_text(source: library.Source) -> Text {
     match source { .Suno => .SourceSuno, .FlStudio => .SourceFl, .File => .SourceFile }
 }
 
@@ -123,6 +197,33 @@ priv fn song_words(s: App) -> controls.RowWords {
         link: s.say(.ColumnLink)
         choose_format: s.say(.ChooseFormat)
         delete: .Some(s.say(.Delete))
+        version: s.say(.VersionMark)
+        show_versions: s.say(.ShowVersions)
+        hide_versions: s.say(.HideVersions)
+        keep: s.say(.KeepVersion)
+        kept: s.say(.KeptVersion)
+    }
+}
+
+/// The letters that tell the version at `v` from the others: A to Z, then AA, AB and so on.
+pub fn version_letters(v: u64) -> str {
+    let last = letter(v % 26)
+    if v < 26 { return move last }
+    "${letter((v / 26 - 1) % 26)}$last"
+}
+
+priv fn letter(n: u64) -> str { "ABCDEFGHIJKLMNOPQRSTUVWXYZ"[n..n + 1].clone() }
+
+/// The day of "2026-01-31T18:00:00Z", as the language writes it, or "" for something else.
+pub fn day_text(made_at: str, language: Language) -> str {
+    if made_at.len() < 10 { return "" }
+    let parts = made_at.split("T")
+    let day: Vec<str> = []
+    for part in parts { if day.is_empty() { for one in part.split("-") { day.push("$one") } } }
+    if day.len() != 3 { return "" }
+    match language {
+        .English => "${day[0]}-${day[1]}-${day[2]}",
+        .German => "${day[2]}.${day[1]}.${day[0]}",
     }
 }
 
@@ -131,14 +232,40 @@ pub fn App.song_title(s: App, title: str) -> str {
     if title.trim().is_empty() { s.say(.Untitled) } else { title.clone() }
 }
 
-/// What the row of the song at `p` shows.
+// The download that the row at `p` shows: a song has one at a time, asked for at one of its rows.
+priv fn App.load_at(s: App, p: Place) -> Option<LoadState> {
+    let song = s.bands[p.band].songs[p.song]
+    let (_, tail) = s.row_name(p)
+    if s.target_of(song.folder) != tail { return .None }
+    s.load_of(song.folder)
+}
+
+// Whether the player has the sound of the row at `p`, whose file is `path`. The row of a song has
+// every version of it.
+priv fn App.plays(s: App, p: Place, path: str) -> bool {
+    s.deck.path == path || (p.line is .Song && s.on_deck(s.bands[p.band].songs[p.song].folder))
+}
+
+/// What the row of the song at `p` shows, or of one of its versions.
 pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
     let band = s.bands[p.band]
     let song = band.songs[p.song]
-    let about = song.about
+    let about = s.place_about(p)
+    let quiet = "${band.name} · ${s.say(state_text(song.state))}"
     let row = controls.MediaRow {
         title: s.song_title(song.title)
-        subtitle: "${band.name} · ${s.say(state_text(song.state))}"
+        subtitle: quiet.clone()
+    }
+    if s.has_fold(p) { row.fold = .Some(controls.RowFold { count: song.versions.len(), open: s.unfolded.contains(song.folder) }) }
+    if p.line is .Version { v } {
+        let one = song.versions[v]
+        row.child = true
+        row.mark = .Some(controls.RowMark { text: version_letters(v), kind: v % 4 })
+        row.keep = .Some(song.kept == one.id)
+        // Where it comes from, and since when.
+        let from = if about.source is .Some(source) { s.say(source_text(source)) } else { "" }
+        let day = day_text(one.made_at, s.language)
+        row.subtitle = if day.is_empty() { move from } else if from.is_empty() { move day } else { "$from · $day" }
     }
     if about.source is .Some(source) {
         row.source = .Some(source_sign(source))
@@ -148,16 +275,16 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
     if about.sound is .Some(sound) {
         row.size = size_text(sound.bytes, s.language)
         if sound.format is .Some(format) { row.format = format_name(format) }
-        row.sound = if s.deck.path != sound.path && !s.on_deck(song.folder) { .Ready } else {
+        row.sound = if !s.plays(p, sound.path) { .Ready } else {
             match s.deck.state {
                 .Playing | .Waiting => .Playing,
                 .Paused => .Paused,
                 _ => .Ready,
             }
         }
-        row.choose_format = can_choose(about)
+        row.choose_format = s.has_format(p)
         // The other format is on its way, or did not come. The sound that is here stays usable.
-        match s.load_of(song.folder) {
+        match s.load_at(p) {
             .Some(.Running { percent }) => {
                 let name = audio_name(s.asked_format(song.folder))
                 row.subtitle = if percent == 0 { s.language.fill(.PreparingFormat, "f", name) } else {
@@ -172,7 +299,7 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
         }
     } else if can_download(about) {
         row.sound = .Missing
-        match s.load_of(song.folder) {
+        match s.load_at(p) {
             .Some(.Running { percent }) => {
                 row.sound = .Loading
                 row.percent = percent
@@ -186,7 +313,7 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
             _ => (),
         }
     } else {
-        row.subtitle = "${band.name} · ${s.say(.NoSoundFile)}"
+        row.subtitle = "${if p.line is .Song { band.name.clone() } else { s.say(.VersionMark) }} · ${s.say(.NoSoundFile)}"
     }
     row.link = about.page.is_some()
     row
@@ -211,20 +338,42 @@ priv fn App.sound_tip(s: App, row: controls.MediaRow) -> str {
     "${s.say(word)}: ${row.title}"
 }
 
-// The row of the song at `ix` of `places`.
+// The row at `ix` of `places`.
 priv fn song_line(mut v: ui.View<Msg>, s: App, places: Vec<Place>, ix: u64, words: controls.RowWords, wide: f32) {
     let p = places[ix]
     let song = s.bands[p.band].songs[p.song]
-    let key = row_key(song.folder)
+    if p.line is .Add { add_line(mut v, s, song, ix, wide); return }
+    let (folder, version) = s.row_name(p)
+    let key = if version.is_empty() { row_key(folder) } else { version_key(folder, version) }
     let look = s.look.controls_for(song.title, s.less_motion)
-    let folder = song.folder.clone()
     let row = s.song_row(p)
     let tip = if s.can_use(p) { s.sound_tip(row) } else { "" }
-    controls.media_row(mut v, key, row, words, look, wide) { action => .Row { folder: folder.clone(), action } }
+    if version.is_empty() {
+        controls.media_row(mut v, key, row, words, look, wide) { action => .Row { folder: folder.clone(), action } }
+    } else {
+        controls.media_row(mut v, key, row, words, look, wide) { action => .VersionRow { folder: folder.clone(), version: version.clone(), action } }
+    }
     if s.can_use(p) { mark(mut v, controls.media_sound_id(v.scope_id(), key), .Song { ix }, tip) }
+    if s.has_fold(p) {
+        let open = s.unfolded.contains(song.folder)
+        mark(mut v, controls.media_fold_id(v.scope_id(), key), .SongFold { ix }, s.say(if open { .HideVersions } else { .ShowVersions }))
+    }
+    if s.has_keep(p) { mark(mut v, controls.media_keep_id(v.scope_id(), key), .SongKeep { ix }, s.say(if song.kept == version { .KeptVersion } else { .KeepVersion })) }
     if s.has_format(p) { mark(mut v, controls.media_format_id(v.scope_id(), key), .SongFormat { ix }, "") }
     if s.has_link(p) { mark(mut v, controls.media_link_id(v.scope_id(), key), .SongLink { ix }, s.say(.OpenAtSuno)) }
     mark(mut v, controls.media_delete_id(v.scope_id(), key), .SongBin { ix }, s.say(.Delete))
+}
+
+// The button below the versions of `song`, which adds a file as one more. It is as high as a row,
+// so that the list keeps its steps.
+priv fn add_line(mut v: ui.View<Msg>, s: App, song: ListedSong, ix: u64, wide: f32) {
+    let words = s.say(.AddVersion)
+    let indent: f32 = if wide < controls.MEDIA_ROW_NARROW { 12.0 } else { 44.0 }
+    v.row("add ${song.folder}", ui.Box { w: .Fixed(wide), h: .Fixed(controls.MEDIA_ROW_HEIGHT), align: .Center, pad: ui.Insets.xy(indent, 0.0) }) { mut v =>
+        let room = std.f32.max(wide - indent * 2.0, 0.0)
+        let needed = std.f32.min(button_wide(mut v, s, words), room)
+        named_button(mut v, s, .SongAdd { ix }, "button", words, "$words: ${s.song_title(song.title)}", needed)
+    }
 }
 
 /// One row per song in `places`, below the names of the columns with `head`. Only the rows that can
@@ -386,7 +535,7 @@ priv fn songs_top(mut v: ui.View<Msg>, s: App, inner: f32) -> bool {
 
 // The rows, or why there are none.
 priv fn songs_list(mut v: ui.View<Msg>, s: App, inner: f32, scrolled: f32) {
-    let places = s.shown_songs()
+    let places = s.shown_rows()
     if places.is_empty() { nothing(mut v, s, inner, .NoMatchTitle, .NoMatchLine, true) }
     else { song_rows(mut v, s, places, inner, scrolled, false) }
 }
@@ -431,8 +580,15 @@ priv fn audio_name(format: suno.AudioFormat) -> str {
     format_name(if format is .Mp3 { .Mp3 } else { .Wav })
 }
 
-priv fn App.about_of(s: App, song: str) -> Option<library.About> {
-    for b in s.bands { for t in b.songs { if t.folder == song { return .Some(t.about.clone()) } } }
+// How the song in `song` is, or with `version` one version of it.
+pub fn App.about_for(s: App, song: str, version: str) -> Option<library.About> {
+    for b in s.bands {
+        for t in b.songs {
+            if t.folder != song { continue }
+            if version.is_empty() { return .Some(t.about.clone()) }
+            for one in t.versions { if one.id == version { return .Some(one.about.clone()) } }
+        }
+    }
     .None
 }
 
@@ -446,7 +602,7 @@ pub fn App.on_deck(s: App, folder: str) -> bool {
 /// Whether the question about a credit for the song offers WAV or MP3: with a file of one of them
 /// here, only the other one can come.
 pub fn App.asks_format(s: App, song: str) -> bool {
-    s.about_of(song) is .Some(about) && about.formats.is_empty()
+    s.about_for(song, s.target_of(song)) is .Some(about) && about.formats.is_empty()
 }
 
 // Whether the file of `format` is the one that is used.
@@ -457,7 +613,7 @@ priv fn in_use(about: library.About, format: library.SoundFormat) -> bool {
 
 /// The lines of the choice of a format: WAV and MP3, each to switch to or to download.
 pub fn App.format_choices(s: App, song: str) -> Vec<controls.Choice> {
-    let .Some(about) = s.about_of(song) else { return [] }
+    let .Some(about) = s.about_for(song, s.format_version(song)) else { return [] }
     let coming: Option<suno.AudioFormat> = if s.load_of(song) is .Some(.Running { percent: _ }) { .Some(s.asked_format(song)) } else { .None }
     let out: Vec<controls.Choice> = []
     for format in FORMATS {
@@ -476,24 +632,29 @@ pub fn App.format_choices(s: App, song: str) -> Vec<controls.Choice> {
     out
 }
 
+// The version whose row the open choice of a format belongs to, empty for the row of the song.
+priv fn App.format_version(s: App, song: str) -> str {
+    if s.format_menu == .Some(song.clone()) { s.format_target.clone() } else { "" }
+}
+
 // The button that the choice of the song's format belongs to: its format, or before the first
 // download its download button.
 pub fn App.format_spot(s: App, song: str) -> Option<Spot> {
-    let places = s.shown_songs()
-    for ix in 0..places.len() {
-        if s.bands[places[ix].band].songs[places[ix].song].folder != song { continue }
-        return .Some(if s.has_format(places[ix]) { .SongFormat { ix } } else { .Song { ix } })
-    }
-    .None
+    let .Some(ix) = s.row_of((song.clone(), s.format_version(song))) else { return .None }
+    .Some(if s.has_format(s.shown_rows()[ix]) { .SongFormat { ix } } else { .Song { ix } })
 }
 
 /// Opens the choice of the format of the song, at its button.
-pub fn App.open_formats(mut s: App, song: str) {
+pub fn App.open_formats(mut s: App, song: str) { s.open_version_formats(song, "") }
+
+/// The same at the row of the version `version`.
+pub fn App.open_version_formats(mut s: App, song: str, version: str) {
+    s.format_menu = .Some(song.clone())
+    s.format_target = version.clone()
     let choices = s.format_choices(song)
-    if choices.is_empty() { return }
+    if choices.is_empty() { s.format_menu = .None; return }
     let used: u64 = 0
     for ix in 0..choices.len() { if choices[ix].on == .Some(true) { used = ix } }
-    s.format_menu = .Some(song.clone())
     s.format_at = ui.Rect.zero()
     s.go_to(.FormatItem { ix: used })
 }
@@ -509,16 +670,17 @@ pub fn App.close_formats(mut s: App) {
 // Takes the format into use that was chosen, or downloads it first.
 priv fn App.choose_format(mut s: App, ix: u64) {
     let .Some(song) = s.format_menu.clone() else { return }
-    let about = s.about_of(song)
+    let version = s.format_version(song)
+    let about = s.about_for(song, version)
     s.close_formats()
     if ix >= FORMATS.len() { return }
     let format = FORMATS[ix]
     if about is .Some(found) && found.formats.contains(format) {
         // A format that did not come is not said any more once one that is here is chosen.
         s.loads.retain(|load| !(load.song == song && load.now is .Failed { problem: _ }))
-        if !in_use(found, format) { s.jobs.push(.UseSound { folder: s.folder.clone(), song: song.clone(), format }) }
+        if version.is_empty() && !in_use(found, format) { s.jobs.push(.UseSound { folder: s.folder.clone(), song: song.clone(), format }) }
     } else {
-        s.press_download(song, if format is .Mp3 { .Mp3 } else { .Wav })
+        s.press_download(song, version, if format is .Mp3 { .Mp3 } else { .Wav })
     }
 }
 

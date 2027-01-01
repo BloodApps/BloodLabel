@@ -1,0 +1,68 @@
+namespace library
+
+// Making an image or a video costs money or credits, so what was asked for is written down
+// before it is sent, like an order at Suno (order.blood). An artist, a song or a release can have
+// many such orders at once, one file each in `visual-orders/`. The text of an order is made and
+// read by the package `visuals`, this package only keeps it.
+
+priv const VISUAL_ORDERS: str = "visual-orders"
+
+/// A saved order for an image or a video.
+@derive(Eq, Show)
+pub struct SavedOrder {
+    pub id: str,
+    /// What `keep_visual_order` was given, or empty for a file that cannot be read. Such a file
+    /// still counts: it may be an order that was paid.
+    pub text: str,
+}
+
+/// Keeps `text` as the order `id` of `entry`. It is whole on the disk when this returns: send the
+/// order only then. With `before` `.None` the order must be new, else the file must still hold
+/// `before`, so that two apps never send the same order: the second one fails with
+/// `ChangedOnDisk`. Fails with `BadVersionId` for an id that cannot name a file, and with
+/// `NotFound` if the folder of `entry` is gone.
+pub fn Library.keep_visual_order<T>(lib: Library, entry: Entry<T>, id: str, before: Option<str>, text: str) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    if !is_version_id(id) { fail .BadVersionId }
+    let lock = hold(lib)?
+    defer release(move lock)
+    let folder = "${entry.folder()}/$VISUAL_ORDERS"
+    ensure_dir(folder)?
+    if is_link(folder)? { fail .Link { path: move folder } }
+    // Nothing is expected for a new order, so a file that appears right now is not replaced.
+    let expected: Vec<u8> = []
+    if before is .Some(old) { expected = std.bytes.of_str(old) }
+    replace(lib, "$folder/$id.json", .Some(move expected), std.bytes.of_str(text).view_of())?
+}
+
+/// The saved orders of `entry`, sorted by id.
+pub fn Library.visual_orders<T>(_lib: Library, entry: Entry<T>) -> Vec<SavedOrder> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let folder = "${entry.folder()}/$VISUAL_ORDERS"
+    if is_link(folder)? { fail .Link { path: move folder } }
+    let found: Vec<SavedOrder> = []
+    for item in list_or_empty(folder)? {
+        if item.name.starts_with(".") || !item.name.ends_with(".json") { continue }
+        let id = item.name[0..item.name.len() - 5].clone()
+        if !is_version_id(id) { continue }
+        let text = ""
+        let bytes: Option<Vec<u8>> = try read_file("$folder/${item.name}")
+        if bytes is .Some(all) {
+            let decoded: Option<str> = try std.text.from_utf8_slice(all.view_of())
+            if decoded is .Some(it) { text = it.clone() }
+        }
+        found.push(SavedOrder { id: move id, text: move text })
+    }
+    move found
+}
+
+/// Removes the order `id` of `entry`, for one whose files are saved or that is given up. None is
+/// fine.
+pub fn Library.remove_visual_order<T>(lib: Library, entry: Entry<T>, id: str) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    if !is_version_id(id) { fail .BadVersionId }
+    let lock = hold(lib)?
+    defer release(move lock)
+    let folder = "${entry.folder()}/$VISUAL_ORDERS"
+    let file = "$folder/$id.json"
+    if !is_there(file)? { return }
+    std.sys.Fs.remove(file)?
+    sync_dir(folder)?
+}

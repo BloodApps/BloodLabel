@@ -7,7 +7,7 @@ namespace library
 /// Whether `path` is the file of a version, by its place and name.
 priv fn is_version_file(path: str) -> bool {
     let name = leaf(path)
-    leaf(parent(path)) == "versions" && name != "artist.json" && name != "song.json"
+    leaf(parent(path)) == "versions" && name != "artist.json" && name != "song.json" && name != "release.json"
 }
 
 /// The highest format that the file `path` may have.

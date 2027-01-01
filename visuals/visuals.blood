@@ -1,0 +1,183 @@
+namespace visuals
+
+// One way to ask for images and videos, whoever makes them. Making them costs money or credits,
+// so the rules are:
+//
+// 1. Ask `Studio.price` and show it. Send only what the user said yes to.
+// 2. Save `Order.to_json` before sending, save `Order.sending` before the call to `Studio.send`,
+//    and `Order.accepted` after it. Then a restart knows what was paid.
+// 3. Never send an order again that `is_doubtful` without asking the user: it may be paid already.
+
+/// Who makes images and videos.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Provider {
+    Suno,
+    Fal,
+    BloodModels,
+}
+
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Medium {
+    Image,
+    Video,
+}
+
+/// The form of a picture or a clip.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Shape {
+    /// A cover or a logo.
+    Square,
+    /// Standing, for a person or a phone.
+    Portrait,
+    /// Lying, as for a video.
+    Wide,
+    /// Very wide, for the head of a page.
+    Banner,
+}
+
+/// What the user wants to get.
+@derive(Eq, Show, std.Json)
+pub struct Wish {
+    pub medium: Medium,
+    pub prompt: str,
+    /// Pictures to go by, as paths of files.
+    pub references: Vec<str> = [],
+    pub shape: Shape = .Square,
+    /// How long a video is to be. 0 for an image, or for the provider's own length.
+    pub seconds: u32 = 0,
+}
+
+/// What `Price.amount` counts.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum Unit {
+    /// Credits of the user's account at the provider.
+    Credits,
+    /// Hundredths of a US dollar.
+    UsCents,
+}
+
+/// What something costs, as far as the provider says. An amount of 0 is free.
+@derive(Copy, Eq, Show, std.Json)
+pub struct Price {
+    pub amount: u64,
+    pub unit: Unit,
+}
+
+/// Whether a provider can be used.
+@derive(Copy, Eq, Show)
+pub enum Readiness {
+    Connected,
+    /// It needs a key that the user has not entered.
+    NoKey,
+    /// The user has not connected it yet.
+    NotSetUp,
+    /// This app cannot talk to it yet. It cannot be chosen.
+    NotBuilt,
+}
+
+/// Why something did not work.
+@derive(Eq, Show)
+pub enum Error {
+    NotBuilt,
+    /// Nobody is signed in, or there is no key.
+    NotConnected,
+    NoCredits,
+    /// The provider cannot be reached and has not seen the request.
+    Offline,
+    /// The connection broke. The provider may have seen the request, so it may be paid.
+    Lost,
+    /// The provider's words why it will not make this.
+    Refused { text: str },
+    /// There is no such order or file at the provider.
+    NotFound,
+    /// A saved order is damaged, or a newer app wrote it.
+    BadOrder,
+}
+
+/// How an order stands at the provider.
+@derive(Eq, Show)
+pub enum Progress {
+    Making,
+    /// `files` of them are ready for `Studio.fetch`, counted from 0.
+    Done { files: u64 },
+    Failed { words: str },
+}
+
+/// One wish to pay once.
+@derive(Eq, Show, std.Json)
+pub struct Order {
+    /// The version of the saved text.
+    pub format: u64 = 1,
+    /// Names the order, also towards a provider that can tell a repeated call from a new one.
+    pub id: str,
+    pub provider: Provider,
+    pub wish: Wish,
+    /// What the user said yes to.
+    pub price: Price,
+    /// Whether the order may have reached the provider.
+    pub sent: bool = false,
+    /// The provider's name for the order, empty until it answered.
+    pub job: str = "",
+}
+
+/// A new order. Nothing is sent and nothing is spent.
+pub fn Order.new(provider: Provider, move wish: Wish, price: Price) -> Order needs { std.sys.Random } fails { Error } {
+    let random = std.sys.Random.bytes(16) catch { errno => { let _ = errno; fail .BadOrder } }
+    Order { id: "order-${std.enc.hex_str(random)}", provider, wish: move wish, price }
+}
+
+/// The order as it is to be saved right before `Studio.send`.
+pub fn Order.sending(order: Order) -> Order {
+    let next = order.clone()
+    next.sent = true
+    move next
+}
+
+/// The order with the provider's name for it. Save it, and ask `Studio.look` about `job`.
+pub fn Order.accepted(order: Order, job: str) -> Order {
+    let next = order.sending()
+    next.job = job.clone()
+    move next
+}
+
+/// Whether the order may have been paid without the app knowing its job, because something broke
+/// between sending and the answer.
+pub fn Order.is_doubtful(order: Order) -> bool { order.sent && order.job.is_empty() }
+
+pub fn Order.to_json(order: Order) -> str { std.json.encode(order) }
+
+/// Reads a saved order. Fails with `BadOrder` for anything else, also an order of a newer app.
+pub fn Order.from_json(text: str) -> Order fails { Error } {
+    let order = std.json.decode<Order>(text) catch { bad => { let _ = bad; fail .BadOrder } }
+    if order.format != 1 || order.id.is_empty() { fail .BadOrder }
+    move order
+}
+
+/// The providers of images and videos. Calls can wait for the network, so make them in a
+/// background task.
+pub shareable service Studio {
+    /// Whether `provider` can make `medium` for the user. Does not wait for the network.
+    fn readiness(provider: Provider, medium: Medium) -> Readiness
+    /// What `wish` would cost. Spends nothing.
+    fn price(provider: Provider, wish: Wish) -> Price fails { Error }
+    /// Spends money or credits, and returns the provider's name for the order. Call it only after
+    /// the user said yes to `order.price`.
+    fn send(order: Order) -> str fails { Error }
+    /// How the order `job` stands.
+    fn look(provider: Provider, job: str) -> Progress fails { Error }
+    /// One finished file, a PNG picture or an MP4 clip.
+    fn fetch(provider: Provider, job: str, index: u64) -> Vec<u8> fails { Error }
+}
+
+/// The app as long as no provider is built: everything says so, and nothing can be spent.
+pub layer Studio.Unbuilt: Studio {
+    fn readiness(_provider: Provider, _medium: Medium) -> Readiness { .NotBuilt }
+    fn price(_provider: Provider, _wish: Wish) -> Price fails { Error } { fail .NotBuilt }
+    fn send(_order: Order) -> str fails { Error } { fail .NotBuilt }
+    fn look(_provider: Provider, _job: str) -> Progress fails { Error } { fail .NotBuilt }
+    fn fetch(_provider: Provider, _job: str, _index: u64) -> Vec<u8> fails { Error } { fail .NotBuilt }
+}

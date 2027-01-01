@@ -1,0 +1,45 @@
+namespace visuals
+
+priv fn a_wish() -> Wish {
+    Wish { medium: .Image, prompt: "paper boats at night", references: ["/tmp/face.png"] }
+}
+
+test "an order is saved and read back" {
+    provide { std.sys.Random.Live } {
+        let order = Order.new(.Fal, a_wish(), Price { amount: 4, unit: .UsCents })?
+        assert order.id.starts_with("order-") && order.id.len() == 38
+        assert Order.new(.Fal, a_wish(), order.price)?.id != order.id
+        assert !order.sent && !order.is_doubtful()
+        assert Order.from_json(order.to_json())? == order
+        assert order.to_json().contains("\"provider\":\"fal\"")
+
+        let sending = order.sending()
+        assert sending.is_doubtful() && !order.sent
+        assert Order.from_json(sending.to_json())?.is_doubtful()
+        let accepted = sending.accepted("job-7")
+        assert !accepted.is_doubtful() && accepted.job == "job-7" && accepted.id == order.id
+        assert Order.from_json(accepted.to_json())? == accepted
+    }
+}
+
+test "a damaged or newer order is refused" {
+    provide { std.sys.Random.Live } {
+        let order = Order.new(.Suno, a_wish(), Price { amount: 1, unit: .Credits })?
+        let newer = order.clone()
+        newer.format = 2
+        for text in ["", "{}", "not json", newer.to_json()] {
+            assert try { let _ = Order.from_json(text)?; false } catch { Error.BadOrder => true, _ => ? }
+        }
+    }
+}
+
+test "without a provider nothing is spent" {
+    provide { std.sys.Random.Live, Studio.Unbuilt } {
+        for provider in [Provider.Suno, Provider.Fal, Provider.BloodModels] {
+            assert Studio.readiness(provider, .Image) == .NotBuilt
+            assert try { let _ = Studio.price(provider, a_wish())?; false } catch { Error.NotBuilt => true, _ => ? }
+        }
+        let order = Order.new(.Suno, a_wish(), Price { amount: 1, unit: .Credits })?
+        assert try { let _ = Studio.send(order)?; false } catch { Error.NotBuilt => true, _ => ? }
+    }
+}
