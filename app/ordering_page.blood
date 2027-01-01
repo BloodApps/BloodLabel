@@ -88,7 +88,9 @@ priv fn version_card(mut v: ui.View<Msg>, s: App, song: str, ix: u64, wide: f32)
     let length = if version.about.seconds is .Some(seconds) { clock_text(seconds.to_u64() * 1000) } else { "" }
     let day = day_text(version.made_at, s.language)
     let about = if length.is_empty() { day.clone() } else if day.is_empty() { length.clone() } else { "$length · $day" }
-    v.col("version $ix", ui.Box { w: .Fixed(wide), gap: l.d.space.s.to_f32(), pad: ui.Insets.all(pad), style: v.style(card_style(s)) }) { mut v =>
+    // The kept one has the edge of the accent, so that it is seen at once.
+    let edge = if one.kept == version.id { ui.Style { border: .Some(ink(l.p.accent_text)), ..card_style(s) } } else { card_style(s) }
+    v.col("version $ix", ui.Box { w: .Fixed(wide), gap: l.d.space.s.to_f32(), pad: ui.Insets.all(pad), style: v.style(edge) }) { mut v =>
         let _ = write_cut(mut v, "name", name, l.font(.SmallTitle, name), l.p.text, inner)
         v.describe_heading()
         if !about.is_empty() { let _ = write_cut(mut v, "about", about, l.font(.Text, about), l.p.quiet, inner) }
