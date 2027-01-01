@@ -1,0 +1,151 @@
+/// The waves around the player that move with the music: what the user chose, the colours of the cover,
+/// and what the player measures for every picture.
+namespace app
+
+/// The kinds of waves as they are in the settings, with their names. The first has none.
+pub const WAVES: [(str, Text); 7] = [("off", .WavesOff), ("fine", .WavesFine), ("breath", .WavesBreath), ("mist", .WavesMist), ("glow", .WavesGlow), ("aurora", .WavesAurora), ("cover", .WavesCover)]
+/// How strong they swing, in the same way.
+pub const WAVE_STRENGTHS: [(str, Text); 3] = [("calm", .WavesCalm), ("normal", .WavesNormal), ("strong", .WavesStrong)]
+/// How solid they can be, in percent.
+pub const WAVE_OPACITIES: [u64; 4] = [25, 50, 75, 100]
+
+/// The most colours that are taken from a cover.
+priv const TINTS: u64 = 4
+// The hues of a cover are counted in this many parts of the circle.
+priv const HUES: u64 = 24
+
+/// What of the waves is not in the settings.
+pub struct Waves {
+    pub pulse: controls.SoundPulse = controls.SoundPulse.new()
+    /// The colours of the cover with this `mark`, which is 0 without a cover.
+    pub colours: Vec<u32> = []
+    priv mark: u32 = 0
+}
+
+/// The waves the player shows, if any.
+pub fn App.sound_waves(s: App) -> Option<controls.SoundWaves> {
+    let chosen = s.settings.waves.clone()
+    let kind: controls.WaveKind = if chosen == "off" { return .None } else if chosen == "breath" { .Breath } else if chosen == "mist" { .Mist } else if chosen == "glow" { .Glow } else if chosen == "aurora" { .Aurora } else if chosen == "cover" { .Tinted } else { .Fine }
+    let strength: f32 = if s.settings.waves_strength == "calm" { 0.5 } else if s.settings.waves_strength == "normal" { 1.0 } else { 1.7 }
+    .Some(controls.SoundWaves { kind, strength, opacity: s.settings.waves_opacity.to_f32() / 100.0, colours: if kind is .Tinted { s.waves.colours.clone() } else { [] } })
+}
+
+/// Hands what is heard now to the waves. Says whether they still move.
+pub fn App.hear_waves(mut s: App, bands: [f32; 16], plays: bool, now_ns: u64) -> bool {
+    s.waves.pulse.hear(bands, plays && s.settings.waves != "off" && !s.less_motion, now_ns)
+    if s.settings.waves == "cover" { s.tint_waves() }
+    s.waves.pulse.moves()
+}
+
+// Takes the colours from the cover of the song that plays, once for each cover.
+priv fn App.tint_waves(mut s: App) {
+    let at = s.playing_song()
+    let mark = if at is .Some((band, song)) { s.bands[band].songs[song].cover.mark } else { 0u32 }
+    if mark == s.waves.mark { return }
+    s.waves.mark = mark
+    s.waves.colours = if at is .Some((band, song)) { main_colours(s.bands[band].songs[song].cover.pixels) } else { [] }
+}
+
+/// The strongest colours of a picture of `pixels` in RGBA, at most four, each as 0xRRGGBB. A picture
+/// without any colour gives one grey, and one without pixels nothing.
+pub fn main_colours(pixels: Vec<u8>) -> Vec<u32> {
+    let weight: Vec<u64> = Vec.filled<u64>(HUES, 0)
+    let sums: Vec<u64> = Vec.filled<u64>(HUES * 3, 0)
+    let (grey, seen): (u64, u64) = (0, 0)
+    // Every fourth pixel is enough.
+    let i: u64 = 0
+    while i + 3 < pixels.len() {
+        let (r, g, b) = (pixels[i].to_u64(), pixels[i + 1].to_u64(), pixels[i + 2].to_u64())
+        let solid = pixels[i + 3] >= 128
+        i += 16
+        if !solid { continue }
+        let (top, low) = (std.num.max(r, std.num.max(g, b)), std.num.min(r, std.num.min(g, b)))
+        grey += (r + g + b) / 3
+        seen += 1
+        let chroma = top - low
+        // Nearly grey, or nearly black.
+        if chroma < 32 { continue }
+        let h = hue_of(r, g, b)
+        weight[h] += chroma
+        sums[h * 3] += r * chroma
+        sums[h * 3 + 1] += g * chroma
+        sums[h * 3 + 2] += b * chroma
+    }
+    if seen == 0 { return [] }
+    let all: u64 = 0
+    for one in weight { all += one }
+    let out: Vec<u32> = []
+    while out.len() < TINTS {
+        let best: u64 = 0
+        for h in 1..HUES { if weight[h] > weight[best] { best = h } }
+        // What is left is only a trace of colour.
+        if weight[best] == 0 || weight[best] * 25 < all { break }
+        out.push(((sums[best * 3] / weight[best]).to_u32() << 16) | ((sums[best * 3 + 1] / weight[best]).to_u32() << 8) | (sums[best * 3 + 2] / weight[best]).to_u32())
+        // The hues beside it would look the same.
+        for near in [HUES - 1, 0, 1] { weight[(best + near) % HUES] = 0 }
+    }
+    if out.is_empty() { let g = (grey / seen).to_u32(); out.push((g << 16) | (g << 8) | g) }
+    out
+}
+
+// The part of the circle of hues that a colour with some chroma is in.
+priv fn hue_of(r: u64, g: u64, b: u64) -> u64 {
+    let (top, low) = (std.num.max(r, std.num.max(g, b)), std.num.min(r, std.num.min(g, b)))
+    let chroma = (top - low).to_f32()
+    let (x, y, z) = (r.to_f32(), g.to_f32(), b.to_f32())
+    let sixth = if top == r { (y - z) / chroma } else if top == g { 2.0 + (z - x) / chroma } else { 4.0 + (x - y) / chroma }
+    let turn = if sixth < 0.0 { sixth + 6.0 } else { sixth }
+    std.num.min((turn / 6.0 * HUES.to_f32()).to_u64(), HUES - 1)
+}
+
+/// Which of the three choices is on: the kind, the opacity and the strength.
+pub fn App.wave_choices(s: App) -> (u64, u64, u64) {
+    let (kind, opacity, strength): (u64, u64, u64) = (1, 1, 2)
+    for i in 0..WAVES.len() { if WAVES[i].0 == s.settings.waves { kind = i } }
+    for i in 0..WAVE_OPACITIES.len() { if WAVE_OPACITIES[i] == s.settings.waves_opacity { opacity = i } }
+    for i in 0..WAVE_STRENGTHS.len() { if WAVE_STRENGTHS[i].0 == s.settings.waves_strength { strength = i } }
+    (kind, opacity, strength)
+}
+
+/// A press on one of the choices in the settings.
+pub fn App.choose_waves(mut s: App, spot: Spot) {
+    match spot {
+        .WaveKind { ix } => if ix < WAVES.len() { s.settings.waves = WAVES[ix].0.clone() },
+        .WaveOpacity { ix } => if ix < WAVE_OPACITIES.len() { s.settings.waves_opacity = WAVE_OPACITIES[ix] },
+        .WaveStrength { ix } => if ix < WAVE_STRENGTHS.len() { s.settings.waves_strength = WAVE_STRENGTHS[ix].0.clone() },
+        _ => return,
+    }
+    s.keep()
+}
+
+/// The stops of the Tab key in the card of the waves: what is on in each row.
+pub fn App.wave_stops(s: App) -> Vec<Spot> {
+    let (kind, opacity, strength) = s.wave_choices()
+    if s.settings.waves == "off" { return [.WaveKind { ix: kind }] }
+    [.WaveKind { ix: kind }, .WaveOpacity { ix: opacity }, .WaveStrength { ix: strength }]
+}
+
+/// The card of the waves in the settings. The player below shows at once what changes.
+pub fn waves_card(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let l = s.look
+    let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
+    let inner = std.f32.max(wide - 2.0 - m * 2.0, 1.0)
+    let (kind, opacity, strength) = s.wave_choices()
+    v.col("waves card", ui.Box { w: .Fixed(wide), gap: u, pad: ui.Insets.xy(m + 1.0, m + 1.0), style: v.style(card_style(s)) }) { mut v =>
+        write(mut v, s, "name", s.say(.Waves), .Label, l.p.text)
+        let line = s.say(if s.less_motion { .WavesStill } else { .WavesLine })
+        let _ = write_lines(mut v, "line", line, l.font(.Small, line), l.p.quiet, inner, 3)
+        let kinds: Vec<str> = []
+        for (_, name) in WAVES { kinds.push(s.say(name)) }
+        chip_rows(mut v, s, "kinds", kinds, inner) { mut v, ix => chip(mut v, s, .WaveKind { ix }, "kind$ix", kinds[ix], ix == kind) }
+        if s.settings.waves == "off" { return }
+        write(mut v, s, "opacity", s.say(.WavesOpacity), .Label, l.p.text)
+        let solid: Vec<str> = []
+        for percent in WAVE_OPACITIES { solid.push("$percent %") }
+        chip_rows(mut v, s, "opacities", solid, inner) { mut v, ix => chip(mut v, s, .WaveOpacity { ix }, "opacity$ix", solid[ix], ix == opacity) }
+        write(mut v, s, "strength", s.say(.WavesStrength), .Label, l.p.text)
+        let strong: Vec<str> = []
+        for (_, name) in WAVE_STRENGTHS { strong.push(s.say(name)) }
+        chip_rows(mut v, s, "strengths", strong, inner) { mut v, ix => chip(mut v, s, .WaveStrength { ix }, "strength$ix", strong[ix], ix == strength) }
+    }
+}

@@ -9,6 +9,7 @@ The first version that installs like any other program.
 - The row of a song has a button with three dots for its menu: add a version or a link, references, featured artists, cover, details and delete. It takes the place of the bin and of the buttons below the versions.
 - The row of a song shows the letter of the version to keep, also while its versions are shut.
 - "Details" of a song: change its title, say who made the lyrics, music and voice, and keep the credits.
+- Waves around the player move with the music. The settings have six kinds, one of them in the colours of the cover, and set how solid and how strong they are, or turn them off.
 - The player floats over the page, which reaches down to the bottom of the window. The button on the page of a band is now called "New song".
 - The player has a speaker: a press or M turns the sound off and on, and a fader above it, the wheel and the keys Up and Down set the volume. The volume is kept.
 - After Suno has made a song, one button loads both versions into the app. Each download credit is still asked for first.

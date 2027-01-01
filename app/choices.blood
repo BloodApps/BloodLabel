@@ -289,6 +289,7 @@ pub fn settings_page(mut v: ui.View<Msg>, s: App, wide: f32) {
         let menu = button_wide(mut v, s, language) + 24.0
         row(mut v, s, "language", s.say(.LanguageName), s.say(.LanguageLine), wide - 2.0, menu) { mut v => language_button(mut v, s, language) }
     }
+    waves_card(mut v, s, wide)
     // Where there is no side bar with it, the trash is reached from here.
     if s.is_phone() {
         v.col("trash card", ui.Box { w: .Fixed(wide), pad: ui.Insets.all(1.0), style: v.style(card_style(s)) }) { mut v =>

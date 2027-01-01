@@ -1,0 +1,76 @@
+/// The waves around the player: the choices in the settings, the colours of a cover, and the music. The
+/// harness is that of keys_tests.blood.
+namespace app
+
+// `count` pixels of one colour.
+priv fn paint(mut out: Vec<u8>, rgb: u32, count: u64) {
+    for _i in 0..count { for byte in [(rgb >> 16) & 0xff, (rgb >> 8) & 0xff, rgb & 0xff, 0xff] { out.push(byte.to_u8()) } }
+}
+
+test "the colours of a cover are its strongest, without near copies" {
+    let pixels: Vec<u8> = []
+    paint(mut pixels, 0xffb454, 4_000)
+    paint(mut pixels, 0xffb04c, 400)
+    paint(mut pixels, 0x2fb5b0, 2_000)
+    paint(mut pixels, 0x101010, 9_000)
+    let found = main_colours(pixels)
+    assert found.len() == 2 && found[1] == 0x2fb5b0
+    // The mean of the two that are nearly the same.
+    assert (found[0] >> 16) == 0xff && ((found[0] >> 8) & 0xff) > 0xae
+}
+
+test "a cover without colour gives a grey, and none gives nothing" {
+    let pixels: Vec<u8> = []
+    paint(mut pixels, 0x808080, 500)
+    assert main_colours(pixels) == [0x808080]
+    assert main_colours([]).is_empty() && main_colours([1, 2, 3]).is_empty()
+    // See-through pixels have no colour.
+    assert main_colours([255, 0, 0, 0]).is_empty()
+}
+
+test "the waves are fine, half solid and strong at first, and other values are not taken" {
+    let first = Settings {}
+    assert first.waves == "fine" && first.waves_opacity == 50 && first.waves_strength == "strong"
+    let .Some(read) = read_settings("{\"waves\":\"aurora\",\"waves_opacity\":75,\"waves_strength\":\"calm\"}", first) else { assert false; return }
+    assert read.waves == "aurora" && read.waves_opacity == 75 && read.waves_strength == "calm"
+    let .Some(wrong) = read_settings("{\"waves\":\"loud\",\"waves_opacity\":60,\"waves_strength\":7}", first) else { assert false; return }
+    assert wrong == first
+}
+
+test "the choices of the waves work with the mouse and the keys and are kept" {
+    for size in SIZES {
+        let s = label(2)
+        s.config = "/c/settings.json"
+        s.page = .Settings
+        let d = desk(size)
+        d.turn(mut s)
+        s.go_to(.WaveKind { ix: 1 })
+        d.turn(mut s)
+        d.key(mut s, .Right)
+        assert s.settings.waves == "breath" && s.focus == (Spot.WaveKind { ix: 2 })
+        assert s.sound_waves() is .Some(w) && w.kind == .Breath && w.opacity == 0.5
+        d.key(mut s, .Tab)
+        assert s.focus == (Spot.WaveOpacity { ix: 1 })
+        d.key(mut s, .Tab)
+        d.key(mut s, .Left)
+        assert s.settings.waves_strength == "normal" && s.jobs.len() == 2
+        // Off needs no further choice.
+        d.click(mut s, .WaveKind { ix: 0 })
+        assert s.settings.waves == "off" && s.sound_waves() is .None
+        assert s.wave_stops() == [Spot.WaveKind { ix: 0 }]
+    }
+}
+
+test "the waves follow the music, and rest when they are off or with less motion" {
+    let s = label(2)
+    let loud: [f32; 16] = [0.4; 16]
+    assert s.hear_waves(loud, true, 16_000_000) == false
+    assert s.hear_waves(loud, true, 32_000_000)
+    for i in 3..60u64 { let _ = s.hear_waves(loud, false, i * 16_000_000) }
+    assert !s.hear_waves(loud, false, 960_000_000)
+    s.settings.waves = "off"
+    for i in 61..70u64 { assert !s.hear_waves(loud, true, i * 16_000_000) }
+    s.settings.waves = "fine"
+    s.less_motion = true
+    for i in 71..80u64 { assert !s.hear_waves(loud, true, i * 16_000_000) }
+}

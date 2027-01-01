@@ -50,6 +50,10 @@ pub enum Spot {
     ThemeChange,
     LessMotion,
     LanguageMenu,
+    /// The choices of the waves around the player, in Settings.
+    WaveKind { ix: u64 },
+    WaveOpacity { ix: u64 },
+    WaveStrength { ix: u64 },
     /// "Check for updates" or "Restart" in Settings.
     Update,
     // The menu of the languages.
@@ -355,6 +359,7 @@ pub fn Spot.place(spot: Spot) -> Option<u64> {
         .ReleaseKind { ix } | .ReleaseSong { ix } | .MarkMenuItem { ix } => .Some(ix),
         .MakingMood { ix } | .MakingSinger { ix } | .MakingWrites { ix } => .Some(ix),
         .MakingModel { ix } | .MakingWeird { ix } | .MakingStrength { ix } => .Some(ix),
+        .WaveKind { ix } | .WaveOpacity { ix } | .WaveStrength { ix } => .Some(ix),
         .FormatItem { ix } => .Some(ix),
         .Format { ix } => .Some(ix),
         .FilterItem { ix } => .Some(ix),
@@ -406,6 +411,9 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
         .MakingModel { ix: _ } => .MakingModel { ix },
         .MakingWeird { ix: _ } => .MakingWeird { ix },
         .MakingStrength { ix: _ } => .MakingStrength { ix },
+        .WaveKind { ix: _ } => .WaveKind { ix },
+        .WaveOpacity { ix: _ } => .WaveOpacity { ix },
+        .WaveStrength { ix: _ } => .WaveStrength { ix },
         .FormatItem { ix: _ } => .FormatItem { ix },
         .Format { ix: _ } => .Format { ix },
         .FilterItem { ix: _ } => .FilterItem { ix },
@@ -429,7 +437,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
         .ReleaseNew | .ReleaseOpen { ix: _ } | .ReleaseKind { ix: _ } | .ReleaseTitle | .ReleasePlanned | .ReleaseMove { ix: _ } | .ReleaseRemove { ix: _ } | .ReleaseAdd | .ReleaseDelete | .ReleaseCancel | .ReleaseSave => .PageScroll,
         .MakeMusic | .ContinueDraft { ix: _ } | .MakingIdea | .MakingMood { ix: _ } | .MakingSinger { ix: _ } | .MakingWrites { ix: _ } | .MakingCancel | .MakingGo | .MakingTitle | .MakingLyrics | .MakingStyle | .MakingAvoid | .MakingBack | .MakingSave | .MakingMake | .CheckAgain | .ForgetTry | .TryWaiting | .OrderedBack | .LoadVersions | .MadePlay { ix: _ } | .MadeKeep { ix: _ } | .MadeStar { ix: _, n: _ } | .MadeOpen { ix: _ } | .MadeDetails | .MakingWrite | .MakingWriteYes | .LyricsPart { ix: _ } | .LyricsParts | .MakingMore | .MakingModel { ix: _ } | .MakingWeird { ix: _ } | .MakingStrength { ix: _ } => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
-        .ChangeFolder | .Suno | .CopyAddress | .Drive | .DriveLeave | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Update | .Licences | .Key | .KeyButton | .Address => .PageScroll,
+        .ChangeFolder | .Suno | .CopyAddress | .Drive | .DriveLeave | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .WaveKind { ix: _ } | .WaveOpacity { ix: _ } | .WaveStrength { ix: _ } | .Update | .Licences | .Key | .KeyButton | .Address => .PageScroll,
         .Name | .GenreName | .Swatch { ix: _ } | .ColourName | .LogoPick | .LogoRemove | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story | .LinkField | .LinkTitle | .LinkBand | .MomentPlay { ix: _ } | .MomentEdit { ix: _ } | .MomentRemove { ix: _ } | .ReferenceUse { ix: _ } | .ReferenceRemove { ix: _ } | .FeaturedRemove { ix: _ } | .FeaturedBand { ix: _ } | .CreditRemove { ix: _ } => .DialogScroll,
         _ => .Nothing,
     }
@@ -792,6 +800,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             if s.address() is .Some(_) { out.push(Halt { zone: .Page, spot: .CopyAddress }) }
             for spot in s.drive_stops() { out.push(Halt { zone: .Page, spot }) }
             for spot in [Spot.Writer, Spot.Landr, Spot.ThemeChange, Spot.LessMotion, Spot.LanguageMenu] { out.push(Halt { zone: .Page, spot }) }
+            for spot in s.wave_stops() { out.push(Halt { zone: .Page, spot }) }
             if s.has(.LabelFolder) { out.push(Halt { zone: .Page, spot: .ChangeFolder }) }
             if s.is_phone() { out.push(Halt { zone: .Page, spot: .Trash }) }
             if s.can_update() { out.push(Halt { zone: .Page, spot: .Update }) }
@@ -943,6 +952,9 @@ pub fn App.roved(s: App, to: Rove) -> Spot {
         .MakingModel { ix: _ } => s.model_choices().len(),
         .MakingWeird { ix: _ } => s.weirdness_choices().len(),
         .MakingStrength { ix: _ } => s.strength_choices().len(),
+        .WaveKind { ix: _ } => WAVES.len(),
+        .WaveOpacity { ix: _ } => WAVE_OPACITIES.len(),
+        .WaveStrength { ix: _ } => WAVE_STRENGTHS.len(),
         .ReleaseSong { ix: _ } => s.songs_to_add().len(),
         .MarkMenuItem { ix: _ } => MARK_MENU_LINES,
         .TrashRestore { ix: _ } | .TrashPurge { ix: _ } => s.trash.len(),
