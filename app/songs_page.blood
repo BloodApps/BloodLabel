@@ -110,6 +110,11 @@ pub fn App.has_fold(s: App, p: Place) -> bool {
 /// Whether the row at `p` has the heart: likes belong to the song, not to one of its versions.
 pub fn App.has_like(s: App, p: Place) -> bool { p.line is .Song }
 
+/// Whether the row at `p` has the speech bubble: comments belong to a version.
+pub fn App.has_comments(s: App, p: Place) -> bool {
+    !(p.line is .Add) && !s.bands[p.band].songs[p.song].versions.is_empty()
+}
+
 /// Whether the row at `p` is a version, which can be kept.
 pub fn App.has_keep(s: App, p: Place) -> bool { p.line is .Version { v: _ } }
 
@@ -144,6 +149,7 @@ pub fn App.next_in_column(s: App, places: Vec<Place>, from: u64, back: bool, col
             .SongFold { ix: _ } => s.has_fold(places[ix]),
             .SongKeep { ix: _ } => s.has_keep(places[ix]),
             .SongLike { ix: _ } => s.has_like(places[ix]),
+            .SongComments { ix: _ } => s.has_comments(places[ix]),
             .SongFormat { ix: _ } => s.has_format(places[ix]),
             .SongLink { ix: _ } => s.has_link(places[ix]),
             _ => true,
@@ -214,6 +220,7 @@ priv fn song_words(s: App) -> controls.RowWords {
         kept: s.say(.KeptVersion)
         like: s.say(.LikeSong)
         liked: s.say(.LikedSong)
+        comments: s.say(.Comments)
     }
 }
 
@@ -269,6 +276,9 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
         subtitle: quiet.clone()
     }
     if s.has_like(p) { row.like = .Some(song.liked) }
+    // The row of a song counts the comments of the version it stands for.
+    let shown: Option<u64> = if p.line is .Version { v } { .Some(v) } else { s.commented_version(song) }
+    if s.has_comments(p) && shown is .Some(i) { row.comments = .Some(song.versions[i].comments.len()) }
     if s.has_fold(p) { row.fold = .Some(controls.RowFold { count: song.versions.len(), open: s.unfolded.contains(song.folder) }) }
     if p.line is .Version { v } {
         let one = song.versions[v]
@@ -378,6 +388,7 @@ priv fn song_line(mut v: ui.View<Msg>, s: App, places: Vec<Place>, ix: u64, word
     }
     if s.has_keep(p) { mark(mut v, controls.media_keep_id(v.scope_id(), key), .SongKeep { ix }, s.say(if song.kept == version { .KeptVersion } else { .KeepVersion })) }
     if s.has_like(p) { mark(mut v, controls.media_like_id(v.scope_id(), key), .SongLike { ix }, s.say(if song.liked { .LikedSong } else { .LikeSong })) }
+    if s.has_comments(p) { mark(mut v, controls.media_comments_id(v.scope_id(), key), .SongComments { ix }, s.say(.Comments)) }
     if s.has_format(p) { mark(mut v, controls.media_format_id(v.scope_id(), key), .SongFormat { ix }, fetch_tip) }
     if s.has_link(p) { mark(mut v, controls.media_link_id(v.scope_id(), key), .SongLink { ix }, s.say(.OpenAtSuno)) }
     mark(mut v, controls.media_delete_id(v.scope_id(), key), .SongBin { ix }, s.say(.Delete))

@@ -1,0 +1,128 @@
+/// The comments at moments of a song: the speech bubble of a row, the dialog and what its buttons
+/// do. The harness is that of keys_tests.blood.
+namespace app
+
+priv const NOTED: str = "/l/a/songs/Paper Boats"
+
+// One song with two versions, the first of them the one to keep, both with their sound here.
+priv fn commented(language: Language) -> App {
+    let s = App.new(language, "/l", "/home/x", false, 0)
+    s.jobs = []
+    let versions: Vec<ListedVersion> = []
+    for id in ["file-1", "file-2"] {
+        let sound = library.Sound { path: "$NOTED/versions/$id.wav", format: .Some(.Wav), bytes: 33_000_000, seconds: .Some(189) }
+        let comments: Vec<library.Comment> = if id == "file-1" { [library.Comment { at_ms: 62_000, text: "the bridge" }] } else { [] }
+        versions.push(ListedVersion { id: "$id", about: library.About { source: .Some(.File), page: .None, sound: .Some(sound), seconds: .Some(189) }, made_at: "2026-03-04T10:00:00Z", comments })
+    }
+    let about = versions[0].about.clone()
+    let song = ListedSong { folder: NOTED.clone(), title: "Paper Boats", about, versions, kept: "file-1" }
+    s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Copper Lanterns", songs: [move song] }], unreadable: 0, songs: 0 })
+    s.page = .Songs
+    s
+}
+
+priv fn Desk.opened(mut d: Desk, mut s: App) {
+    d.turn(mut s)
+    d.click(mut s, .SongComments { ix: 0 })
+    assert s.dialog == .Some(.Moments) && s.focus == .MomentText
+}
+
+priv fn comment_job(move old: Option<library.Comment>, move new: Option<library.Comment>) -> Job {
+    Job.Comment { folder: "/l", song: NOTED.clone(), version: "file-1", old, new }
+}
+
+test "a moment is written as seconds, minutes or hours" {
+    assert parse_moment("83") == .Some(83_000u32) && parse_moment(" 1:23 ") == .Some(83_000u32)
+    assert parse_moment("1:02:03") == .Some(3_723_000u32) && parse_moment("0:00") == .Some(0u32)
+    for wrong in ["", "1:60", "a", "1:", ":1", "1:2:3:4", "-1", "1.5", "99999999999"] { assert parse_moment(wrong) == .None }
+}
+
+test "the speech bubble counts the comments and opens them at the start of the song" {
+    let s = commented(.English)
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    assert s.song_row(s.shown_rows()[0]).comments == .Some(1u64)
+    d.opened(mut s)
+    let open = s.moments
+    let .Some(m) = open else { assert false; return }
+    assert m.version == "file-1" && m.time.value == "0:00"
+    assert seen_in(d, "the bridge") && seen_in(d, "1:02") && seen_in(d, "Paper Boats · Version A")
+    d.key(mut s, .Escape)
+    assert s.dialog == .None && s.moments.is_none() && s.focus == .SongComments { ix: 0 }
+}
+
+test "a comment is added at the playing time, in the order of its time, and counted" {
+    let s = commented(.English)
+    let d = desk(WINDOW)
+    s.deck = Deck { state: .Playing, path: "$NOTED/versions/file-1.wav", position_ms: 5_000, loaded_ms: 189_000 }
+    d.opened(mut s)
+    if s.moments is .Some(m) { assert m.time.value == "0:05" }
+    d.send(mut s, .Commit { text: "nice start" })
+    d.key(mut s, .Enter)
+    let new = library.Comment { at_ms: 5_000, text: "nice start" }
+    assert s.jobs == [comment_job(.None, .Some(new.clone()))]
+    assert s.moment_list() == [new, library.Comment { at_ms: 62_000, text: "the bridge" }]
+    // The dialog stays for the next one.
+    let open = s.moments
+    let .Some(m) = open else { assert false; return }
+    assert m.text.value.is_empty() && s.focus == .MomentText
+    assert s.song_row(s.shown_rows()[0]).comments == .Some(2u64)
+}
+
+test "a comment is changed and removed" {
+    let s = commented(.German)
+    let d = desk(WINDOW)
+    let old = library.Comment { at_ms: 62_000, text: "the bridge" }
+    d.opened(mut s)
+    d.click(mut s, .MomentEdit { ix: 0 })
+    let open = s.moments
+    let .Some(m) = open else { assert false; return }
+    assert m.time.value == "1:02" && m.text.value == "the bridge" && seen_in(d, "Speichern")
+    d.send(mut s, .Commit { text: ", louder" })
+    d.click(mut s, .Done)
+    let new = library.Comment { at_ms: 62_000, text: "the bridge, louder" }
+    assert s.jobs == [comment_job(.Some(old), .Some(new.clone()))] && s.moment_list() == [new.clone()]
+    s.jobs = []
+    d.click(mut s, .MomentRemove { ix: 0 })
+    assert s.jobs == [comment_job(.Some(new), .None)] && s.moment_list().is_empty()
+    assert s.focus == .MomentText && seen_in(d, "Hinzufügen")
+}
+
+test "a time that cannot be read is asked for again and nothing is written" {
+    let s = commented(.English)
+    let d = desk(WINDOW)
+    d.opened(mut s)
+    d.send(mut s, .Commit { text: "here" })
+    d.click(mut s, .MomentTime)
+    d.send(mut s, .Commit { text: "x" })
+    d.click(mut s, .Done)
+    assert s.jobs.is_empty() && s.focus == .MomentTime && seen_in(d, "Write the time like 1:23.")
+}
+
+test "a press on the time of a comment plays from there" {
+    let s = commented(.English)
+    let d = desk(WINDOW)
+    d.opened(mut s)
+    d.click(mut s, .MomentPlay { ix: 0 })
+    let path = "$NOTED/versions/file-1.wav"
+    assert s.orders == [.Play { path: path.clone(), title: "Paper Boats", band: "Copper Lanterns" }, .Jump { ms: 62_000 }]
+    s.orders = []
+    s.deck = Deck { state: .Paused, path, loaded_ms: 189_000 }
+    d.turn(mut s)
+    d.click(mut s, .MomentPlay { ix: 0 })
+    assert s.orders == [.Resume, .Jump { ms: 62_000 }] && s.dialog == .Some(.Moments)
+}
+
+test "Tab goes through the comments, the fields and the buttons of the dialog" {
+    let s = commented(.English)
+    let d = desk(WINDOW)
+    d.opened(mut s)
+    let way: Vec<Spot> = []
+    for _i in 0..8u64 { d.key(mut s, .Tab); way.push(s.focus) }
+    assert way == [Spot.Cancel, .Done, .CloseDialog, .MomentPlay { ix: 0 }, .MomentEdit { ix: 0 }, .MomentRemove { ix: 0 }, .MomentTime, .MomentText]
+}
+
+priv fn seen_in(d: Desk, wanted: str) -> bool {
+    for (text, _) in texts_of(d.w) { if text == wanted { return true } }
+    false
+}
