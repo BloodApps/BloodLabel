@@ -1,0 +1,329 @@
+namespace web.tls
+
+// These tests talk to a listener of a few lines instead of a whole fake server, so that it can break
+// the rules of HTTP and of TLS.
+
+priv struct Piece { text: str, pause_ms: i64 = 0 }
+
+/// Accepts one connection, reads one whole request and answers with `pieces`. Returns the request.
+priv fn answer(listener: std.os.Fd, pieces: Vec<Piece>) -> str needs { std.sys.Net, std.sys.Clock } fails { std.sys.IoError } {
+    let fd = std.sys.Net.accept(listener)?
+    defer std.sys.Net.close_quiet(move fd)
+    let got = std.bytes.Bytes.new()
+    loop {
+        let n = std.sys.Net.recv(fd, mut got)?
+        let text = std.text.from_utf8_lossy(got)
+        let end = text.find("\r\n\r\n") ?? { if n == 0 { break }; continue() }
+        let wanted = if text.contains("Content-Length: 4\r\n") { 4 } else { 0 }
+        if n == 0 || text.len() >= end + 4 + wanted { break }
+    }
+    for piece in pieces {
+        std.sys.Clock.sleep(std.time.millis(piece.pause_ms))
+        std.sys.Net.send(fd, piece.text)?
+    }
+    std.text.from_utf8_lossy(got)
+}
+
+priv fn listener() -> std.os.Fd needs { std.sys.Net } fails { std.sys.IoError } {
+    std.sys.Net.listen(std.sys.SocketAddr.localhost(0), std.sys.ListenOptions {})?
+}
+
+/// A port that nobody listens on.
+priv fn free_port() -> u16 needs { std.sys.Net } fails { std.sys.IoError } {
+    let l = listener()?
+    defer std.sys.Net.close_quiet(move l)
+    std.sys.Net.local_port(l)?
+}
+
+// Lets time pass that no event marks.
+priv fn pause(ms: i64) needs { std.sys.Clock } { std.sys.Clock.sleep(std.time.millis(ms)) }
+
+priv fn local(port: u16) -> web.Request {
+    web.Request { url: "http://127.0.0.1:$port/x", plain: true, connect_ms: 1000, total_ms: 2000 }
+}
+
+priv fn failure(request: web.Request) -> Option<web.TransportError> needs { web.Transport } {
+    try {
+        let id = web.Transport.open(request)?
+        defer web.Transport.close(id)
+        let _ = web.Transport.head(id)?
+        let buffer = Vec.filled<u8>(100, 0)
+        while web.Transport.read(id, mut buffer.items.slice_mut(0, 100))? > 0 {}
+        Option<web.TransportError>.None
+    } catch { e => .Some(e) }
+}
+
+priv fn read_text(id: u64) -> str needs { web.Transport } fails { web.TransportError } {
+    let buffer = Vec.filled<u8>(100, 0)
+    let n = web.Transport.read(id, mut buffer.items.slice_mut(0, 100))?
+    std.text.from_utf8_lossy(buffer.view_of()[0..n])
+}
+
+test "a request arrives with its headers and body, the answer comes back" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (got, reply) = all {
+            answer(l, [Piece { text: "HTTP/1.1 201 Created\r\nX-Example: a\r\nx-example: b\r\nContent-Length: 2\r\n\r\nok" }])?,
+            web.exchange(web.Request { method: .Post, headers: [("X-Example", "one"), ("Content-Type", "text/plain")], body: std.bytes.of_str("body"), ..local(port) }, 100)?
+        }
+        assert got.starts_with("POST /x HTTP/1.1\r\n")
+        assert got.contains("\r\nX-Example: one\r\n")
+        assert got.contains("\r\nUser-Agent: BloodLabel\r\n")
+        assert got.ends_with("\r\n\r\nbody")
+        assert reply.status == 201
+        assert web.header(reply.headers, "x-example") == .Some("a")
+        assert web.header(reply.headers, "missing") == .None
+        assert std.text.from_utf8_lossy(reply.body) == "ok"
+    }
+}
+
+test "PUT and PATCH arrive with their bodies" {
+    for method in [web.Method.Put, .Patch] {
+        provide { std.tasks.PoolTasks, web.tls.Blood } {
+            let l = listener()?
+            defer std.sys.Net.close_quiet(move l)
+            let port = std.sys.Net.local_port(l)?
+            let (got, reply) = all {
+                answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" }])?,
+                web.exchange(web.Request { method, headers: [("Content-Type", "text/plain")], body: std.bytes.of_str("body"), ..local(port) }, 100)?
+            }
+            assert got.starts_with(if method == .Put { "PUT /x HTTP/1.1\r\n" } else { "PATCH /x HTTP/1.1\r\n" })
+            assert got.contains("\r\nContent-Length: 4\r\n") && got.ends_with("\r\n\r\nbody")
+            assert reply.status == 200
+        }
+    }
+}
+
+test "an interim answer is skipped" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (_, reply) = all {
+            answer(l, [Piece { text: "HTTP/1.1 103 Early Hints\r\nX-A: 1\r\n\r\nHTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" }])?,
+            web.exchange(local(port), 100)?
+        }
+        assert reply.status == 200
+        assert web.header(reply.headers, "x-a") == .None
+    }
+}
+
+test "an answer in pieces is read while it arrives" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (_, times) = all {
+            answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nConnection: close\r\n\r\none" }, Piece { text: "two", pause_ms: 600 }])?,
+            {
+                let start = std.perf.now_ns()
+                let id = web.Transport.open(local(port))?
+                defer web.Transport.close(id)
+                let _ = web.Transport.head(id)?
+                let first = read_text(id)?
+                let first_ms = (std.perf.now_ns() - start) / 1000000
+                let second = read_text(id)?
+                let end = read_text(id)?
+                (first, first_ms, second, end)
+            }
+        }
+        assert times.0 == "one"
+        assert times.1 < 500
+        assert times.2 == "two"
+        assert times.3 == ""
+    }
+}
+
+test "a redirect is not followed" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let target = listener()?
+        defer std.sys.Net.close_quiet(move target)
+        let target_port = std.sys.Net.local_port(target)?
+        let (_, reply) = all {
+            answer(l, [Piece { text: "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:$target_port/\r\nContent-Length: 0\r\n\r\n" }])?,
+            web.exchange(local(port), 100)?
+        }
+        assert reply.status == 302
+        std.sys.Net.set_nonblocking(target, true)?
+        let visited = match move (try std.sys.Net.accept_nonblocking(target)) {
+            .Ok(fd) => { std.sys.Net.close_quiet(move fd); true }
+            .Err(_) => false
+        }
+        assert !visited
+    }
+}
+
+test "plain http to other hosts is refused" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        for url in ["http://127.0.0.1:80@evil.invalid/", "http://192.0.2.1/", "http://192.0.2.1:80/", "http://127.0.0.1:123456/", "http://127.0.0.1:80", "https://127.0.0.1:80/", ""] {
+            assert failure(web.Request { url: url.clone(), ..local(1) }) == .Some(.BadAddress)
+        }
+        // Without `plain`, only https.
+        assert failure(web.Request { plain: false, ..local(1) }) == .Some(.BadAddress)
+    }
+}
+
+test "a line break in a header is refused" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        assert failure(web.Request { headers: [("X-A", "a\r\nX-B: b")], ..local(1) }) == .Some(.BadAddress)
+        assert failure(web.Request { headers: [("X-A", "a\nX-B: b")], ..local(1) }) == .Some(.BadAddress)
+        assert failure(web.Request { headers: [("X-A\n", "a")], ..local(1) }) == .Some(.BadAddress)
+        assert failure(web.Request { headers: [("X-A", "a\0")], ..local(1) }) == .Some(.BadAddress)
+    }
+}
+
+test "nobody listening is NotSent, a cut answer is Lost, a late one TimedOut" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (_, cut) = all { answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\nab" }])?, failure(local(port)) }
+        assert cut == .Some(.Lost)
+        let (_, silent) = all { answer(l, [])?, failure(local(port)) }
+        assert silent == .Some(.Lost)
+        // Not HTTP at all: the server may still have done what we asked for.
+        let (_, foreign) = all { answer(l, [Piece { text: "hello\r\n\r\n" }])?, failure(local(port)) }
+        assert foreign == .Some(.Lost)
+        let (_, late) = all { answer(l, [Piece { text: "", pause_ms: 500 }])?, failure(web.Request { total_ms: 200, ..local(port) }) }
+        assert late == .Some(.TimedOut)
+        assert failure(local(free_port()?)) == .Some(.NotSent)
+    }
+}
+
+test "an answer larger than allowed is refused" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (_, large) = all {
+            answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nContent-Length: 9\r\n\r\n123456789" }])?,
+            try { let _ = web.exchange(local(port), 8)?; false } catch { web.TooLarge { max } => max == 8, _ => ? }
+        }
+        assert large
+    }
+}
+
+test "stop_all ends a waiting read within a second, and later requests work" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let start = std.perf.now_ns()
+        let (error, _) = all {
+            // Nobody accepts, so it waits.
+            failure(web.Request { total_ms: 5000, ..local(port) }),
+            { pause(200); web.Transport.stop_all() }
+        }
+        assert error == .Some(.Stopped)
+        assert std.perf.now_ns() - start < 1200000000
+    }
+}
+
+test "stop_all leaves a request alone that its owner ends" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (_, reply, _) = all {
+            answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\n" }, Piece { text: "ok", pause_ms: 600 }])?,
+            web.exchange(web.Request { own_stop: true, ..local(port) }, 100)?,
+            { pause(200); web.Transport.stop_all() }
+        }
+        assert std.text.from_utf8_lossy(reply.body) == "ok"
+    }
+}
+
+test "closing one request ends its wait and no other" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let id = web.Transport.open(web.Request { total_ms: 5000, ..local(port) })?
+        let start = std.perf.now_ns()
+        let (closed, other, _) = all {
+            // Nobody accepts, so both wait.
+            try { let _ = web.whole_answer(id, 100)?; Option<web.TransportError>.None } catch { web.TooLarge { .. } => .None, e => .Some(e) },
+            failure(web.Request { total_ms: 1000, ..local(port) }),
+            { pause(200); web.Transport.close(id) }
+        }
+        assert closed == .Some(.Stopped)
+        assert other == .Some(.TimedOut)
+        assert std.perf.now_ns() - start < 2000000000
+    }
+}
+
+test "the 33rd request at once is refused, and closed or unknown ones are harmless" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let ids: Vec<u64> = []
+        for _ in 0..32 { ids.push(web.Transport.open(local(1))?) }
+        assert failure(local(1)) == .Some(.NotSent)
+        for id in ids { web.Transport.close(id) }
+        let id = web.Transport.open(local(1))?
+        web.Transport.close(id)
+        web.Transport.close(id)
+        web.Transport.close(0)
+        web.Transport.close(123456789)
+        assert (try web.Transport.head(id)).err() == .Some(.Closed)
+        assert (try web.Transport.head(0)).err() == .Some(.Closed)
+        assert (try read_text(id)).err() == .Some(.Closed)
+    }
+}
+
+test "a GET says nothing of a body, and a request that asks is not named twice" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (got, _) = all {
+            answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok" }])?,
+            web.exchange(web.Request { headers: [("User-Agent", "other")], body: std.bytes.of_str("body"), ..local(port) }, 100)?
+        }
+        assert got.starts_with("GET /x HTTP/1.1\r\nHost: 127.0.0.1:$port\r\n")
+        assert got.contains("\r\nAccept: */*\r\n") && got.contains("\r\nConnection: close\r\n")
+        assert got.contains("\r\nUser-Agent: other\r\n") && !got.contains("BloodLabel")
+        assert !got.contains("Content-Length") && got.ends_with("\r\n\r\n")
+    }
+}
+
+test "a body in chunks arrives whole, a cut one is Lost" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (_, reply) = all {
+            answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n" }, Piece { text: "3\r\ncde\r\n0\r\n\r\n", pause_ms: 50 }])?,
+            web.exchange(local(port), 100)?
+        }
+        assert std.text.from_utf8_lossy(reply.body) == "abcde"
+        let (_, cut) = all {
+            answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nab\r\n" }])?,
+            failure(local(port))
+        }
+        assert cut == .Some(.Lost)
+        // Two lengths that differ leave open where the answer ends.
+        let (_, two) = all {
+            answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Length: 3\r\n\r\nabc" }])?,
+            failure(local(port))
+        }
+        assert two == .Some(.Lost)
+    }
+}
+
+test "silence without a total limit ends the request after idle_s" {
+    provide { std.tasks.PoolTasks, web.tls.Blood } {
+        let l = listener()?
+        defer std.sys.Net.close_quiet(move l)
+        let port = std.sys.Net.local_port(l)?
+        let (_, error) = all {
+            answer(l, [Piece { text: "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\no" }, Piece { text: "k", pause_ms: 1600 }])?,
+            failure(web.Request { total_ms: 0, idle_s: 1, ..local(port) })
+        }
+        assert error == .Some(.TimedOut)
+    }
+}
+

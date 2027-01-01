@@ -1,0 +1,126 @@
+namespace web.tls
+
+/// The longest head of an answer, in bytes.
+priv const HEAD_MAX: u64 = 262144
+
+/// How the body of an answer ends.
+enum Body {
+    /// After this many more bytes.
+    Sized { left: u64 },
+    /// After its last chunk.
+    Chunked { decoder: http.ChunkedDecoder },
+    /// When the server closes the connection.
+    UntilClose,
+    /// It has ended, or there is none.
+    Ended,
+}
+
+/// The head of an answer, and how its body ends.
+struct Reply {
+    head: web.Head,
+    body: Body,
+}
+
+/// Takes the head of the answer off `buffer`, or `None` when not all of it has arrived. Answers
+/// with a status below 200 are only news about the one that follows and are dropped.
+fn take_reply(mut buffer: std.bytes.Bytes) -> Option<Reply> fails { web.TransportError } {
+    loop {
+        let end = head_end(buffer.view_of()) ?? {
+            if buffer.len() > HEAD_MAX { fail .Lost }
+            break .None
+        }
+        if end > HEAD_MAX { fail .Lost }
+        let text = std.text.from_utf8_lossy(buffer.view_of()[0..end])
+        buffer.consume(end)
+        let reply = parse_reply(text)?
+        // 101 would change the protocol, which was not asked for.
+        if reply.head.status == 101 { fail .Lost }
+        if reply.head.status >= 200 { break .Some(reply) }
+    }
+}
+
+/// The number of bytes up to and with the empty line that ends a head.
+priv fn head_end(bytes: [u8]) -> Option<u64> {
+    let newline: u8 = '\n'
+    let cr: u8 = '\r'
+    for i in 0..bytes.len {
+        if bytes[i] != newline { continue }
+        if i + 1 < bytes.len && bytes[i + 1] == newline { return .Some(i + 2) }
+        if i + 2 < bytes.len && bytes[i + 1] == cr && bytes[i + 2] == newline { return .Some(i + 3) }
+    }
+    .None
+}
+
+/// Reads `HTTP/1.1 200 OK` and the headers below it.
+priv fn parse_reply(text: str) -> Reply fails { web.TransportError } {
+    let lines = text.lines()
+    if lines.is_empty() || !lines[0].starts_with("HTTP/1.") { fail .Lost }
+    let words = lines[0].split(" ")
+    if words.len() < 2 || words[1].len() != 3 { fail .Lost }
+    let status = std.num.parse_u64(words[1]) ?? 0
+    if status < 100 || status > 999 { fail .Lost }
+    let headers: Vec<(str, str)> = []
+    for i in 1..lines.len() {
+        let colon = lines[i].find(":") ?? continue()
+        let name = std.text.ascii_lower_str(lines[i][0..colon].clone())
+        headers.push((name, lines[i][colon + 1..lines[i].len()].trim().clone()))
+    }
+    let body = framing(status, headers)?
+    Reply { head: web.Head { status: status.to_u16(), headers }, body }
+}
+
+/// How the body of an answer with these headers ends (RFC 9112, section 6.3).
+priv fn framing(status: u64, headers: Vec<(str, str)>) -> Body fails { web.TransportError } {
+    if status < 200 || status == 204 || status == 304 { return .Ended }
+    let coded = false
+    let last = ""
+    let length: Option<u64> = .None
+    for h in headers {
+        if h.0 == "transfer-encoding" {
+            coded = true
+            for part in h.1.split(",") { last = std.text.ascii_lower_str(part.trim().clone()) }
+        }
+        if h.0 == "content-length" {
+            let value = std.num.parse_u64(h.1) ?? fail .Lost
+            // Two lengths that differ leave open where the answer ends.
+            if length is .Some(other) && other != value { fail .Lost }
+            length = .Some(value)
+        }
+    }
+    if coded {
+        return if last == "chunked" { .Chunked { decoder: http.ChunkedDecoder.new() } } else { .UntilClose }
+    }
+    match length {
+        .Some(0) => .Ended,
+        .Some(count) => .Sized { left: count },
+        .None => .UntilClose,
+    }
+}
+
+/// Moves what `raw` holds of the body into `out`, which makes `body` shorter.
+fn decode(mut body: Body, mut raw: std.bytes.Bytes, mut out: std.bytes.Bytes) fails { web.TransportError } {
+    let now: Body = std.mem.replace(mut body, .Ended)
+    body = match move now {
+        .Sized { left } => {
+            let count = std.num.min(left, raw.len())
+            out.push_bytes(raw.view_of()[0..count])
+            raw.consume(count)
+            if count == left { .Ended } else { .Sized { left: left - count } }
+        }
+        .Chunked { decoder } => {
+            let next = decoder
+            let used: u64 = try { http.ChunkedDecoder.feed(mut next, raw.view_of(), mut out)? } catch { _ => fail .Lost }
+            raw.consume(used)
+            if http.ChunkedDecoder.is_done(next) { .Ended } else { .Chunked { decoder: next } }
+        }
+        .UntilClose => {
+            out.push_bytes(raw.view_of())
+            raw.clear()
+            .UntilClose
+        }
+        .Ended => {
+            raw.clear()
+            .Ended
+        }
+    }
+}
