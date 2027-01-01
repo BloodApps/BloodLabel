@@ -1,0 +1,6 @@
+Package {
+    name: "sync"
+    // `.Fs` for the library folder, `.Clock` only to pass on to `library`. The network is reached
+    // through `drive`, which the program provides.
+    caps: [.Clock, .Fs, .Random]
+}
