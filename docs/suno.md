@@ -11,11 +11,14 @@ BloodLabel uses the user's own Suno account through [Suno's official MCP server]
 | The user's voices | `voices` |
 | Make two songs, without paying twice | `create` with an `Order` |
 | Follow songs | `wait`, `song` |
+| Read a link to a song, and look up a short `suno.com/s/` link | `page_link`, `resolve` |
 | Download as MP3 or WAV, and spend a download credit only after a yes | `download`, `accept`, `save`, `save_telling` (says how far it is) |
 | What an image or a video costs, order it without paying twice, follow it | `visual_price`, `make_visual`, `visual_job` |
 | Download a finished image or video | `visual_file`, `save` |
 
 **Listening:** `song_url` is a web page and not a sound file. Suno's stream address answered our sign-in with 403, so the app cannot stream a song. To listen, the app opens the song's page in the browser, which the owner chose on 2026-12-30 over downloading first. Downloading stays an extra and can cost a download credit.
+
+**Links:** `page_link` reads `suno.com/song/<id>`, `/embed/<id>` and `/s/<code>` without asking anybody. Only a short link is looked up: `resolve` reads where Suno redirects it, without following and without a token. Suno's embed player is a web page, and the app has no web view, so it cannot play inside the app.
 
 **WAV and MP3:** the user chooses the format at the song. Suno describes its download credit as unlocking a song, so the other format of the same song should cost nothing more; this has not been tried with the real Suno. The app does not rely on it: `download` never spends, and if Suno asks for a credit again, the app asks the user again.
 
@@ -57,6 +60,7 @@ The package `visuals_suno` offers the same through the services of `visuals`, wh
 - Whether a download that costs a credit works with Suno. The test stopped at the question.
 - Whether images and videos work with the real Suno. Only the list of models and a dry run for the price were tried, which cost nothing. Which field names the finished files, and where their downloads come from, is not confirmed.
 - Whether sign-out and renewing the token work with Suno.
+- Whether `resolve` works with Suno. It has only met the fake server.
 
 ## Limits from Suno's terms
 
@@ -74,7 +78,7 @@ build/bin/suno_try         # a tour against the fake server, costs nothing
 build/bin/suno_try real    # the real Suno with your own account
 ```
 
-The real test asks for commands one after another: `sign-in`, `credits`, `voices`, `song FILE`, `wait ID...`, `listen ID`, `download ID mp3|wav FILE`, `sign-out`, `quit`. `song` and `download` can cost something, so they go on only after you type `yes`. `song` keeps the order in `FILE`. If the answer gets lost, the same command sends the same order again.
+The real test asks for commands one after another: `sign-in`, `credits`, `voices`, `song FILE`, `wait ID...`, `listen ID`, `link ADDRESS`, `download ID mp3|wav FILE`, `sign-out`, `quit`. `song` and `download` can cost something, so they go on only after you type `yes`. `song` keeps the order in `FILE`. If the answer gets lost, the same command sends the same order again.
 
 To check that a repeated order is not paid twice, note the `credits`, send the same `FILE` once more, and compare.
 

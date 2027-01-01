@@ -116,7 +116,7 @@ priv fn open_input() -> std.sync.Mutex<std.io.StdinLineReader> {
     std.sync.Mutex.new(std.io.StdinLineReader.new(std.io.Options {}))
 }
 
-priv const HELP: str = "  sign-in                    opens your browser\n  credits                    what your plan has left\n  voices                     your own voices\n  song FILE                  makes two songs, which costs credits. Asks first. FILE keeps the order\n  wait ID...                 follows songs\n  listen ID                  may this sign-in play a song directly?\n  download ID mp3|wav FILE   may cost a download credit. Asks first\n  sign-out\n  quit"
+priv const HELP: str = "  sign-in                    opens your browser\n  credits                    what your plan has left\n  voices                     your own voices\n  song FILE                  makes two songs, which costs credits. Asks first. FILE keeps the order\n  wait ID...                 follows songs\n  listen ID                  may this sign-in play a song directly?\n  link ADDRESS               which song a link to Suno names\n  download ID mp3|wav FILE   may cost a download credit. Asks first\n  sign-out\n  quit"
 
 /// Reads commands until `quit`. All of it is one process, so it also works without a keyring.
 priv fn real() needs { suno.Suno, Console, std.sys.Clock, std.sys.Random, std.sys.Fs, std.tasks.Tasks } {
@@ -154,6 +154,11 @@ priv fn command(words: Vec<str>) needs { suno.Suno, Console, std.sys.Clock, std.
             }
         }
         "listen" if n == 2 => Console.print("Suno's stream address answers: ${suno.Suno.try_stream(words[1])?}"),
+        "link" if n == 2 => match suno.page_link(words[1]) {
+            .Some(.Song { id }) => Console.print("The song $id"),
+            .Some(.Short { code }) => Console.print("A short link to the song ${suno.Suno.resolve(code)?}"),
+            .None => Console.print("Not a link to a song of Suno"),
+        },
         "download" if n == 4 && (words[2] == "mp3" || words[2] == "wav") => download(words[1], if words[2] == "mp3" { .Mp3 } else { .Wav }, words[3])?,
         _ => Console.print(HELP),
     }
