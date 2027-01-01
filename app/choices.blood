@@ -144,6 +144,12 @@ priv fn suno_button(s: App) -> str {
     s.say(if s.signing { .Cancel } else if s.suno is .SignedIn { kept: _ } { .SignOut } else { .Connect })
 }
 
+// That Suno is connected, and how many credits are left. `.None` while Suno has not said it.
+priv fn credits_line(s: App) -> Option<str> {
+    let .Some(left) = s.credits else { return .None }
+    .Some(s.language.count(.SunoCreditsOne, .SunoCredits, left))
+}
+
 // The address to open by hand, with a button that copies it.
 priv fn address(mut v: ui.View<Msg>, s: App, url: str, width: f32) {
     let l = s.look
@@ -163,7 +169,7 @@ priv fn suno_step(mut v: ui.View<Msg>, s: App, wide: f32) {
     let text = suno_button(s)
     let reach = if connected { 0.0 } else { button_wide(mut v, s, text) }
     let width = step_text(s, wide, reach)
-    let line = s.say(if connected { .Connected } else if s.signing { .WaitingBrowser } else { .ConnectLine })
+    let line = if connected { credits_line(s) ?? s.say(.Connected) } else { s.say(if s.signing { .WaitingBrowser } else { .ConnectLine }) }
     let phone = s.is_phone()
     v.stack("suno", ui.Box { w: .Fixed(wide) }) { mut v =>
         step(mut v, s, if s.has(.LabelFolder) { 2 } else { 1 }, connected, s.say(.ConnectTitle), wide, width) { mut v =>
@@ -395,6 +401,7 @@ priv fn suno_row(mut v: ui.View<Msg>, s: App, wide: f32) {
     let connected = s.suno is .SignedIn { kept: _ }
     let text = suno_button(s)
     let line = s.say(if s.signing { .WaitingBrowser } else if connected { .SunoOn } else { .SunoOff })
+    if !s.signing && connected && credits_line(s) is .Some(left) { line = "$left ${s.say(.SongsUseCredits)}" }
     let reach = button_wide(mut v, s, text)
     if s.is_phone() { stacked_row(mut v, s, .Suno, "suno", "Suno", line, text, wide) }
     else { row(mut v, s, "suno", "Suno", line, wide, reach) { mut v => button(mut v, s, .Suno, "button", text, false) } }

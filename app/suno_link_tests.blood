@@ -235,3 +235,141 @@ test "with no download running, cancelling a sign-in does not wait for a slow re
         }
     }
 }
+
+/// Whether Suno was asked for the account.
+priv fn asked_account() -> bool needs { suno_fake.Fake } { suno_fake.Fake.seen().any({ s => s.tool == "account-usage" }) }
+
+/// How often Suno was asked for tokens.
+priv fn asked_tokens() -> u64 needs { suno_fake.Fake } {
+    let n: u64 = 0
+    for s in suno_fake.Fake.seen() { if s.path == "/auth/token" { n += 1 } }
+    n
+}
+
+test "the credits are asked for only on demand" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let jobs: std.sync.Channel<SunoJob> = std.sync.Channel.unbounded()
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                defer std.sync.Channel.release(move answers)
+                scope {
+                    let worker = fork { suno_work(jobs, answers) }
+                    let before = suno_fake.Fake.seen().len()
+                    let _ = jobs.try_send(.Check)
+                    assert outcome(answers) == .Suno { state: .SignedIn { kept: .Keyring } }
+                    assert suno_fake.Fake.seen().len() == before
+                    let _ = jobs.try_send(.Credits { number: 3 })
+                    assert outcome(answers) == .Credits { number: 3, left: .Some(500) }
+                    // Without an answer there is no number, and the sign-in stays.
+                    suno_fake.Fake.fault("account-usage", .Status { code: 503, reason: "x", retry_after_s: .None })
+                    let _ = jobs.try_send(.Credits { number: 4 })
+                    assert outcome(answers) == .Credits { number: 4, left: .None }
+                    let _ = jobs.try_send(.Check)
+                    assert outcome(answers) == .Suno { state: .SignedIn { kept: .Keyring } }
+                    let _ = jobs.try_send(.Quit)
+                    std.tasks.Task.join_ok(move worker)
+                }
+            }
+        }
+    }
+}
+
+test "asking for the credits shows that Suno ended the sign-in" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                suno_fake.Fake.end_session()
+                let jobs: std.sync.Channel<SunoJob> = std.sync.Channel.unbounded()
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                defer std.sync.Channel.release(move answers)
+                scope {
+                    let worker = fork { suno_work(jobs, answers) }
+                    let _ = jobs.try_send(.Credits { number: 1 })
+                    assert outcome(answers) == .Credits { number: 1, left: .None }
+                    assert outcome(answers) == .Suno { state: .SignedOut { keyring: .None } }
+                    let _ = jobs.try_send(.Quit)
+                    std.tasks.Task.join_ok(move worker)
+                }
+            }
+        }
+    }
+}
+
+test "a slow answer about the credits holds up neither a page, nor signing out, nor closing the app" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                suno_fake.Fake.expire_tokens()
+                // The token is renewed first, and signing out needs the same lock.
+                suno_fake.Fake.fault("token", .Slow { ms: 1900 })
+                let jobs: std.sync.Channel<SunoJob> = std.sync.Channel.unbounded()
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                defer std.sync.Channel.release(move answers)
+                scope {
+                    let worker = fork { suno_work(jobs, answers) }
+                    let _ = jobs.try_send(.Credits { number: 1 })
+                    while asked_tokens() < 2 { blink() }
+                    let began = std.sys.Clock.now()
+                    let _ = jobs.try_send(.Open { url: "https://suno.com/song/song-1" })
+                    let _ = jobs.try_send(.SignOut)
+                    let gone = false
+                    while !gone {
+                        let .Ok(a) = try answers.recv() else { break }
+                        gone = a is .SignedOut { state: _, stuck: false, unconfirmed: _ }
+                    }
+                    assert gone && std.sys.Clock.now() - began < 1000000000
+                    let _ = jobs.try_send(.SignIn)
+                    while !(suno.Suno.state() is .SignedIn { kept: _ }) { blink() }
+                    suno_fake.Fake.fault("account-usage", .Slow { ms: 1900 })
+                    let _ = jobs.try_send(.Credits { number: 2 })
+                    while !asked_account() { blink() }
+                    began = std.sys.Clock.now()
+                    let _ = jobs.try_send(.Quit)
+                    std.tasks.Task.join_ok(move worker)
+                    assert std.sys.Clock.now() - began < 1000000000
+                }
+            }
+        }
+    }
+}
+
+test "a sign-in that waits tells its state again when asked" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.NoBrowser) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                let jobs: std.sync.Channel<SunoJob> = std.sync.Channel.unbounded()
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                defer std.sync.Channel.release(move answers)
+                scope {
+                    let worker = fork { suno_work(jobs, answers) }
+                    let _ = jobs.try_send(.SignIn)
+                    let .Ok(first) = try answers.recv() else { assert false; return }
+                    assert first is .Suno { state } && state is .SigningIn { url: _, opened: false }
+                    let _ = jobs.try_send(.Check)
+                    let .Ok(again) = try answers.recv() else { assert false; return }
+                    assert again == first
+                    let _ = jobs.try_send(.Cancel)
+                    assert outcome(answers) == .SignInEnded { state: .SignedOut { keyring: .None }, problem: .None }
+                    let _ = jobs.try_send(.Quit)
+                    std.tasks.Task.join_ok(move worker)
+                }
+            }
+        }
+    }
+}

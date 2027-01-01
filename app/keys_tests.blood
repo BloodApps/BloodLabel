@@ -481,7 +481,9 @@ test "Suno is connected, waited for and cancelled with one button" {
     d.key(mut s, .Enter)
     assert s.suno_jobs == [SunoJob.SignIn, .Cancel]
     s.answer(.SignInEnded { state: .SignedOut { keyring: .None }, problem: .None })
-    assert !s.signing && s.notes.is_empty()
+    // That is said once, and not as a fault.
+    assert !s.signing && s.notes.len() == 1 && s.notes[0].kind is .Ok && s.notes[0].text == "Sign-in cancelled."
+    s.notes = []
     // No browser: the address is shown with a button that copies it.
     d.key(mut s, .Enter)
     s.answer(.Suno { state: .SigningIn { url: "https://suno.example/sign-in", opened: false } })
@@ -509,6 +511,115 @@ test "every way a sign-in can fail is told" {
     s.answer(.Suno { state: .SignedOut { keyring: .Some(.Locked) } })
     assert s.notes.len() == 2
     assert sign_in_problem(.Stopped) is .None && sign_in_problem(.Offline) == .Some(.Offline)
+}
+
+test "a cancelled sign-in is said only when nobody is signed in and nothing else went wrong" {
+    let s = new_user(.German)
+    s.signing = true
+    s.answer(.SignInEnded { state: .SignedOut { keyring: .None }, problem: .Some(.TooLong) })
+    assert s.notes.len() == 1 && s.notes[0].text == "Die Anmeldung hat zu lange gedauert. Versuch es nochmal."
+    s.notes = []
+    // The sign-in was faster than the press.
+    s.answer(.SignInEnded { state: .SignedIn { kept: .Keyring }, problem: .None })
+    assert s.notes.is_empty()
+    s.answer(.SignInEnded { state: .SignedOut { keyring: .None }, problem: .None })
+    assert s.notes.len() == 1 && s.notes[0].text == "Anmeldung abgebrochen."
+}
+
+test "a sign-in that still waits is taken over after a new start of the window" {
+    let s = in_settings(.English)
+    let d = desk(WINDOW_MIN)
+    s.answer(.Suno { state: .SigningIn { url: "https://suno.example/sign-in", opened: false } })
+    d.turn(mut s)
+    assert s.signing && s.address() == .Some("https://suno.example/sign-in")
+    d.click(mut s, .Suno)
+    assert s.suno_jobs == [SunoJob.Cancel]
+}
+
+test "the credits are asked for when the settings open, and not at the start" {
+    let s = label(2)
+    let d = desk(WINDOW_MIN)
+    s.answer(.Suno { state: .SignedOut { keyring: .None } })
+    d.turn(mut s)
+    d.click(mut s, .Settings)
+    assert s.suno_jobs.is_empty()
+    d.click(mut s, .Roster)
+    s.answer(.Suno { state: .SignedIn { kept: .Keyring } })
+    d.turn(mut s)
+    assert s.suno_jobs.is_empty()
+    d.click(mut s, .Settings)
+    assert s.suno_jobs == [SunoJob.Credits { number: s.credit_asks }]
+    // Until Suno answers, and when it does not say the number, the line is as before.
+    assert phone_reads(d, "Connected. It makes the songs and uses your credits.")
+    s.answer(.Credits { number: s.credit_asks, left: .Some(420) })
+    d.turn(mut s)
+    assert phone_reads(d, "Connected. 420 credits left. Songs use credits.")
+    s.answer(.Credits { number: s.credit_asks, left: .Some(1) })
+    d.turn(mut s)
+    assert phone_reads(d, "Connected. 1 credit left. Songs use credits.")
+    s.answer(.Credits { number: s.credit_asks, left: .None })
+    d.turn(mut s)
+    assert phone_reads(d, "Connected. It makes the songs and uses your credits.") && s.notes.is_empty()
+}
+
+test "an order that ends while the settings are open asks for the credits again" {
+    for (problem, kept) in [(Option<OrderProblem>.None, false), (.Some(.Unclear), true)] {
+        let s = in_settings(.English)
+        s.suno = .SignedIn { kept: .Keyring }
+        s.credits = .Some(420)
+        s.answer(.Sent { song: "/l/a/songs/Paper Boats", problem: problem.clone(), kept })
+        assert s.suno_jobs.contains(SunoJob.Credits { number: s.credit_asks }) && s.credits == .Some(420)
+        // Elsewhere nobody sees the number, and opening the settings asks anyway.
+        s.page = .Roster
+        s.suno_jobs = []
+        s.answer(.Sent { song: "/l/a/songs/Paper Boats", problem: problem.clone(), kept })
+        assert !s.suno_jobs.any({ job => job is .Credits { number: _ } })
+    }
+}
+
+test "the credits are forgotten at the sign-out, and a late answer does not bring them back" {
+    let s = in_settings(.English)
+    s.suno = .SignedIn { kept: .Keyring }
+    s.show(.Settings)
+    let first = s.credit_asks
+    s.answer(.Credits { number: first, left: .Some(420) })
+    assert s.credits == .Some(420)
+    s.answer(.SignedOut { state: .SignedOut { keyring: .None }, stuck: false, unconfirmed: false })
+    assert s.credits is .None
+    s.answer(.Credits { number: first, left: .Some(420) })
+    assert s.credits is .None
+    // Left and opened again at once: one question, the last one.
+    s.suno = .SignedIn { kept: .Keyring }
+    s.show(.Settings)
+    s.show(.Settings)
+    assert s.suno_jobs == [SunoJob.Credits { number: s.credit_asks }]
+    s.answer(.SignedOut { state: .SignedOut { keyring: .None }, stuck: false, unconfirmed: false })
+    // Another account signs in on this page: it is asked, and the old number is not taken for its own.
+    s.suno_jobs = []
+    s.signing = true
+    s.answer(.SignInEnded { state: .SignedIn { kept: .Keyring }, problem: .None })
+    assert s.suno_jobs == [SunoJob.Credits { number: s.credit_asks }] && s.credit_asks != first
+    s.answer(.Credits { number: first, left: .Some(420) })
+    assert s.credits is .None
+    s.answer(.Credits { number: s.credit_asks, left: .Some(7) })
+    assert s.credits == .Some(7)
+}
+
+test "the first start shows the credits only after a sign-in of its own" {
+    let s = new_user(.German)
+    let d = desk(WINDOW_MIN)
+    // Somebody was signed in already: nobody asked Suno for anything yet.
+    s.answer(.Suno { state: .SignedIn { kept: .Keyring } })
+    assert s.suno_jobs.is_empty()
+    s.answer(.Suno { state: .SignedOut { keyring: .None } })
+    s.signing = true
+    s.answer(.SignInEnded { state: .SignedIn { kept: .Keyring }, problem: .None })
+    assert s.suno_jobs == [SunoJob.Credits { number: s.credit_asks }]
+    d.turn(mut s)
+    assert phone_reads(d, "Verbunden.")
+    s.answer(.Credits { number: s.credit_asks, left: .Some(50) })
+    d.turn(mut s)
+    assert phone_reads(d, "Verbunden. Noch 50 Credits.")
 }
 
 test "the settings are used with the keyboard in every size" {

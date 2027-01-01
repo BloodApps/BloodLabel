@@ -69,6 +69,22 @@ test "every page fits a phone in every theme and language" {
     }
 }
 
+test "the credits can be read on a phone, in the settings and at the first start" {
+    for size in [PHONE, SMALL] {
+        for (language, short, long) in [(Language.English, "Connected. 1234567 credits left.", "Connected. 1234567 credits left. Songs use credits."), (.German, "Verbunden. Noch 1234567 Credits.", "Verbunden. Noch 1234567 Credits. Songs kosten Credits.")] {
+            let s = small_label(language)
+            s.suno = .SignedIn { kept: .Keyring }
+            s.credits = .Some(1_234_567)
+            s.page = .Settings
+            let d = phone_shown(mut s, size)
+            assert phone_reads(d, long) && phone_faults(d, "settings ${size.w} $language") == ""
+            s.start_setup()
+            d.turn(mut s)
+            assert phone_reads(d, short) && phone_faults(d, "first start ${size.w} $language") == ""
+        }
+    }
+}
+
 test "the tabs and the cards lead to the pages, and the arrow and the back key to the roster" {
     let s = small_label(.English)
     let d = phone_shown(mut s, PHONE)

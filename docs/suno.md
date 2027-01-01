@@ -18,6 +18,8 @@ BloodLabel uses the user's own Suno account through [Suno's official MCP server]
 
 **Listening:** `song_url` is a web page and not a sound file. Suno's stream address answered our sign-in with 403, so the app cannot stream a song. To listen, the app opens the song's page in the browser, which the owner chose on 2026-12-30 over downloading first. Downloading stays an extra and can cost a download credit.
 
+**Credits:** the app shows how many credits are left in the settings and, after a sign-in there, at the first start. It asks when the settings are opened while somebody is signed in, and when a sign-in or an order ends there, never when the app starts. If Suno does not say the number, the line only says that Suno is connected.
+
 **Links:** `page_link` reads `suno.com/song/<id>`, `/embed/<id>` and `/s/<code>` without asking anybody. Only a short link is looked up: `resolve` reads where Suno redirects it, without following and without a token. Suno's embed player is a web page, and the app has no web view, so it cannot play inside the app.
 
 **WAV and MP3:** the user chooses the format at the song. Suno describes its download credit as unlocking a song, so the other format of the same song should cost nothing more; this has not been tried with the real Suno. The app does not rely on it: `download` never spends, and if Suno asks for a credit again, the app asks the user again.
