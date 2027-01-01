@@ -1,0 +1,148 @@
+namespace library
+
+// Changes that do not come from this app but from elsewhere, such as the sync of another device.
+// The caller says what it expects to find, and nothing changes if that is not so. Whatever is
+// replaced or taken out goes into `.trash/sync/<number>/` with its path, never away.
+//
+// A `rel` is the path of a file or folder relative to the library, with `/` between its parts. No
+// part may start with a dot, so none of these functions can touch the trash, the staging folder or
+// the lock.
+
+/// The folder in the trash for what `take_in`, `take_out`, `keep_aside` and `retire` move away.
+priv const ASIDE: str = "sync"
+priv const CHUNK: u64 = 1048576
+
+/// The folder of the library, with links in its path resolved.
+pub fn Library.path(lib: Library) -> str { lib.root.clone() }
+
+/// The SHA-256 of the file at `path`, as 64 small hexadecimal digits. Does not follow a link.
+pub fn file_sha256(path: str) -> str needs { std.sys.Fs } fails { std.sys.IoError } {
+    let file = std.sys.Fs.open(path, .ReadNonBlockNoFollow)?
+    defer std.sys.Fs.close_quiet(move file)
+    let sum = std.crypto.Sha256.new()
+    let buffer = std.bytes.Bytes.new()
+    let at: u64 = 0
+    while true {
+        buffer.clear()
+        let n = std.sys.Fs.read_at(file, at, CHUNK, mut buffer)?
+        if n == 0 { break }
+        std.crypto.Sha256.update(mut sum, buffer.view_of())
+        at += n
+    }
+    std.enc.hex_str(std.crypto.Sha256.finish(mut sum))
+}
+
+/// Moves the file `from`, which must be on the same disk, to `rel` and makes the folders for it.
+/// `was` is the SHA-256 of the file that the caller knows there, or nothing if it expects none.
+/// That file stays in the trash. Fails with `ChangedOnDisk` if it finds something else, with
+/// `Link` for a link on the way, and with `Damaged` for a `rel` that is no path in the library.
+pub fn Library.take_in(lib: Library, rel: str, from: str, was: Option<str>) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    let path = make_way(lib.root, rel)?
+    expect(path, was)?
+    if was.is_some() {
+        // A copy, so that there is no moment without the file.
+        let slot = aside(lib)?
+        let kept = make_way(slot, rel)?
+        copy_durable(path, kept)?
+        sync_dir(parent(kept))?
+    }
+    move_item(from, path)?
+    sync_dir(parent(path))?
+}
+
+/// Moves the file at `rel` into the trash. `was` is its SHA-256 as the caller knows it. Fails like
+/// `take_in`.
+pub fn Library.take_out(lib: Library, rel: str, was: str) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    let path = way(lib.root, rel)?
+    expect(path, .Some(was.clone()))?
+    move_aside(lib, path, rel)?
+}
+
+/// Moves the file `from` into the trash as something that belonged at `rel`, and changes nothing
+/// at `rel`. For the other side of two changes to one file.
+pub fn Library.keep_aside(lib: Library, rel: str, from: str) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    let _ = way(lib.root, rel)?
+    move_aside(lib, from, rel)?
+}
+
+/// Moves the folder at `rel` into the trash if no file is left in it. What is in its own folders
+/// with a dot, such as its trash, goes along. Does nothing if there is a file, or no folder.
+pub fn Library.retire(lib: Library, rel: str) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    let path = way(lib.root, rel)?
+    if !(kind_of(path)? is .Some(std.sys.FileKind.Dir)) || has_plain_files(path)? { return () }
+    move_aside(lib, path, rel)?
+}
+
+/// A new, empty folder for what is moved away.
+priv fn aside(lib: Library) -> str needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let trash = "${lib.root}/$TRASH"
+    ensure_dir(trash)?
+    if is_link(trash)? { fail .Link { path: move trash } }
+    next_slot("$trash/$ASIDE")?
+}
+
+/// Moves the file or folder `from` to `rel` in a new folder of the trash.
+priv fn move_aside(lib: Library, from: str, rel: str) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let slot = aside(lib)?
+    let kept = make_way(slot, rel)?
+    move_item(from, kept)?
+    sync_dir(parent(kept))?
+    sync_dir(parent(from))?
+}
+
+/// `rel` in `root`. Fails if it is no path inside, or a folder on the way is a link.
+priv fn way(root: str, rel: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let path = root.clone()
+    let parts = rel.split("/")
+    for i in 0..parts.len() {
+        if parts[i].is_empty() || parts[i].starts_with(".") { fail .Damaged { path: rel.clone(), detail: "not a path in the library" } }
+        path = "$path/${parts[i]}"
+    }
+    let folder = root.clone()
+    for i in 0..parts.len() - 1 {
+        folder = "$folder/${parts[i]}"
+        if is_link(folder)? { fail .Link { path: move folder } }
+    }
+    path
+}
+
+/// Like `way`, and makes the folders above `rel`.
+priv fn make_way(root: str, rel: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let path = way(root, rel)?
+    let folder = root.clone()
+    let parts = rel.split("/")
+    for i in 0..parts.len() - 1 {
+        folder = "$folder/${parts[i]}"
+        ensure_dir(folder)?
+    }
+    path
+}
+
+/// Fails with `ChangedOnDisk` unless the file at `path` is the one with the checksum `was`, or
+/// there is nothing at all when `was` is nothing.
+priv fn expect(path: str, was: Option<str>) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let found: Option<str> = match kind_of(path)? {
+        .None => .None,
+        .Some(.File) => .Some(file_sha256(path)?),
+        .Some(.Symlink) => fail .Link { path: path.clone() },
+        .Some(.Dir) | .Some(.Other) => fail .Damaged { path: path.clone(), detail: "not a file" },
+    }
+    if found != was { fail .ChangedOnDisk { path: path.clone() } }
+}
+
+/// Whether the folder holds anything but folders and what starts with a dot.
+priv fn has_plain_files(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    for entry in list_or_empty(dir)? {
+        if entry.name.starts_with(".") { continue }
+        if !(entry.kind is .Dir) || has_plain_files("$dir/${entry.name}")? { return true }
+    }
+    false
+}
