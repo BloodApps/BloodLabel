@@ -13,12 +13,12 @@ priv const READS: [str; 30] = [
     "channels.getTargetFxTrack", "channels.selectedChannel", "ui.getVisible", "plugins.isValid", "plugins.getPluginName", "plugins.getParamCount",
     "plugins.getParamName", "plugins.getParamValue", "plugins.getParamValueString",
 ]
-priv const CHANGES: [str; 21] = [
+priv const CHANGES: [str; 22] = [
     "mixer.setCurrentTempo", "mixer.setTrackName", "mixer.setTrackVolume", "mixer.setTrackPan",
     "mixer.muteTrack", "transport.start", "transport.stop", "transport.setLoopMode", "transport.setSongPos",
     "patterns.jumpToPattern", "patterns.setPatternName", "patterns.setPatternLength",
     "channels.setChannelName", "channels.setChannelVolume", "channels.setChannelPan", "channels.muteChannel",
-    "channels.setTargetFxTrack", "plugins.setParamValue", "channels.selectOneChannel", "ui.showWindow", "save",
+    "channels.setTargetFxTrack", "plugins.setParamValue", "channels.selectOneChannel", "ui.showWindow", "ui.hideWindow", "save",
 ]
 
 /// Bytes for the results of one answer.

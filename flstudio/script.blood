@@ -48,7 +48,7 @@ CHANGES = {
     "channels.setChannelName", "channels.setChannelVolume", "channels.setChannelPan",
     "channels.muteChannel", "channels.setTargetFxTrack",
     "plugins.setParamValue",
-    "channels.selectOneChannel", "ui.showWindow",
+    "channels.selectOneChannel", "ui.showWindow", "ui.hideWindow",
     "save",
 }
 

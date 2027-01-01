@@ -19,7 +19,7 @@ test "the fake knows this version of the script" {
     assert names("READS") == READS.to_vec()
     assert names("CHANGES") == CHANGES.to_vec()
     // Whoever changes the script changes `script.blood` next to this file, too, and then this line.
-    assert flstudio.script_hash() == "697baced2b2ec5d460c4e5be5a3b1c51cedf9c5d65087c372ceba4fa3d048b66"
+    assert flstudio.script_hash() == "5b10f61ce0fe9f696021d9c3133ca9c0150e634d0a926c99d7d93cc4e5caa509"
 }
 
 /// The answer to one message, as JSON.

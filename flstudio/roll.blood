@@ -106,10 +106,14 @@ priv fn write_roll(place: Place, folder: str, notes: Vec<RollNote>) needs { std.
 priv const PIANO_ROLL: u32 = 3
 
 /// Picks the channel and shows its piano roll. Neither is a change of the project.
+///
+/// A piano roll that is open keeps its channel, whatever is picked afterwards, so it is closed first.
 priv fn show_roll(mut s: Session, w: Watch, index: u32) needs { Midi, Machine, Desk, std.sys.Clock } fails { Error } {
+    settle(mut s, w, "piano roll", call_at("ui.hideWindow", PIANO_ROLL), call_at("ui.getVisible", PIANO_ROLL), flag(false))?
     let pick = fl_call("channels.selectOneChannel", [.Int(index.to_i64()), ALL_GROUPS])
-    // The first value would let it answer "none", the second counts among the picked channels.
-    let picked = fl_call("channels.selectedChannel", [.Int(0), .Int(0), ALL_GROUPS])
+    // The first value lets it answer "none", which a channel of a group that is not shown leaves. The
+    // second counts among the picked channels.
+    let picked = fl_call("channels.selectedChannel", [.Int(1), .Int(0), ALL_GROUPS])
     settle(mut s, w, "channel", pick, picked, near(index.to_f64(), 0.0))?
     settle(mut s, w, "piano roll", call_at("ui.showWindow", PIANO_ROLL), call_at("ui.getVisible", PIANO_ROLL), flag(true))?
 }
@@ -117,10 +121,11 @@ priv fn show_roll(mut s: Session, w: Watch, index: u32) needs { Midi, Machine, D
 /// The whole of `Studio.write_notes`, once it is known that only ours runs.
 priv fn put_notes(mut s: Session, w: Watch, place: Place, folder: str, index: u32, notes: Vec<RollNote>) -> Channel needs { Midi, Machine, Desk, std.sys.Fs, std.sys.Clock } fails { Error } {
     if index >= channel_count(mut s, w)? { fail .BadValue { field: "index" } }
+    // The script is written last, so that none lies ready for the piano roll of another channel.
+    show_roll(mut s, w, index)?
     try { write_roll(place, folder, notes)? } catch {
         std.sys.IoError { kind, .. } => fail trouble(kind)
         e => fail e
     }
-    show_roll(mut s, w, index)?
     read_channels_at(mut s, w, [index])?[0].clone()
 }

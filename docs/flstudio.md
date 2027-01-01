@@ -32,15 +32,18 @@ A program provides `{ flstudio.Alsa, flstudio.X11, flstudio.Machine.System }`, a
 
 The MIDI script inside FL Studio cannot write notes. Only a script of the piano roll can, and FL Studio 2025 and later give it no files to read. So `Studio.write_notes` does this:
 
-1. It writes the notes into a piano roll script of its own, `BloodLabel notes`.
+1. It closes the piano roll, because one that is open keeps its channel.
 2. It picks the channel in the channel rack and shows its piano roll.
+3. It writes the notes into a piano roll script of its own, `BloodLabel notes`.
+
+A channel of a channel group that is not shown cannot be picked. The call fails and no script is written. Show all groups in the channel rack and try again.
 
 Then the user runs the script:
 
 - **The first time after each start of FL Studio:** in the piano roll, menu > Tools > Scripting > BloodLabel notes.
 - **From then on:** click into the piano roll and press Ctrl+Alt+Y.
 
-The script replaces the notes of that channel in the selected pattern, so select the pattern first. BloodLabel does not learn whether the script ran and cannot check the notes. A file of the user with the same name is not overwritten, and the call fails.
+Before you run it, check that the title of the piano roll names the channel you expect. The script replaces the notes of that channel in the selected pattern, so select the pattern first. BloodLabel does not learn whether the script ran and cannot check the notes. A file of the user with the same name is not overwritten, and the call fails.
 
 This has run only against the fake FL Studio. Whether the real one runs the script as described is not tried yet.
 

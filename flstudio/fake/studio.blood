@@ -49,7 +49,9 @@ priv struct Studio {
     hidden: bool = false
     calls: Vec<str> = []
     // The picked channel, over all groups, and the numbers of the shown windows.
-    picked: u64 = 0
+    picked: Option<u64> = .Some(0)
+    // The channel of the piano roll. One that is open keeps it, whatever is picked afterwards.
+    rolled: Option<u64> = .None
     shown: Vec<u64> = []
     // Functions that fail or do nothing the next time.
     raises: Vec<str> = []
@@ -144,7 +146,7 @@ priv fn run_function(mut fl: Studio, c: std.json.Value) -> std.json.Value fails 
     }
     // Only getters return something. Playing is no change of the project, and the real one is said not
     // to mark every change as one: not the name of a pattern, and perhaps not the mode.
-    let looking = name == "channels.selectOneChannel" || name == "ui.showWindow"
+    let looking = name == "channels.selectOneChannel" || name == "ui.showWindow" || name == "ui.hideWindow"
     if result is .Null && !looking && !name.starts_with("transport.") && name != "patterns.setPatternName" { fl.changed = true }
     result
 }
@@ -273,7 +275,9 @@ priv fn channels(mut fl: Studio, name: str, c: std.json.Value) -> std.json.Value
     }
     if name == "channels.selectedChannel" {
         takes(c, 0, 3)?
-        return std.json.Value.from_u64(fl.picked)
+        if fl.picked is .Some(i) { return std.json.Value.from_u64(i) }
+        // `canBeNone`: without it the answer is the first channel.
+        return if c.len() > 1 && whole(c, 1)? != 0 { std.json.Value.from_i64(-1) } else { std.json.Value.from_u64(0) }
     }
     // Where `useGlobalIndex` is.
     let last: u64 = match name {
@@ -282,6 +286,12 @@ priv fn channels(mut fl: Studio, name: str, c: std.json.Value) -> std.json.Value
         _ => 2
     }
     takes(c, if name.contains(".set") { 2 } else { 1 }, last)?
+    if name == "channels.selectOneChannel" {
+        // By its index over all groups, one of a group that is not shown leaves nothing picked.
+        let i = channel_at(fl, whole(c, 1)?, all_groups(c, last)?)?
+        fl.picked = if fl.channels[i].hidden { .None } else { .Some(i) }
+        return .Null
+    }
     let i = channel_at(fl, whole(c, 1)?, all_groups(c, last)?)?
     match name {
         "channels.getChannelName" => return .Str { value: fl.channels[i].name.clone() },
@@ -290,7 +300,6 @@ priv fn channels(mut fl: Studio, name: str, c: std.json.Value) -> std.json.Value
         "channels.getChannelPan" => return float(fl.channels[i].pan),
         "channels.isChannelMuted" => return int(fl.channels[i].muted),
         "channels.getTargetFxTrack" => return std.json.Value.from_u64(fl.channels[i].track),
-        "channels.selectOneChannel" => fl.picked = i,
         "channels.setChannelName" => fl.channels[i].name = text(c, 2)?,
         "channels.setChannelVolume" => fl.channels[i].volume = number(c, 2)?,
         "channels.setChannelPan" => fl.channels[i].pan = number(c, 2)?,
@@ -309,7 +318,11 @@ priv fn ui(mut fl: Studio, name: str, c: std.json.Value) -> std.json.Value fails
     let window = index(c, 1, 0, 8)?
     match name {
         "ui.getVisible" => return .Bool { value: fl.shown.contains(window) }
-        "ui.showWindow" => if !fl.shown.contains(window) { fl.shown.push(window) },
+        "ui.showWindow" => if !fl.shown.contains(window) {
+            fl.shown.push(window)
+            if window == 3 { fl.rolled = fl.picked }
+        },
+        "ui.hideWindow" => fl.shown.retain { w => w != window },
         _ => fail unknown(name),
     }
     .Null
