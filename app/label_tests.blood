@@ -119,6 +119,26 @@ test "a band gets new words and its folder the new name, but not over a change o
     }
 }
 
+test "the colour of a badge is written, changed and taken off, and further colours stay" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("app-")?
+        let folder = "${temp.path()}/label"
+        defer close(move temp)
+        let artist = library.Artist { name: "Copper Lanterns", kind: .Band, colours: ["#5fbf8a", "#111111"] }
+        let .Signed { band } = perform(.Sign { folder: folder.clone(), create: true, artist }) else { assert false; return }
+        assert band.colour == .Some(0x5fbf8a) && band.colour_text == "#5fbf8a"
+        let green = BandWords { name: "Copper Lanterns", colour: "#5fbf8a" }
+        let blue = BandWords { name: "Copper Lanterns", colour: "#7ea6f0" }
+        let .BandSaved { was: _, band: changed } = perform(.EditBand { folder: folder.clone(), band: band.folder.clone(), before: green.clone(), after: blue.clone(), rename: true }) else { assert false; return }
+        assert changed.colour == .Some(0x7ea6f0)
+        // Somebody else changed the colour since the form was filled in.
+        assert perform(.EditBand { folder: folder.clone(), band: band.folder.clone(), before: green, after: blue.clone(), rename: true }) == .BandNotSaved
+        let none = BandWords { name: "Copper Lanterns" }
+        let .BandSaved { was: _, band: bare } = perform(.EditBand { folder: folder.clone(), band: band.folder.clone(), before: blue, after: none, rename: true }) else { assert false; return }
+        assert bare.colour_text == "#111111"
+    }
+}
+
 test "a band is copied without its songs, with its picture, rules and voice" {
     provide { std.sys.Host } {
         let temp = std.r#test.TempDir.with_prefix("app-")?

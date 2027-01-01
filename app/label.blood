@@ -20,6 +20,8 @@ pub struct Band {
     /// One rule for the lyrics each.
     pub writing_rules: Vec<str> = [],
     pub colour: Option<u32> = .None,
+    /// `colour` as the file writes it, empty for none.
+    pub colour_text: str = "",
     pub members: Vec<library.Member> = [],
     pub songs: Vec<ListedSong> = [],
     /// Its singles, EPs and albums, by title.
@@ -34,6 +36,8 @@ pub struct BandWords {
     /// How the music sounds.
     pub main_style: str = "",
     pub about: str = "",
+    /// The first colour of the band as it is in the file, empty for none.
+    pub colour: str = "",
 }
 
 /// Something to do on the disk.
@@ -451,11 +455,20 @@ fn band_of(lib: library.Library, entry: library.Entry<library.Artist>) -> (Band,
         voice: a.voice.clone()
         writing_rules: a.writing_rules.clone()
         colour: if a.colours.is_empty() { .None } else { colour(a.colours[0]) }
+        colour_text: if a.colours.is_empty() { "" } else { a.colours[0].clone() }
         members: a.members.clone()
         songs
         releases: releases_listed(lib, entry)
     }
     (band, damaged)
+}
+
+// `colours` with `first` in the place of the first one, which goes if `first` is empty.
+priv fn with_first(colours: Vec<str>, first: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if !first.is_empty() { out.push(first.clone()) }
+    for i in 1..colours.len() { out.push(colours[i].clone()) }
+    out
 }
 
 // Saves the words about a band. Somebody else may have changed them on the disk since the form was
@@ -466,12 +479,15 @@ fn edit_band(folder: str, band: str, before: BandWords, move after: BandWords, r
     for entry in found.entries {
         if entry.folder() != band { continue }
         let a = entry.value
-        if a.name != before.name || a.style != before.genre || a.main_style != before.main_style || a.bio != before.about { return .BandNotSaved }
+        let first = if a.colours.is_empty() { "" } else { a.colours[0].clone() }
+        if a.name != before.name || a.style != before.genre || a.main_style != before.main_style || a.bio != before.about || first != before.colour { return .BandNotSaved }
         let changed = entry.clone()
         changed.value.name = after.name.clone()
         changed.value.style = after.genre.clone()
         changed.value.main_style = after.main_style.clone()
         changed.value.bio = after.about.clone()
+        // The first colour is the one the form shows. Further ones stay.
+        if after.colour != before.colour { changed.value.colours = with_first(a.colours, after.colour) }
         let done: Option<()> = if rename { try lib.rename_artist(mut changed) } else { try lib.save(mut changed) }
         if done is .Some(_) { return .BandSaved { was: band.clone(), band: band_of(lib, changed).0 } }
         // Naming the folder comes second and can fail alone, or only its last step. Then the words

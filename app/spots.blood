@@ -117,6 +117,10 @@ pub enum Spot {
     Genre { ix: u64 },
     /// The field for the genre of a band.
     GenreName,
+    /// One of the offered badge colours.
+    Swatch { ix: u64 },
+    /// The field for an own badge colour.
+    ColourName,
     /// The field for the main style of a band, and the button that asks the writer for one.
     MainStyle,
     Suggest,
@@ -213,6 +217,7 @@ pub fn Spot.place(spot: Spot) -> Option<u64> {
         .Band { ix } => .Some(ix),
         .MenuBand { ix } => .Some(ix),
         .Genre { ix } => .Some(ix),
+        .Swatch { ix } => .Some(ix),
         .Role { ix } | .Sex { ix } | .ToneChip { ix } => .Some(ix),
         .LanguageItem { ix } => .Some(ix),
         .Choice { ix } => .Some(ix),
@@ -244,6 +249,7 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
         .Band { ix: _ } => .Band { ix },
         .MenuBand { ix: _ } => .MenuBand { ix },
         .Genre { ix: _ } => .Genre { ix },
+        .Swatch { ix: _ } => .Swatch { ix },
         .Role { ix: _ } => .Role { ix },
         .Sex { ix: _ } => .Sex { ix },
         .ToneChip { ix: _ } => .ToneChip { ix },
@@ -276,7 +282,7 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
 pub fn Spot.same_stop(a: Spot, b: Spot) -> bool { a.neighbour(0) == b.neighbour(0) }
 
 /// Whether the part is a field for typing, which always shows its focus.
-pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .GenreName || spot is .MainStyle || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } || spot is .LinkField || spot is .LinkTitle || spot is .ReferenceLink || spot is .ReferenceName || spot is .ReleaseTitle || spot is .ReleasePlanned }
+pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .GenreName || spot is .ColourName || spot is .MainStyle || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } || spot is .LinkField || spot is .LinkTitle || spot is .ReferenceLink || spot is .ReferenceName || spot is .ReleaseTitle || spot is .ReleasePlanned }
 
 /// The part that scrolls `spot`, if any.
 pub fn Spot.scroller(spot: Spot) -> Spot {
@@ -287,7 +293,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
         .ReleaseNew | .ReleaseOpen { ix: _ } | .ReleaseKind { ix: _ } | .ReleaseTitle | .ReleasePlanned | .ReleaseMove { ix: _ } | .ReleaseRemove { ix: _ } | .ReleaseAdd | .ReleaseDelete | .ReleaseCancel | .ReleaseSave => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Update | .Licences | .Key | .KeyButton | .Address => .PageScroll,
-        .Name | .GenreName | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story | .LinkField | .LinkTitle | .LinkBand | .ReferenceUse { ix: _ } | .ReferenceRemove { ix: _ } => .DialogScroll,
+        .Name | .GenreName | .Swatch { ix: _ } | .ColourName | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story | .LinkField | .LinkTitle | .LinkBand | .ReferenceUse { ix: _ } | .ReferenceRemove { ix: _ } => .DialogScroll,
         _ => .Nothing,
     }
 }
@@ -308,7 +314,8 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             if s.is_phone() { out.push(Halt { zone: .Above, spot: .CloseDialog }) }
             for spot in [Spot.Name, Spot.GenreName, Spot.Genre { ix: genre }, Spot.MainStyle, Spot.Suggest] { out.push(Halt { zone: .Above, spot }) }
             if s.draft.sure { out.push(Halt { zone: .Above, spot: .SuggestYes }) }
-            for spot in [Spot.About, Spot.Cancel, Spot.Sign] { out.push(Halt { zone: .Above, spot }) }
+            let swatch = if s.focus is .Swatch { ix } { ix } else { s.draft.colour_chip() ?? 0 }
+            for spot in [Spot.About, Spot.Swatch { ix: swatch }, Spot.ColourName, Spot.Cancel, Spot.Sign] { out.push(Halt { zone: .Above, spot }) }
             return out
         }
         .Some(.Member) => {
@@ -640,6 +647,7 @@ pub fn App.roved(s: App, to: Rove) -> Spot {
     }
     let n = match s.focus {
         .Genre { ix: _ } => GENRES.len(),
+        .Swatch { ix: _ } => BAND_COLOURS.len(),
         .Role { ix: _ } => s.member.roles().len(),
         .Sex { ix: _ } => 2,
         .ToneChip { ix: _ } => tones().len(),
