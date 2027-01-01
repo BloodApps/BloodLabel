@@ -38,6 +38,15 @@ pub enum Source {
     File,
 }
 
+/// What kind of release it is. It is only a label: nothing counts the songs against it.
+@derive(Copy, Eq, Show, std.Json)
+@std.Json(rename_all: "snake_case")
+pub enum ReleaseKind {
+    Single,
+    Ep,
+    Album,
+}
+
 /// How a member sings.
 @derive(Copy, Eq, Show, std.Json)
 @std.Json(rename_all: "snake_case")
@@ -122,6 +131,9 @@ pub struct Artist {
 pub struct Song {
     /// Any text, may be empty. Two songs may have the same title.
     pub title: str,
+    /// What `Release.songs` keeps. Empty until the song is in a release for the first time, see
+    /// `Library.song_id`, which alone gives it. It cannot be changed.
+    pub id: str = "",
     pub state: State = .Draft,
     /// What the song is about, as the user wrote it.
     pub idea: str = "",
@@ -142,6 +154,20 @@ pub struct Song {
     /// kept by name, so a song stays whole when one of them is renamed or deleted.
     pub featured: Vec<Person> = [],
     pub ai_use: AiUse = AiUse { lyrics: .None, music: .None, voice: .None },
+}
+
+/// What `release.json` holds: songs of one artist put together. See docs/library.md for the file.
+@derive(Eq, Show, std.Json)
+pub struct Release {
+    /// Any text, may be empty. Two releases may have the same title.
+    pub title: str,
+    pub kind: ReleaseKind,
+    /// When it is meant to come out, such as "2027-03-01", or empty while that is open. It is not
+    /// checked.
+    pub planned: str = "",
+    /// The `Song.id` of the songs, in their order. A song that is deleted keeps its place here, so
+    /// that it is back when it is restored.
+    pub songs: Vec<str> = [],
 }
 
 /// What the small file of a version holds. See docs/library.md for the file.

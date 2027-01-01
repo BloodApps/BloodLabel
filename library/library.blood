@@ -206,6 +206,8 @@ pub fn Library.create_song(lib: Library, artist: Entry<Artist>, move song: Song)
     if is_link(songs)? { fail .Link { path: move songs } }
     // A song without a style of its own starts with the main style of its artist.
     if song.style.is_empty() { song.style = artist.value.main_style.clone() }
+    // An id says which song a release means, so a new song never brings one along.
+    song.id = ""
     let title = song.title.clone()
     create_folder(lib, songs, title, Shape { file: "song.json", subfolder: "versions" }, move song)?
 }
@@ -352,7 +354,7 @@ pub fn Library.deleted_versions(_lib: Library, song: Entry<Song>) -> Vec<Deleted
     move found
 }
 
-/// Moves something back from the trash. If the name is taken by now, an artist or song gets a
+/// Moves something back from the trash. If the name is taken by now, an artist, song or release gets a
 /// folder such as `name (2)`, and a version stays in the trash and fails with `Exists`. Fails with
 /// `NotFound` if it is not there any more: somebody brought it back or deleted it for good, or the artist or song
 /// around it was renamed since. In that case get it from `Library.deleted_songs` or
@@ -384,7 +386,7 @@ pub fn Library.undo(lib: Library, deleted: Deleted) needs { std.sys.Fs } fails {
     remove_slot(slot)
 }
 
-/// What the folder of an artist or song always holds.
+/// What the folder of an artist, song or release always holds. A release has no `subfolder`.
 priv struct Shape {
     file: str,
     subfolder: str,
@@ -441,7 +443,7 @@ priv fn create_folder<T: std.Json>(lib: Library, dir: str, name: str, shape: Sha
     let new = "$slot/new"
     std.sys.Fs.create_dir(new)?
     std.sys.Fs.write_durable("$new/${shape.file}", seen.view_of(), std.os.SyncMode.Stable)?
-    std.sys.Fs.create_dir("$new/${shape.subfolder}")?
+    if !shape.subfolder.is_empty() { std.sys.Fs.create_dir("$new/${shape.subfolder}")? }
     sync_dir(new)?
     let folder = place_folder(new, dir, folder_name(name))?
     Entry { value: move value, file: "$folder/${shape.file}", seen: move seen }

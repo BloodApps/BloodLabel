@@ -1,0 +1,77 @@
+namespace library
+
+// Releases group songs of an artist into a single, an EP or an album. A release keeps the ids of
+// its songs, not their folders, so it survives a renamed song. Deleting a release never touches a
+// song. See "Releases" in docs/library.md.
+
+/// The releases of `artist`, sorted by title without regard to upper and lower case.
+pub fn Library.releases(_lib: Library, artist: Entry<Artist>) -> Listing<Release> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let listing = read_all<Release>(releases_folder(artist), "release.json", true)?
+    listing.entries.sort_by { a, b => std.text.lower(a.value.title).cmp(std.text.lower(b.value.title)) }
+    move listing
+}
+
+/// Creates a new release with `value` in a new folder. Never touches another one, also with the same
+/// title. Fails with `NotFound` if the folder of `artist` is gone.
+pub fn Library.create_release(lib: Library, artist: Entry<Artist>, move value: Release) -> Entry<Release> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    let releases = releases_folder(artist)
+    ensure_dir(releases)?
+    if is_link(releases)? { fail .Link { path: move releases } }
+    let title = value.title.clone()
+    create_folder(lib, releases, title, Shape { file: "release.json", subfolder: "" }, move value)?
+}
+
+/// Saves `entry`, then names its folder after its title, like `Library.rename_song`.
+pub fn Library.rename_release(lib: Library, mut entry: Entry<Release>) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    save_entry(lib, mut entry)?
+    rename_folder(mut entry.file, entry.value.title)?
+}
+
+/// Moves the release into the trash of its artist, with its cover. The songs stay.
+pub fn Library.delete_release(lib: Library, entry: Entry<Release>) -> Deleted needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    to_trash(entry.folder())?
+}
+
+/// The deleted releases of `artist`, the last deleted one first. `Library.undo` brings one back and
+/// `Library.purge` removes it for good.
+pub fn Library.deleted_releases(_lib: Library, artist: Entry<Artist>) -> Vec<Deleted> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    deleted_in(releases_folder(artist))?
+}
+
+/// The path of the release's cover, if there is one. Links do not count.
+pub fn Library.release_cover(_lib: Library, entry: Entry<Release>) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    if_file("${entry.folder()}/cover.png")?
+}
+
+/// Sets or replaces the cover of the release, like `Library.set_picture`.
+pub fn Library.set_release_cover(lib: Library, entry: Entry<Release>, png: [u8]) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    set_png(lib, "${entry.folder()}/cover.png", png)?
+}
+
+/// The id of `song`, which `Release.songs` keeps. A song gets one the first time it is asked for;
+/// it is written into `song.json` at once. Other changes of `song.value` stay unsaved. Fails with
+/// `ChangedOnDisk` if somebody changed or deleted the file since it was read.
+pub fn Library.song_id(lib: Library, mut song: Entry<Song>) -> str needs { std.sys.Fs, std.sys.Random } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    if read_or_empty(song.file)? != song.seen { fail .ChangedOnDisk { path: song.file.clone() } }
+    let stored = from_text<Song>(song.file, song.seen.view_of())?
+    if stored.id.is_empty() {
+        let random = std.sys.Random.bytes(16) catch { errno => fail std.sys.io_of(errno.code, song.file) }
+        stored.id = "song-${uuid(random.view_of())}"
+        let text = to_text(song.file, stored, parsed(song.file, song.seen.view_of())?)?
+        update(lib, song.file, mut song.seen, std.bytes.of_str(text))?
+    }
+    song.value.id = stored.id.clone()
+    stored.id.clone()
+}
+
+priv fn releases_folder(artist: Entry<Artist>) -> str { "${artist.folder()}/releases" }
