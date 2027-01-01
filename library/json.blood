@@ -56,8 +56,9 @@ priv fn to_text<T: std.Json>(path: str, value: T, old: std.json.Value) -> str fa
     }
     if new is .Object { keys, values } {
         for i in 0..keys.len() {
-            // A main style that was never written adds no key. One that was there is written also when empty.
-            let unwritten = keys[i] == "main_style" && (values[i].as_str() ?? "?") == ""
+            // A main style or featured artists that were never written add no key. One that was there
+            // is written also when empty.
+            let unwritten = (keys[i] == "main_style" && (values[i].as_str() ?? "?") == "") || (keys[i] == "featured" && values[i] is .List { items } && items.len() == 0)
             if old.get_view(keys[i]).is_none() && !unwritten && !says_nothing(keys[i], values[i].clone()) {
                 members.push("${std.json.encode(keys[i])}:${values[i].encode()}")
             }
