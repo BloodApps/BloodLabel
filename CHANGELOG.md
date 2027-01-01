@@ -7,6 +7,7 @@ The first version that installs like any other program.
 ### Added
 
 - Songs can be liked with the heart in their row, and the list of songs can show the liked ones only.
+- A band can have its logo in the badge instead of the initials: "Choose a picture" in the form of the band takes a PNG or JPEG, and "Remove logo" takes it away again.
 - A moment of a song can be marked with a comment. The speech bubble in the row of a song or a version opens its comments; pressing the time of one plays the song from there.
 - The badge of a band can have its own colour: one of seven, or any other one typed as `#rrggbb`.
 - Google Drive on Linux: connect it in Settings, and your label lies there too. BloodLabel compares both sides when it starts and when you press "Sync now". A label folder that was never synced is joined with Drive only when you press it. What is deleted on one side goes to a bin on the other, not away for good. It needs the Google client file on the computer, see [docs/drive.md](docs/drive.md).

@@ -258,7 +258,7 @@ priv fn card_body(mut v: ui.View<Msg>, s: App, b: Band, inner: f32, lines: u64) 
     let l = s.look
     let beside = inner - BADGE_CARD - 12.0
     v.row("head", ui.Box { h: .Fixed(BADGE_CARD), gap: 12.0, align: .Center }) { mut v =>
-        badge(mut v, s, "badge", b.name, b.colour, BADGE_CARD)
+        badge(mut v, s, "badge", b.name, b.colour, s.logo_of(b.folder), BADGE_CARD)
         v.col("name", ui.Box { w: .Fixed(beside), gap: 4.0 }) { mut v =>
             let _ = write_cut(mut v, "text", b.name, l.font(.SmallTitle, b.name), l.p.text, beside)
             v.describe_heading()
