@@ -1,0 +1,237 @@
+/// Singles, EPs and albums in the app: the form with a keyboard and a mouse, and what gets to the
+/// disk. The harness is that of keys_tests.blood and trash_tests.blood.
+namespace app
+
+// A label in memory with a band of three songs and a second band, read by the app.
+priv fn three_songs() -> App needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, library.Error } {
+    let lib = library.Library.create("/l")?
+    let lanterns = lib.create_artist(library.Artist { name: "Copper Lanterns", kind: .Band })?
+    for title in ["Harbour Lights", "Paper Boats", "Slow Fire"] { let _ = lib.create_song(lanterns, library.Song { title: title.clone() })? }
+    let _ = lib.create_artist(library.Artist { name: "Neon Harbor" })?
+    let s = App.new(.English, "/l", "", true, 0)
+    settle_jobs(mut s)
+    s
+}
+
+// Does what the app asked of the disk, until it asks for nothing more.
+priv fn settle_jobs(mut s: App) needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    for _turn in 0..5u64 {
+        if s.jobs.is_empty() { return }
+        for job in move std.mem.replace(mut s.jobs, []) { s.answer(perform(move job)) }
+    }
+}
+
+// The open page, drawn.
+priv fn drawn(mut s: App, size: ui.Size) -> Desk {
+    let d = desk(size)
+    d.turn(mut s)
+    d
+}
+
+// The titles of the rows of the form.
+priv fn rows(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    for item in s.release_items() { out.push(item.title.clone()) }
+    out
+}
+
+priv fn add(mut s: App, choice: u64) {
+    say(mut s, .Press { spot: .ReleaseAdd })
+    say(mut s, .SongMenu { action: .Pick { choice } })
+}
+
+// A new release with the songs "Paper Boats" and "Harbour Lights" in the form of the first band.
+priv fn filled() -> App needs { std.sys.Random, std.sys.Clock, std.sys.Fs } fails { std.sys.IoError, library.Error } {
+    let s = three_songs()?
+    s.show(.Band { folder: s.bands[0].folder.clone() })
+    say(mut s, .Press { spot: .ReleaseNew })
+    add(mut s, 1)
+    add(mut s, 0)
+    s.drafts[0].title.set("Small Fires")
+    s
+}
+
+test "a new release is filled with the keyboard and saved" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = three_songs()?
+        s.show(.Band { folder: s.bands[0].folder.clone() })
+        let d = drawn(mut s, WINDOW)
+        d.click(mut s, .ReleaseNew)
+        assert s.page is .Release { band: _, release: _ }
+        assert s.focus == .ReleaseTitle
+        // Without a title it does not go on.
+        d.key(mut s, .Enter)
+        assert s.jobs.is_empty() && s.drafts[0].title_missing
+        d.send(mut s, .Commit { text: "Small Fires" })
+        d.key(mut s, .Tab)
+        assert s.focus == .ReleasePlanned
+        d.send(mut s, .Commit { text: "2027-03-01" })
+        d.click(mut s, .ReleaseKind { ix: 2 })
+        assert s.drafts[0].kind == .Album
+        d.key(mut s, .Left)
+        assert s.drafts[0].kind == .Ep && s.focus == .ReleaseKind { ix: 1 }
+        // The menu has the songs that are not in it yet, and the keyboard goes back to its button.
+        d.click(mut s, .ReleaseAdd)
+        assert s.song_choices().len() == 3 && s.focus == .ReleaseSong { ix: 0 }
+        d.key(mut s, .Down)
+        assert s.focus == .ReleaseSong { ix: 1 }
+        d.key(mut s, .Enter)
+        assert rows(s) == ["Paper Boats"] && s.song_menu is .None && s.focus == .ReleaseAdd
+        d.click(mut s, .ReleaseAdd)
+        d.key(mut s, .Escape)
+        assert s.song_menu is .None && s.focus == .ReleaseAdd
+        d.click(mut s, .ReleaseAdd)
+        d.click(mut s, .ReleaseSong { ix: 0 })
+        assert rows(s) == ["Paper Boats", "Harbour Lights"]
+        d.click(mut s, .ReleaseSave)
+        settle_jobs(mut s)
+        d.turn(mut s)
+        assert s.page is .Band { folder: _ } && s.drafts.is_empty()
+        assert s.notes.any(|n| n.text == "Small Fires is saved.")
+        assert s.bands[0].releases.len() == 1
+        let lib = library.Library.open("/l")?
+        let artist = lib.artists()?.entries[0].clone()
+        let releases = lib.releases(artist)?
+        let value = releases.entries[0].value
+        assert value.title == "Small Fires" && value.kind == .Ep && value.planned == "2027-03-01"
+        let songs = lib.songs(artist)?
+        assert value.songs.len() == 2
+        for song in songs.entries {
+            // Only songs that are in a release got an id.
+            assert song.value.id.is_empty() == (song.value.title == "Slow Fire")
+            if song.value.title == "Paper Boats" { assert value.songs[0] == song.value.id }
+        }
+        assert s.release_line(s.bands[0].releases[0]) == "EP · 2 songs · 2027-03-01"
+    }
+}
+
+test "songs are moved and taken out, by keyboard too" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = filled()?
+        add(mut s, 0)
+        assert rows(s) == ["Paper Boats", "Harbour Lights", "Slow Fire"]
+        let d = drawn(mut s, WINDOW)
+        s.go_to(.ReleaseMove { ix: 0 })
+        d.turn(mut s)
+        d.key(mut s, .Down)
+        assert rows(s) == ["Harbour Lights", "Paper Boats", "Slow Fire"] && s.focus == .ReleaseMove { ix: 1 }
+        d.key(mut s, .Down)
+        assert rows(s) == ["Harbour Lights", "Slow Fire", "Paper Boats"] && s.focus == .ReleaseMove { ix: 2 }
+        say(mut s, .Reorder { action: .Move { from: 2, to: 0 } })
+        assert rows(s) == ["Paper Boats", "Harbour Lights", "Slow Fire"]
+        d.click(mut s, .ReleaseRemove { ix: 1 })
+        assert rows(s) == ["Paper Boats", "Slow Fire"] && s.focus == .ReleaseRemove { ix: 1 }
+        d.click(mut s, .ReleaseRemove { ix: 1 })
+        d.click(mut s, .ReleaseRemove { ix: 0 })
+        assert rows(s).is_empty() && s.focus == .ReleaseAdd
+    }
+}
+
+test "what was typed stays, and Cancel and closing the window ask first" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = filled()?
+        let band = s.bands[0].folder.clone()
+        s.show(.Settings)
+        s.read_again()
+        settle_jobs(mut s)
+        s.show(.Band { folder: band })
+        say(mut s, .Press { spot: .ReleaseNew })
+        assert s.drafts.len() == 1 && s.drafts[0].title.value == "Small Fires" && rows(s).len() == 2
+        say(mut s, .Press { spot: .ReleaseCancel })
+        assert s.dialog == .Some(.LeaveRelease) && s.focus == .Cancel
+        say(mut s, .Press { spot: .Cancel })
+        assert s.dialog is .None && s.drafts.len() == 1
+        // From another page the window does not close, and the form shows.
+        s.show(.Roster)
+        assert !s.may_close() && !s.gone
+        assert s.dialog == .Some(.LeaveRelease) && s.page is .Release { band: _, release: _ }
+        say(mut s, .Press { spot: .Cancel })
+        assert s.dialog is .None && !s.gone
+        assert !s.may_close()
+        say(mut s, .Press { spot: .Done })
+        assert s.gone && s.drafts.is_empty()
+    }
+}
+
+test "an untouched form is left at once, and a form follows its band to a new name" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = three_songs()?
+        s.show(.Band { folder: s.bands[0].folder.clone() })
+        say(mut s, .Press { spot: .ReleaseNew })
+        assert s.may_close()
+        say(mut s, .Press { spot: .ReleaseCancel })
+        assert s.dialog is .None && s.page is .Band { folder: _ } && s.drafts.is_empty()
+        say(mut s, .Press { spot: .ReleaseNew })
+        add(mut s, 0)
+        let was = s.bands[0].folder.clone()
+        s.move_drafts(was, "/l/Lamps")
+        assert s.page == .Release { band: "/l/Lamps", release: "" }
+        assert s.drafts[0].picks[0].folder.starts_with("/l/Lamps/songs/")
+    }
+}
+
+test "a release is changed, deleted and brought back, and its songs stay" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = filled()?
+        say(mut s, .Press { spot: .ReleaseSave })
+        settle_jobs(mut s)
+        say(mut s, .Press { spot: .ReleaseOpen { ix: 0 } })
+        assert s.drafts[0].title.value == "Small Fires" && rows(s) == ["Paper Boats", "Harbour Lights"]
+        assert !s.drafts[0].is_touched()
+        s.take_order(.Move { from: 0, to: 1 })
+        assert s.drafts[0].is_touched()
+        say(mut s, .Press { spot: .ReleaseSave })
+        settle_jobs(mut s)
+        assert s.bands[0].releases.len() == 1
+        say(mut s, .Press { spot: .ReleaseOpen { ix: 0 } })
+        assert rows(s) == ["Harbour Lights", "Paper Boats"]
+        say(mut s, .Press { spot: .ReleaseDelete })
+        settle_jobs(mut s)
+        assert s.bands[0].releases.is_empty() && s.bands[0].songs.len() == 3
+        let undo: Option<u64> = .None
+        for n in s.notes { if n.undo.is_some() { undo = .Some(n.id) } }
+        let .Some(id) = undo else { assert false; return }
+        s.show_trash()
+        settle_jobs(mut s)
+        assert s.trash.len() == 1 && s.trash[0].kind == .Release && s.trash[0].name == "Small Fires"
+        assert s.trash_line(s.trash[0]) == "Copper Lanterns · Release"
+        s.show(.Band { folder: s.bands[0].folder.clone() })
+        say(mut s, .Press { spot: .Undo { id } })
+        settle_jobs(mut s)
+        assert s.bands[0].releases.len() == 1 && s.focus == .ReleaseOpen { ix: 0 }
+    }
+}
+
+test "a release that was changed on the disk is not overwritten, and the form stays" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = filled()?
+        say(mut s, .Press { spot: .ReleaseSave })
+        settle_jobs(mut s)
+        say(mut s, .Press { spot: .ReleaseOpen { ix: 0 } })
+        s.drafts[0].planned.set("soon")
+        let lib = library.Library.open("/l")?
+        let artist = lib.artists()?.entries[0].clone()
+        let other = lib.releases(artist)?.entries[0].clone()
+        other.value.planned = "2028"
+        lib.rename_release(mut other)?
+        say(mut s, .Press { spot: .ReleaseSave })
+        settle_jobs(mut s)
+        assert s.page is .Release { band: _, release: _ } && !s.drafts[0].saving && s.drafts[0].planned.value == "soon"
+        assert lib.releases(artist)?.entries[0].value.planned == "2028"
+        assert s.notes.any(|n| n.kind is .Bad)
+    }
+}
+
+test "Tab goes through the form and stays inside the window, on a phone too" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        for size in [WINDOW, WINDOW_MIN, ui.Size { w: 390.0, h: 800.0 }] {
+            let s = filled()?
+            let d = drawn(mut s, size)
+            let way = round(mut d, mut s, false)
+            for spot in [Spot.ReleaseTitle, .ReleasePlanned, .ReleaseMove { ix: 0 }, .ReleaseRemove { ix: 1 }, .ReleaseAdd, .ReleaseCancel, .ReleaseSave] {
+                assert way.contains(spot)
+            }
+            assert !way.contains(.ReleaseDelete)
+        }
+    }
+}
