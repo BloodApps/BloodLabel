@@ -34,4 +34,4 @@ The system's certificates are read from `/apex/com.android.conscrypt/cacerts` (A
 ## Tests
 
 - `web/tls/transport_tests.blood` and `web/tls/certificate_tests.blood` run on the computer: against a local server, also one with Blood's TLS and certificates that `openssl` makes (wrong name, unknown authority, expired; a connection that breaks after the request).
-- `android/tls-test/` runs in an Android emulator in CI: it asks a public site with the certificates of the system, and a server of `openssl` for the refused certificates and the redirect.
+- `android/tls-test/` runs in an Android emulator in CI: it asks a public site with the certificates of the system, and a server of `openssl` for the refused certificates and the redirect. The emulator runs the arm64 build by translation, and Blood 0.0.30 then cannot open Android's certificate folder ([anomalyco/blood#3381](https://github.com/anomalyco/blood/issues/3381)); the test answers Blood's question about the processor itself (`web/tls/probe/translated.c`). The app does not have this fix: **on such an emulator its HTTPS would fail**, and on a real phone it should not, which has not been tried yet.
