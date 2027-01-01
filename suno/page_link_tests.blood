@@ -1,0 +1,52 @@
+/// Which addresses name a song of Suno.
+namespace suno
+
+priv const ID: str = "0a0b0c0d-1111-2222-3333-444455556666"
+
+test "the links of a song, of its player and the short ones are read" {
+    for text in [
+        "https://suno.com/song/$ID",
+        "suno.com/song/$ID",
+        "https://www.suno.com/song/$ID?sh=AbC123",
+        "HTTPS://Suno.com/song/$ID/",
+        "https://suno.com/embed/$ID#top",
+    ] {
+        assert page_link(text) == .Some(.Song { id: ID.clone() })
+    }
+    assert page_link("https://suno.com/s/AbC123xyz") == .Some(.Short { code: "AbC123xyz" })
+}
+
+test "other addresses are refused" {
+    for text in [
+        "",
+        "Paper Boats",
+        "https://example.com/song/$ID",
+        "https://suno.com.example.com/song/$ID",
+        "https://suno.com@example.com/song/$ID",
+        "https://example.com/suno.com/song/$ID",
+        "ftp://suno.com/song/$ID",
+        "file:///suno.com/song/$ID",
+        "https://suno.com/song/",
+        "https://suno.com/song/../x",
+        "https://suno.com/song/a%2Fb",
+        "https://suno.com/playlist/$ID",
+        "https://suno.com/song/$ID/more",
+        "https://suno.com:8080/song/$ID",
+    ] {
+        assert page_link(text) is .None
+    }
+}
+
+test "a short link is looked up without a sign-in" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            provide { Suno.Live(Site.local(suno_fake.Fake.port())) } {
+                assert Suno.resolve("share-$ID")? == ID
+                assert (try Suno.resolve("unknown")).err() == .Some(.NotFound)
+                assert (try Suno.resolve("../x")).err() is .Some(.BadValue { .. })
+            }
+        }
+    }
+}

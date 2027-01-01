@@ -3,6 +3,8 @@ namespace suno
 /// Which Suno to talk to, with its address rules and time limits.
 pub struct Site {
     priv server: str
+    // Where the pages are that a user links to, without a slash at the end.
+    priv page: str
     priv local: bool
     priv connect_ms: u32
     // Metadata, registration and tokens.
@@ -21,7 +23,7 @@ pub struct Site {
 /// The real Suno. Every request with a token goes to `suno.com` over HTTPS.
 pub fn Site.suno() -> Site {
     Site {
-        server: "https://api.suno.com/mcp", local: false, connect_ms: 10000, auth_ms: 30000, tool_ms: 60000,
+        server: "https://api.suno.com/mcp", page: "https://suno.com", local: false, connect_ms: 10000, auth_ms: 30000, tool_ms: 60000,
         wait_ms: 90000, create_ms: 120000, callback_ms: 300000, pauses_ms: (1000, 4000), idle_s: 30,
     }
 }
@@ -29,7 +31,7 @@ pub fn Site.suno() -> Site {
 /// A fake Suno on this computer, without encryption and with short time limits. For tests and `suno_try`.
 pub fn Site.local(port: u16) -> Site {
     Site {
-        server: "http://127.0.0.1:$port/mcp", local: true, connect_ms: 1000, auth_ms: 2000, tool_ms: 2000,
+        server: "http://127.0.0.1:$port/mcp", page: "http://127.0.0.1:$port", local: true, connect_ms: 1000, auth_ms: 2000, tool_ms: 2000,
         wait_ms: 2000, create_ms: 1000, callback_ms: 5000, pauses_ms: (10, 10), idle_s: 1,
     }
 }

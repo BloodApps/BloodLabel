@@ -1,0 +1,100 @@
+namespace suno
+
+// Images and videos at Suno, paid with "Visuals credits", which are apart from the music
+// credits. The tool names and what goes in are from Suno's own description of the tools. Of the
+// answers only a price was ever seen for real; the other field names come from those
+// descriptions, so the reading is lenient.
+
+/// What to make. `aspect` is "1:1", "9:16" or "16:9".
+@derive(Eq, Show)
+pub struct Visual {
+    pub video: bool,
+    pub prompt: str,
+    pub aspect: str = "1:1",
+    /// The length of a video. 0 for Suno's own choice, and for an image.
+    pub seconds: u32 = 0,
+}
+
+@derive(Copy, Eq, Show)
+pub enum VisualStatus { Processing, Ready, Failed }
+
+/// How a generation stands.
+@derive(Eq, Show)
+pub struct VisualJob {
+    pub status: VisualStatus,
+    /// The ids of the finished takes, for `Suno.visual_file`.
+    pub assets: Vec<str>,
+    /// Suno's words about why it failed, empty else.
+    pub words: str,
+}
+
+priv fn visual_tool(ask: Visual) -> str { if ask.video { "video-create" } else { "image-create" } }
+
+/// The arguments of `image-create` or `video-create`. With `key` empty only the price is asked.
+priv fn visual_arguments(ask: Visual, key: str) -> str fails { Error } {
+    if ask.prompt.trim().is_empty() { fail .BadValue { field: "prompt" } }
+    if ask.aspect != "1:1" && ask.aspect != "9:16" && ask.aspect != "16:9" { fail .BadValue { field: "aspect" } }
+    let fields: Vec<str> = ["\"prompt\":${std.json.encode(ask.prompt)}", "\"aspect\":${std.json.encode(ask.aspect)}"]
+    if ask.video && ask.seconds > 0 { fields.push("\"duration_s\":${ask.seconds}") }
+    if key.is_empty() {
+        // Suno wants a key also for a price, and remembers none for it.
+        fields.push("\"idempotency_key\":\"price\"")
+        fields.push("\"dry_run\":true")
+    } else {
+        if key.len() > 255 { fail .BadValue { field: "key" } }
+        fields.push("\"idempotency_key\":${std.json.encode(key)}")
+    }
+    "{${std.text.join(fields, ",")}}"
+}
+
+priv fn read_price(v: std.json.Value) -> u64 fails { Error } {
+    // Without this the answer is not a price, and something may have been started.
+    let dry = v.get_view("dry_run") is .Some(d) && (d.as_bool() ?? false)
+    if !dry { fail .BadAnswer }
+    let .Some(credits) = first_number(v, ["credits"]) else { fail .BadAnswer }
+    credits
+}
+
+priv fn read_generation(v: std.json.Value) -> str fails { Error } {
+    let .Some(id) = first_text(v, ["id", "generation_id"]) else { fail .BadAnswer }
+    checked_id(id)?
+}
+
+priv fn visual_status(text: str) -> VisualStatus {
+    if text == "ready" || text == "done" || text == "complete" { return .Ready }
+    if text == "failed" || text == "error" || text == "moderated" { return .Failed }
+    .Processing
+}
+
+/// The job `id` out of the answer of `visuals-wait`.
+priv fn read_visual_job(v: std.json.Value, id: str) -> VisualJob fails { Error } {
+    let .Some(jobs) = v.get_view("jobs") else { fail .BadAnswer }
+    for i in 0..jobs.len() {
+        let .Some(job) = jobs.at_view(i) else { continue }
+        if text_field(job, "id") != id { continue }
+        let status = visual_status(text_field(job, "status"))
+        let assets: Vec<str> = []
+        if status == .Ready && job.get_view("assets") is .Some(list) {
+            for k in 0..list.len() {
+                let .Some(asset) = list.at_view(k) else { continue }
+                if visual_status(text_field(asset, "status")) == .Failed { continue }
+                let .Some(found) = first_text(asset, ["asset_id", "id"]) else { fail .BadAnswer }
+                assets.push(checked_id(found)?)
+            }
+        }
+        // Done without anything to get is a failure for the user.
+        let failed = status == .Failed || (status == .Ready && assets.is_empty())
+        let words = if failed { first_text(job, ["error", "failure_reason", "moderation_reason"]) ?? "" } else { "" }
+        return VisualJob { status: if failed { .Failed } else { status }, assets: move assets, words: move words }
+    }
+    fail .NotFound
+}
+
+/// The file of an asset out of the answer of `visuals-download`, `.None` while Suno prepares it.
+priv fn read_visual_file(site: Site, v: std.json.Value) -> Option<Link> fails { Error } {
+    if text_field(v, "status") == "processing" { return .None }
+    let url = text_field(v, "url")
+    if url.is_empty() { fail .BadAnswer }
+    let _ = check_file_address(site, url)?
+    .Some(Link { url: std.Redacted.new(move url), expires_at: some_text(v, "expires_at") })
+}
