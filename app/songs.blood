@@ -25,6 +25,8 @@ pub struct ListedSong {
     pub references: u64 = 0,
     /// Whether the user marked the song with the heart of its row.
     pub liked: bool = false,
+    /// An idea from "Create music" that has no sound and no versions yet.
+    pub draft: bool = false,
 }
 
 /// What the row of one version shows.

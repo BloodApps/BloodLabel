@@ -111,6 +111,10 @@ pub enum Job {
     SaveRelease { folder: str, band: str, before: Option<ListedRelease>, after: ListedRelease, picks: Vec<Pick> },
     /// Move the release in the folder `release` of the band to the trash. Its songs stay.
     DeleteRelease { folder: str, band: str, release: str },
+    /// Reads the two pages of "Create music" of a draft, see making.blood.
+    OpenDraft { folder: str, band: str, song: str },
+    /// Writes them. `song` is empty for a new one, `before` is what the disk held.
+    SaveDraft { folder: str, band: str, song: str, before: Option<Sketch>, after: Sketch, vocals: Option<library.Vocals> },
     Quit,
 }
 
@@ -127,6 +131,12 @@ pub enum Answer {
     NotSigned,
     /// A release was written; `band` is its band as it is now, `was` the folder the release had.
     ReleaseSaved { was: str, title: str, band: Band },
+    /// `sketch` is `.None` if the draft could not be read.
+    DraftOpened { band: str, song: str, sketch: Option<Sketch> },
+    /// `was` is the folder before, empty for a new song, `song` the folder now.
+    DraftSaved { was: str, song: str, sketch: Sketch, band: Band },
+    /// `made` is the folder of a new song that was created before the failure.
+    DraftNotSaved { band: str, was: str, made: Option<str> },
     ReleaseNotSaved,
     /// The band with the new or changed member.
     MemberSaved { band: Band },
@@ -252,6 +262,8 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Clock, std.sys.Fs, std.s
         .DropBand { folder, band } => delete(folder, band, .Band),
         .SaveRelease { folder, band, before, after, picks } => save_release(folder, band, before, after, picks),
         .DeleteRelease { folder, band, release } => delete_release(folder, band, release),
+        .OpenDraft { folder, band, song } => open_draft(folder, band, song),
+        .SaveDraft { folder, band, song, before, after, vocals } => save_draft(folder, band, song, before, after, vocals),
         .ReadTrash { folder } => .Trash { items: trash_of(folder) },
         .Restore { folder, item, name } => .Restored { ok: restore(folder, item), name },
         .Purge { folder, items } => .Purged { failed: purge_all(folder, items) },
@@ -462,11 +474,13 @@ pub fn song_listed(lib: library.Library, song: library.Entry<library.Song>) -> L
             versions.push(ListedVersion { id: version.value.key(), about: lib.version_about(song, version.value), made_at: version.value.made_at.clone(), comments: version.value.comments.clone() })
         }
     }
+    let about = lib.about(song)
+    let draft = song.value.state == .Draft && !song.value.idea.is_empty() && versions.is_empty() && about.sound is .None && about.source is .None
     ListedSong {
         folder: song.folder()
         title: song.value.title.clone()
         state: song.value.state
-        about: lib.about(song)
+        about: move about
         versions: move versions
         kept: song.value.chosen_version.clone() ?? ""
         id: song.value.id.clone()
@@ -474,6 +488,7 @@ pub fn song_listed(lib: library.Library, song: library.Entry<library.Song>) -> L
         cover: cover_of(lib, song)
         references: references_of(lib, song)
         liked: song.value.liked
+        draft
     }
 }
 

@@ -1,0 +1,523 @@
+/// "Create music": the way from an idea to a song. This file holds the two pages of it that spend
+/// nothing, the idea and then the words and sound, and how they get to the disk.
+///
+/// The song folder is made when the user leaves the idea page with an idea. From then on every step
+/// saves, and so does closing the window. A form that was changed is kept while the user looks at
+/// other pages.
+namespace app
+
+/// The feeling of a song, as the idea page offers it.
+@derive(Copy, Eq, Show)
+pub enum Mood {
+    Dreamy,
+    Uplifting,
+    Dark,
+    Calm,
+    Wild,
+}
+
+/// Every mood, in the order of the page.
+pub fn moods() -> Vec<Mood> { [.Dreamy, .Uplifting, .Dark, .Calm, .Wild] }
+
+// The word for `mood` in `song.json`.
+priv fn mood_key(mood: Mood) -> str {
+    match mood { .Dreamy => "dreamy", .Uplifting => "uplifting", .Dark => "dark", .Calm => "calm", .Wild => "wild" }
+}
+
+/// Who writes the lyrics.
+@derive(Copy, Eq, Show)
+pub enum Writes {
+    /// The writer of the settings.
+    Writer,
+    /// The user.
+    Me,
+    /// The song has none.
+    Nobody,
+}
+
+/// What the two pages hold, as it stands on the disk.
+@derive(Eq, Show)
+pub struct Sketch {
+    pub title: str = "",
+    pub idea: str = "",
+    pub mood: Option<Mood> = .None,
+    /// The name of the member who sings, empty for nobody in particular.
+    pub singer: str = "",
+    pub writes: Writes = .Writer,
+    pub lyrics: str = "",
+    pub style: str = "",
+    /// What the song should stay away from.
+    pub avoid: str = "",
+}
+
+/// Where the form goes once it is saved.
+@derive(Copy, Eq, Show)
+pub enum After {
+    Stay,
+    /// To the words and sound.
+    Words,
+    /// Back to the idea.
+    Idea,
+    /// Back to the page of the band.
+    Leave,
+}
+
+/// The form for one song.
+pub struct Making {
+    /// The folder of the band.
+    pub band: str
+    /// The folder of the song, empty while it has none.
+    pub song: str = ""
+    /// The second page is open: words and sound.
+    pub words: bool = false
+    pub idea: Area = Area.new()
+    pub mood: Option<Mood> = .None
+    pub singer: str = ""
+    pub writes: Writes = .Writer
+    pub title: ui.TextField = ui.TextField {}
+    pub lyrics: Area = Area.new()
+    pub style: Area = Area.new()
+    pub avoid: ui.TextField = ui.TextField {}
+    /// What the form held when it was filled.
+    pub start: Sketch = Sketch {}
+    /// What the disk holds, `.None` while the song has no folder.
+    pub disk: Option<Sketch> = .None
+    pub saving: bool = false
+    pub idea_missing: bool = false
+    pub then: After = .Stay
+}
+
+/// What the form holds now.
+pub fn Making.sketch(m: Making) -> Sketch {
+    Sketch {
+        title: m.title.value.trim().clone()
+        idea: m.idea.text().trim().clone()
+        mood: m.mood
+        singer: m.singer.clone()
+        writes: m.writes
+        lyrics: m.lyrics.text().to_owned()
+        style: m.style.text().trim().clone()
+        avoid: m.avoid.value.trim().clone()
+    }
+}
+
+/// Whether something was changed that is not saved.
+pub fn Making.is_touched(m: Making) -> bool { m.sketch() != m.start }
+
+// A form filled with `sketch`.
+priv fn making_of(move band: str, move song: str, sketch: Sketch, disk: Option<Sketch>) -> Making {
+    let m = Making { band, song }
+    let _ = m.idea.edit(.Put { text: sketch.idea.clone() })
+    let _ = m.lyrics.edit(.Put { text: sketch.lyrics.clone() })
+    let _ = m.style.edit(.Put { text: sketch.style.clone() })
+    m.title.set(sketch.title.clone())
+    m.avoid.set(sketch.avoid.clone())
+    m.mood = sketch.mood
+    m.singer = sketch.singer.clone()
+    m.writes = sketch.writes
+    m.start = m.sketch()
+    m.disk = disk.clone()
+    m
+}
+
+/// The members of `band` who can be picked to sing: those with a voice, else all of them.
+pub fn singers(band: Band) -> Vec<library.Member> {
+    let out: Vec<library.Member> = []
+    for m in band.members { if m.vocals.is_some() || m.tone.is_some() || !m.voice.is_empty() { out.push(m.clone()) } }
+    if !out.is_empty() { return move out }
+    for m in band.members { out.push(m.clone()) }
+    out
+}
+
+/// The place in `makings` of the form of the open page.
+pub fn App.making_ix(s: App) -> Option<u64> {
+    let .Making { band, song } = s.page else { return .None }
+    s.making_of_song(band, song)
+}
+
+priv fn App.making_of_song(s: App, band: str, song: str) -> Option<u64> {
+    for i in 0..s.makings.len() { if s.makings[i].band == band && s.makings[i].song == song { return .Some(i) } }
+    .None
+}
+
+/// The places among the songs of the open band of those that are still drafts.
+pub fn App.drafted_songs(s: App) -> Vec<u64> {
+    let .Some(b) = s.nav_band() else { return [] }
+    let out: Vec<u64> = []
+    for i in 0..s.bands[b].songs.len() { if s.bands[b].songs[i].draft { out.push(i) } }
+    out
+}
+
+/// "Create music" on the page of a band.
+pub fn App.new_music(mut s: App) {
+    if s.dialog is .Some(_) || s.switching > 0 || !(s.label is .Ready) { return }
+    let .Some(ix) = s.nav_band() else { return }
+    let band = s.bands[ix]
+    let folder = band.folder.clone()
+    if s.making_of_song(folder, "") is .None {
+        let first = singers(band)
+        let singer = if first.is_empty() { "" } else { first[0].name.clone() }
+        let sketch = Sketch { singer, style: band.main_style.trim().clone() }
+        s.makings.push(making_of(folder.clone(), "", sketch, .None))
+    }
+    s.show_making(folder.clone(), "")
+}
+
+/// The button of the draft at `ix` of `App.drafted_songs`.
+pub fn App.continue_draft(mut s: App, ix: u64) {
+    if s.dialog is .Some(_) || s.switching > 0 || !(s.label is .Ready) { return }
+    let .Some(b) = s.nav_band() else { return }
+    let drafted = s.drafted_songs()
+    if ix >= drafted.len() { return }
+    let band = s.bands[b].folder.clone()
+    let song = s.bands[b].songs[drafted[ix]].folder.clone()
+    // What was typed and not saved is still there.
+    if s.making_of_song(band, song) is .Some(_) { s.show_making(band, song.clone()); return }
+    s.jobs.push(.OpenDraft { folder: s.folder.clone(), band, song: song.clone() })
+}
+
+/// The disk read the draft.
+pub fn App.draft_opened(mut s: App, band: str, song: str, sketch: Option<Sketch>) {
+    let .Some(found) = sketch else { let _ = s.notify(.Bad, s.say(.DraftNotOpened)); s.read_again(); return }
+    // Nobody waits for it on another page.
+    let waiting = s.page is .Band { folder: shown } && shown == band
+    if !waiting || s.dialog is .Some(_) { return }
+    if s.making_of_song(band, song) is .None { s.makings.push(making_of(band.clone(), song.clone(), found, .Some(found.clone()))) }
+    s.show_making(band.clone(), song.clone())
+}
+
+priv fn App.show_making(mut s: App, move band: str, move song: str) {
+    s.show(.Making { band, song })
+    s.turn_to_top()
+    let .Some(m) = s.making_ix() else { return }
+    // A phone would bring up its keyboard, so not there.
+    let first: Spot = if s.makings[m].words { .MakingTitle } else { .MakingIdea }
+    s.go_to(if s.is_phone() { .MakingCancel } else { first })
+}
+
+pub fn App.choose_mood(mut s: App, ix: u64) {
+    let .Some(m) = s.making_ix() else { return }
+    let all = moods()
+    if s.makings[m].saving || ix >= all.len() { return }
+    // A second press takes it back.
+    s.makings[m].mood = if s.makings[m].mood == .Some(all[ix]) { .None } else { .Some(all[ix]) }
+}
+
+/// Whether the mood at `ix` is chosen in the open form.
+pub fn App.has_mood(s: App, ix: u64) -> bool {
+    let .Some(m) = s.making_ix() else { return false }
+    let all = moods()
+    ix < all.len() && s.makings[m].mood == .Some(all[ix])
+}
+
+pub fn App.choose_singer(mut s: App, ix: u64) {
+    let .Some(m) = s.making_ix() else { return }
+    let .Some(b) = s.nav_band() else { return }
+    let all = singers(s.bands[b])
+    if s.makings[m].saving || ix >= all.len() { return }
+    s.makings[m].singer = all[ix].name.clone()
+}
+
+pub fn App.choose_writes(mut s: App, ix: u64) {
+    let .Some(m) = s.making_ix() else { return }
+    if s.makings[m].saving { return }
+    s.makings[m].writes = match ix { 0 => .Writer, 1 => .Me, _ => .Nobody }
+}
+
+/// The place of the chosen answer to "who writes the lyrics".
+pub fn App.writes_place(s: App) -> u64 {
+    let .Some(m) = s.making_ix() else { return 0 }
+    match s.makings[m].writes { .Writer => 0, .Me => 1, .Nobody => 2 }
+}
+
+/// Typing in the title or, with `avoid`, in what to stay away from.
+pub fn App.type_making(mut s: App, avoid: bool, move change: ui.FieldChange) {
+    let .Some(m) = s.making_ix() else { return }
+    if s.makings[m].saving { return }
+    if avoid { let _ = s.makings[m].avoid.apply_change(change) }
+    else { let _ = s.makings[m].title.apply_change(change) }
+}
+
+/// What is done in one of the long fields of the two pages.
+pub fn App.edit_making(mut s: App, field: Spot, move edit: AreaEdit) {
+    let .Some(m) = s.making_ix() else { return }
+    if s.makings[m].saving { return }
+    match field {
+        .MakingIdea => {
+            let _ = s.makings[m].idea.edit(move edit)
+            if !s.makings[m].idea.text().trim().is_empty() { s.makings[m].idea_missing = false }
+        }
+        .MakingLyrics => { let _ = s.makings[m].lyrics.edit(move edit) }
+        _ => { let _ = s.makings[m].style.edit(move edit) }
+    }
+}
+
+/// "Create music" below the idea: saves it and goes on to the words and sound.
+pub fn App.make_words(mut s: App) {
+    let .Some(m) = s.making_ix() else { return }
+    if s.makings[m].saving || s.switching > 0 { return }
+    if s.makings[m].idea.text().trim().is_empty() {
+        s.makings[m].idea_missing = true
+        s.go_to(.MakingIdea)
+        return
+    }
+    s.save_making(m, .Words)
+}
+
+/// "Back" on the second page.
+pub fn App.back_to_idea(mut s: App) {
+    let .Some(m) = s.making_ix() else { return }
+    if s.makings[m].saving || s.switching > 0 { return }
+    s.save_making(m, .Idea)
+}
+
+/// "Save draft".
+pub fn App.save_draft(mut s: App) {
+    let .Some(m) = s.making_ix() else { return }
+    if s.makings[m].saving || s.switching > 0 { return }
+    s.save_making(m, .Leave)
+}
+
+// Writes the form at `m`, and goes `then` once it is written.
+priv fn App.save_making(mut s: App, m: u64, then: After) {
+    s.makings[m].then = then
+    let after = s.makings[m].sketch()
+    // Nothing to write.
+    if s.makings[m].disk is .Some(_) && !s.makings[m].is_touched() { s.go_on(m); return }
+    s.makings[m].saving = true
+    let band = s.makings[m].band.clone()
+    let vocals: Option<library.Vocals> = .None
+    for b in s.bands {
+        if b.folder != band { continue }
+        for one in b.members { if one.name == after.singer { vocals = one.vocals } }
+    }
+    let making = s.makings[m]
+    s.jobs.push(.SaveDraft { folder: s.folder.clone(), band, song: making.song.clone(), before: making.disk.clone(), after, vocals })
+}
+
+// Goes where the form at `m` was going.
+priv fn App.go_on(mut s: App, m: u64) {
+    let then = s.makings[m].then
+    s.makings[m].then = .Stay
+    let shown = s.making_ix() == .Some(m)
+    match then {
+        .Stay => (),
+        .Words => { s.makings[m].words = true; if shown { s.turn_to_top(); s.go_to(if s.is_phone() { .MakingBack } else { .MakingTitle }) } }
+        .Idea => { s.makings[m].words = false; if shown { s.turn_to_top(); s.go_to(if s.is_phone() { .MakingCancel } else { .MakingIdea }) } }
+        .Leave => {
+            let title = s.song_title(s.makings[m].title.value)
+            if shown { s.leave_making() } else { let _: Option<Making> = try s.makings.remove(m) }
+            let _ = s.notify(.Ok, s.language.fill(.DraftSavedNote, "title", title))
+        }
+    }
+}
+
+/// The disk wrote the draft, which was in the folder `was` ("" for a new one) and is in `song` now.
+pub fn App.draft_saved(mut s: App, was: str, song: str, sketch: Sketch, move band: Band) {
+    let folder = band.folder.clone()
+    for i in 0..s.bands.len() { if s.bands[i].folder == folder { s.bands[i] = band.clone() } }
+    let .Some(m) = s.making_of_song(folder, was) else { return }
+    let shown = s.making_ix() == .Some(m)
+    s.makings[m].saving = false
+    s.makings[m].song = song.clone()
+    s.makings[m].disk = .Some(sketch.clone())
+    // The fields keep what they hold, spaces at the ends and all.
+    s.makings[m].start = s.makings[m].sketch()
+    if shown { s.page = .Making { band: folder.clone(), song: song.clone() } }
+    s.go_on(m)
+    // The window waits for all forms.
+    if s.closing_asked() && s.may_close() { s.gone = true }
+}
+
+/// Nothing or not all was written. `.Some(song)` when the song folder was made before it failed.
+pub fn App.draft_not_saved(mut s: App, band: str, was: str, made: Option<str>) {
+    for i in 0..s.makings.len() {
+        if s.makings[i].band != band || s.makings[i].song != was { continue }
+        s.makings[i].saving = false
+        s.makings[i].then = .Stay
+        if made is .Some(song) {
+            if s.making_ix() == .Some(i) { s.page = .Making { band: band.clone(), song: song.clone() } }
+            s.makings[i].song = song.clone()
+        }
+    }
+    s.closing = false
+    let _ = s.notify(.Bad, s.say(.DraftNotSaved))
+    s.read_again()
+}
+
+// Drops the form of the open page and shows its band.
+priv fn App.leave_making(mut s: App) {
+    let .Making { band, song: _ } = s.page else { return }
+    let band = band.clone()
+    if s.making_ix() is .Some(m) { let _: Option<Making> = try s.makings.remove(m) }
+    s.show(.Band { folder: band })
+    s.turn_to_top()
+    s.go_to(.MakeMusic)
+}
+
+/// "Cancel" on the idea page: asks first if something would be lost.
+pub fn App.cancel_making(mut s: App) {
+    let .Some(m) = s.making_ix() else { return }
+    if s.makings[m].saving || s.dialog is .Some(_) { return }
+    if !s.makings[m].is_touched() { s.leave_making(); return }
+    s.open_form(.LeaveDraft, .Cancel)
+}
+
+/// The yes to that question.
+pub fn App.discard_making(mut s: App) {
+    s.close_dialog()
+    s.leave_making()
+    if s.closing_asked() && s.may_close() { s.gone = true }
+}
+
+/// Whether the window may close as far as these forms go. A draft with an idea is saved first, and
+/// the window waits for the disk.
+pub fn App.makings_may_go(mut s: App) -> bool {
+    let waiting = false
+    for m in 0..s.makings.len() {
+        if s.makings[m].saving { waiting = true; continue }
+        let worth = !s.makings[m].song.is_empty() || !s.makings[m].idea.text().trim().is_empty()
+        if !worth || !s.makings[m].is_touched() { continue }
+        s.save_making(m, .Stay)
+        waiting = true
+    }
+    if waiting { s.closing = true }
+    !waiting
+}
+
+/// After the label was read: forms of bands and songs that are gone go with them.
+pub fn App.tidy_makings(mut s: App) {
+    let kept: Vec<Making> = []
+    let old = std.mem.replace(mut s.makings, [])
+    while !old.is_empty() {
+        let next: Option<Making> = try old.pop()
+        let .Some(making) = move next else { break }
+        let there = s.bands.any(|b| b.folder == making.band && (making.song.is_empty() || b.songs.any(|t| t.folder == making.song)))
+        if there || making.saving { kept.push(move making) }
+    }
+    s.makings = move kept
+    // The form of the open page can be gone.
+    if s.page is .Making { band, song: _ } && s.making_ix() is .None {
+        let band = band.clone()
+        s.show(if s.bands.any(|b| b.folder == band) { .Band { folder: band.clone() } } else { .Roster })
+    }
+}
+
+/// The folder of a band got a new name: its forms and the open page follow.
+pub fn App.move_makings(mut s: App, was: str, folder: str) {
+    let open = s.making_ix()
+    for making in mut s.makings {
+        if making.band != was { continue }
+        making.band = folder.clone()
+        if making.song.starts_with("$was/") { making.song = "$folder${making.song[was.len()..]}" }
+    }
+    if s.page is .Making { band, song: _ } && band == was && open is .Some(m) {
+        s.page = .Making { band: folder.clone(), song: s.makings[m].song.clone() }
+    }
+}
+
+// The draft that the song in the folder of `entry` holds.
+priv fn sketch_of(lib: library.Library, entry: library.Entry<library.Song>) -> Option<Sketch> needs { std.sys.Fs } {
+    let lyrics: Option<library.Lyrics> = try lib.lyrics(entry)
+    let .Some(found) = move lyrics else { return .None }
+    let song = entry.value
+    let mood: Option<Mood> = .None
+    let key = song.setting("mood")
+    for one in moods() { if mood_key(one) == key { mood = .Some(one) } }
+    let writes: Writes = if song.setting_on("instrumental") { .Nobody } else if song.setting("lyrics_by") == "me" { .Me } else { .Writer }
+    .Some(Sketch {
+        title: song.title.clone()
+        idea: song.idea.clone()
+        mood
+        singer: song.setting("singer")
+        writes
+        lyrics: found.text.clone()
+        style: song.style.clone()
+        avoid: song.setting("negative_style")
+    })
+}
+
+// Puts what the form holds into `song`. Other settings stay.
+priv fn fill(mut song: library.Song, sketch: Sketch, vocals: Option<library.Vocals>) {
+    song.title = sketch.title.clone()
+    song.idea = sketch.idea.clone()
+    song.style = sketch.style.clone()
+    song.set_setting_text("mood", if sketch.mood is .Some(mood) { mood_key(mood) } else { "" })
+    song.set_setting_text("singer", if sketch.writes == .Nobody { "" } else { sketch.singer })
+    song.set_setting_text("vocal_gender", if sketch.writes == .Nobody { "" } else { match vocals { .Some(.Female) => "female", .Some(.Male) => "male", .None => "" } })
+    song.set_setting_text("lyrics_by", if sketch.writes == .Me { "me" } else { "" })
+    song.set_setting_on("instrumental", sketch.writes == .Nobody)
+    song.set_setting_text("negative_style", sketch.avoid)
+}
+
+// Reads the draft of one song.
+fn open_draft(folder: str, band: str, song: str) -> Answer needs { std.sys.Fs } {
+    let failed: Answer = .DraftOpened { band: band.clone(), song: song.clone(), sketch: .None }
+    let .Ok(lib) = try library.Library.open(folder) else { return move failed }
+    let .Ok(artists) = try lib.artists() else { return move failed }
+    for artist in artists.entries {
+        if artist.folder() != band { continue }
+        let .Ok(songs) = try lib.songs(artist) else { return move failed }
+        for entry in songs.entries {
+            if entry.folder() != song { continue }
+            return .DraftOpened { band: band.clone(), song: song.clone(), sketch: sketch_of(lib, entry) }
+        }
+    }
+    failed
+}
+
+// Writes a draft: the song, its lyrics, and the name of its folder after its title. Nothing is
+// written over a change that somebody else made meanwhile.
+fn save_draft(folder: str, band: str, song: str, before: Option<Sketch>, move after: Sketch, vocals: Option<library.Vocals>) -> Answer needs { std.sys.Fs } {
+    let failed: Answer = .DraftNotSaved { band: band.clone(), was: song.clone(), made: .None }
+    let .Ok(lib) = try library.Library.open(folder) else { return move failed }
+    let .Ok(artists) = try lib.artists() else { return move failed }
+    for artist in artists.entries {
+        if artist.folder() != band { continue }
+        let made = false
+        let found: Option<library.Entry<library.Song>> = .None
+        if song.is_empty() {
+            let new = library.Song { title: after.title.clone() }
+            fill(mut new, after, vocals)
+            let created: Option<library.Entry<library.Song>> = try lib.create_song(artist, move new)
+            found = move created
+            made = true
+        } else {
+            let .Ok(songs) = try lib.songs(artist) else { return move failed }
+            for entry in songs.entries { if entry.folder() == song { found = .Some(entry.clone()) } }
+        }
+        let .Some(entry) = move found else { return move failed }
+        // From here on a new song is there, so a second try must not make another one.
+        let partly: Answer = .DraftNotSaved { band: band.clone(), was: song.clone(), made: if made { .Some(entry.folder()) } else { .None } }
+        if before is .Some(then) {
+            let .Some(now) = sketch_of(lib, entry) else { return move partly }
+            if now != then { return move partly }
+        }
+        let lyrics: Option<library.Lyrics> = try lib.lyrics(entry)
+        let .Some(text) = move lyrics else { return move partly }
+        if text.text != after.lyrics {
+            text.text = after.lyrics.clone()
+            let written: Option<()> = try lib.save_lyrics(mut text)
+            if written is .None { return move partly }
+        }
+        let at = entry.folder()
+        if !made {
+            let renamed = entry.value.title != after.title
+            fill(mut entry.value, after, vocals)
+            if renamed {
+                let saved: Option<()> = try lib.rename_song(mut entry)
+                // Naming the folder comes second and can fail alone. Then the song is saved.
+                if saved is .None && !(sketch_of(lib, entry) is .Some(now) && now.title == after.title) { return move partly }
+            } else {
+                let saved: Option<()> = try lib.save(mut entry)
+                if saved is .None { return move partly }
+            }
+            at = entry.folder()
+        }
+        // As the disk holds it now: the style of a new song can have come from the band.
+        let .Some(written) = sketch_of(lib, entry) else { return move partly }
+        let (listed, _) = band_of(lib, artist)
+        return .DraftSaved { was: song.clone(), song: move at, sketch: move written, band: move listed }
+    }
+    failed
+}
