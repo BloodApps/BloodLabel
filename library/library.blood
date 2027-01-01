@@ -268,6 +268,7 @@ pub fn Library.create_version(lib: Library, song: Entry<Song>, move version: Ver
     ensure_dir(versions)?
     if is_link(versions)? { fail .Link { path: move versions } }
     if std.sys.Fs.exists(file)? { fail .Exists { path: move file } }
+    settle_download(lib, song.folder())?
     // `seen` is empty, so a file that appears right now is not replaced either.
     replace(lib, file, .Some([]), bytes.view_of())?
     Entry { value: move version, file: move file, seen: move bytes }
@@ -299,6 +300,7 @@ pub fn Library.add_version(lib: Library, song: Entry<Song>, move version: Versio
     let versions = versions_folder(song)
     ensure_dir(versions)?
     if is_link(versions)? { fail .Link { path: move versions } }
+    settle_download(lib, song.folder())?
     version.id = new_id(versions, own_prefix(version.source))?
     if version.made_at.is_empty() { version.made_at = now_text() }
     let file = "$versions/${version.id}.json"
@@ -335,6 +337,7 @@ pub fn Library.delete_version(lib: Library, version: Entry<Version>) -> Deleted 
     let versions = parent(version.file)
     // Before anything moves, so that a version is not left half deleted.
     check_sounds(versions, std.text.strip_suffix(id, ".json") catch { std.NotFound => id.clone() })?
+    settle_download(lib, parent(versions))?
     let deleted = to_trash(version.file)?
     // Second, so that a version never is there without its sound.
     move_sounds(versions, parent(deleted.path), id)?
@@ -371,7 +374,10 @@ pub fn Library.undo(lib: Library, deleted: Deleted) needs { std.sys.Fs } fails {
         let file = "$home/$name"
         if std.sys.Fs.exists(file)? { fail .Exists { path: move file } }
         // The sound first, so that the version is not there without it.
-        if leaf(home) == "versions" { move_sounds(slot, home, name)? }
+        if leaf(home) == "versions" {
+            settle_download(lib, parent(home))?
+            move_sounds(slot, home, name)?
+        }
         move_item(deleted.path, file)?
         sync_dir(home)?
     }

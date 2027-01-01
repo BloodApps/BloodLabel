@@ -229,9 +229,9 @@ Pictures are PNG. The logo of an artist is `logo.png`; without one, an app shows
 
 Suno's download is WAV or MP3. Own files and versions from FL Studio can also be FLAC, AIFF, OGG Vorbis or Opus. The app checks only how the file begins, so a WAV file in the RF64 form, for more than 4 GB, is refused. If both a `.wav` and an `.mp3` file of the same name exist, the `.wav` counts, except where `sound_format` names the other one for Suno's download.
 
-Every version keeps its sound in `versions`, whatever is chosen, so choosing again needs no download. A version from Suno can have its download as WAV, as MP3 or as both, and `sound_format` says which one of the version that stands for the song is used. A download that replaces one of the same format moves the old one into the `.trash` folder of the song: nothing is deleted, because a download can cost money.
+Every version keeps its sound in `versions`, whatever is chosen, so choosing again needs no download. A version from Suno can have its download as WAV, as MP3 or as both, and `sound_format` says which one of the version that stands for the song is used. A download that replaces one of the same format takes its place in one step, and a copy of the old one is kept in the `.trash` folder of the song: nothing is deleted, because a download can cost money.
 
-Libraries written before keep the download in `song.wav` and `song.mp3` of the song. Those belong to `chosen_version`, or to the version that stands for the song while none is chosen, and they are read from there. When the user chooses another version or takes the choice back, the app moves them to `versions/<id>.wav` and `.mp3` of the version they belong to. Anyone who changes `chosen_version` in such a song by hand has to move them, too.
+Libraries written before keep the download in `song.wav` and `song.mp3` of the song. Those belong to `chosen_version`, or to the version that stands for the song while none is chosen, and they are read from there. When the user chooses another version or takes the choice back, and before a version is added, deleted or brought back, the app moves them to `versions/<id>.wav` and `.mp3` of the version they belong to. Anyone who changes `chosen_version` in such a song by hand has to move them, too.
 
 ## What a list shows
 
@@ -296,9 +296,9 @@ Deleting moves the folder or file, complete, into the `.trash` folder next to it
 - a song into `<artist>/songs/.trash/<number>/`
 - a version into `<song>/versions/.trash/<number>/`, together with its sound
 
-A sound that a new download replaces moves into `<song>/.trash/<number>/`. The app does not list it there; the name of the file is the id of its version.
+A sound that a new download replaces is kept in `<song>/.trash/<number>/`. The app does not list it there; the name of the file is the id of its version.
 
-The highest number was deleted last. Undo moves it back. If the name is taken by then, an artist or song gets ` (2)`; a version with the same id is refused. Because the trash of an artist's songs lies in the artist's folder, undo still works after the artist was renamed.
+The highest number was deleted last. Undo moves it back. If the name is taken by then, an artist or song gets ` (2)`; a version with the same id is refused. If the sound of a deleted Suno version was downloaded again since, Undo keeps the newer file and leaves the older one in the trash. Because the trash of an artist's songs lies in the artist's folder, undo still works after the artist was renamed.
 
 An app that knows only format 1 brings back only the `.json` file when it undoes the deletion of a version that has its own sound. The sound stays in the same numbered folder of the trash; move it back by hand. The same goes for the download of a Suno version in an app written before downloads moved to `versions`, which also does not find it there.
 
