@@ -42,7 +42,7 @@ pub fn details_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
             write(mut v, s, "label", s.say(.SongCreditsTitle), .Label, l.p.text)
             v.describe_heading()
         }
-        let around = pad * 2.0 + l.font(.Title, "").line_height + l.font(.Text, "").line_height + l.font(.Label, "").line_height * 5.0 + high * 7.0 + m * 6.0
+        let around = pad * 2.0 + l.font(.Title, "").line_height + l.font(.Text, "").line_height + l.font(.Label, "").line_height * 5.0 + high * 9.0 + m * 6.0
         let full = (high + u) * form.credits.len().to_f32() + NAMES_RING * 2.0
         let shown = std.f32.max(std.f32.min(full, s.size.h - DIALOG_ROOM * 2.0 - around), high + NAMES_RING * 2.0)
         v.scroll("names", ui.Box { h: .Fixed(shown) }) { mut v =>
