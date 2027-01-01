@@ -459,9 +459,68 @@ test "a label that could not be fetched is said" {
     drive_finish(mut s, .Finish)
     s.notes = []
     drive_tell(mut s, .NotSynced { why: .Google { why: .Offline } })
-    assert s.notes.len() == 1 && s.notes[0].kind is .Bad && s.notes[0].text == "Google cannot be reached. Check your internet connection."
+    let want = "Google cannot be reached. Check your internet connection. \"Sync now\" in Settings tries again."
+    assert s.notes.len() == 1 && s.notes[0].kind is .Bad && s.notes[0].text == want
     // Only the fetch of the first start says so, a later sync says it in Settings.
     s.notes = []
     drive_tell(mut s, .NotSynced { why: .Google { why: .Offline } })
     assert s.notes.is_empty()
+}
+
+// A first start that has just asked Drive for the label.
+priv fn drive_fetch_runs() -> App {
+    let s = drive_first_start()
+    drive_sign_in_at_start(mut s)
+    drive_finish(mut s, .Finish)
+    s.notes = []
+    s
+}
+
+test "a first fetch that left files out is said, as Settings is not open" {
+    let s = drive_fetch_runs()
+    let left = sync.Left { path: "Mira Muster/artist.json", why: .Disk }
+    drive_tell(mut s, .Synced { report: drive_report(1, [left]), at: "14:00" })
+    assert s.notes.len() == 1 && s.notes[0].kind is .Warn && s.notes[0].text == s.drive_line()
+    assert s.notes[0].text.contains("1 file left out")
+
+    let t = drive_fetch_runs()
+    let full = sync.Left { path: "Mira Muster/artist.json", why: .DriveFull }
+    drive_tell(mut t, .Synced { report: drive_report(0, [full]), at: "14:00" })
+    assert t.notes.len() == 1 && t.notes[0].kind is .Warn && t.notes[0].text == t.say(.DriveFull)
+}
+
+test "a first fetch that brought nothing is said, one that brought the label is not" {
+    let s = drive_fetch_runs()
+    drive_tell(mut s, .Synced { report: drive_report(0, []), at: "14:00" })
+    assert s.notes.len() == 1 && s.notes[0].kind is .Warn && s.notes[0].text == s.say(.DriveFetchedNothing)
+
+    let t = drive_fetch_runs()
+    drive_tell(mut t, .Synced { report: drive_report(3, []), at: "14:00" })
+    assert t.notes.is_empty()
+    // A later sync says nothing of the kind.
+    drive_tell(mut t, .Synced { report: drive_report(0, []), at: "14:05" })
+    assert t.notes.is_empty()
+}
+
+test "while the first start is being finished, the buttons of Drive do nothing" {
+    let s = drive_first_start()
+    drive_press(mut s, .Finish)
+    assert s.finishing
+    drive_press(mut s, .Drive)
+    assert s.dialog is .None && s.drive_jobs.is_empty()
+    let t = drive_first_start()
+    drive_sign_in_at_start(mut t)
+    t.drive_jobs = []
+    drive_press(mut t, .Finish)
+    drive_press(mut t, .DriveLeave)
+    assert t.drive_jobs.is_empty() && t.drive.fetch
+}
+
+test "Disconnect takes the fetch back at once, before the keyring has answered" {
+    let s = drive_first_start()
+    drive_sign_in_at_start(mut s)
+    drive_press(mut s, .DriveLeave)
+    assert !s.drive.fetch
+    drive_finish(mut s, .Finish)
+    assert s.drive_jobs == [.Start { folder: FOLDER_AT_START }] && s.notes.is_empty()
 }

@@ -91,12 +91,15 @@ pub fn App.take_drive(mut s: App, move answer: DriveAnswer) {
         .Syncing { done, total } => s.drive.running = .Some((done, total)),
         .Synced { report, at } => {
             s.drive.running = .None
-            s.drive.fetching = false
+            let first_fetch = std.mem.replace(mut s.drive.fetching, false)
             let path = if report.left.is_empty() { "" } else { report.left[0].path.clone() }
             let full = false
             for left in report.left { if left.why == .DriveFull { full = true } }
             // A full Drive is no sync that went well: it says what to do.
             s.drive.last = .Some(if full { .Failed { why: .Google { why: .DriveFull } } } else { .Done { at, left: report.left.len(), path } })
+            // After the first start Settings is not open: what is missing is said in a message.
+            if first_fetch && !report.left.is_empty() { let _ = s.notify(.Warn, s.drive_line()) }
+            else if first_fetch && report.fetched == 0 { let _ = s.notify(.Warn, s.say(.DriveFetchedNothing)) }
             // What came from Drive, or moved to make room, is not on the screen yet.
             if report.fetched > 0 || report.removed > 0 || !report.renamed.is_empty() { s.read_again() }
         }
@@ -106,7 +109,7 @@ pub fn App.take_drive(mut s: App, move answer: DriveAnswer) {
         }
         .NotSynced { why } => {
             s.drive.running = .None
-            if std.mem.replace(mut s.drive.fetching, false) { let _ = s.notify(.Bad, s.say(sync_problem(why))) }
+            if std.mem.replace(mut s.drive.fetching, false) { let _ = s.notify(.Bad, s.language.fill(.DriveFetchFailed, "why", s.say(sync_problem(why)))) }
             s.drive.last = .Some(.Failed { why })
             // It may have changed something before it ended.
             s.read_again()
@@ -208,6 +211,8 @@ pub fn App.take_drive_sign_in(mut s: App, action: controls.SignInAction) {
 
 /// The main button of Drive: connect, sync now, or at the first start fetch the label.
 pub fn App.press_drive(mut s: App) {
+    // The folder of the first start is being made: too late for its offer.
+    if s.finishing { return }
     match s.drive.access {
         .SignedIn { who: _, drive: .On, kept: _ } => if s.setup {
             s.drive.fetch = true
@@ -223,6 +228,9 @@ pub fn App.press_drive(mut s: App) {
 
 /// The other button: disconnect, or sign out.
 pub fn App.press_drive_leave(mut s: App) {
+    if s.finishing { return }
+    // Whoever leaves Drive wants no label from it any more, also before the answer is here.
+    s.drive.fetch = false
     match s.drive.access {
         .SignedIn { who: _, drive: .On, kept: _ } => s.drive_jobs.push(.Disconnect),
         .SignedIn { who: _, drive: _, kept: _ } => s.drive_jobs.push(.SignOut),

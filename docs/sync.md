@@ -88,6 +88,7 @@ What the sync replaces or removes is kept in `<library>/.trash/sync/<number>/` w
 
 ## Not yet
 
+- The wish to fetch a label at the first start is not kept. If the app is closed while it still compares, or the first fetch fails, the next start does not try by itself: "Sync now" does.
 - The app does not sync by itself after a change. The next start or "Sync now" takes it along.
 
 - A renamed artist or song whose file was changed on another device before that device synced comes back under its old name, beside the new one.
