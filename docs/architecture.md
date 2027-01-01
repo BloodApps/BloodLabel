@@ -20,6 +20,7 @@ The caps of planned packages are a first proposal. The task that creates a packa
 | `drive_try` | exists | #136 | A command to try `drive`: a tour against the fake server, or the real Google | `[.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]` |
 | `sync` | exists, not yet used by `app` | #138 | Keeps the library and the folder in Drive the same, see [sync.md](sync.md) | `[.Clock, .Fs, .Net, .Process, .Random]`: `.Fs` for the library, the rest only passed on to `drive`; tests also `[.Env, .Scheduler]` |
 | `secrets` | exists | #3 | Keeps tokens and keys in the system keyring, in memory without one | `[]`, reaches the keyring through C; tests also `[.Env]` |
+| `secrets.phone` | exists, not used yet | #340 | Keeps secrets in sealed files where there is no keyring, as on a phone | `[.Fs]`; tests also `[.Env, .Scheduler]` |
 | `scene` | exists | #4 | Draws 3D scenes in the window, see [scene.md](scene.md); `scene/example` (`[.Env, .Stdio]`) shows it | `[]`, reaches the graphics device and X11 through C |
 | `library` | exists | #5 | Stores artists, songs and versions in the user's data folder, see [library.md](library.md) | `[.Clock, .Fs, .Random]`: `.Random` for the ids of songs and of own files; tests also `[.Env]` |
 | `player` | exists | #6 | Plays songs, gives loudness and spectrum, decodes MP3 through C | `[]`, tests also `[.Fs, .Env, .Process, .Scheduler]` |
