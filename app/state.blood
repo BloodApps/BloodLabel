@@ -1124,6 +1124,13 @@ priv fn App.seek(mut s: App, ms: u64) {
     if s.deck.can_jump() { s.orders.push(.Jump { ms: std.num.min(ms, s.deck.loaded_ms) }) }
 }
 
+/// Folds or unfolds the side bar and keeps that for the next start.
+pub fn App.toggle_side(mut s: App) {
+    if !s.is_wide() { return }
+    s.settings.side_folded = !s.settings.side_folded
+    s.keep()
+}
+
 // Writes the settings file. Before the first start is done there is none.
 priv fn App.keep(mut s: App) {
     if s.setup || s.config.is_empty() { return }
