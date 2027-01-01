@@ -22,13 +22,17 @@ priv fn screen(mut v: ui.View<Msg>, s: App) {
             if s.is_wide() {
                 v.row("over", ui.Box { h: .Fill }) { mut v =>
                     side_bar(mut v, s)
-                    v.col("main", ui.Box { h: .Fill }) { mut v => main_part(mut v, s, s.size.w - s.side_wide()) }
+                    v.col("main", ui.Box { h: .Fill }) { mut v =>
+                        main_part(mut v, s, s.size.w - s.side_wide())
+                        player_bar(mut v, s, s.size.w - s.side_wide())
+                    }
                 }
             } else {
                 if s.is_phone() { phone_top(mut v, s) } else { top_bar(mut v, s) }
                 main_part(mut v, s, s.size.w)
+                // The first start on a phone has none.
+                if !(s.is_phone() && s.setup) { player_bar(mut v, s, s.size.w) }
             }
-            if s.player_high() > 0.0 { player_bar(mut v, s) }
             if s.is_phone() && !s.setup { tabs(mut v, s) }
         }
         if s.menu { band_menu(mut v, s) }
@@ -263,7 +267,7 @@ pub fn App.side_list_high(s: App) -> f32 {
     let around = s.look.d.space.m.to_f32() * 2.0 + name + TWO_LINES * 2.0 + u * 2.0
         + s.look.font(.SmallLabel, "").line_height + u + u + s.look.d.control_height.to_f32() * 3.0 + u * 3.0 + s.look.font(.Small, "").line_height + u + RING_ROOM
         + if s.new_version() { s.update_card_high() + u } else { 0.0 }
-    std.f32.max(std.f32.min(s.side_step() * s.bands.len().to_f32(), s.size.h - s.player_high() - around), s.side_step())
+    std.f32.max(std.f32.min(s.side_step() * s.bands.len().to_f32(), s.size.h - around), s.side_step())
 }
 
 priv fn side_bar(mut v: ui.View<Msg>, s: App) {

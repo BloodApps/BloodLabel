@@ -112,6 +112,9 @@ pub enum Spot {
     Hide { id: u64 },
     // Player bar.
     Play,
+    /// The name and the band of the song in the player, which lead to it.
+    NowTitle,
+    NowArtist,
     Progress,
     // The open menu.
     MenuBand { ix: u64 },
@@ -636,6 +639,7 @@ priv fn App.last_stops(s: App, mut out: Vec<Halt>) {
         else if note.undo.is_some() { out.push(Halt { zone: .Notes, spot: .Undo { id: note.id } }) }
     }
     if s.deck.can_play() { out.push(Halt { zone: .Player, spot: .Play }) }
+    if s.playing_song() is .Some(_) { for spot in [Spot.NowTitle, Spot.NowArtist] { out.push(Halt { zone: .Player, spot }) } }
     if s.deck.can_jump() { out.push(Halt { zone: .Player, spot: .Progress }) }
 }
 

@@ -1,10 +1,12 @@
-/// The player bar at the bottom of the window.
+/// The player, an island that floats at the bottom of the window while a song is loaded.
 ///
-/// It is BloodTheme's `controls.music_player`. Playing stays in the package `player`.
+/// It is BloodTheme's `controls.player_island`, which also brings it in from below. Playing stays in
+/// the package `player`.
 namespace app
 
-/// Draws the bar for the state of the player.
-pub fn player_bar(mut v: ui.View<Msg>, s: App) {
+/// Draws the player for its state, in the middle of the `room` points it has. It has to be asked for
+/// in every picture, also while nothing plays, so that the first song has somewhere to rise from.
+pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
     let d = s.deck
     let title = if d.title.is_empty() { s.say(.Untitled) } else { d.title.clone() }
     let problem = s.say(if d.problem is .Some(p) { problem_text(p) } else { .FileUnreadable })
@@ -25,6 +27,8 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App) {
         problem
         can_play: d.can_play()
         can_seek: d.can_jump()
+        title_opens: s.playing_song() is .Some(_)
+        subtitle_opens: s.playing_song() is .Some(_)
     }
     let words = controls.PlayerWords {
         idle: s.say(.PlayerIdle)
@@ -36,26 +40,66 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App) {
         loading: s.say(.Loading)
     }
     let look = s.look.controls_for(title, s.less_motion)
-    controls.music_player(mut v, "player", song, words, look, s.size.w) { action =>
-        match action {
-            .Play | .Pause => .Press { spot: .Play },
-            .Seek { ms } => .Seek { ms },
+    let gap = s.look.d.space.m.to_f32()
+    let wide = std.f32.max(std.f32.min(room - gap * 2.0, PLAYER_WIDE), controls.PLAYER_MIN_WIDTH)
+    v.row("island", ui.Box { w: .Fixed(room), justify: .Center }) { mut v =>
+        controls.player_island(mut v, "player", song, words, look, wide, gap) { action =>
+            match action {
+                .Play | .Pause => .Press { spot: .Play },
+                .Seek { ms } => .Seek { ms },
+                .Title => .Press { spot: .NowTitle },
+                .Subtitle => .Press { spot: .NowArtist },
+            }
+        }
+        let scope = v.scope_id()
+        if d.can_play() {
+            let what: Text = match d.state {
+                .Playing | .Waiting => .Pause,
+                .Ended => .PlayAgain,
+                _ => .Play,
+            }
+            mark(mut v, player_part(scope).child("play").child("action"), .Play, s.say(what))
+        }
+        if d.can_jump() { mark(mut v, player_part(scope).child("progress").child("seek"), .Progress, "") }
+        if s.playing_song() is .Some(_) {
+            let lines = player_part(scope).child("what")
+            mark(mut v, lines.child("title").child("action"), .NowTitle, s.say(.ShowPlayingSong))
+            mark(mut v, lines.child("subtitle").child("action"), .NowArtist, s.say(.ShowPlayingBand))
         }
     }
-    let scope = v.scope_id()
-    if d.can_play() {
-        let what: Text = match d.state {
-            .Playing | .Waiting => .Pause,
-            .Ended => .PlayAgain,
-            _ => .Play,
-        }
-        mark(mut v, player_play_id(scope), .Play, s.say(what))
-    }
-    if d.can_jump() { mark(mut v, player_seek_id(scope), .Progress, "") }
 }
 
-// The `ui` id of the play button of BloodTheme's bar, under the scope that draws it.
-priv fn player_play_id(scope: ui.Id) -> ui.Id { scope.child("player").child("in").child("play").child("action") }
+// The row of the island's card, under the scope that draws it.
+priv fn player_part(scope: ui.Id) -> ui.Id { scope.child("player").child("card").child("in") }
 
-// The `ui` id of the progress of BloodTheme's bar, under the scope that draws it.
-priv fn player_seek_id(scope: ui.Id) -> ui.Id { scope.child("player").child("in").child("progress").child("seek") }
+/// The band and the song of what the player has loaded, while that song is still in the label.
+pub fn App.playing_song(s: App) -> Option<(u64, u64)> {
+    if s.deck.state is .Idle { return .None }
+    for i in 0..s.bands.len() {
+        for j in 0..s.bands[i].songs.len() { if s.on_deck(s.bands[i].songs[j].folder) { return .Some((i, j)) } }
+    }
+    .None
+}
+
+/// Opens the list of all songs at the song that plays.
+pub fn App.show_playing_song(mut s: App) {
+    if s.setup || s.dialog is .Some(_) { return }
+    let .Some((band, song)) = s.playing_song() else { return }
+    if !(s.page is .Songs) {
+        s.read_again()
+        s.show(.Songs)
+    }
+    // A filter or a search could hide the song.
+    s.filter = Filter {}
+    let rows = s.shown_rows()
+    for ix in 0..rows.len() {
+        if rows[ix].band == band && rows[ix].song == song && rows[ix].line is .Song { s.go_to(.Song { ix }); return }
+    }
+}
+
+/// Opens the page of the band whose song plays.
+pub fn App.show_playing_band(mut s: App) {
+    if s.setup || s.dialog is .Some(_) { return }
+    let .Some((band, _)) = s.playing_song() else { return }
+    s.show(.Band { folder: s.bands[band].folder.clone() })
+}

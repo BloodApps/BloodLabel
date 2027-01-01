@@ -1125,7 +1125,7 @@ test "messages lie on no control, and a click on one reaches nothing else" {
                 assert whole(d, s, .PageScroll).h >= 150.0
                 for note in s.notes.clone() {
                     let box = whole(d, s, .Note { id: note.id })
-                    assert box.x >= 0.0 && box.x + box.w <= size.w && box.y + box.h <= size.h - PLAYER_HIGH
+                    assert box.x >= 0.0 && box.x + box.w <= size.w && box.y + box.h <= size.h - s.player_high()
                     for stop in s.stops() {
                         if stop.spot is .Hide { id: _ } { continue }
                         if seen_rect(d, s, stop.spot) is .Some(r) { assert apart(r, box) }

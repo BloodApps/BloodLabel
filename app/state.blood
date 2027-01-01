@@ -553,9 +553,10 @@ pub fn App.is_wide(s: App) -> bool { s.size.w >= SIDE_FROM }
 /// Whether the window is as narrow as a phone held upright, which has a layout of its own.
 pub fn App.is_phone(s: App) -> bool { s.size.w < PHONE_BELOW }
 
-/// How high the player is. The first start on a phone has none.
+/// How much room the player takes at the bottom, with the gap below it: none while nothing is loaded,
+/// and none at the first start on a phone.
 pub fn App.player_high(s: App) -> f32 {
-    if s.is_phone() && s.setup { 0.0 } else { PLAYER_HIGH }
+    if (s.is_phone() && s.setup) || s.deck.state is .Idle { 0.0 } else { PLAYER_HIGH + s.look.d.space.m.to_f32() }
 }
 
 /// The room around the content of a page.
@@ -1479,6 +1480,8 @@ priv fn App.act(mut s: App, spot: Spot) {
         .TryAgain => s.read(),
         .Hide { id } => s.hide_note(id),
         .Play => s.play_or_pause(),
+        .NowTitle => s.show_playing_song(),
+        .NowArtist => s.show_playing_band(),
         .Genre { ix } => if ix < GENRES.len() && !s.draft.saving {
             let ms = s.look.d.motion.switch_ms
             let was = s.draft.genre.value.clone()

@@ -160,3 +160,42 @@ test "on a very wide screen the page stands in the middle of the room it has" {
         assert r.w <= CARDS_WIDE + s.page_pad() * 2.0
     }
 }
+
+// An app in which the first song of the first band plays.
+priv fn playing(size: ui.Size) -> (Desk, App) {
+    let s = label(3)
+    let d = desk(size)
+    d.turn(mut s)
+    s.deck = Deck { state: .Playing, title: "Paper Boats", band: "Band 100", path: "/l/0/songs/Paper Boats/song.wav", loaded_ms: 1000, complete: true }
+    d.turn(mut s)
+    (d, s)
+}
+
+test "the player is an island that is only there while a song is loaded" {
+    let s = label(3)
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    assert s.player_high() == 0.0
+    let (full, t) = playing(WINDOW)
+    assert t.player_high() > PLAYER_HIGH
+    let .Some(play) = full.w.rect_of(t.id_of(.Play) ?? ui.Id.none()) else { assert false; return }
+    // It floats beside the side bar, above the bottom edge.
+    assert play.x > t.side_wide() && play.y + play.h < WINDOW.h - t.look.d.space.m.to_f32()
+}
+
+test "on a very wide screen the island keeps its width and stays in the middle" {
+    let (d, s) = playing(ui.Size { w: 3440.0, h: 1440.0 })
+    let .Some(play) = d.w.rect_of(s.id_of(.Play) ?? ui.Id.none()) else { assert false; return }
+    let from = s.side_wide() + (s.size.w - s.side_wide() - PLAYER_WIDE) / 2.0
+    assert play.x > from && play.x < from + PLAYER_WIDE / 4.0
+}
+
+test "the name of the song in the player leads to it, and the name of the band to the band" {
+    let (d, s) = playing(WINDOW)
+    d.click(mut s, .NowArtist)
+    assert s.page == .Band { folder: "/l/0" }
+    d.click(mut s, .NowTitle)
+    assert s.page == .Songs
+    let rows = s.shown_rows()
+    assert s.focus is .Song { ix } && ix < rows.len() && rows[ix].band == 0 && rows[ix].song == 0
+}
