@@ -1,0 +1,329 @@
+/// Adding a song, or a version of one, by its link at Suno: the dialog "Add a Suno link", what it
+/// asks Suno and what it writes. Nothing is downloaded: the row then opens the page at Suno until
+/// the user downloads the file.
+namespace app
+
+// How many links one dialog takes.
+priv const LINKS_MOST: u64 = 10
+
+/// The dialog "Add a Suno link".
+pub struct Linking {
+    /// One link, or several with spaces between them.
+    pub link: ui.TextField = ui.TextField {}
+    /// Only for a new song. Empty: the title at Suno.
+    pub title: ui.TextField = ui.TextField {}
+    /// The folder of the song that gets the links as versions, "" for a new song.
+    pub song: str = ""
+    /// The folder of the band of a new song.
+    pub band: str = ""
+    /// The menu of bands is open, and where its button is.
+    pub band_menu: bool = false
+    pub band_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
+    pub step: LinkStep = .Typing
+    /// Why the last try added nothing.
+    pub problem: Option<LinkProblem> = .None
+}
+
+/// How far the dialog is.
+@derive(Copy, Eq, Show)
+pub enum LinkStep {
+    Typing,
+    /// Suno is asked about the links. Cancel ends the dialog.
+    Asking,
+    /// The label is written. The dialog stays until that is done.
+    Writing,
+}
+
+/// Why links were not added.
+@derive(Eq, Show)
+pub enum LinkProblem {
+    /// Not a link to a song at Suno.
+    NotALink,
+    /// More links than one dialog takes.
+    TooMany,
+    /// The title is left out, and Suno does not say it.
+    NoTitle,
+    /// Suno does not know a short link.
+    NotFound,
+    Offline,
+    /// A song of the label has one of them already.
+    Already { title: str },
+    /// The trash has one of them, with this song or among its versions.
+    InTrash { title: str },
+    NotAdded,
+}
+
+/// What Suno said about the links: the ids of the songs, and the title if it was asked for.
+@derive(Eq, Show)
+pub struct Found {
+    pub ids: Vec<str>
+    pub title: str = ""
+}
+
+/// The links in `text`, which can stand beside other words, as a shared message has them. A link
+/// that is written right after another one is found, too.
+pub fn links_in(text: str) -> Result<Vec<suno.PageLink>, LinkProblem> {
+    let links: Vec<suno.PageLink> = []
+    // A field for one line can drop the line break between two pasted links.
+    for word in text.replace("https://", " https://").replace("http://", " http://").replace(",", " ").split(" ") {
+        let one = bare(word)
+        if !std.text.ascii_lower_str("$one").contains("suno.com/") && !one.contains("://") { continue }
+        let .Some(link) = suno.page_link("$one") else { return .Err(.NotALink) }
+        if !links.contains(link) { links.push(link.clone()) }
+    }
+    if links.is_empty() { return .Err(.NotALink) }
+    if links.len() > LINKS_MOST { return .Err(.TooMany) }
+    .Ok(move links)
+}
+
+// `word` without what a sentence puts around a link.
+priv fn bare(word: str) -> str {
+    let marks = ["(", ")", "[", "]", "<", ">", "{", "}", ".", ",", ";", ":", "!", "?", "\"", "'", "“", "”", "„", "«", "»", "…"]
+    let out = "${word.trim()}"
+    loop {
+        let before = out.len()
+        for mark in marks {
+            if out.starts_with(mark) { out = "${std.text.strip_prefix(out, mark) catch { std.NotFound => out.clone() }}" }
+            if out.ends_with(mark) { out = "${std.text.strip_suffix(out, mark) catch { std.NotFound => out.clone() }}" }
+        }
+        if out.len() == before { return out }
+    }
+}
+
+/// The button "Suno link": for a new song, or with `song` for one more version of that song.
+pub fn App.add_link(mut s: App, move song: str) {
+    if !s.has(.AddFiles) || s.dialog is .Some(_) || s.picking || s.switching > 0 || !s.can_sign() { return }
+    if s.bands.is_empty() {
+        let _ = s.notify(.Warn, s.say(.NoBandForSong))
+        return
+    }
+    let band = s.bands[std.num.min(s.open_band() ?? s.last_band, s.bands.len() - 1)].folder.clone()
+    s.linking = .Some(Linking { song: move song, band: move band })
+    s.open_form(.SunoLink, .LinkField)
+}
+
+/// The button below the versions of the song at the row `ix`.
+pub fn App.add_version_link(mut s: App, ix: u64) {
+    let places = s.shown_rows()
+    if ix >= places.len() { return }
+    let (folder, _) = s.row_name(places[ix])
+    s.add_link(move folder)
+}
+
+/// Typing into the field of the link, or into that of the title.
+pub fn App.type_link(mut s: App, title: bool, move change: ui.FieldChange) {
+    let .Some(l) = std.mem.replace(mut s.linking, .None) else { return }
+    if l.step is .Typing {
+        if title { let _ = l.title.apply_change(change) } else { let _ = l.link.apply_change(change) }
+        l.problem = .None
+    }
+    s.linking = .Some(move l)
+}
+
+/// The button that adds the links, and Enter in a field.
+pub fn App.link_done(mut s: App) {
+    let .Some(l) = std.mem.replace(mut s.linking, .None) else { return }
+    if !(l.step is .Typing) { s.linking = .Some(move l); return }
+    match links_in(l.link.value) {
+        .Err(problem) => {
+            l.problem = .Some(problem.clone())
+            s.linking = .Some(move l)
+            s.go_to(.LinkField)
+        }
+        .Ok(links) => {
+            l.problem = .None
+            l.step = .Asking
+            let title = l.song.is_empty() && l.title.value.trim().is_empty()
+            s.linking = .Some(move l)
+            s.lookups += 1
+            // Long links and a title that is there need no answer of Suno, so they do not wait
+            // behind a request that hangs.
+            let ids: Vec<str> = []
+            for link in links {
+                if link is .Song { id } && !ids.contains(id) { ids.push(id.clone()) }
+            }
+            if !title && links.all({ link => link is .Song { id: _ } }) {
+                s.looked_up(s.lookups, .Ok(Found { ids: move ids }))
+            } else {
+                s.suno_jobs.push(.Lookup { number: s.lookups, links: links.clone(), title })
+            }
+        }
+    }
+}
+
+/// Takes what Suno said about the links, and has them written.
+pub fn App.looked_up(mut s: App, number: u64, move found: Result<Found, LinkProblem>) {
+    // An answer for a dialog from before.
+    if number != s.lookups { return }
+    let .Some(l) = std.mem.replace(mut s.linking, .None) else { return }
+    if !(l.step is .Asking) { s.linking = .Some(move l); return }
+    match move found {
+        .Err(problem) => {
+            l.step = .Typing
+            let untitled = problem is .NoTitle
+            l.problem = .Some(move problem)
+            s.linking = .Some(move l)
+            s.go_to(if untitled { .LinkTitle } else { .LinkField })
+        }
+        .Ok(songs) => {
+            l.step = .Writing
+            let typed = "${l.title.value.trim()}"
+            let title = if typed.is_empty() { songs.title.clone() } else { move typed }
+            s.jobs.push(.AddLinks { folder: s.folder.clone(), song: l.song.clone(), band: l.band.clone(), title: move title, ids: songs.ids.clone() })
+            s.linking = .Some(move l)
+        }
+    }
+}
+
+/// The links are written: `added` of them, into the song `song` if it was there already. With a
+/// `problem` and nothing added, the dialog says why and stays.
+pub fn App.links_added(mut s: App, move song: Option<ListedSong>, added: u64, move problem: Option<LinkProblem>) {
+    let into = if s.linking is .Some(l) { l.song.clone() } else { "" }
+    if added == 0 {
+        s.read_again()
+        let .Some(l) = std.mem.replace(mut s.linking, .None) else { return }
+        l.step = .Typing
+        l.problem = .Some(problem ?? .NotAdded)
+        s.linking = .Some(move l)
+        s.go_to(.LinkField)
+        return
+    }
+    if s.linking is .Some(_) { s.close_dialog(); s.linking = .None }
+    if problem is .Some(why) { let _ = s.notify(.Warn, s.link_words(why)) }
+    if into.is_empty() {
+        let _ = s.notify(.Ok, s.language.count(.SongAddedOne, .SongAddedMany, 1))
+        s.read_again()
+    } else {
+        let _ = s.notify(.Ok, s.language.count(.VersionAdded, .VersionsAdded, added))
+        if song is .Some(now) { s.song_changed(now.clone()) } else { s.read_again() }
+    }
+}
+
+/// Cancel and Escape. While the label is written they wait.
+pub fn App.stop_linking(mut s: App) {
+    if s.linking is .Some(l) && l.step is .Writing { return }
+    // An answer that is still on its way is nobody's.
+    s.lookups += 1
+    s.close_dialog()
+    s.linking = .None
+}
+
+/// What the dialog says about `problem`.
+pub fn App.link_words(s: App, problem: LinkProblem) -> str {
+    match problem {
+        .NotALink => s.say(.LinkWrong),
+        .TooMany => s.language.fill(.LinkTooMany, "n", "$LINKS_MOST"),
+        .NoTitle => s.say(.LinkNoTitle),
+        .NotFound => s.say(.LinkNotFound),
+        .Offline => s.say(.LinkOffline),
+        .Already { title } => s.language.fill(.LinkAlready, "title", s.song_title(title)),
+        .InTrash { title } => s.language.fill(.LinkInTrash, "title", s.song_title(title)),
+        .NotAdded => s.say(.LinkFailed),
+    }
+}
+
+/// Opens the menu of bands of the dialog.
+pub fn App.open_link_bands(mut s: App) {
+    let .Some(l) = std.mem.replace(mut s.linking, .None) else { return }
+    if !(l.step is .Typing) { s.linking = .Some(move l); return }
+    let chosen: u64 = 0
+    for i in 0..s.bands.len() { if s.bands[i].folder == l.band { chosen = i } }
+    l.band_menu = true
+    l.band_at = ui.Rect.zero()
+    s.linking = .Some(move l)
+    s.go_to(.BandItem { ix: chosen })
+}
+
+/// Takes where the button of the open menu of bands is.
+pub fn App.set_link_band_at(mut s: App, at: ui.Rect) -> bool {
+    let .Some(l) = std.mem.replace(mut s.linking, .None) else { return false }
+    l.band_at = at
+    s.linking = .Some(move l)
+    true
+}
+
+/// The names of the bands, with the one of the dialog marked.
+pub fn App.link_bands(s: App) -> Vec<controls.Choice> {
+    let .Some(l) = s.linking else { return [] }
+    let out: Vec<controls.Choice> = []
+    for b in s.bands { out.push(controls.Choice { label: b.name.clone(), on: .Some(b.folder == l.band) }) }
+    move out
+}
+
+/// What the user did in the menu of bands of the dialog.
+pub fn App.take_link_bands(mut s: App, action: controls.ChoiceAction) {
+    let .Some(l) = std.mem.replace(mut s.linking, .None) else { return }
+    if !l.band_menu { s.linking = .Some(move l); return }
+    match action {
+        .Pick { choice } => {
+            if choice < s.bands.len() { l.band = s.bands[choice].folder.clone() }
+            l.band_menu = false
+        }
+        .Close => l.band_menu = false,
+        .Step { down: _ } => (),
+    }
+    let open = l.band_menu
+    s.linking = .Some(move l)
+    if !open { s.go_to(.LinkBand) }
+    else if action is .Step { down } && !s.bands.is_empty() {
+        s.by_key = true
+        let at = if s.focus is .BandItem { ix } { ix } else { 0 }
+        s.go_to(.BandItem { ix: if down { std.num.min(at + 1, s.bands.len() - 1) } else if at > 0 { at - 1 } else { 0 } })
+    }
+}
+
+/// `Job.AddLinks`: makes a song of the band in the folder `band` from the songs `ids` of Suno, or
+/// with `song` adds them to that one. A song of Suno that the label has already is not added again.
+pub fn add_links(folder: str, song: str, band: str, move title: str, ids: Vec<str>) -> Answer needs { std.sys.Clock, std.sys.Fs } {
+    let opened: Option<library.Library> = try library.Library.open(folder)
+    let .Some(lib) = opened else { return .LinksAdded { song: .None, added: 0, problem: .Some(.NotAdded) } }
+    let new: Vec<str> = []
+    let problem: Option<LinkProblem> = .None
+    for id in ids {
+        let held: Option<Option<str>> = try lib.holder_of_suno(id)
+        match held {
+            .Some(.Some(holder)) => problem = .Some(.Already { title: holder.clone() }),
+            .Some(.None) => {
+                // Added again, it could not be restored any more, or would be there twice.
+                let trashed: Option<Option<str>> = try lib.trash_holder_of_suno(id)
+                match trashed {
+                    .Some(.Some(holder)) => problem = .Some(.InTrash { title: holder.clone() }),
+                    .Some(.None) => new.push(id.clone()),
+                    .None => problem = .Some(.NotAdded),
+                }
+            }
+            .None => problem = .Some(.NotAdded),
+        }
+    }
+    if song.is_empty() {
+        // Half of the links would be a song that the user did not ask for.
+        if problem is .Some(_) { return .LinksAdded { song: .None, added: 0, problem } }
+        let listed: Option<library.Listing<library.Artist>> = try lib.artists()
+        if listed is .Some(found) {
+            for artist in found.entries {
+                if artist.folder() != band { continue }
+                let made: Option<library.Entry<library.Song>> = try lib.add_linked_song(artist, move title, new)
+                let added: u64 = if made is .Some(_) { new.len() } else { 0 }
+                return .LinksAdded { song: .None, added, problem: if added == 0 { .Some(.NotAdded) } else { .None } }
+            }
+        }
+        return .LinksAdded { song: .None, added: 0, problem: .Some(.NotAdded) }
+    }
+    if !new.is_empty() && !keep_what_plays(folder, song) { return .LinksAdded { song: .None, added: 0, problem: .Some(.NotAdded) } }
+    let .Some((found, entry)) = find_song(folder, song) else { return .LinksAdded { song: .None, added: 0, problem: .Some(.NotAdded) } }
+    let added: u64 = 0
+    for id in new {
+        let made: Option<library.Entry<library.Version>> = try found.add_suno_version(entry, id)
+        if made is .Some(_) { added += 1 } else { problem = .Some(.NotAdded) }
+    }
+    .LinksAdded { song: .Some(song_listed(found, entry)), added, problem }
+}
+
+// While no version is kept, the newest one stands for the song. So that a link without a file does
+// not take the place of a file that plays, the version of that file is kept first.
+priv fn keep_what_plays(folder: str, song: str) -> bool needs { std.sys.Fs } {
+    let .Some((lib, entry)) = find_song(folder, song) else { return false }
+    if entry.value.chosen_version is .Some(_) || lib.about(entry).sound is .None { return true }
+    let .Some(standing) = lib.standing_version(entry) else { return true }
+    keep_version(folder, song, standing, true) is .SongChanged { song: _ }
+}

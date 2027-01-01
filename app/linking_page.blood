@@ -1,0 +1,78 @@
+/// The picture of the dialog "Add a Suno link", see linking.blood.
+namespace app
+
+/// The dialog, `wide` points inside its edges.
+pub fn link_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let .Some(form) = s.linking else { return }
+    let l = s.look
+    let new = form.song.is_empty()
+    let head = s.head_wide(wide)
+    v.col("title", ui.Box { pad: s.head_pad(pad) }) { mut v =>
+        write(mut v, s, "title", s.say(.LinkTitle), .Title, l.p.text)
+        v.describe_heading()
+        let line = s.say(if new { .LinkLine } else { .LinkVersionLine })
+        let _ = write_lines(mut v, "line", line, l.font(.Text, line), l.p.quiet, head, 6)
+    }
+    v.col("link", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        write(mut v, s, "label", s.say(.LinkName), .Label, l.p.text)
+        link_field(mut v, s, .LinkField, s.say(.LinkName), "https://suno.com/", form.link, false, wide)
+    }
+    if new {
+        v.col("name", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+            write(mut v, s, "label", s.say(.TitleName), .Label, l.p.text)
+            link_field(mut v, s, .LinkTitle, s.say(.TitleName), "", form.title, true, wide)
+            let hint = s.say(.LinkTitleHint)
+            let _ = write_lines(mut v, "hint", hint, l.font(.Small, hint), l.p.quiet, wide, 3)
+        }
+        v.col("band", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+            let name = ""
+            for b in s.bands { if b.folder == form.band { name = b.name.clone() } }
+            button(mut v, s, .LinkBand, "band", "${s.say(.BandOf)}: $name", false)
+        }
+    }
+    // What is going on, or why nothing was added. A screen reader hears it.
+    let state = match form.problem {
+        .Some(problem) => s.link_words(problem),
+        .None => if form.step is .Typing { "" } else { s.say(.LinkAsking) },
+    }
+    if !state.is_empty() {
+        v.col("state", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+            let colour = if form.problem is .Some(_) { l.p.bad } else { l.p.quiet }
+            let _ = write_lines(mut v, "text", state, l.font(.Small, state), colour, wide, 3)
+            v.describe_live_polite()
+        }
+    }
+    v.row("buttons", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        button(mut v, s, .Cancel, "cancel", s.say(.Cancel), false)
+        v.spacer("room", .Fill, .Hug)
+        button(mut v, s, .Done, "done", s.say(.LinkAdd), true)
+    }
+}
+
+// A field of one line. Enter in it adds the links.
+priv fn link_field(mut v: ui.View<Msg>, s: App, spot: Spot, name: str, hint: str, field: ui.TextField, title: bool, wide: f32) {
+    let l = s.look
+    let high = l.d.control_height.to_f32()
+    v.stack("field", ui.Box { h: .Fixed(high) }) { mut v =>
+        v.rect("back", ui.Box { h: .Fill, style: v.style(field_style(s, spot, false)) })
+        v.decorative()
+        focus_ring(mut v, s, spot, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
+        let text = v.style(ui.Style { font: l.font(.Text, field.value), color: .Some(ink(l.p.text)), caret_ink: .Some(ink(l.p.text)), pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+        v.text_field("input", hint, field, ui.FieldSpec { w: .Fixed(wide), h: .Fixed(high), font: .Some(l.font(.Text, field.value)), style: text }, |move change| Msg.LinkTyped { title, change })
+        v.on_key(.Enter, ui.Mods {}, .Press { spot: .Done })
+        v.describe_label(name)
+        mark(mut v, v.last_id(), spot, "")
+    }
+}
+
+/// The open menu of bands, over the dialog.
+pub fn link_band_layer(mut v: ui.View<Msg>, s: App) {
+    let .Some(form) = s.linking else { return }
+    // Where its button is known only after a picture.
+    if !form.band_menu || form.band_at.w <= 0.0 { return }
+    let name = s.say(.BandOf)
+    let look = s.look.controls_for(name, s.less_motion)
+    controls.choice_menu(mut v, "link band menu", name, s.link_bands(), look, form.band_at, s.size) { move action => .BandMenu { action } }
+    let scope = v.scope_id()
+    for ix in 0..s.bands.len() { mark(mut v, controls.choice_item_id(scope, "link band menu", ix), .BandItem { ix }, "") }
+}
