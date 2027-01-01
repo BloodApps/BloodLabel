@@ -1,0 +1,48 @@
+/// The picture of the dialog "Details", see details.blood.
+namespace app
+
+// The widest the name of a part is before its chips.
+priv const PART_WIDE: f32 = 96.0
+
+/// The dialog, `wide` points inside its edges.
+pub fn details_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let .Some(form) = s.details else { return }
+    let l = s.look
+    let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
+    let high = l.d.control_height.to_f32()
+    dialog_head(mut v, s, s.say(.Details), s.song_title_of(form.song), wide, pad)
+    v.col("name", ui.Box { gap: l.d.space.xs.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        write(mut v, s, "label", s.say(.ColumnTitle), .Label, l.p.text)
+        v.stack("field", ui.Box { h: .Fixed(high) }) { mut v =>
+            v.rect("back", ui.Box { h: .Fill, style: v.style(field_style(s, .DetailsTitle, false)) })
+            v.decorative()
+            focus_ring(mut v, s, .DetailsTitle, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
+            let text = v.style(ui.Style { font: l.font(.Text, form.title.value), color: .Some(ink(l.p.text)), caret_ink: .Some(ink(l.p.text)), pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+            v.text_field("input", "", form.title, ui.FieldSpec { w: .Fixed(wide), h: .Fixed(high), font: .Some(l.font(.Text, form.title.value)), style: text }, |move change| Msg.DetailTyped { change })
+            v.on_key(.Enter, ui.Mods {}, .Press { spot: .DetailsSave })
+            v.describe_label(s.say(.ColumnTitle))
+            mark(mut v, v.last_id(), .DetailsTitle, "")
+        }
+    }
+    v.col("who", ui.Box { gap: u, pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        write(mut v, s, "label", s.say(.WhoMadeWhat), .Label, l.p.text)
+        v.describe_heading()
+        let names = [s.say(.LyricsLabel), s.say(.MusicPart), s.say(.VoiceLabel)]
+        for part in 0..3u64 {
+            v.row_ix(part, ui.Box { gap: u, align: .Center }) { mut v =>
+                let room = std.f32.min(PART_WIDE, wide * 0.3)
+                v.col("part", ui.Box { w: .Fixed(room) }) { mut v => let _ = write_cut(mut v, "name", names[part], l.font(.Text, names[part]), l.p.quiet, room) }
+                let words = [s.say(.MadeByHuman), s.say(.MadeByAi), s.say(.MadeByBoth)]
+                let all = makers()
+                for ix in 0..3u64 {
+                    chip(mut v, s, .DetailsMaker { part, ix }, "maker $ix", words[ix], maker_of(form.ai, part) == .Some(all[ix]))
+                }
+            }
+        }
+    }
+    v.row("buttons", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        button(mut v, s, .Cancel, "cancel", s.say(.Cancel), false)
+        v.spacer("room", .Fill, .Hug)
+        button(mut v, s, .DetailsSave, "save", s.say(.Save), true)
+    }
+}
