@@ -280,15 +280,11 @@ pub fn App.update_card_high(s: App) -> f32 {
 /// The button of the row "Updates", `wide` points wide: "Check for updates", greyed while the
 /// check runs, or the main button "Restart".
 pub fn update_button(mut v: ui.View<Msg>, s: App, wide: f32) {
-    let l = s.look
     let ready = s.new_version() && !(s.updates.check is .Checking)
     if ready { button_sized(mut v, s, .Update, "button", s.say(.Restart), true, wide); return }
-    let off = s.updates.check is .Checking
     let text = s.say(.CheckUpdates)
-    // Only the look is off: `ui` takes the keyboard from a part that says it is disabled, and a
-    // press does nothing while the check runs.
-    let b = Shape { w: .Fixed(wide), h: l.d.control_height.to_f32(), fill: .Some(l.p.panel), hover: .Some(if off { l.p.panel } else { l.p.raised }), edge: .Some(if off { l.p.line } else { l.p.quiet }), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0) }
-    press_box(mut v, s, .Update, "button", text, "", b) { mut v => write(mut v, s, "text", text, .Label, if off { l.p.quiet } else { l.p.text }) }
+    if s.updates.check is .Checking { button_waiting(mut v, s, .Update, "button", text, wide) }
+    else { button_sized(mut v, s, .Update, "button", text, false, wide) }
 }
 
 /// The width of the button of the row "Updates", which holds both of its texts.

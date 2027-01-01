@@ -304,6 +304,28 @@ pub fn App.drive_words(s: App) -> controls.SignInWords {
     }
 }
 
+// The main button of the row, greyed while a sync runs.
+priv fn drive_main_button(mut v: ui.View<Msg>, s: App, text: str, wide: f32) {
+    if s.drive_syncs() { button_waiting(mut v, s, .Drive, "drive main", text, wide) }
+    else { button_sized(mut v, s, .Drive, "drive main", text, false, wide) }
+}
+
+// A sync of the connected Drive runs.
+priv fn App.drive_syncs(s: App) -> bool { s.drive_connected() && s.drive.running is .Some(_) }
+
+// How far the running sync is, below the row. Without a known number of files, while it compares, a
+// short piece runs along the bar. The line above says in words what happens.
+priv fn drive_bar(mut v: ui.View<Msg>, s: App, wide: f32) {
+    if !s.drive_syncs() { return }
+    let .Some((done, total)) = s.drive.running else { return }
+    let progress: Option<f32> = if total == 0 { .None } else { .Some(done.to_f32() / total.to_f32()) }
+    let l = s.look
+    let m = l.d.space.m.to_f32()
+    v.col("drive bar", ui.Box { pad: ui.Insets { left: m, top: 0.0, right: m, bottom: m } }) { mut v =>
+        controls.progress_bar(mut v, "sync", progress, 0.0, "Google Drive", l.controls_for("Google Drive", s.less_motion), std.f32.max(wide - m * 2.0, 1.0))
+    }
+}
+
 /// Draws the row of Google Drive in the card of the connections, `wide` points wide.
 pub fn drive_row(mut v: ui.View<Msg>, s: App, wide: f32) {
     let l = s.look
@@ -314,9 +336,10 @@ pub fn drive_row(mut v: ui.View<Msg>, s: App, wide: f32) {
         let width = std.f32.max(wide - m * 2.0, 1.0)
         v.col("drive", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(m, m) }) { mut v =>
             row_words(mut v, s, "Google Drive", line, width)
-            if !main.is_empty() { button_sized(mut v, s, .Drive, "drive main", main, false, width) }
+            if !main.is_empty() { drive_main_button(mut v, s, main, width) }
             if !other.is_empty() { button_sized(mut v, s, .DriveLeave, "drive leave", other, false, width) }
         }
+        drive_bar(mut v, s, wide)
         return
     }
     let first = if main.is_empty() { 0.0 } else { button_wide(mut v, s, main) }
@@ -325,10 +348,11 @@ pub fn drive_row(mut v: ui.View<Msg>, s: App, wide: f32) {
     let reach = first + second + if first > 0.0 && second > 0.0 { gap } else { 0.0 }
     row(mut v, s, "drive", "Google Drive", line, wide, reach) { mut v =>
         v.row("buttons", ui.Box { w: .Fixed(reach), gap, align: .Center }) { mut v =>
-            if !main.is_empty() { button(mut v, s, .Drive, "drive main", main, false) }
+            if !main.is_empty() { drive_main_button(mut v, s, main, first) }
             if !other.is_empty() { button(mut v, s, .DriveLeave, "drive leave", other, false) }
         }
     }
+    drive_bar(mut v, s, wide)
 }
 
 /// Draws the dialog of the sign-in, which is the one of BloodTheme.
