@@ -115,6 +115,16 @@ pub shareable service Suno {
     /// Like `save`, and says on `told` how many percent are there, each number once and only higher
     /// ones. It says nothing while the server does not say how long the file is.
     fn save_telling(link: Link, path: str, told: std.sync.Channel<u32>) -> u64 fails { Error }
+    /// What making `ask` would cost in Visuals credits. Starts nothing and spends nothing.
+    fn visual_price(ask: Visual) -> u64 fails { Error }
+    /// Spends Visuals credits and returns the id of the generation. Suno remembers `key` for 24
+    /// hours: after a lost answer the same call with the same `key` does not pay twice.
+    fn make_visual(ask: Visual, key: str) -> str fails { Error }
+    /// How the generation `id` is. Suno answers after about 50 seconds at the latest.
+    fn visual_job(id: str) -> VisualJob fails { Error }
+    /// Where the file of a finished take lies, for `save`. `.None` while Suno still prepares it:
+    /// ask again.
+    fn visual_file(asset: str) -> Option<Link> fails { Error }
     /// Only for the real test: may this sign-in call Suno's stream address?
     fn try_stream(id: str) -> StreamCheck fails { Error }
 }
@@ -218,6 +228,25 @@ pub layer Suno.Live(site: Site): Suno needs { web.Transport, web.Browser, secret
     fn save(link: Link, path: str) -> u64 fails { Error } { save_file(site, link, path, { _ => })? }
 
     fn save_telling(link: Link, path: str, told: std.sync.Channel<u32>) -> u64 fails { Error } { save_file(site, link, path, { percent => let _ = told.try_send(percent) })? }
+
+    fn visual_price(ask: Visual) -> u64 fails { Error } {
+        read_price(call_tool(site, tokens, view, dialect, visual_tool(ask), visual_arguments(ask, "")?, site.tool_ms, false)?)?
+    }
+
+    fn make_visual(ask: Visual, key: str) -> str fails { Error } {
+        if key.is_empty() { fail .BadValue { field: "key" } }
+        read_generation(call_tool(site, tokens, view, dialect, visual_tool(ask), visual_arguments(ask, key)?, site.create_ms, true)?)?
+    }
+
+    fn visual_job(id: str) -> VisualJob fails { Error } {
+        let arguments = "{\"ids\":${std.json.encode(checked_id(id)?)}}"
+        read_visual_job(call_tool(site, tokens, view, dialect, "visuals-wait", arguments, site.wait_ms, false)?, id)?
+    }
+
+    fn visual_file(asset: str) -> Option<Link> fails { Error } {
+        let arguments = "{\"id\":${std.json.encode(checked_id(asset)?)}}"
+        read_visual_file(site, call_tool(site, tokens, view, dialect, "visuals-download", arguments, site.wait_ms, false)?)?
+    }
 
     fn try_stream(id: str) -> StreamCheck fails { Error } {
         let origin = check_address(site, site.server)?.origin

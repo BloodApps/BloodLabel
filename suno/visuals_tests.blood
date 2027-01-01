@@ -1,0 +1,63 @@
+namespace suno
+
+test "the arguments of a price and of an order" {
+    let image = Visual { video: false, prompt: "paper \"boats\"" }
+    assert visual_arguments(image, "")? == "{\"prompt\":\"paper \\\"boats\\\"\",\"aspect\":\"1:1\",\"idempotency_key\":\"price\",\"dry_run\":true}"
+    let video = Visual { video: true, prompt: "boats", aspect: "16:9", seconds: 8 }
+    assert visual_arguments(video, "order-1")? == "{\"prompt\":\"boats\",\"aspect\":\"16:9\",\"duration_s\":8,\"idempotency_key\":\"order-1\"}"
+    for bad in [Visual { video: false, prompt: "  " }, Visual { video: false, prompt: "x", aspect: "4:1" }] {
+        assert try { let _ = visual_arguments(bad, "k")?; false } catch { Error.BadValue { .. } => true, _ => ? }
+    }
+}
+
+test "a job is read, and done without anything to get is a failure" {
+    let done = json("{\"status\":\"done\",\"jobs\":[{\"id\":\"gen-2\",\"status\":\"failed\"},{\"id\":\"gen-1\",\"status\":\"ready\",\"assets\":[{\"status\":\"ready\",\"asset_id\":\"a-1\"},{\"status\":\"failed\",\"asset_id\":\"a-2\"}]}]}")
+    assert read_visual_job(done, "gen-1")? == VisualJob { status: .Ready, assets: ["a-1"], words: "" }
+    assert read_visual_job(done, "gen-2")?.status == .Failed
+    assert try { let _ = read_visual_job(done, "gen-3")?; false } catch { Error.NotFound => true, _ => ? }
+    let empty = json("{\"jobs\":[{\"id\":\"gen-1\",\"status\":\"ready\",\"assets\":[]}]}")
+    assert read_visual_job(empty, "gen-1")?.status == .Failed
+    let making = json("{\"jobs\":[{\"id\":\"gen-1\",\"status\":\"queued\"}]}")
+    assert read_visual_job(making, "gen-1")?.status == .Processing
+    // An asset without an id cannot be fetched, and saying "ready" would be wrong.
+    let nameless = json("{\"jobs\":[{\"id\":\"gen-1\",\"status\":\"ready\",\"assets\":[{\"status\":\"ready\"}]}]}")
+    assert try { let _ = read_visual_job(nameless, "gen-1")?; false } catch { Error.BadAnswer => true, _ => ? }
+}
+
+test "only a dry run is a price" {
+    assert read_price(json("{\"dry_run\":true,\"credits\":25}"))? == 25
+    for text in ["{\"credits\":25}", "{\"id\":\"gen-1\",\"credits\":25}", "{\"dry_run\":true}"] {
+        assert try { let _ = read_price(json(text))?; false } catch { Error.BadAnswer => true, _ => ? }
+    }
+}
+
+test "an image is priced, ordered once and saved" {
+    provide { std.sys.Host, std.tasks.PoolTasks, Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            let dir = std.r#test.TempDir.with_prefix("suno-visual")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let path = dir.join("take.png")?
+            provide { Suno.Live(site) } {
+                Suno.sign_in()?
+                let ask = Visual { video: false, prompt: "paper boats" }
+                assert Suno.visual_price(ask)? == 1
+                let id = Suno.make_visual(ask, "order-1")?
+                // The answer got lost: the same key does not make a second one.
+                suno_fake.Fake.fault("image-create", .DropAfter)
+                assert try { let _ = Suno.make_visual(ask, "order-2")?; false } catch { Error.Lost => true, _ => ? }
+                assert Suno.make_visual(ask, "order-2")? == "gen-2"
+                assert Suno.make_visual(ask, "order-1")? == id
+                let job = Suno.visual_job(id)?
+                assert job.status == .Ready && job.assets.len() == 2
+                suno_fake.Fake.set(.Preparing { calls: 1 })
+                assert Suno.visual_file(job.assets[0])?.is_none()
+                let .Some(link) = Suno.visual_file(job.assets[0])? else { fail Error.BadAnswer }
+                assert Suno.save(link, path)? == 4096
+                assert std.sys.Fs.read(path)?.view_of()[1..4] == std.bytes.of_str("PNG").view_of()
+            }
+        }
+    }
+}

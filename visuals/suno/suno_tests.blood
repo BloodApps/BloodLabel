@@ -1,0 +1,45 @@
+namespace visuals_suno
+
+priv fn wish(prompt: str) -> visuals.Wish { visuals.Wish { medium: .Image, prompt: prompt.clone() } }
+
+test "a wish becomes Suno's words, and pictures to go by are refused" {
+    let video = visuals.Wish { medium: .Video, prompt: "boats", shape: .Banner, seconds: 6 }
+    assert visual_of(video)? == suno.Visual { video: true, prompt: "boats", aspect: "16:9", seconds: 6 }
+    let from_picture = visuals.Wish { medium: .Image, prompt: "boats", references: ["/face.png"] }
+    assert try { let _ = visual_of(from_picture)?; false } catch { visuals.Error.Unsupported => true, _ => ? }
+}
+
+test "the whole way of an image through Suno" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.Curl, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = suno.Site.local(suno_fake.Fake.port())
+            let dir = std.r#test.TempDir.with_prefix("visuals-suno")?
+            defer std.r#test.TempDir.close_quiet(move dir)
+            let path = dir.join("take.png")?
+            provide { suno.Suno.Live(site) } {
+                provide { Studio.Suno } {
+                    assert visuals.Studio.readiness(.Suno, .Image) == .NotSetUp
+                    assert visuals.Studio.readiness(.Fal, .Image) == .NotBuilt
+                    suno.Suno.sign_in()?
+                    assert visuals.Studio.readiness(.Suno, .Image) == .Connected
+                    let price = visuals.Studio.price(.Suno, wish("boats"))?
+                    assert price == visuals.Price { amount: 1, unit: .Credits }
+                    let order = visuals.Order.new(.Suno, wish("boats"), price)?
+                    let job = visuals.Studio.send(order)?
+                    // Sent again, as after a crash: the same job.
+                    assert visuals.Studio.send(order)? == job
+                    assert visuals.Studio.look(.Suno, job)? == visuals.Progress.Done { files: 2 }
+                    visuals.Studio.fetch(.Suno, job, 1, path)?
+                    assert std.sys.Fs.read(path)?.len() == 4096
+                    assert try { visuals.Studio.fetch(.Suno, job, 2, path)?; false } catch { visuals.Error.NotFound => true, _ => ? }
+                    let refused = visuals.Order.new(.Suno, wish("refused"), price)?
+                    assert try { let _ = visuals.Studio.send(refused)?; false } catch { visuals.Error.Refused { .. } => true, _ => ? }
+                    let fails = visuals.Order.new(.Suno, wish("fails"), price)?
+                    assert visuals.Studio.look(.Suno, visuals.Studio.send(fails)?)? is .Failed { .. }
+                }
+            }
+        }
+    }
+}

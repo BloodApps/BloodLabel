@@ -5,17 +5,19 @@ priv fn order(id: str, prompt: str) -> visuals.Order {
 }
 
 test "the same order is paid once" {
-    provide { Studio.Fake } {
+    provide { std.sys.MemFs, Studio.Fake } {
         assert visuals.Studio.send(order("a", "boats"))? == "job-1"
         assert visuals.Studio.send(order("b", "boats"))? == "job-2"
         assert visuals.Studio.send(order("a", "boats"))? == "job-1"
         assert visuals.Studio.look(.Suno, "job-1")? == visuals.Progress.Done { files: 1 }
-        assert visuals.Studio.fetch(.Suno, "job-1", 0)?.len() > 0
+        visuals.Studio.fetch(.Suno, "job-1", 0, "/take.png")?
+        assert std.sys.Fs.read("/take.png")?.len() > 0
+        assert try { visuals.Studio.fetch(.Suno, "job-1", 0, "/take.png")?; false } catch { visuals.Error.File => true, _ => ? }
     }
 }
 
 test "an order that is refused or lost" {
-    provide { Studio.Fake } {
+    provide { std.sys.MemFs, Studio.Fake } {
         assert try { let _ = visuals.Studio.send(order("a", "refuse"))?; false } catch { visuals.Error.Refused { .. } => true, _ => ? }
         assert try { let _ = visuals.Studio.send(order("b", "lose"))?; false } catch { visuals.Error.Lost => true, _ => ? }
         // The lost one was taken, so the next order is the second.
@@ -24,7 +26,7 @@ test "an order that is refused or lost" {
 }
 
 test "only Suno is connected" {
-    provide { Studio.Fake } {
+    provide { std.sys.MemFs, Studio.Fake } {
         assert visuals.Studio.readiness(.Suno, .Video) == .Connected
         assert visuals.Studio.readiness(.Fal, .Image) == .NoKey
         assert visuals.Studio.readiness(.BloodModels, .Image) == .NotSetUp
