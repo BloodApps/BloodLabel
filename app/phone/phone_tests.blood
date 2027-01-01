@@ -1,0 +1,257 @@
+namespace app.phone
+
+// The thread and the browser only exist on a phone: android/suno-test tries them there. Here a task
+// stands for the thread, and a fake for Android.
+
+/// What a test does to the fake phone, and what it sees in it.
+priv shareable service Lab {
+    /// The thread has ended.
+    fn end()
+    /// From now on no thread starts.
+    fn refuse()
+    /// What the thread was started with, 0 before.
+    fn work() -> u64
+    fn starts() -> u64
+    /// Every address that reached Android.
+    fn opened() -> Vec<str>
+}
+
+priv layer FakePhone: Phone, Lab {
+    let given: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    let link: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+    let over: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let refuses: std.sync.Atomic<bool> = std.sync.Atomic.new(false)
+    let urls: std.sync.Mutex<Vec<str>> = std.sync.Mutex.new(Vec.new<str>())
+
+    fn start(work: u64) -> bool {
+        let _ = count.fetch_add(1u64, .SeqCst)
+        if refuses.load(.SeqCst) { return false }
+        given.store(work, .SeqCst)
+        true
+    }
+    fn ended() -> bool { over.load(.SeqCst) }
+    fn keep(kept: u64) { link.store(kept, .SeqCst) }
+    fn kept() -> u64 { link.load(.SeqCst) }
+    fn open_url(url: str) -> bool {
+        urls.with { mut u => u.push(url.clone()) }
+        true
+    }
+    fn end() { over.store(true, .SeqCst) }
+    fn refuse() { refuses.store(true, .SeqCst) }
+    fn work() -> u64 { given.load(.SeqCst) }
+    fn starts() -> u64 { count.load(.SeqCst) }
+    fn opened() -> Vec<str> { urls.with { mut u => u.clone() } }
+}
+
+priv fn new_app() -> app.App { app.App.new(.English, "/l", "", false, 0) }
+
+priv fn ask_to_sign_in(mut s: app.App) {
+    s.signing = true
+    s.suno_jobs.push(.SignIn)
+}
+
+/// What a program does with its app after each event.
+priv fn exchange_for(mut s: app.App) -> bool needs { Phone } {
+    let talk = exchange<app.SunoJob, app.Answer>(std.mem.replace(mut s.suno_jobs, []))
+    let Talk { answers, refused } = move talk
+    assert refused.is_none()
+    let any = !answers.is_empty()
+    for answer in move answers { s.answer(move answer) }
+    any
+}
+
+/// What a program does on the thread of the worker.
+priv fn serve(work: u64) -> bool needs { suno.Suno, suno.Browser, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
+    let .Some(w) = take<app.SunoJob, app.Answer>(work) else { return false }
+    app.suno_work(w.jobs, w.answers)
+    Work.release(move w)
+    true
+}
+
+/// Lets the app and the worker talk until the sign-in is over, for at most 10 seconds.
+priv fn wait_for_end(mut s: app.App) needs { Phone, std.sys.Clock } {
+    for _ in 0..500 {
+        let _ = exchange_for(mut s)
+        if !s.signing { return }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+}
+
+/// How many answers wait for the app.
+priv fn left() -> u64 needs { Phone } {
+    std.hot.try_with_box<Link<app.SunoJob, app.Answer>, u64>(Phone.kept()) { l => l.answers.len() } ?? 0
+}
+
+priv fn wait_for_answer() needs { Phone, std.sys.Clock } {
+    for _ in 0..500 {
+        if left() > 0 { return }
+        std.sys.Clock.sleep(std.time.millis(20))
+    }
+}
+
+test "the app signs in and out through the worker" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree), FakePhone } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                let s = new_app()
+                begin<app.SunoJob, app.Answer>()
+                assert Lab.starts() == 1 && Lab.work() != 0
+                scope {
+                    let worker = fork { serve(Lab.work()) }
+                    ask_to_sign_in(mut s)
+                    let _ = exchange_for(mut s)
+                    assert s.suno_jobs == []
+                    wait_for_end(mut s)
+                    assert !s.signing && s.suno == .SignedIn { kept: .Keyring } && s.notes.is_empty()
+                    assert !exchange_for(mut s)
+                    s.suno_jobs.push(.SignOut)
+                    let _ = exchange_for(mut s)
+                    wait_for_answer()
+                    assert exchange_for(mut s) && s.suno == .SignedOut { keyring: .None }
+                    s.suno_jobs.push(.Quit)
+                    let _ = exchange_for(mut s)
+                    assert std.tasks.Task.join_ok(move worker)
+                }
+                assert suno_fake.Fake.counts().sign_ins == 1 && suno_fake.Fake.counts().revoked == 1
+            }
+        }
+    }
+}
+
+test "a new activity keeps the worker and gets no old answers" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree), FakePhone } {
+        provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+            let s = new_app()
+            begin<app.SunoJob, app.Answer>()
+            scope {
+                let worker = fork { serve(Lab.work()) }
+                s.suno_jobs.push(.Check)
+                let _ = exchange_for(mut s)
+                wait_for_answer()
+                assert left() == 1
+                begin<app.SunoJob, app.Answer>()
+                assert Lab.starts() == 1 && left() == 0
+                let next = new_app()
+                assert !exchange_for(mut next)
+                // The same worker answers the new app.
+                next.suno_jobs.push(.Check)
+                let _ = exchange_for(mut next)
+                wait_for_answer()
+                assert exchange_for(mut next)
+                next.suno_jobs.push(.Quit)
+                let _ = exchange_for(mut next)
+                assert std.tasks.Task.join_ok(move worker)
+            }
+        }
+    }
+}
+
+test "a new activity hears of a sign-in that waits, and can cancel it" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.NoBrowser), FakePhone } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                let s = new_app()
+                begin<app.SunoJob, app.Answer>()
+                scope {
+                    let worker = fork { serve(Lab.work()) }
+                    ask_to_sign_in(mut s)
+                    let _ = exchange_for(mut s)
+                    wait_for_answer()
+                    let _ = exchange_for(mut s)
+                    let waiting = s.suno.clone()
+                    assert waiting is .SigningIn { url, opened: false } && url != ""
+                    // Android made another activity, which asks how things are.
+                    begin<app.SunoJob, app.Answer>()
+                    let next = new_app()
+                    next.suno_jobs.push(.Check)
+                    let _ = exchange_for(mut next)
+                    wait_for_answer()
+                    assert exchange_for(mut next)
+                    assert next.signing && next.suno == waiting
+                    next.suno_jobs.push(.Cancel)
+                    wait_for_end(mut next)
+                    assert !next.signing && next.suno == .SignedOut { keyring: .None }
+                    next.suno_jobs.push(.Quit)
+                    let _ = exchange_for(mut next)
+                    assert std.tasks.Task.join_ok(move worker)
+                }
+            }
+        }
+    }
+}
+
+test "when the worker has ended, its last answers come and every job is refused" {
+    provide { std.sys.Host, FakePhone } {
+        begin<str, str>()
+        let Talk { answers, refused } = exchange<str, str>(["first"])
+        assert answers == [] && refused is .None
+        let .Some(work) = take<str, str>(Lab.work()) else { assert false; return }
+        assert work.jobs.try_recv() is .Ok(job) && job == "first"
+        let _ = work.answers.try_send("last")
+        // A trap leaves the queues as they are.
+        Lab.end()
+        let end = exchange<str, str>(["second", "third"])
+        assert end.answers == ["last"] && end.refused == .Some(["second", "third"])
+        // Also without a new job the app learns that nobody works on the old ones.
+        let after = exchange<str, str>([])
+        assert after.answers == [] && after.refused == .Some([])
+        // Once in the life of the process: another activity does not start it again.
+        begin<str, str>()
+        assert Lab.starts() == 1
+        Work.release(move work)
+    }
+}
+
+test "when no thread starts, the jobs are refused, and the next activity tries again" {
+    provide { std.sys.Host, FakePhone } {
+        Lab.refuse()
+        begin<str, str>()
+        assert Lab.starts() == 1 && Phone.kept() == 0
+        assert exchange<str, str>(["first"]).refused == .Some(["first"])
+        begin<str, str>()
+        assert Lab.starts() == 2
+    }
+}
+
+test "the work is there for one thread" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), FakePhone, Browser } {
+        provide { suno.Suno.Live(suno.Site.local(1)) } {
+            assert !serve(0)
+            begin<app.SunoJob, app.Answer>()
+            let s = new_app()
+            s.suno_jobs.push(.Quit)
+            let _ = exchange_for(mut s)
+            assert serve(Lab.work())
+            assert !serve(Lab.work())
+        }
+    }
+}
+
+test "the browser gets HTTPS addresses and nothing else" {
+    provide { FakePhone, Browser } {
+        for bad in [
+            "", "http://suno.com/", "http://127.0.0.1:4000/callback", "HTTPS://suno.com/", "intent://suno.com/#Intent;end",
+            "file:///data/data/example", "javascript:alert(1)", "https://", "https://user@example.com/", "https://suno.com/#part",
+            "https://suno.com/a b", "https://suno.com/a\nb", "https://suno.com/a\0b", "https://suno.com/ü", "https://suno.com\\@example.com/",
+            "https://suno.com/${std.text.repeat("a", 8192)}",
+        ] {
+            assert !web.Browser.open(bad)
+        }
+        assert Lab.opened() == []
+        assert web.Browser.open("https://suno.com/song/song-1?a=b")
+        assert Lab.opened() == ["https://suno.com/song/song-1?a=b"]
+    }
+}
+
+test "on a computer there is no thread and no browser of a phone" {
+    provide { Native, Phone.Android, Browser } {
+        begin<app.SunoJob, app.Answer>()
+        assert Phone.kept() == 0 && !Phone.ended() && !Phone.start(1)
+        assert !web.Browser.open("https://suno.com/")
+    }
+}
