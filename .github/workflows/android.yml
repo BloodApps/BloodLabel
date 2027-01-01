@@ -1,12 +1,12 @@
-# Builds an APK of BloodLabel for trying it on a phone, and tests HTTPS with Blood's TLS in an
-# emulator. GitHub's runners have the Android SDK and NDK. The APK is signed with a throwaway key
-# and is not for publishing.
+# Builds an APK of BloodLabel for trying it on a phone, and tests in an emulator what only Android
+# can show: HTTPS with Blood's TLS, and secrets sealed with the Keystore. GitHub's runners have the
+# Android SDK and NDK. The APK is signed with a throwaway key and is not for publishing.
 name: android
 
 on:
   workflow_dispatch:
   pull_request:
-    paths: [android/**, web/**, workspace.blood, package.lock, setup.sh, ui.sh, .github/workflows/android.yml]
+    paths: [android/**, web/**, secrets/**, workspace.blood, package.lock, setup.sh, ui.sh, .github/workflows/android.yml]
 
 permissions:
   contents: read
@@ -26,19 +26,22 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  tls:
+  emulator:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - name: Build the test APK
-        run: ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME" ./android/tls-test/build.sh
+      - name: Build the test APKs
+        run: |
+          export ANDROID_NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          ./android/tls-test/build.sh
+          ./android/vault-test/build.sh
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Test HTTPS in the emulator
-        run: ./android/tls-test/run.sh
+      - name: Test HTTPS and the Keystore in the emulator
+        run: ./android/emulator.sh android/tls-test/run.sh android/vault-test/run.sh

@@ -1,6 +1,6 @@
 --- a/native_activity.c	2026-12-31 02:04:07.487624924 +0000
 +++ b/native_activity.c	2026-12-31 02:04:07.498736702 +0000
-@@ -350,6 +350,14 @@
+@@ -355,6 +355,14 @@
          return 1.0f;
      }
      float scale = (float)density / 160.0f;
@@ -15,7 +15,7 @@
      if (scale < BLOOD_ANDROID_MIN_SCALE) return BLOOD_ANDROID_MIN_SCALE;
      if (scale > BLOOD_ANDROID_MAX_SCALE) return BLOOD_ANDROID_MAX_SCALE;
      return scale;
-@@ -2313,6 +2321,65 @@
+@@ -2367,6 +2375,65 @@
      (void)blood_android_unpin(host);
  }
  
@@ -81,7 +81,7 @@
  static void blood_android_on_window_focus_changed(ANativeActivity *activity, int has_focus) {
      BloodAndroidHost *host = blood_android_host(activity);
      if (host == NULL || host->destroyed) return;
-@@ -2335,6 +2402,7 @@
+@@ -2389,6 +2456,7 @@
      } else {
          bool was_focused = host->window_focused;
          host->window_focused = true;
@@ -89,7 +89,18 @@
          host->blur_pending = false;
          if (!was_focused) {
              host->keyboard_dismissed = false;
-@@ -2537,6 +2605,17 @@
+@@ -2546,6 +2614,10 @@
+     (void)activity;
+ }
+ 
++// BloodLabel: package secrets.phone (secrets/phone/vault.c) keeps sign-ins with the Keystore of
++// Android. It uses the activity only during this call, to ask for the folder for its files.
++void bl_vault_attach(JavaVM *vm, jobject context);
++
+ BLOOD_ANDROID_EXPORT void ANativeActivity_onCreate(
+     ANativeActivity *activity, void *saved_state, size_t saved_state_size) {
+     if (activity == NULL || activity->callbacks == NULL) return;
+@@ -2591,6 +2663,19 @@
          AConfiguration_fromAssetManager(host->config, activity->assetManager);
      }
  
@@ -98,6 +109,8 @@
 +    if (activity->internalDataPath != NULL) {
 +        (void)setenv("HOME", activity->internalDataPath, 1);
 +    }
++    // Before the first call of Blood, which may look for a sign-in.
++    bl_vault_attach(activity->vm, activity->clazz);
 +    if (host->config != NULL) {
 +        char language[2] = {0, 0};
 +        AConfiguration_getLanguage(host->config, language);
