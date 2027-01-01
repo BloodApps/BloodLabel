@@ -9,6 +9,8 @@ namespace app
 /// Something to do with Google Drive.
 @derive(Eq, Show)
 pub enum DriveJob {
+    /// Reads who is signed in, and syncs nothing. For the first start, where there is no folder yet.
+    Look,
     /// Say whether somebody is signed in, and if Drive is connected, sync the label in `folder`.
     Start { folder: str },
     /// Sign in, connect Drive, then sync the label in `folder`. `number` tells one attempt from
@@ -72,6 +74,10 @@ pub fn drive_work(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channel<An
             .None => { let .Ok(job) = try jobs.recv() else { return }; job },
         }
         match move job {
+            .Look => {
+                drive.Drive.load()
+                say_state(answers)
+            }
             .Start { folder } => {
                 drive.Drive.load()
                 say_state(answers)
@@ -143,6 +149,7 @@ priv fn connect_drive(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channe
         while !done.load(.SeqCst) {
             while jobs.try_recv() is .Ok(job) {
                 match move job {
+                    .Look => (),
                     .Cancel { number: _ } => { ending = true; cancelled = true; again = .None }
                     .Quit => { ending = true; quit = true }
                     // Leaving the account ends the sign-in first. Signing out includes disconnecting.
@@ -176,7 +183,7 @@ priv fn connect_drive(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channe
     if again is .Some(_) { return (again, connected_by) }
     // Another label is asked about as at the start.
     if other is .Some(opened) { return (.Some(.Start { folder: opened.clone() }), connected_by) }
-    if connected() { return (.Some(.Sync { folder: folder.clone() }), connected_by) }
+    if connected() && !folder.is_empty() { return (.Some(.Sync { folder: folder.clone() }), connected_by) }
     (.None, connected_by)
 }
 
@@ -217,6 +224,7 @@ priv fn sync_label(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channel<A
         while !done.load(.SeqCst) {
             while jobs.try_recv() is .Ok(job) {
                 match move job {
+                    .Look => (),
                     .Quit => { halt.store(true, .SeqCst); quit = true }
                     // Kept on its own: nothing that comes later may replace it.
                     .Disconnect => { halt.store(true, .SeqCst); if leave is .None { leave = .Some(false) } }

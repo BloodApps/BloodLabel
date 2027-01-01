@@ -1109,7 +1109,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
                 s.show(.Roster)
                 s.read()
                 s.go_to(.Roster)
-                s.start_drive()
+                s.finish_drive_setup()
             } else { let _ = s.notify(.Bad, s.say(.FolderNotMade)) }
             if later is .Some(picked) { s.take_picked(move picked) }
         }

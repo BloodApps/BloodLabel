@@ -1,6 +1,6 @@
 # The sync with Google Drive
 
-**State:** the package `sync` does all of this (#138), tried with the fake Google and not yet with a real account. The app runs it after Drive is connected and on "Sync now" (#142). At the start and after the label folder changes it calls `sync.run_joined`, which runs only for a library that was synced with this app folder before: another folder, or another Google account, may hold another label, and a first run joins the two.
+**State:** the package `sync` does all of this (#138), tried with the fake Google and not yet with a real account. The app runs it after Drive is connected and on "Sync now" (#142). At the first start, a label that the user asks for is fetched with `sync.run` once the folder is made. At the start and after the label folder changes it calls `sync.run_joined`, which runs only for a library that was synced with this app folder before: another folder, or another Google account, may hold another label, and a first run joins the two.
 
 `sync.run(library, told, halt)` makes one run and returns what it did: how many files went up, came down, went into a bin or trash, and which files it left as they are and why. A program provides what `drive.Drive` needs. It waits for the network, so it runs in a background task. `told` gets one message for each file that is moved, and `halt` ends the run between two files.
 
@@ -88,6 +88,7 @@ What the sync replaces or removes is kept in `<library>/.trash/sync/<number>/` w
 
 ## Not yet
 
+- The wish to fetch a label at the first start is not kept. If the app is closed while it still compares, or the first fetch fails, the next start does not try by itself: "Sync now" does.
 - The app does not sync by itself after a change. The next start or "Sync now" takes it along.
 
 - A renamed artist or song whose file was changed on another device before that device synced comes back under its old name, beside the new one.

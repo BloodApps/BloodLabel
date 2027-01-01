@@ -13,6 +13,10 @@ pub struct DriveView {
     pub running: Option<(u64, u64)> = .None
     /// How the last sync since the start went.
     pub last: Option<LastSync> = .None
+    /// The first start asked for the label in Drive. It is fetched when the first start is over.
+    pub fetch: bool = false
+    /// That fetch runs. If it fails, a message says so, as Settings is not open.
+    pub fetching: bool = false
 }
 
 /// How a sync went.
@@ -30,9 +34,25 @@ priv fn App.drive_connected(s: App) -> bool { s.drive.access is .SignedIn { who:
 /// The line below "Settings": with Drive connected, not everything stays on this computer.
 pub fn App.settings_line(s: App) -> Text { if s.drive_connected() && !(s.drive.last is .Some(.NotYet)) { .SettingsLineDrive } else { .SettingsLine } }
 
+/// Asks who is signed in, and syncs nothing. For the first start, which offers to fetch a label.
+pub fn App.look_at_drive(mut s: App) {
+    if s.has(.Drive) { s.drive_jobs.push(.Look) }
+}
+
+/// Drive after the first start: the label is fetched if that was asked for, else as at any start.
+pub fn App.finish_drive_setup(mut s: App) {
+    if !(std.mem.replace(mut s.drive.fetch, false) && s.drive_connected()) { s.start_drive(); return }
+    s.drive.running = .Some((0, 0))
+    s.drive.fetching = true
+    s.drive_jobs.push(.Sync { folder: s.folder.clone() })
+    let _ = s.notify(.Ok, s.say(.DriveFetching))
+}
+
 /// Asks who is signed in, and brings the label up to date if Drive is connected. For the start of
 /// the app and for another label.
 pub fn App.start_drive(mut s: App) {
+    // Another label ends the fetch of the first one.
+    s.drive.fetching = false
     if s.has(.Drive) { s.drive_jobs.push(.Start { folder: s.folder.clone() }) }
 }
 
@@ -50,7 +70,11 @@ pub fn App.take_drive(mut s: App, move answer: DriveAnswer) {
             }
             // A late answer of an attempt that was left is not about this dialog.
             if s.drive.step is .None || number != s.drive.attempt { return }
-            if s.drive_connected() { s.set_drive_step(.Worked) }
+            if s.drive_connected() {
+                // Whoever signs in at the first start does it for the label in Drive.
+                if s.setup { s.drive.fetch = true }
+                s.set_drive_step(.Worked)
+            }
             else if problem is .Some(why) { s.set_drive_step(.Failed { problem: s.say(drive_problem(why)).clone() }) }
             else { s.close_drive_sign_in() }
         }
@@ -60,16 +84,22 @@ pub fn App.take_drive(mut s: App, move answer: DriveAnswer) {
             s.drive.access = access
             s.drive.running = .None
             s.drive.last = .None
+            s.drive.fetch = false
+            s.drive.fetching = false
             if stuck { let _ = s.notify(.Warn, s.say(.DriveKeyringStuck)) }
         }
         .Syncing { done, total } => s.drive.running = .Some((done, total)),
         .Synced { report, at } => {
             s.drive.running = .None
+            let first_fetch = std.mem.replace(mut s.drive.fetching, false)
             let path = if report.left.is_empty() { "" } else { report.left[0].path.clone() }
             let full = false
             for left in report.left { if left.why == .DriveFull { full = true } }
             // A full Drive is no sync that went well: it says what to do.
             s.drive.last = .Some(if full { .Failed { why: .Google { why: .DriveFull } } } else { .Done { at, left: report.left.len(), path } })
+            // After the first start Settings is not open: what is missing is said in a message.
+            if first_fetch && !report.left.is_empty() { let _ = s.notify(.Warn, s.drive_line()) }
+            else if first_fetch && report.fetched == 0 { let _ = s.notify(.Warn, s.say(.DriveFetchedNothing)) }
             // What came from Drive, or moved to make room, is not on the screen yet.
             if report.fetched > 0 || report.removed > 0 || !report.renamed.is_empty() { s.read_again() }
         }
@@ -79,6 +109,7 @@ pub fn App.take_drive(mut s: App, move answer: DriveAnswer) {
         }
         .NotSynced { why } => {
             s.drive.running = .None
+            if std.mem.replace(mut s.drive.fetching, false) { let _ = s.notify(.Bad, s.language.fill(.DriveFetchFailed, "why", s.say(sync_problem(why)))) }
             s.drive.last = .Some(.Failed { why })
             // It may have changed something before it ended.
             s.read_again()
@@ -87,12 +118,17 @@ pub fn App.take_drive(mut s: App, move answer: DriveAnswer) {
     s.keep_drive_focus()
 }
 
-// A button of the row can go away with an answer. The keyboard then goes to the one beside it.
+// A button of Drive can go away with an answer or a press. The keyboard then goes to the next one.
 priv fn App.keep_drive_focus(mut s: App) {
     if s.dialog is .Some(_) || !(s.focus == .Drive || s.focus == .DriveLeave) { return }
     let stops = s.drive_stops()
     if stops.contains(s.focus) { return }
-    s.go_to(if stops.contains(.Drive) { .Drive } else { .Suno })
+    s.go_to(if stops.contains(.Drive) { .Drive } else { s.stop_after_drive() })
+}
+
+// What follows the buttons of Drive, without going to the one that would take Drive away again.
+priv fn App.stop_after_drive(s: App) -> Spot {
+    if s.setup && s.suno is .SignedIn { kept: _ } { .Finish } else { .Suno }
 }
 
 // Takes over how far the sign-in is, as long as the dialog shows one.
@@ -134,12 +170,17 @@ priv fn App.start_drive_sign_in(mut s: App) {
     s.drive.step = .None
     s.set_drive_step(.Waiting { address: "", copied: false })
     s.drive.attempt += 1
-    s.drive_jobs.push(.Connect { folder: s.folder.clone(), number: s.drive.attempt })
+    // At the first start there is no folder yet, so nothing is synced.
+    let folder: str = if s.setup { "" } else { s.folder.clone() }
+    s.drive_jobs.push(.Connect { folder, number: s.drive.attempt })
 }
 
 priv fn App.close_drive_sign_in(mut s: App) {
     s.drive.step = .None
-    if s.dialog is .Some(.DriveSignIn) { s.close_dialog() }
+    if !(s.dialog is .Some(.DriveSignIn)) { return }
+    // At the first start the button that opened the dialog is gone once the label is to be fetched.
+    if s.setup && s.drive.fetch { s.back = s.stop_after_drive() }
+    s.close_dialog()
 }
 
 /// Closes the dialog of the sign-in, and stops a sign-in that still runs.
@@ -168,10 +209,15 @@ pub fn App.take_drive_sign_in(mut s: App, action: controls.SignInAction) {
     }
 }
 
-/// The main button of the row in Settings: connect, or sync now.
+/// The main button of Drive: connect, sync now, or at the first start fetch the label.
 pub fn App.press_drive(mut s: App) {
+    // The folder of the first start is being made: too late for its offer.
+    if s.finishing { return }
     match s.drive.access {
-        .SignedIn { who: _, drive: .On, kept: _ } => if s.drive.running is .None {
+        .SignedIn { who: _, drive: .On, kept: _ } => if s.setup {
+            s.drive.fetch = true
+            s.keep_drive_focus()
+        } else if s.drive.running is .None {
             s.drive.running = .Some((0, 0))
             s.drive_jobs.push(.Sync { folder: s.folder.clone() })
         },
@@ -182,6 +228,9 @@ pub fn App.press_drive(mut s: App) {
 
 /// The other button: disconnect, or sign out.
 pub fn App.press_drive_leave(mut s: App) {
+    if s.finishing { return }
+    // Whoever leaves Drive wants no label from it any more, also before the answer is here.
+    s.drive.fetch = false
     match s.drive.access {
         .SignedIn { who: _, drive: .On, kept: _ } => s.drive_jobs.push(.Disconnect),
         .SignedIn { who: _, drive: _, kept: _ } => s.drive_jobs.push(.SignOut),
@@ -191,10 +240,14 @@ pub fn App.press_drive_leave(mut s: App) {
 
 // The words of the two buttons. An empty one is not there.
 priv fn drive_buttons(s: App) -> (str, str) {
+    let connect: Text = if s.setup { .DriveFetch } else { .DriveConnect }
     match s.drive.access {
-        .SignedIn { who: _, drive: .On, kept: _ } => (s.say(.DriveSyncNow).clone(), s.say(.DriveDisconnect).clone()),
-        .SignedIn { who: _, drive: _, kept: _ } => (s.say(.DriveConnect).clone(), s.say(.SignOut).clone()),
-        .SignedOut { locked: _ } => (s.say(.DriveConnect).clone(), ""),
+        .SignedIn { who: _, drive: .On, kept: _ } => {
+            let main: str = if !s.setup { s.say(.DriveSyncNow).clone() } else if s.drive.fetch { "" } else { s.say(.DriveFetch).clone() }
+            (main, s.say(.DriveDisconnect).clone())
+        }
+        .SignedIn { who: _, drive: _, kept: _ } => (s.say(connect).clone(), s.say(.SignOut).clone()),
+        .SignedOut { locked: _ } => (s.say(connect).clone(), ""),
         .Unread | .NotSetUp => ("", ""),
     }
 }
@@ -295,7 +348,7 @@ pub fn App.drive_words(s: App) -> controls.SignInWords {
         finishing: s.say(.DriveFinishing).clone(),
         finishing_hint: s.say(.DriveFinishingHint).clone(),
         worked: s.say(.DriveWorked).clone(),
-        worked_hint: s.say(.DriveWorkedHint).clone(),
+        worked_hint: s.say(if s.setup { .DriveWorkedSetup } else { .DriveWorkedHint }).clone(),
         failed: s.say(.DriveSignInFailedHead).clone(),
         cancel: s.say(.Cancel).clone(),
         retry: s.say(.TryAgain).clone(),
@@ -353,6 +406,37 @@ pub fn drive_row(mut v: ui.View<Msg>, s: App, wide: f32) {
         }
     }
     drive_bar(mut v, s, wide)
+}
+
+/// The offer of the first start to fetch a label from Drive, `width` points wide, in the card of the
+/// folder. Nothing is shown where Google sign-in is not set up.
+pub fn drive_offer(mut v: ui.View<Msg>, s: App, width: f32) {
+    let (main, other) = drive_buttons(s)
+    if !s.has(.Drive) || (main.is_empty() && other.is_empty()) { return }
+    let l = s.look
+    let line: str = match s.drive.access {
+        .SignedIn { who, drive: .On, kept: _ } if s.drive.fetch => s.language.fill(.DriveFetchAfter, "account", who),
+        .SignedOut { locked: true } => s.say(.KeyringLocked).clone(),
+        _ => s.say(.DriveFetchOffer).clone(),
+    }
+    v.rect("drive gap", ui.Box { h: .Fixed(l.d.space.s.to_f32()) })
+    let _ = write_lines(mut v, "drive line", line, l.font(.Small, line), l.p.quiet, width, 4)
+    v.rect("drive room", ui.Box { h: .Fixed(4.0) })
+    let gap = l.d.space.s.to_f32()
+    let first = if main.is_empty() { 0.0 } else { button_wide(mut v, s, main) }
+    let second = if other.is_empty() { 0.0 } else { button_wide(mut v, s, other) }
+    // Side by side where both fit.
+    if first + gap + second > width {
+        v.col("drive offer", ui.Box { gap }) { mut v =>
+            if !main.is_empty() { button_sized(mut v, s, .Drive, "drive main", main, false, width) }
+            if !other.is_empty() { button_sized(mut v, s, .DriveLeave, "drive leave", other, false, width) }
+        }
+        return
+    }
+    v.row("drive offer", ui.Box { gap }) { mut v =>
+        if !main.is_empty() { button(mut v, s, .Drive, "drive main", main, false) }
+        if !other.is_empty() { button(mut v, s, .DriveLeave, "drive leave", other, false) }
+    }
 }
 
 /// Draws the dialog of the sign-in, which is the one of BloodTheme.

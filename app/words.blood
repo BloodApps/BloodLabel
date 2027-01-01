@@ -571,6 +571,13 @@ pub enum Text {
     DriveLeftOneUntimed,
     DriveLeftUntimed,
     DriveKeyringStuck,
+    DriveFetchOffer,
+    DriveFetch,
+    DriveFetchAfter,
+    DriveWorkedSetup,
+    DriveFetching,
+    DriveFetchedNothing,
+    DriveFetchFailed,
     BrowserNotOpened,
     // Releases.
     Releases,
@@ -1493,6 +1500,13 @@ pub fn Text.both(t: Text) -> (str, str) {
             "Your keyring did not take the change. The connection to Google may be back at the next start.",
             "Dein Schlüsselbund hat die Änderung nicht übernommen. Beim nächsten Start kann die Verbindung zu Google wieder da sein.",
         ),
+        .DriveFetchOffer => ("Already have a label in Google Drive? It can be fetched into this folder.", "Hast du schon ein Label in Google Drive? Es kann in diesen Ordner geholt werden."),
+        .DriveFetch => ("Fetch from Google Drive", "Aus Google Drive holen"),
+        .DriveFetchAfter => ("Connected as {account}. When you are done here, this folder is synced with your label in Google Drive.", "Verbunden als {account}. Wenn du hier fertig bist, wird dieser Ordner mit deinem Label in Google Drive synchronisiert."),
+        .DriveWorkedSetup => ("Your label is fetched when you are done here. You can carry on.", "Dein Label wird geholt, sobald du hier fertig bist. Du kannst weitermachen."),
+        .DriveFetching => ("Your label is coming from Google Drive. Settings shows how far it is.", "Dein Label wird aus Google Drive geholt. In den Einstellungen siehst du, wie weit es ist."),
+        .DriveFetchedNothing => ("Nothing came from Google Drive. If you expected your label, check that you signed in with the right account.", "Aus Google Drive kam nichts. Falls du dein Label erwartet hast, prüfe, ob du mit dem richtigen Konto angemeldet bist."),
+        .DriveFetchFailed => ("{why} \"Sync now\" in Settings tries again.", "{why} «Synchronisieren» in den Einstellungen versucht es nochmals."),
         .BrowserNotOpened => ("No browser opened.", "Kein Browser hat sich geöffnet."),
     }
 }

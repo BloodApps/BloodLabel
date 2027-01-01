@@ -537,6 +537,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
     }
     if s.setup {
         if s.has(.LabelFolder) { out.push(Halt { zone: .Page, spot: .ChangeFolder }) }
+        for spot in s.drive_stops() { out.push(Halt { zone: .Page, spot }) }
         if !(s.suno is .SignedIn { kept: _ }) { out.push(Halt { zone: .Page, spot: .Suno }) }
         if s.address() is .Some(_) { out.push(Halt { zone: .Page, spot: .CopyAddress }) }
         for spot in s.writer_stops() { out.push(Halt { zone: .Page, spot }) }
