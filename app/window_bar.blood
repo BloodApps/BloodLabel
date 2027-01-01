@@ -84,8 +84,7 @@ pub fn App.window_action(mut s: App, action: controls.WindowAction) {
         .Close => if s.may_close() { s.gone = true },
         .Minimize | .Maximize | .Drag => s.frame_orders.push(action),
         .ToggleLeft => s.toggle_side(),
-        // There is no side area on the right.
-        // The app has neither a right bar nor a menu there.
+        // There is no side area on the right, and the bar shows no button for a window menu.
         .ToggleRight | .Menu => (),
     }
 }
