@@ -155,14 +155,19 @@ priv fn send(label: str, song: str, lib: library.Library, entry: library.Entry<l
     }
 }
 
+priv fn has_version(lib: library.Library, song: library.Entry<library.Song>, id: str) -> bool needs { std.sys.Fs } {
+    let .Ok(found) = try lib.versions(song) else { return false }
+    for one in found.entries { if one.value.key() == id { return true } }
+    false
+}
+
 // Writes a version for each of `ids` and notes that Suno still makes them.
 priv fn note_ids(label: str, song: str, ids: Vec<str>) -> bool needs { std.sys.Fs, std.sys.Clock } {
     let .Some((lib, entry)) = find_song(label, song) else { return false }
     for id in ids {
-        try { let _ = lib.add_suno_version(entry, id)? } catch {
-            library.Error.Exists { path: _ } => (),
-            _ => return false,
-        }
+        // One that is there already counts as added.
+        let added: Option<library.Entry<library.Version>> = try lib.add_suno_version(entry, id)
+        if added is .None && !has_version(lib, entry, id) { return false }
     }
     // Read anew: the versions may have touched the folder.
     let .Some((lib, entry)) = find_song(label, song) else { return false }
@@ -249,7 +254,8 @@ pub fn wait_once(label: str, song: str) -> (u64, Option<OrderProblem>) needs { s
     }
     let left = still.len()
     entry.value.set_suno_waiting(still)
-    entry.value.state = lib.state_of(entry) catch { _ => .InProgress }
+    // A state that cannot be worked out is taken as still being made.
+    entry.value.state = (try lib.state_of(entry)).ok() ?? .InProgress
     let saved: Option<()> = try lib.save(mut entry)
     if saved is .None { return (waiting.len(), .Some(.Disk)) }
     (left, .None)
