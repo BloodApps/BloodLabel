@@ -1,6 +1,8 @@
 # The sync with Google Drive
 
-**State:** the rules are decided and the package `sync` makes the decision for each file (`sync.decide`, `sync.is_synced`). Reading the folder and talking to Drive follow in #140. Nothing in `app/` uses it yet (#142).
+**State:** the package `sync` does all of this (#138), tried with the fake Google and not yet with a real account. Nothing in `app/` uses it yet (#142).
+
+`sync.run(library, told, halt)` makes one run and returns what it did: how many files went up, came down, went into a bin or trash, and which files it left as they are and why. A program provides what `drive.Drive` needs. It waits for the network, so it runs in a background task. `told` gets one message for each file that is moved, and `halt` ends the run between two files.
 
 The library (see [library.md](library.md)) stays what the app works with. Drive holds a copy in the folder `BloodLabel` (see [drive.md](drive.md)), with the same folders and names. A sync compares the two and brings both to the same state. It never deletes anything for good: what it takes out of the library goes into the library's trash, what it takes out of Drive goes into Drive's bin.
 
@@ -44,6 +46,8 @@ It lies with the files that it describes. A new or emptied folder has none, so n
 | changed | deleted | the change goes up: it wins over the deletion |
 | deleted | deleted | forgotten |
 
+**What a folder is stays.** `artist.json`, `song.json` and `release.json` say that their folder is an artist, a song or a release. If one was deleted on one side, but another file in its folder stays or arrives, for example lyrics that were changed on the other device, the `.json` file comes back with it.
+
 "Newer" goes by the time of the file, which an upload and a download keep. Devices with a wrong clock can therefore choose the other one. Both stay: the loser is in the trash. At the same time the library's file counts.
 
 **Deleted in Drive** is only what is in Drive's bin or gone. A file that is merely missing from the list, because somebody moved it into a folder that BloodLabel may not see, stays in the library and is reported.
@@ -54,7 +58,7 @@ It lies with the files that it describes. A new or emptied folder has none, so n
 
 ## The trash of the sync
 
-What the sync replaces or removes is kept in `<library>/.trash/sync/<number>/` with its path. The app's trash page does not show it; a file manager does. A folder of a song or an artist that has no file left is moved there as a whole.
+What the sync replaces or removes is kept in `<library>/.trash/sync/<number>/` with its path. The app's trash page does not show it; a file manager does. When the `.json` file of a song, an artist or a release has left and no other file is in the folder, the folder is moved there as a whole, with its own trash and its open orders.
 
 ## When something fails
 
@@ -68,5 +72,6 @@ What the sync replaces or removes is kept in `<library>/.trash/sync/<number>/` w
 
 ## Not yet
 
+- A renamed artist or song whose file was changed on another device before that device synced comes back under its old name, beside the new one.
 - Sound files are fetched with everything else. Fetching them only when they are first needed, for phones, comes with #146.
 - A renamed artist goes up again, as `drive` cannot rename yet.

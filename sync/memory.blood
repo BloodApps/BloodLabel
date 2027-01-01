@@ -1,0 +1,49 @@
+namespace sync
+
+// What the last runs have synced, see "What is remembered" in docs/sync.md. It lies in the library
+// folder, so a new or emptied folder remembers nothing and nothing there looks deleted.
+
+priv const MEMORY_FILE: str = ".bloodlabel-sync.json"
+priv const FORMAT: u64 = 1
+
+/// One file as both sides last had it.
+@derive(std.Json)
+priv struct Known {
+    path: str
+    sha256: str
+    /// Its id in Drive.
+    id: str
+    /// Of the file in the library, so that it is not read again while both stay the same.
+    size: u64
+    mtime_ns: i64
+}
+
+@derive(std.Json)
+priv struct Written { v: u64, folder: str, files: Vec<Known> }
+
+/// The id of the app folder in Drive and the files, by path.
+priv struct Memory { folder: str, files: Map<str, Known> }
+
+/// A memory that is missing, damaged, of another format or of another app folder counts for
+/// nothing.
+priv fn recall(root: str, folder: str) -> Memory needs { std.sys.Fs } fails { std.sys.IoError } {
+    let memory = Memory { folder: folder.clone(), files: Map.new() }
+    let path = "$root/$MEMORY_FILE"
+    if !std.sys.Fs.exists(path)? { return memory }
+    let bytes = std.sys.Fs.read(path)?
+    let read: Option<Written> = try std.json.decode<Written>((try std.text.from_utf8(bytes)).ok() ?? "")
+    let .Some(written) = read else { return memory }
+    if written.v != FORMAT || written.folder != folder { return memory }
+    for known in written.files { memory.files.insert(known.path.clone(), known.clone()) }
+    memory
+}
+
+/// Writes the memory in one step.
+priv fn keep(root: str, memory: Memory) needs { std.sys.Fs } fails { std.sys.IoError } {
+    let files: Vec<Known> = []
+    for path in memory.files.keys_view() {
+        if memory.files.lookup(path) is .Some(known) { files.push(known) }
+    }
+    let text = std.json.encode(Written { v: FORMAT, folder: memory.folder.clone(), files })
+    std.sys.Fs.write_atomic("$root/$MEMORY_FILE", std.bytes.of_str(text))?
+}
