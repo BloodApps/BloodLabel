@@ -114,6 +114,7 @@ The last four are details. A key that says nothing is not written. A file that h
 | `chosen_version` | id of the version to keep, from any source, or `null` | `null` |
 | `sound_format` | `"wav"` or `"mp3"`: which file is used while Suno's download is there in both, or `null` for WAV first | `null` |
 | `credits` | list of `{"name": "...", "role": "..."}` | `[]` |
+| `featured` | further artists of the song, for "feat.", as a list like `credits`. Each is kept by name, whether or not there is an artist of that name in the library | `[]`, and the key is not added while empty |
 | `ai_use` | who made `lyrics`, `music` and `voice`: `"human"`, `"ai"`, `"both"` or `null` for unknown | all `null` |
 
 ```json

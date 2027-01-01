@@ -138,6 +138,9 @@ pub struct Song {
     /// A file that is not there counts for nothing. `Library.choose` sets it.
     pub sound_format: Option<SoundFormat> = .None,
     pub credits: Vec<Person> = [],
+    /// Further artists of the song besides the one whose folder it is in, for "feat.". They are
+    /// kept by name, so a song stays whole when one of them is renamed or deleted.
+    pub featured: Vec<Person> = [],
     pub ai_use: AiUse = AiUse { lyrics: .None, music: .None, voice: .None },
 }
 
