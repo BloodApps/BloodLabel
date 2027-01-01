@@ -19,6 +19,8 @@ pub struct ListedSong {
     pub id: str = "",
     /// The further artists of the song, by name.
     pub featured: Vec<library.Person> = [],
+    /// Who made its lyrics, music and voice, see details.blood.
+    pub ai: library.AiUse = library.AiUse { lyrics: .None, music: .None, voice: .None },
     /// Its cover, small. Without one the mark is 0.
     pub cover: Thumb = Thumb {},
     /// How many reference tracks it has.
@@ -43,6 +45,8 @@ pub struct ListedVersion {
     pub about: library.About = library.About { source: .None, page: .None, sound: .None, seconds: .None },
     /// When it was made, such as "2026-01-31T18:00:00Z", or empty.
     pub made_at: str = "",
+    /// How the user rated it, from 1 to 5, or 0.
+    pub rating: u8 = 0,
     /// What the user wrote to moments of it, see `library.Comment`.
     pub comments: Vec<library.Comment> = [],
 }

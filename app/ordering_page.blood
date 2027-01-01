@@ -38,7 +38,12 @@ pub fn ordered_page(mut v: ui.View<Msg>, s: App, wide: f32) {
     if listed is .Some(one) {
         for i in 0..one.failed.len() { ordered_line(mut v, s, "failed$i", s.language.fill(.VersionFailed, "words", one.failed[i]), wide) }
     }
-    v.row("back", ui.Box { w: .Fixed(wide) }) { mut v => button(mut v, s, .OrderedBack, "band", s.say(.BackToBand), false) }
+    // Once a version is kept, what is said about the song is the next step.
+    let kept = state == .Done && listed is .Some(one) && !one.kept.is_empty()
+    v.row("back", ui.Box { w: .Fixed(wide), gap: u }) { mut v =>
+        button(mut v, s, .OrderedBack, "band", s.say(.BackToBand), false)
+        if kept { button(mut v, s, .MadeDetails, "details", s.say(.Details), true) }
+    }
 }
 
 // The new versions are there. One button loads them, to play and compare them in the app.
@@ -98,6 +103,9 @@ priv fn version_card(mut v: ui.View<Msg>, s: App, song: str, ix: u64, wide: f32)
             let words = s.say(if s.plays_made(song, ix) { .Pause } else { .Play })
             named_button(mut v, s, .MadePlay { ix }, "play", words, "$words: $name", inner)
         }
+        let rate = "$name ${s.say(.RateVersion)}"
+        controls.star_rating(mut v, "stars", version.rating, rate, controls.StarWords { of_five: s.say(.OfFiveStars) }, l.controls_for(name, s.less_motion)) { stars => .MadeRate { ix, stars } }
+        for i in 0..5u64 { mark(mut v, controls.star_id(v.scope_id(), "stars", i.to_u8() + 1), .MadeStar { ix, n: i.to_u8() + 1 }, "") }
         let keep = s.say(if one.kept == version.id { .KeptVersion } else { .KeepVersion })
         named_button(mut v, s, .MadeKeep { ix }, "keep", keep, "$keep: $name", inner)
         if version.about.page is .Some(_) {

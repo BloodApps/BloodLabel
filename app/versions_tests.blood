@@ -181,6 +181,45 @@ test "each new version has a card that keeps it, opens it and plays it once it i
     assert s.orders == [.Play { path: "$SONG/versions/song-2.wav", title: "Paper Boats", band: s.bands[0].name.clone() }]
 }
 
+test "the stars of a card rate its version, and the same star again takes them away" {
+    let s = made_label()
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.click(mut s, .MadeStar { ix: 1, n: 4 })
+    assert s.jobs == [.RateVersion { folder: "/l", song: SONG.clone(), version: "song-2", stars: 4 }]
+    s.bands[0].songs[0].versions[1].rating = 4
+    s.jobs = []
+    d.turn(mut s)
+    d.click(mut s, .MadeStar { ix: 1, n: 4 })
+    assert s.jobs == [.RateVersion { folder: "/l", song: SONG.clone(), version: "song-2", stars: 0 }]
+}
+
+test "the details of a song with a kept version change its title and say who made it" {
+    let s = made_label()
+    s.bands[0].songs[0].kept = "song-2"
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.click(mut s, .MadeDetails)
+    assert s.dialog == .Some(.Details)
+    // The keyboard is in the title.
+    d.ctrl(mut s, .Char { ch: 'a' })
+    d.key(mut s, .Char { ch: 'X' })
+    d.click(mut s, .DetailsMaker { part: 1, ix: 1 })
+    d.click(mut s, .DetailsSave)
+    let nobody = library.AiUse { lyrics: .None, music: .None, voice: .None }
+    let after = library.AiUse { lyrics: .None, music: .Some(.Ai), voice: .None }
+    assert s.dialog is .None
+    assert s.jobs == [.Detail { folder: "/l", song: SONG.clone(), before: SongDetails { title: "Paper Boats", ai: nobody }, after: SongDetails { title: "X", ai: after } }]
+    assert s.bands[0].songs[0].title == "X"
+    // Opened again and cancelled, nothing is written.
+    s.jobs = []
+    d.turn(mut s)
+    d.click(mut s, .MadeDetails)
+    d.click(mut s, .DetailsMaker { part: 1, ix: 1 })
+    d.key(mut s, .Escape)
+    assert s.dialog is .None && s.jobs.is_empty() && s.bands[0].songs[0].ai == after
+}
+
 test "keeping is asked for the version of the row, and the kept one lets go" {
     let s = versions_label(.English)
     let d = versions_page(mut s)
@@ -320,6 +359,18 @@ test "versions are added, kept, deleted and brought back in the label" {
         let kept = perform(.KeepVersion { folder: root.clone(), song: song.clone(), version: id.clone(), keep: true })
         let .SongChanged { song: after } = move kept else { assert false; return }
         assert after.kept == id && after.about.sound is .Some(sound) && sound.path.contains(id)
+
+        // The details are written, but not over a file that says something else by now.
+        let nobody = library.AiUse { lyrics: .None, music: .None, voice: .None }
+        let before = SongDetails { title: "Paper Boats", ai: nobody }
+        let after_details = SongDetails { title: "Paper Ships", ai: library.AiUse { lyrics: .Some(.Both), music: .None, voice: .None } }
+        let written = perform(.Detail { folder: root.clone(), song: song.clone(), before: before.clone(), after: after_details.clone() })
+        let .SongChanged { song: detailed } = move written else { assert false; return }
+        assert detailed.title == "Paper Ships" && detailed.ai == after_details.ai && detailed.kept == id
+        assert perform(.Detail { folder: root.clone(), song: song.clone(), before: before.clone(), after: after_details.clone() }) is .SongNotChanged
+        // The checks below know the song by its first title.
+        let back_to = perform(.Detail { folder: root.clone(), song: song.clone(), before: after_details, after: before })
+        assert back_to is .SongChanged { song: _ }
 
         // A comment goes to its version, is changed and taken out again.
         let first = library.Comment { at_ms: 1_500, text: "the start" }
