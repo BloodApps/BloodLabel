@@ -217,6 +217,10 @@ pub shareable service Drive {
     /// along everything in it, also what `list` cannot show, such as files that the user has put
     /// there without the app. The app folder itself is refused with `NotAllowed`.
     fn bin(id: str) fails { Error }
+    /// Whether the file or folder `id` is in the bin, also with a folder around it, or deleted.
+    /// For something that `list` no longer shows: false means that it still exists, for example in
+    /// a folder that BloodLabel may not see.
+    fn gone(id: str) -> bool fails { Error }
     /// Sends the file at `path`, which must not be a link. `told` gets the number of bytes that
     /// Google has so far, best through a channel made with `unbounded`. After a failure the same call
     /// goes on where it stopped, as long as this app runs and the file is the same. Do not change
@@ -272,6 +276,7 @@ pub layer Drive.Live(site: Site): Drive needs { web.Transport, web.Browser, secr
     }
     fn list() -> Vec<Entry> fails { Error } { list_all(site, held, view, calls, begin(calls, .Work))? }
     fn bin(id: str) fails { Error } { bin_entry(site, held, view, calls, begin(calls, .Work), id)? }
+    fn gone(id: str) -> bool fails { Error } { is_gone(site, held, view, calls, begin(calls, .Work), id)? }
     fn upload(path: str, to: Place, told: std.sync.Channel<u64>) -> Entry fails { Error } { upload_file(site, held, view, calls, begin(calls, .Work), sessions, path, to, told)? }
     fn download(file: Entry, path: str, told: std.sync.Channel<u64>) fails { Error } { download_file(site, held, view, calls, begin(calls, .Work), file, path, told)? }
 
