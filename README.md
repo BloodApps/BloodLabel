@@ -47,7 +47,7 @@ build/bin/app
 
 The first start asks where your label lives. It suggests `BloodLabel` in your music folder. `build/bin/app --folder FOLDER` opens another one. Your choices are kept in `bloodlabel/settings.json` in your config folder (`~/.config`), and no key or token is in that file.
 
-To sign in to Suno, the app also needs `libcurl4t64 libsecret-1-0 xdg-utils` (Arch: `curl libsecret xdg-utils`). OGG and Opus files are played with `libvorbisfile3` and `libopusfile0` (Arch: `libvorbis opusfile`). The dialogs for choosing a folder or sound files come from the desktop portal (`xdg-desktop-portal`). Without it, you type the path.
+To sign in to Suno, the app also needs `libsecret-1-0 xdg-utils` (Arch: `libsecret xdg-utils`). OGG and Opus files are played with `libvorbisfile3` and `libopusfile0` (Arch: `libvorbis opusfile`). The dialogs for choosing a folder or sound files come from the desktop portal (`xdg-desktop-portal`). Without it, you type the path.
 
 ## Android test build
 
@@ -65,8 +65,8 @@ It type-checks, lints, tests, builds the program and opens the window. For the f
 
 | Distribution | Command |
 |---|---|
-| Ubuntu 24.04 | `sudo apt install xvfb xauth weston pulseaudio pulseaudio-utils gnome-keyring dbus libsecret-1-0 libcurl4t64 libvorbisfile3 libopusfile0 openssl libarchive-tools zstd fonts-inter fonts-noto-core fonts-wqy-microhei fonts-noto-color-emoji` |
-| Arch, CachyOS | `sudo pacman -S --needed xorg-server-xvfb xorg-xauth weston pulseaudio gnome-keyring dbus libsecret curl openssl noto-fonts noto-fonts-cjk noto-fonts-emoji` |
+| Ubuntu 24.04 | `sudo apt install xvfb xauth weston pulseaudio pulseaudio-utils gnome-keyring dbus libsecret-1-0 libvorbisfile3 libopusfile0 openssl libarchive-tools zstd fonts-inter fonts-noto-core fonts-wqy-microhei fonts-noto-color-emoji` |
+| Arch, CachyOS | `sudo pacman -S --needed xorg-server-xvfb xorg-xauth weston pulseaudio gnome-keyring dbus libsecret openssl noto-fonts noto-fonts-cjk noto-fonts-emoji` |
 
 Without `xvfb` and `weston`, the window shows up on your desktop for a moment. Without `pulseaudio`, some or all sound device tests are skipped, and `check.sh` says so. The same goes for `gnome-keyring` and the keyring tests, which never touch your own keyring.
 
@@ -95,8 +95,8 @@ Keys, tokens, account data, e-mail addresses, paths from your home folder and re
 | `sound/` | Plays and records sound through PulseAudio or PipeWire |
 | `player/` | Plays songs from files and streams, and measures them for pictures |
 | `secrets/` | Keeps tokens and keys in the system keyring through libsecret |
-| `web/` | HTTPS through libcurl, opening the browser, and the callback of a sign-in |
-| `web/tls/` | [HTTPS with Blood's own TLS](docs/https.md), for Android |
+| `web/` | Requests to servers, opening the browser, and the callback of a sign-in |
+| `web/tls/` | [HTTPS with Blood's own TLS](docs/https.md) |
 | `drive/` | Signs in with the user's own Google account and connects Google Drive, see [docs/drive.md](docs/drive.md). The app does not use it yet. `drive/fake/` is a fake Google for tests, `drive/try/` a command to try it |
 | `suno/` | Talks to Suno with the user's own account, see [docs/suno.md](docs/suno.md). `suno/fake/` is a fake Suno for tests, `suno/try/` a command to try it |
 | `writer/` | Suggests artists, lyrics and style prompts, see [docs/writer.md](docs/writer.md) |

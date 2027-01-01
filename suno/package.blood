@@ -14,4 +14,7 @@ Package {
         Dep { name: "secrets", allow_ffi: true }
         Dep { name: "web", caps: [.Clock, .Net, .Process, .Random] }
     ]
+    // The tests provide `web.tls`, whose TLS is C, and Blood lets a test do that only in a package
+    // that declares C. The package itself has none.
+    ffi: Ffi { symbols: [] }
 }

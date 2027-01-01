@@ -24,7 +24,7 @@ license = MIT
 INFO
   # The libraries the program is linked with, and those it loads while it runs.
   for d in glibc gcc-libs wayland libxkbcommon libxcb xcb-imdkit harfbuzz fontconfig freetype2 fribidi \
-    vulkan-icd-loader vulkan-driver libpulse curl libsecret xdg-utils dbus libvorbis opusfile; do
+    vulkan-icd-loader vulkan-driver libpulse libsecret xdg-utils dbus libvorbis opusfile; do
     printf 'depend = %s\n' "$d"
   done
   printf 'optdepend = xdg-desktop-portal: the dialogs for choosing folders and files\n'

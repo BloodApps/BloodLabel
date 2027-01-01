@@ -1,13 +1,13 @@
 # Google sign-in and Google Drive
 
-**State:** signing in, connecting and disconnecting, folders, the list, the bin, upload and download exist in the package `drive` (#133). The app offers all of it in Settings (#142), but nobody has tried the app with a real account yet. "Tried" means tried in a scratch copy with Blood 0.0.26 and the system's libcurl. Google's pages were read on 2026-12-31.
+**State:** signing in, connecting and disconnecting, folders, the list, the bin, upload and download exist in the package `drive` (#133). The app offers all of it in Settings (#142), but nobody has tried the app with a real account yet. "Tried" means tried in a scratch copy with Blood 0.0.26; requests then still went through the system's libcurl, today they go through Blood's TLS ([https.md](https.md)). Google's pages were read on 2026-12-31.
 
 The user signs in with Google in the system browser and can then connect Google Drive. The app may then see only files it made itself (`drive.file`), in a visible folder `BloodLabel`. The sync (#138) and the screens (#142) use the package `drive` and nothing below it. Phones are a task of their own: Google does not accept a 127.0.0.1 callback for Android clients.
 
 ## Packages
 
 ```
-app ──> drive ──> web ──> libcurl          drive_fake   a fake Google on 127.0.0.1, for tests
+app ──> drive ──> web <── web.tls          drive_fake   a fake Google on 127.0.0.1, for tests
  │        └─────> secrets ──> keyring      drive_try    a command: tour against the fake, or the real Google
  ├────> suno ───> web, secrets
  └────> writer ─> web, secrets
@@ -15,7 +15,7 @@ app ──> drive ──> web ──> libcurl          drive_fake   a fake Googl
 
 | Package | What it is for | `caps` |
 |---|---|---|
-| `web` (exists) | Moved out of `suno`: HTTPS through libcurl, opening the browser, the callback address and its page | `[.Clock, .Net, .Process, .Random]`, tests also `[.Env, .Fs, .Scheduler]` |
+| `web` (exists) | Moved out of `suno`: Requests over HTTPS, opening the browser, the callback address and its page | `[.Clock, .Net, .Process, .Random]`, tests also `[.Env, .Fs, .Scheduler]` |
 | `drive` (exists) | Sign-in at Google, tokens, folders, the list of files, upload and download | `[.Clock, .Fs, .Net, .Process, .Random]`: `.Fs` for the client file and the files that go up and down, the rest passed on from `web`; tests also `[.Env, .Scheduler]` |
 | `drive_fake` (exists, `drive/fake`) | The fake Google | `[.Clock, .Net, .Process, .Random, .Scheduler]` |
 | `drive_try` (exists, `drive/try`) | Tries it by hand | as `drive_fake`, and `[.Env, .Fs, .Stdio]` |
@@ -25,7 +25,7 @@ app ──> drive ──> web ──> libcurl          drive_fake   a fake Googl
 
 ## The move into `web`
 
-**Done.** `http.c`, `Transport`, `Request`, `Head`, `TransportError`, `Curl`, `Browser`, the callback and its page moved out of `suno` with their tests. The parts of `suno/oauth.blood` and `suno/site.blood` that Google needs, too, are public in `web`:
+**Done.** `Transport`, `Request`, `Head`, `TransportError`, `Browser`, the callback and its page moved out of `suno` with their tests. The parts of `suno/oauth.blood` and `suno/site.blood` that Google needs, too, are public in `web`:
 
 | Function | What it does | Fails with |
 |---|---|---|
@@ -38,26 +38,13 @@ app ──> drive ──> web ──> libcurl          drive_fake   a fake Googl
 
 `stop_all` ends the requests of every package, for example when `suno.Suno.stop` calls it. Requests with `own_stop` are left alone. `drive` sets it for all of its requests and ends them itself, so that `suno` cannot make it lose a code or a renewal. An app that closes must therefore call `drive.Drive.stop`, too (#142). `suno` and `drive` translate these errors into their own. `whole_answer` is the second half of `exchange`: `drive` uses it because it needs the number of its request, to end only its own. The caller of `wait_for_code` opens the listener. Reading events, sessions and Suno's metadata stayed in `suno`. `Request.post` became `Request.method`, with `.Get` and `.Post`.
 
-**`app/` did not change.** Blood has no alias for a service, but a `bundle` may contain a service or a bundle of another package. These lines in `suno/requests.blood` keep the names that `app/` uses:
-
-```blood
-pub bundle Curl = { web.Curl }
-pub bundle Browser = { web.Browser }
-pub bundle Browser.System = { web.Browser.System }
-pub fn Browser.open(url: str) -> bool needs { web.Browser } { web.Browser.open(url) }
-```
-
-`app` needs no `Dep` on `web` because it has an `ffi` section of its own; `suno_try`, which has none, needs one. A bundle cannot be implemented by a `layer`, so `suno_fake.Visitor` and the tests of `suno` implement `web.Browser`. #142 can remove the four lines when it changes `app/` anyway: then `suno.Curl` and `suno.Browser` become `web.…` in `app/main.blood` (`main`, `run`), `app/suno_link.blood` (4 functions) and the tests of `app/` that name them, and `app/package.blood` gets `Dep { name: "web", allow_ffi: true, … }`.
-
-**With #130:** Git carries its change of `suno/http.c` over to `web/http.c` by itself (tried). Its `android/build.sh` lists the packages whose `pthread` it removes: `{app,secrets,sound,suno}` must become `{app,secrets,sound,web}`. Whoever merges second does that. `"build/deps/controls"` must stay the last member in `workspace.blood`, because the script looks for it.
-
-**PUT and PATCH** are chosen in `http.c` by a flag and never by text from the caller, through the option `CUSTOMREQUEST` (10036). There is no DELETE, so this app cannot delete anything for good. Upload and download need nothing else there: the answer's headers (`Location`, `Range`) already arrive in `Head`, and a large file goes in pieces that fit in memory.
+**PUT and PATCH** are values of `web.Method` and never text from the caller. There is no DELETE, so this app cannot delete anything for good. Upload and download need nothing else: the answer's headers (`Location`, `Range`) arrive in `Head`, and a large file goes in pieces that fit in memory.
 
 **The page in the browser** is shared as it is. Its headings fit both sign-ins. As it is shown before the tokens arrive, it does not promise success: "Du kannst dieses Fenster schliessen. BloodLabel zeigt dir, ob alles geklappt hat." and "You can close this window. BloodLabel shows you whether everything worked."
 
 ## Interface of `drive`
 
-A program provides `{ web.Curl, web.Browser.System, secrets.Host, drive.Drive.Live(drive.Site.google(client_files)) }`. Tests use `drive.Site.local(port, client_files)`. The types and errors are described in `drive/drive.blood`.
+A program provides `{ web.tls.Blood, web.Browser.System, secrets.Host, drive.Drive.Live(drive.Site.google(client_files)) }`, or `web.tls.Client` in place of `web.tls.Blood` if it provides `std.sys.Host`. Tests use `drive.Site.local(port, client_files)`. The types and errors are described in `drive/drive.blood`.
 
 | Function of `drive.Drive` | What it does |
 |---|---|
@@ -166,7 +153,7 @@ If the keyring is locked during `sign_out`, the entry stays there and `Parted.ke
 - **Upload:** only a regular file, no folder, link or pipe (`LocalFile`). Always [resumable](https://developers.google.com/workspace/drive/api/guides/manage-uploads). SHA-256 of the file, POST (new) or PATCH (replace) for a session address, then pieces of 8 MiB (a multiple of 256 KiB) read with `std.sys.Fs.read_at`. After every piece the `Range` of the 308 says where to go on, never our own count. After a broken connection `Content-Range: bytes */<size>` asks how far Google is. At the end Google's checksum must equal ours. If a session is gone, or Google refuses a piece for another reason than a full Drive, the upload begins again, at most five times. `Replace` checks `was` before the first and before the last piece; Drive has no locking, so a small gap stays, and Google keeps the older content as a revision for a while. The file keeps its local `modifiedTime`. Only the current piece is in memory. The pieces carry no token, because the address of the session is enough. If somebody signs in with another account meanwhile, the upload ends with `Stopped`.
 - **Going on after a failed call:** sessions stay in memory, so calling `upload` again with the same file and place continues, also after `stop`. The id of a new file stays until the upload is through with its checksum, or the file is in the bin, so that a failure after the last piece makes no second file. Wrong content goes into the bin only if this call sent the end of it, or if its checksum is that of the damaged content which an earlier call could not move there. Any other content counts as a newer version of another device: it stays, the id is forgotten, and the call fails with `Changed`. That is also so for content damaged on its way if the call that sent it could not look at it afterwards; then a damaged file stays in Drive. Drive has no locks: a version that another device writes between the last piece and the bin request can still go into the bin, from where it can be restored. `disconnect` forgets the addresses and `sign_out` the ids, too. After a restart of the app the upload starts anew, because a session address works without a token and must not lie on the disk. A 404 (Google keeps a session for a week) starts a new one.
 - **Download:** to a path the caller chooses. The content goes to `<path>.part`, in steps of 64 KiB. If a part is there, it goes on with `Range: bytes=N-`. At the end the part is read again from the disk: its size and the SHA-256 of all of it must match, and only then it is renamed to `path`, where it replaces the old file. After every failure `path` is as it was, without a file if there was none. The part stays for the next call, except after `Damaged`: then it is removed, and the next call begins anew. A part of something else is only noticed at the end, so use a place of its own for each content. A lock (`flock`) on the part makes a second download to the same `path` fail with `LocalFile`, also one of another copy of the app. A folder, link or pipe at `path` is refused with `LocalFile` before anything is fetched. If Google has no [SHA-256](https://developers.google.com/workspace/drive/api/reference/rest/v3/files), `md5Checksum` counts. The caller moves the finished file into the library under its lock.
-- **Trouble:** a broken connection, silence, 429, 5xx and [`rateLimitExceeded`, `userRateLimitExceeded`](https://developers.google.com/workspace/drive/api/guides/handle-errors) are tried again after 1, 2, 4, 8 and 16 seconds plus up to one random second, or after the time in `Retry-After`. If that is more than a minute, the call ends at once with `RateLimited`. Everything sent this way can be sent twice without harm. `check` and the sign-in do not wait: a renewal is repeated once after a broken connection. `storageQuotaExceeded` ends at once with `DriveFull`. In a transfer every progress resets the count, and a request ends after a minute in which no byte moves (libcurl notices it a few seconds later). `stop` closes only this package's requests, not those of `suno` and `writer`.
+- **Trouble:** a broken connection, silence, 429, 5xx and [`rateLimitExceeded`, `userRateLimitExceeded`](https://developers.google.com/workspace/drive/api/guides/handle-errors) are tried again after 1, 2, 4, 8 and 16 seconds plus up to one random second, or after the time in `Retry-After`. If that is more than a minute, the call ends at once with `RateLimited`. Everything sent this way can be sent twice without harm. `check` and the sign-in do not wait: a renewal is repeated once after a broken connection. `storageQuotaExceeded` ends at once with `DriveFull`. In a transfer every progress resets the count, and a request ends after a minute in which no byte moves. `stop` closes only this package's requests, not those of `suno` and `writer`.
 
 ## The fake Google
 
@@ -193,13 +180,13 @@ If the keyring is locked during `sign_out`, the entry stays there and `Parted.ke
 |---|---|
 | Another program or website calls the callback | `state` (32 random bytes, compared in constant time), exact `Host`, path and method, `iss`, one use, 5 minutes, listening on 127.0.0.1 only |
 | Another program catches the code | PKCE: the verifier never leaves the app |
-| Somebody reads or changes the traffic | libcurl checks certificate and host name; TLS 1.2 or newer; `check.sh` allows no option about certificates; redirects are not followed |
+| Somebody reads or changes the traffic | `web.tls` checks certificate and host name; TLS 1.3 only; `check.sh` allows other certificates than the system's only in the tests of `web/tls`; redirects are not followed |
 | A token goes to the wrong server | Fixed addresses. Tokens go only to `www.googleapis.com` and `openidconnect.googleapis.com`; code, secret and refresh token only to `oauth2.googleapis.com`. The address of an upload must begin with `https://www.googleapis.com/upload/` |
 | Secrets in logs, errors or files | `std.Redacted`, no `.Stdio` in `drive`, no text from Google in errors, `Account` prints nothing personal, `InBrowser` hides its address. Whoever has the address of an upload can write into it, so it is only in memory, in `Redacted`, and forgotten after `disconnect` and `sign_out` |
 | Client id or secret in the repository | The file lies outside it. `.gitignore` knows `client_secret*.json` and `google-client*.json`, the pre-push hook the form of the secret, and `check.sh` searches for the form of client ids |
 | Names or ids from Drive lead out of a folder | Ids may have only letters, digits, `-` and `_`. Names are data: the sync must check them before it uses one as a file name |
 | The wrong account is connected and mixes two libraries | `login_hint`, comparison of `sub`, `OtherAccount` |
-| A bug deletes the user's files | No DELETE in `http.c`; bin only; whole lists only; `SeveralAppFolders`; the app folder cannot go into the bin; the sync remembers the id of the app folder; `was` |
+| A bug deletes the user's files | No DELETE in `web.Method`; bin only; whole lists only; `SeveralAppFolders`; the app folder cannot go into the bin; the sync remembers the id of the app folder; `was` |
 
 **Not protected:** the address that opens the browser, with `state`, the client id and `login_hint`, is in the list of processes, which other users of the computer can read. Whoever reads it during a sign-in can end it, or make it finish with another account, but gets no tokens of the user. `connect` refuses another account when somebody is signed in; otherwise the app must show which account it is. A program of the same user can read an open keyring, the app's memory and the client file. Blood's SHA-256 is not audited: here it is used for PKCE and against damage, not against an attacker. Files in Drive are readable by Google. Someone with the client file can make an app that calls itself BloodLabel, but gets no access without the user's consent.
 
@@ -213,5 +200,5 @@ Each one passes `./check.sh` alone. Only the first touches `suno/` and `writer/`
 
 1. **Done. `refactor`: move HTTPS and the callback into `web`.** No change in behaviour. `suno/`, `writer/`, `workspace.blood`, `check.sh`, `docs/architecture.md`.
 2. **Done. `feat(drive)`: sign in, connect, disconnect, sign out.** Client file, state, tokens, the sign-in half of the fake, `drive_try`, the new line of the page, setup at Google in this document.
-3. **Done. `feat(drive)`: folders, list and bin.** PUT and PATCH in `http.c`, waiting after rate limits, the errors for files, the file half of the fake.
+3. **Done. `feat(drive)`: folders, list and bin.** PUT and PATCH, waiting after rate limits, the errors for files, the file half of the fake.
 4. **Done. `feat(drive)`: upload and download.** Resuming, checksums, full Drive, the 200 MB test, a tour in `drive_try`. After this it has to be tried with a real account.

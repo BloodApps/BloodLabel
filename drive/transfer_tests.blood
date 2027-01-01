@@ -174,7 +174,7 @@ test "silence ends a request, and the next one goes on" {
                 Drive.connect()?
                 let root = Drive.app_folder()?.id
                 let sum = new_song(1000, 21)?
-                // libcurl needs some seconds to notice it when bytes have moved before, so not in the piece itself.
+                // The connection breaks in the piece, and the silence comes with the question after it.
                 drive_fake.Fake.fault("piece", .DropBefore)
                 drive_fake.Fake.fault("asked", .Slow { ms: 3000 })
                 let start = std.sys.Clock.now()
@@ -602,6 +602,19 @@ test "nothing is replaced when nobody knows what is there" {
     }
 }
 
+/// The folder goes into the bin after the first piece of a file for it. A function of its own, because
+/// Blood 0.0.30 cannot compile this `all` inside the test's `provide` blocks.
+priv fn binned_meanwhile(folder: str, sent_before: u64) -> Option<Error> needs { Drive, drive_fake.Fake, std.sys.Clock, std.tasks.Tasks } {
+    let (error, _) = all {
+        upload_error(.New { parent: folder.clone(), name: "a" }),
+        {
+            while pieces().len() == sent_before { pause(5) }
+            drive_fake.Fake.change_file(folder, .Bin)
+        }
+    }
+    error
+}
+
 test "replacing keeps the id, and what another device wrote stays" {
     provide { Desk, secrets.Secrets.Test(.None), drive_fake.Visitor(.Agree) } {
         scope {
@@ -655,13 +668,7 @@ test "replacing keeps the id, and what another device wrote stays" {
                 let covers = Drive.folder(root, "Covers")?.id
                 drive_fake.Fake.fault("piece", .Slow { ms: 300 })
                 let sent_before = pieces().len()
-                let (binned, _) = all {
-                    upload_error(.New { parent: covers.clone(), name: "a" }),
-                    {
-                        while pieces().len() == sent_before { pause(5) }
-                        drive_fake.Fake.change_file(covers, .Bin)
-                    }
-                }
+                let binned = binned_meanwhile(covers, sent_before)
                 assert binned == .Some(.NotFound)
             }
         }
