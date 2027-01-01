@@ -22,7 +22,9 @@ pub enum DownloadJob {
     /// Get the sound of the song in the folder `song` of the label in `label`, as `format`.
     /// `yes`: the user agreed to spend one download credit on the version `version`, the one the
     /// question was about. Without a yes `version` is empty.
-    Get { label: str, song: str, format: suno.AudioFormat, yes: bool, version: str },
+    /// `target` is the id of the version whose row asked, empty for the row of the song, which
+    /// means the version that stands for it.
+    Get { label: str, song: str, format: suno.AudioFormat, yes: bool, version: str, target: str },
     Quit,
 }
 
@@ -77,10 +79,10 @@ pub fn download_work(jobs: std.sync.Channel<DownloadJob>, answers: std.sync.Chan
         let .Ok(job) = try jobs.recv() else { return }
         match move job {
             .Quit => return,
-            .Get { label, song, format, yes, version } => {
+            .Get { label, song, format, yes, version, target } => {
                 if closing.load(.SeqCst) { return }
                 busy.store(true, .SeqCst)
-                let answer = get_sound(label, song, format, yes, version, answers, closing)
+                let answer = get_sound(label, song, target, format, yes, version, answers, closing)
                 busy.store(false, .SeqCst)
                 let signed_out = answer is .DownloadFailed { song: _, problem: .SignedOut }
                 let _ = answers.try_send(move answer)
@@ -98,22 +100,37 @@ priv enum Got {
     Failed { problem: DownloadProblem },
 }
 
-// `asked` is the version that a yes was given for.
-priv fn get_sound(label: str, song: str, format: suno.AudioFormat, yes: bool, asked: str, answers: std.sync.Channel<Answer>, closing: std.sync.Atomic<bool>) -> Answer needs { suno.Suno, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+// How the version `id` of the song is, if the song has it.
+pub fn about_version(lib: library.Library, entry: library.Entry<library.Song>, id: str) -> Option<library.About> needs { std.sys.Fs } {
+    let .Ok(found) = try lib.versions(entry) else { return .None }
+    for one in found.entries { if one.value.key() == id { return .Some(lib.version_about(entry, one.value)) } }
+    .None
+}
+
+// `asked` is the version that a yes was given for, `target` the one whose row asked.
+priv fn get_sound(label: str, song: str, target: str, format: suno.AudioFormat, yes: bool, asked: str, answers: std.sync.Channel<Answer>, closing: std.sync.Atomic<bool>) -> Answer needs { suno.Suno, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let .Some((lib, entry)) = find_song(label, song) else { return .DownloadFailed { song: song.clone(), problem: .Disk } }
-    let about = lib.about(entry)
-    let version = lib.standing_version(entry)
+    let standing = lib.standing_version(entry)
+    let version = if target.is_empty() { standing.clone() } else { Option.Some(target.clone()) }
+    // Whether the download is for the version that the row of the song shows.
+    let stands = version == standing
+    let about = if stands { lib.about(entry) } else {
+        let .Some(found) = about_version(lib, entry, target) else { return .DownloadFailed { song: song.clone(), problem: .Gone } }
+        move found
+    }
     let mp3 = format is .Mp3
     let kind: library.SoundFormat = if mp3 { .Mp3 } else { .Wav }
     // The file is here already: from an earlier job, or somebody put it there. It is the one that
     // is used from now on.
     if about.formats.contains(kind) {
         if version is .Some(id) { settle_note(song, id, about) }
+        // Another version has no choice of its own: the song keeps the format it uses.
+        if !stands { return .Downloaded { song: song.clone(), about: lib.about(entry) } }
         return switch_sound(label, song, kind).or_failed(song)
     }
     if about.source != .Some(.Suno) {
         // A sound from somewhere else has one format only.
-        if about.sound is .Some(_) { return .Downloaded { song: song.clone(), about: move about } }
+        if about.sound is .Some(_) { return .Downloaded { song: song.clone(), about: lib.about(entry) } }
         return .DownloadFailed { song: song.clone(), problem: .Other }
     }
     let .Some(id) = version else { return .DownloadFailed { song: song.clone(), problem: .Gone } }
@@ -123,7 +140,8 @@ priv fn get_sound(label: str, song: str, format: suno.AudioFormat, yes: bool, as
         let kept = put_sound(Version { label: label.clone(), song: song.clone(), id: id.clone() }, unsaved)
         // Done, unless it is now here in the other format than the one asked for. Then the window
         // hears of it at once, and the download goes on.
-        if !(kept is .Downloaded { song: _, about: now } && !now.formats.is_empty() && !now.formats.contains(kind)) { return kept }
+        let here: Vec<library.SoundFormat> = if about_version(lib, entry, id) is .Some(now) { now.formats.clone() } else { [] }
+        if !(kept is .Downloaded { song: _, about: _ } && !here.is_empty() && !here.contains(kind)) { return kept }
         if kept is .Downloaded { song: _, about: now } { let _ = answers.try_send(.Arrived { song: song.clone(), about: now.clone() }) }
     }
     // A yes counts only for the version that the question was about.
@@ -292,9 +310,8 @@ priv fn keep_sound(label: str, song: str, id: str, link: suno.Link, answers: std
 
 // What became of a whole file.
 priv enum Put {
-    Saved { about: library.About },
-    /// Another version stands for the song now. It is not switched back.
-    Waits { about: library.About },
+    /// `about` is how the song is, `version` how the version is whose sound it is.
+    Saved { about: library.About, version: library.About },
     NoSound,
     NotSaved,
 }
@@ -307,13 +324,9 @@ priv fn put_sound(of: Version, file: str) -> Answer needs { std.sys.Fs } {
     let song = of.song.clone()
     let unsaved = "$song/$UNSAVED-${of.id}"
     match move save_sound(of, file) {
-        .Saved { about } => {
+        .Saved { about, version } => {
             std.sys.Fs.remove(file) ?? ()
-            forget(song, of.id, about)
-            .Downloaded { song: song.clone(), about }
-        }
-        .Waits { about } => {
-            keep(file, unsaved)
+            forget(song, of.id, version)
             .Downloaded { song: song.clone(), about }
         }
         .NoSound => {
@@ -337,15 +350,22 @@ priv fn save_sound(of: Version, file: str) -> Put needs { std.sys.Fs } {
     if sound.len() == 0 { return .NoSound }
     // Read again: the song can have changed while the file came.
     let .Some((lib, entry)) = find_song(of.label, of.song) else { return .NotSaved }
-    if lib.standing_version(entry) != .Some(of.id.clone()) { return .Waits { about: lib.about(entry) } }
-    try { lib.choose(mut entry, of.id, sound.view_of())? } catch {
+    // The version can be in the trash by now. Its file is kept aside then, for the next download
+    // after it came back, which asks Suno for nothing.
+    if about_version(lib, entry, of.id).is_none() { return .NotSaved }
+    // Each version keeps its own sound, and getting one chooses nothing.
+    try { lib.keep_download(mut entry, of.id, sound.view_of())? } catch {
         library.Error.UnknownSound => return .NoSound,
         e => { let _ = e; return .NotSaved }
     }
-    .Saved { about: lib.about(entry) }
+    let about = lib.about(entry)
+    let version = if lib.standing_version(entry) == .Some(of.id.clone()) { about.clone() } else {
+        about_version(lib, entry, of.id) ?? about.clone()
+    }
+    .Saved { about: move about, version: move version }
 }
 // The song in the folder `folder` of the label in `label`.
-priv fn find_song(label: str, folder: str) -> Option<(library.Library, library.Entry<library.Song>)> needs { std.sys.Fs } {
+pub fn find_song(label: str, folder: str) -> Option<(library.Library, library.Entry<library.Song>)> needs { std.sys.Fs } {
     let .Ok(lib) = try library.Library.open(label) else { return .None }
     let .Ok(bands) = try lib.artists() else { return .None }
     for band in bands.entries {

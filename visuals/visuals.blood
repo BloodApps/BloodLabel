@@ -96,6 +96,10 @@ pub enum Error {
     NotFound,
     /// A saved order is damaged, or a newer app wrote it.
     BadOrder,
+    /// The provider cannot make this, such as a picture from other pictures.
+    Unsupported,
+    /// The file exists or cannot be written.
+    File,
 }
 
 /// How an order stands at the provider.
@@ -169,8 +173,9 @@ pub shareable service Studio {
     fn send(order: Order) -> str fails { Error }
     /// How the order `job` stands.
     fn look(provider: Provider, job: str) -> Progress fails { Error }
-    /// One finished file, a PNG picture or an MP4 clip.
-    fn fetch(provider: Provider, job: str, index: u64) -> Vec<u8> fails { Error }
+    /// Writes one finished file, a picture or an MP4 clip, to the new file `path`. An existing file
+    /// is an error, and a failed one is removed.
+    fn fetch(provider: Provider, job: str, index: u64, path: str) fails { Error }
 }
 
 /// The app as long as no provider is built: everything says so, and nothing can be spent.
@@ -179,5 +184,5 @@ pub layer Studio.Unbuilt: Studio {
     fn price(_provider: Provider, _wish: Wish) -> Price fails { Error } { fail .NotBuilt }
     fn send(_order: Order) -> str fails { Error } { fail .NotBuilt }
     fn look(_provider: Provider, _job: str) -> Progress fails { Error } { fail .NotBuilt }
-    fn fetch(_provider: Provider, _job: str, _index: u64) -> Vec<u8> fails { Error } { fail .NotBuilt }
+    fn fetch(_provider: Provider, _job: str, _index: u64, _path: str) fails { Error } { fail .NotBuilt }
 }

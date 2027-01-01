@@ -26,8 +26,9 @@ The caps of planned packages are a first proposal. The task that creates a packa
 | `flstudio_fake` | exists | #87 | A fake FL Studio and Wine for tests | `[.Clock, .Fs, .Process, .Random]`, `.Process` and `.Random` only because it depends on `flstudio` |
 | `flstudio_try` | exists | #87 | A command to try `flstudio`: a tour against the fake, or the real FL Studio | `[.Clock, .Env, .Fs, .Process, .Random, .Stdio]` |
 | `score` | exists, not yet used by `app` | #89 | The format of a song as notes, and its checks, see [score.md](score.md) | `[]` |
-| `visuals` | exists, not yet used by `app` | #220 | One way to ask providers for images and videos, and the orders that are saved before they are sent. No provider is built yet | `[.Random]` |
-| `visuals_fake` | exists | #220 | Providers that cost nothing, for tests | `[.Random]`, only because it depends on `visuals` |
+| `visuals` | exists, not yet used by `app` | #220 | One way to ask providers for images and videos, and the orders that are saved before they are sent | `[.Random]` |
+| `visuals_fake` | exists | #220 | Providers that cost nothing, for tests | `[.Fs, .Random]`: `.Fs` to write the fetched files, `.Random` only because it depends on `visuals` |
+| `visuals_suno` | exists, not yet used by `app` | #229 | Suno as a provider of `visuals`, not tried with a paid order | `[.Clock, .Fs, .Net, .Process, .Random]`, all only because it depends on `suno`; tests also `[.Env, .Scheduler]` |
 | `writer` | exists | #7 | Suggests artists, lyrics and style prompts, through Claude or a local model, see [writer.md](writer.md) | `[.Clock, .Net, .Process, .Random]`, only because it sends its requests through `web.Transport`; tests also `[.Scheduler]` |
 | `app` | exists | #8 | The app itself: frame, pages, texts, first start and settings, see [design.md](design.md). Connects the other packages | `[.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio]`, `.Net`, `.Process` and `.Random` for Suno and the writer, `.Process` also for the updater ([version.md](version.md)); reaches the desktop portal through C |
 | `landr` | only if built | #13 | Mastering through LANDR's API | `[.Net]` |

@@ -23,6 +23,39 @@ pub struct TrashedSong {
     pub about: About,
 }
 
+/// A deleted version of a song that is still there, as a list shows it.
+pub struct TrashedVersion {
+    pub item: Deleted,
+    /// Empty if the file of the version cannot be read.
+    pub version: Version,
+    /// The sound that went into the trash with it, if there is one.
+    pub sound: Option<Sound>,
+}
+
+/// The deleted versions of `song`, the last deleted one first, also those whose files cannot be
+/// read. Versions of one song share its title, so a list tells them apart by what is here.
+pub fn Library.trashed_versions(lib: Library, song: Entry<Song>) -> Vec<TrashedVersion> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let found: Vec<TrashedVersion> = []
+    for item in lib.deleted_versions(song)? {
+        // What a file may hold goes by the folder it is in, so it is read as the one it was.
+        let version = Version {}
+        let bytes: Option<Vec<u8>> = try read_file(item.path)
+        if bytes is .Some(text) {
+            let read: Option<Version> = try from_text<Version>("${versions_folder(song)}/${item.name}", text.view_of())
+            if read is .Some(found) { version = found.clone() }
+        }
+        let id = std.text.strip_suffix(item.name, ".json") catch { std.NotFound => item.name.clone() }
+        let sound: Option<Sound> = .None
+        // Only an id may become a part of a path.
+        if is_version_id(id) {
+            let at: Option<Option<str>> = try sound_at("${parent(item.path)}/$id", sound_extensions())
+            if at is .Some(path) && path is .Some(file) { sound = look_at(file) }
+        }
+        found.push(TrashedVersion { item: item.clone(), version: move version, sound: move sound })
+    }
+    found
+}
+
 /// The deleted artists, the last deleted one first. One whose files cannot be read is listed too,
 /// so that it can be brought back or deleted for good.
 pub fn Library.trashed_artists(lib: Library) -> Vec<TrashedArtist> needs { std.sys.Fs } fails { std.sys.IoError, Error } {

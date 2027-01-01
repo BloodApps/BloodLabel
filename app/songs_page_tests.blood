@@ -412,7 +412,7 @@ priv fn from_suno(language: Language) -> App {
     s
 }
 
-priv fn asked(yes: bool, format: suno.AudioFormat) -> SunoJob { .Download { job: .Get { label: "/l", song: SLOW, format, yes, version: if yes { "v1" } else { "" } } } }
+priv fn asked(yes: bool, format: suno.AudioFormat) -> SunoJob { .Download { job: .Get { label: "/l", song: SLOW, format, yes, version: if yes { "v1" } else { "" }, target: "" } } }
 
 priv fn row_of(s: App, song: u64) -> controls.MediaRow { s.song_row(Place { band: 0, song }) }
 
@@ -651,7 +651,7 @@ test "after a yes, the other questions are asked anew, with the credits of then"
     d.turn(mut s)
     // The old number of the second question is not shown: Suno is asked again, after the first.
     assert s.dialog == .None && row_of(s, 1).sound == .Loading
-    assert s.suno_jobs == [.Download { job: .Get { label: "/l", song: PAPER, format: .Wav, yes: true, version: "v0" } }, asked(false, .Wav)]
+    assert s.suno_jobs == [.Download { job: .Get { label: "/l", song: PAPER, format: .Wav, yes: true, version: "v0", target: "" } }, asked(false, .Wav)]
 }
 
 test "a question goes away with its label, and nothing is sent for it" {
@@ -709,12 +709,12 @@ test "opening All songs reads the label again, and says nothing twice" {
 test "a second press does nothing while the download runs or its question waits" {
     let s = from_suno(.English)
     let _d = on_songs(mut s, WINDOW)
-    s.press_download(SLOW, .Wav)
-    s.press_download(SLOW, .Wav)
+    s.press_download(SLOW, "", .Wav)
+    s.press_download(SLOW, "", .Wav)
     assert s.suno_jobs == [asked(false, .Wav)]
     s.suno_jobs = []
     s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
-    s.press_download(SLOW, .Wav)
+    s.press_download(SLOW, "", .Wav)
     assert s.suno_jobs == []
 }
 
@@ -731,7 +731,7 @@ test "the question waits for an open menu and for the first start" {
     assert s.dialog == .Some(.Credit)
     d.key(mut s, .Escape)
 
-    s.press_download(SLOW, .Wav)
+    s.press_download(SLOW, "", .Wav)
     s.setup = true
     s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
     assert !s.ask_next()
@@ -824,7 +824,7 @@ test "the first start leaves no reading of the label open" {
     assert s.jobs.is_empty() && s.reads == 0
 }
 
-priv fn picked(format: suno.AudioFormat) -> SunoJob { .Download { job: .Get { label: "/l", song: PAPER, format, yes: false, version: "" } } }
+priv fn picked(format: suno.AudioFormat) -> SunoJob { .Download { job: .Get { label: "/l", song: PAPER, format, yes: false, version: "", target: "" } } }
 
 // How `Paper Boats` is once it has both files and uses the one called `name`.
 priv fn with_both(name: str, format: library.SoundFormat) -> library.About {
@@ -1057,7 +1057,7 @@ test "a question that is asked anew keeps MP3" {
     s.suno_jobs = []
     d.click(mut s, .Done)
     d.turn(mut s)
-    assert s.suno_jobs == [.Download { job: .Get { label: "/l", song: SLOW, format: .Wav, yes: true, version: "v1" } }, picked(.Mp3)]
+    assert s.suno_jobs == [.Download { job: .Get { label: "/l", song: SLOW, format: .Wav, yes: true, version: "v1", target: "" } }, picked(.Mp3)]
 }
 
 test "the keyboard stays in the question when its chips go" {

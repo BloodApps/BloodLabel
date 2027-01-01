@@ -357,7 +357,7 @@ priv fn band_page(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
             button(mut v, s, .ConnectSuno, "connect", s.say(.ConnectSuno), true)
         }
     } else {
-        song_rows(mut v, s, s.shown_songs(), wide, s.scrolls.page - s.rows_top, true)
+        song_rows(mut v, s, s.shown_rows(), wide, s.scrolls.page - s.rows_top, true)
     }
 }
 

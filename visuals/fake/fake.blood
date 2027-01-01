@@ -5,7 +5,7 @@ namespace visuals_fake
 //
 // Two prompts behave badly: "refuse" is refused, and "lose" is taken but its answer gets lost.
 
-/// A picture of one pixel is not needed by any test, only how a PNG begins.
+/// No test needs a real picture, only how a PNG begins.
 priv fn picture() -> Vec<u8> { [0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a, 0] }
 
 /// The orders that were paid, by id, in the order in which they came.
@@ -21,7 +21,7 @@ priv fn job_of(mut paid: Vec<str>, id: str) -> str {
     "job-${paid.len()}"
 }
 
-pub layer Studio.Fake: visuals.Studio {
+pub layer Studio.Fake: visuals.Studio needs { std.sys.Fs } {
     let paid: std.sync.Mutex<Vec<str>> = nothing_paid()
 
     fn readiness(provider: visuals.Provider, _medium: visuals.Medium) -> visuals.Readiness {
@@ -50,8 +50,9 @@ pub layer Studio.Fake: visuals.Studio {
         .Done { files: 1 }
     }
 
-    fn fetch(_provider: visuals.Provider, job: str, index: u64) -> Vec<u8> fails { visuals.Error } {
+    fn fetch(_provider: visuals.Provider, job: str, index: u64, path: str) fails { visuals.Error } {
         if !job.starts_with("job-") || index != 0 { fail .NotFound }
-        picture()
+        if std.sys.Fs.exists(path) ?? true { fail .File }
+        std.sys.Fs.write(path, picture()) catch { _ => fail .File }
     }
 }
