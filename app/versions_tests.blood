@@ -72,8 +72,9 @@ test "a song with versions opens and shuts, and the title stays the same for eac
 
 test "the row of a song shows the badge of the version to keep" {
     let s = versions_label(.English)
+    let _ = versions_page(mut s)
     let rows = s.shown_rows()
-    assert s.song_row(rows[0]).chosen == .None
+    assert s.song_row(rows[0]).chosen == .Some(controls.RowMark { text: "A", kind: 0 })
     let id = s.bands[rows[0].band].songs[rows[0].song].versions[1].id.clone()
     s.bands[rows[0].band].songs[rows[0].song].kept = move id
     assert s.song_row(rows[0]).chosen == .Some(controls.RowMark { text: "B", kind: 1 })
