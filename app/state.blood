@@ -58,6 +58,8 @@ pub enum Dialog {
     References,
     /// The further artists of a song, see `App.featuring`.
     Featuring,
+    /// The cover of a song, see `App.open_cover`.
+    Cover,
     /// Asks before the band of the open page goes to the trash.
     DropBand,
     /// Asks before `App.doomed` is deleted for good: one thing, or all that the trash shows.
@@ -437,6 +439,10 @@ pub struct App {
     pub linking: Option<Linking> = .None
     /// The dialog of the comments, while it is open.
     pub moments: Option<Moments> = .None
+    /// The song whose dialog "Cover" is open.
+    pub cover_of_song: Option<str> = .None
+    /// The song whose cover the open file dialog is for.
+    pub cover_for: Option<str> = .None
     /// The dialog "Featured artists", while it is open.
     pub featuring: Option<Featuring> = .None
     /// The dialog "Reference tracks", while it is open.
@@ -451,8 +457,8 @@ pub struct App {
     pub folder_jobs: Vec<FolderJob> = []
     /// The band whose logo the open file dialog is for.
     pub logo_for: Option<str> = .None
-    /// The logos the window holds as pictures.
-    pub logos: Vec<ShownLogo> = []
+    /// The logos and covers the window holds as pictures.
+    pub pictures: Vec<ShownPicture> = []
 
     pub notes: Vec<Note> = []
     /// The message under the mouse.
@@ -1048,7 +1054,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .Picked { picked } => {
             s.picking = false
             // A logo is chosen from the open form of its band, so its answer does not wait.
-            if s.logo_for is .Some(_) { s.take_logo(move picked) } else if s.adding_reference is .Some(_) && s.dialog == .Some(.References) {
+            if s.logo_for is .Some(_) { s.take_logo(move picked) } else if s.cover_for is .Some(_) { s.take_cover(move picked) } else if s.adding_reference is .Some(_) && s.dialog == .Some(.References) {
                 // The files for the dialog of the references, which stays while they are chosen.
                 // The field for a path opens in its place, and what was typed is kept.
                 if picked is .NoFileDialog { s.close_dialog() }
@@ -1117,6 +1123,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .BandSaved { was, band } => s.band_saved(was, move band),
         .BandNotSaved => s.band_not_saved(),
         .LogoSaved { band } => s.logo_saved(move band),
+        .CoverNotSaved { unreadable } => { let _ = s.notify(.Bad, s.say(if unreadable { .CoverUnreadable } else { .CoverNotSaved })) },
         .LogoNotSaved { unreadable } => { let _ = s.notify(.Bad, s.say(if unreadable { .LogoUnreadable } else { .LogoNotSaved })) },
         .ReleaseSaved { was, title, band } => s.release_saved(was, title, move band),
         .ReleaseNotSaved => s.release_not_saved(),
@@ -1369,6 +1376,7 @@ priv fn App.cancel(mut s: App) {
         .Some(.SunoLink) => s.stop_linking(),
         .Some(.References) => s.close_references(),
         .Some(.Featuring) => s.close_featuring(),
+        .Some(.Cover) => s.close_cover(),
         .Some(.FilePath) => {
             s.adding_version = .None
             let asked = std.mem.replace(mut s.adding_reference, .None)
@@ -1447,6 +1455,9 @@ priv fn App.act(mut s: App, spot: Spot) {
         .SongAddLink { ix } => if s.dialog is .None { s.add_version_link(ix) },
         .SongReferences { ix } => s.open_references(ix),
         .SongFeatured { ix } => s.open_featuring(ix),
+        .SongCover { ix } => s.open_cover(ix),
+        .CoverPick => if s.dialog is .Some(.Cover) { s.pick_cover() },
+        .CoverRemove => if s.dialog is .Some(.Cover) { s.remove_cover() },
         .FeaturedRemove { ix } => if s.dialog is .Some(.Featuring) { s.remove_featured(ix) },
         .FeaturedBand { ix } => if s.dialog is .Some(.Featuring) { s.add_featured_band(ix) },
         .FeaturedAdd => if s.dialog is .Some(.Featuring) { s.add_featured() },
