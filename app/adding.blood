@@ -300,7 +300,7 @@ pub fn look_into_all(paths: Vec<str>) -> Answer needs { std.sys.Fs } {
 }
 
 /// `Job.AddSongs`: creates the songs one by one. One that fails does not stop the others.
-pub fn add_all(folder: str, songs: Vec<NewSong>) -> Answer needs { std.sys.Fs } {
+pub fn add_all(folder: str, songs: Vec<NewSong>) -> Answer needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
     let added: u64 = 0
     let failed: Vec<Looked> = []
     let opened: Option<library.Library> = try library.Library.open(folder)
@@ -315,7 +315,7 @@ pub fn add_all(folder: str, songs: Vec<NewSong>) -> Answer needs { std.sys.Fs } 
 }
 
 // Why the song was not added, if it was not.
-priv fn add_one(lib: library.Library, song: NewSong) -> Option<Why> needs { std.sys.Fs } {
+priv fn add_one(lib: library.Library, song: NewSong) -> Option<Why> needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
     let held: Option<Option<str>> = try lib.holder_of(song.path)
     let .Some(holder) = held else { return .Some(.Unreadable) }
     if holder is .Some(title) { return .Some(.Already { title: title.clone() }) }

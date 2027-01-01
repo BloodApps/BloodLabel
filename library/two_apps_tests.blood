@@ -19,7 +19,7 @@ test "another app that starts does not disturb a write" {
         lib.set_cover(song, png("one").view_of())?
         let _ = lib.create_version(song, quiet())?
         assert first_song()?.value == song.value
-        assert holds("$FOLDER/song.mp3", "ID31")
+        assert holds("$FOLDER/versions/one.mp3", "ID31")
         assert artist_names(lib)? == ["A"]
         assert lib.artists()?.problems.is_empty()
         assert version_ids(lib, song)? == [ID]

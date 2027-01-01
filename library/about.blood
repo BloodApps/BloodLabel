@@ -55,6 +55,15 @@ pub struct About {
 pub fn Library.about(lib: Library, song: Entry<Song>) -> About needs { std.sys.Fs } {
     let version = standing(lib, song)
     let id = song.value.chosen_version.clone() ?? if version is .Some(found) { found.key() } else { "" }
+    about_id(lib, song, id, move version)
+}
+
+/// Like `Library.about`, but for one version of the song instead of the one that stands for it.
+pub fn Library.version_about(lib: Library, song: Entry<Song>, version: Version) -> About needs { std.sys.Fs } {
+    about_id(lib, song, version.key(), .Some(version.clone()))
+}
+
+priv fn about_id(lib: Library, song: Entry<Song>, id: str, move version: Option<Version>) -> About needs { std.sys.Fs } {
     let source: Option<Source> = if id.is_empty() {
         .None
     } else if id.starts_with(own_prefix(.File)) {
@@ -67,12 +76,12 @@ pub fn Library.about(lib: Library, song: Entry<Song>) -> About needs { std.sys.F
     }
     // Only an id may become a part of an address.
     let page: Option<str> = if source == .Some(.Suno) && is_version_id(id) { Version { suno_id: id.clone() }.page() } else { .None }
-    let path: Option<Option<str>> = try sound_of(song, id)
+    let path: Option<Option<str>> = try sound_of(lib, song, id)
     let sound: Option<Sound> = if path is .Some(at) && at is .Some(found) { look_at(found) } else { .None }
     let noted: Option<u32> = if version is .Some(found) { found.seconds } else { .None }
     let measured: Option<u32> = if sound is .Some(found) { found.seconds } else { .None }
     let seconds: Option<u32> = if measured.is_some() { measured } else { noted }
-    let formats: Vec<SoundFormat> = if is_own_id(id) { [] } else { suno_formats(song) }
+    let formats: Vec<SoundFormat> = if is_own_id(id) { [] } else { suno_formats(lib, song, id) }
     About { source, page, sound: move sound, formats, seconds }
 }
 
@@ -94,19 +103,12 @@ priv fn standing(lib: Library, song: Entry<Song>) -> Option<Version> needs { std
     }
 }
 
-/// Where the sound of the version `id` is, or the download if no version with its own sound
-/// stands for the song.
-priv fn sound_of(song: Entry<Song>, id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
-    if is_own_id(id) { return own_sound(song, id)? }
-    used_sound(song)?
-}
-
-/// The formats of Suno's download that are there, WAV first. One that cannot be looked at counts
-/// as not there.
-priv fn suno_formats(song: Entry<Song>) -> Vec<SoundFormat> needs { std.sys.Fs } {
+/// The formats of Suno's download that are there for the version `id`, WAV first. One that cannot
+/// be looked at counts as not there.
+priv fn suno_formats(lib: Library, song: Entry<Song>, id: str) -> Vec<SoundFormat> needs { std.sys.Fs } {
     let here: Vec<SoundFormat> = []
     for format in [SoundFormat.Wav, .Mp3] {
-        let path: Option<Option<str>> = try if_file("${song.folder()}/song${ending(format)}")
+        let path: Option<Option<str>> = try download_at(lib, song, id, ending(format))
         if path is .Some(found) && found.is_some() { here.push(format) }
     }
     here

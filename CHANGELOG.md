@@ -8,6 +8,7 @@
 
 ### Changed
 
+- Every version of a song keeps its own sound file, so choosing another version removes nothing and needs no new download. New versions from your own files get a random id. A library from before opens as it is.
 - BloodLabel is built with Blood 0.0.30. A notch of the mouse wheel scrolls further than before, and smoothly. On Linux with Wayland the window follows fractional scaling.
 - BloodTheme 0.2.1: cards cast a shadow and fade in, their buttons are pills, a highlight glides through menus, and the player bar is a card like the others.
 - The player bar is BloodTheme's music player. Play, pause, seeking, the states and the languages work as before.

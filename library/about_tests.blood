@@ -61,7 +61,7 @@ priv fn stereo() -> Vec<u8> { [0xff, 0xfb, 0x90, 0x00] }
 priv fn mono() -> Vec<u8> { [0xff, 0xf3, 0x80, 0xc0] }
 
 /// What `about` says about a sound that the user added.
-priv fn measured(sound: Vec<u8>) -> Sound needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+priv fn measured(sound: Vec<u8>) -> Sound needs { std.sys.Clock, std.sys.Fs, std.sys.Random } fails { std.sys.IoError, Error } {
     let song = library_with_song()?
     let lib = Library.open("/l")?
     std.sys.Fs.write("/sound", sound)?
@@ -73,8 +73,8 @@ priv fn measured(sound: Vec<u8>) -> Sound needs { std.sys.Fs } fails { std.sys.I
     }
 }
 
-priv fn says(sound: Vec<u8>, format: SoundFormat, seconds: Option<u32>) -> bool {
-    provide { std.sys.MemFs } {
+priv fn says(sound: Vec<u8>, format: SoundFormat, seconds: Option<u32>) -> bool needs { std.sys.Random } {
+    provide { std.sys.MemFs, std.sys.Clock.Test } {
         let measure: Option<Sound> = try measured(sound)
         match measure {
             .Some(found) => {
@@ -88,29 +88,33 @@ priv fn says(sound: Vec<u8>, format: SoundFormat, seconds: Option<u32>) -> bool 
 }
 
 test "the length of a WAV file" {
-    assert says(riff(joined(fmt_chunk(100), chunk("data", zeros(249)))), .Wav, .Some(2))
-    // Half a second counts as a whole one.
-    assert says(riff(joined(fmt_chunk(100), chunk("data", zeros(250)))), .Wav, .Some(3))
-    // Other chunks come first, also of an odd length.
-    let noted = joined(chunk("LIST", zeros(2001)), fmt_chunk(10))
-    assert says(riff(joined(noted, chunk("data", zeros(70)))), .Wav, .Some(7))
-    // A file that was cut off is as long as what is left of it.
-    let cut = riff(joined(fmt_chunk(100), joined(bytes("data"), joined(little(1000000), zeros(400)))))
-    assert says(cut, .Wav, .Some(4))
-    assert says(riff(chunk("data", zeros(100))), .Wav, .None)
-    assert says(riff(fmt_chunk(100)), .Wav, .None)
-    assert says(riff([]), .Wav, .None)
+    provide { std.sys.Random.Live } {
+        assert says(riff(joined(fmt_chunk(100), chunk("data", zeros(249)))), .Wav, .Some(2))
+        // Half a second counts as a whole one.
+        assert says(riff(joined(fmt_chunk(100), chunk("data", zeros(250)))), .Wav, .Some(3))
+        // Other chunks come first, also of an odd length.
+        let noted = joined(chunk("LIST", zeros(2001)), fmt_chunk(10))
+        assert says(riff(joined(noted, chunk("data", zeros(70)))), .Wav, .Some(7))
+        // A file that was cut off is as long as what is left of it.
+        let cut = riff(joined(fmt_chunk(100), joined(bytes("data"), joined(little(1000000), zeros(400)))))
+        assert says(cut, .Wav, .Some(4))
+        assert says(riff(chunk("data", zeros(100))), .Wav, .None)
+        assert says(riff(fmt_chunk(100)), .Wav, .None)
+        assert says(riff([]), .Wav, .None)
+    }
 }
 
 test "the length of an MP3 file" {
-    // Without a count of frames, the size and the bit rate say it.
-    assert says(frame(stereo(), 48000), .Mp3, .Some(3))
-    // The tag in front does not count, even with bytes in it that look like a frame.
-    assert says(joined(id3(5000), frame(stereo(), 32000)), .Mp3, .Some(2))
-    assert says(counted(stereo(), 32, "Xing", 3000), .Mp3, .Some(78))
-    assert says(joined(id3(300), counted(mono(), 9, "Info", 1000)), .Mp3, .Some(26))
-    assert says(joined(id3(10), zeros(5000)), .Mp3, .None)
-    assert says(id3(10), .Mp3, .None)
+    provide { std.sys.Random.Live } {
+        // Without a count of frames, the size and the bit rate say it.
+        assert says(frame(stereo(), 48000), .Mp3, .Some(3))
+        // The tag in front does not count, even with bytes in it that look like a frame.
+        assert says(joined(id3(5000), frame(stereo(), 32000)), .Mp3, .Some(2))
+        assert says(counted(stereo(), 32, "Xing", 3000), .Mp3, .Some(78))
+        assert says(joined(id3(300), counted(mono(), 9, "Info", 1000)), .Mp3, .Some(26))
+        assert says(joined(id3(10), zeros(5000)), .Mp3, .None)
+        assert says(id3(10), .Mp3, .None)
+    }
 }
 
 test "a sound that is not what its name says" {
@@ -148,7 +152,7 @@ test "a song from Suno, before and after the download" {
         let download = riff(joined(fmt_chunk(100), chunk("data", zeros(16900))))
         lib.choose(mut song, SUNO, download.view_of())?
         let about = lib.about(song)
-        assert about.sound == .Some(Sound { path: "$HOME/song.wav", format: .Some(.Wav), bytes: download.len(), seconds: .Some(169) })
+        assert about.sound == .Some(Sound { path: "$HOME/versions/$SUNO.wav", format: .Some(.Wav), bytes: download.len(), seconds: .Some(169) })
         // The file counts more than what was noted.
         assert about.seconds == .Some(169)
         assert about.source == .Some(.Suno) && about.page == page
@@ -168,7 +172,7 @@ test "the formats that are here, and the one that is used" {
         lib.choose(mut song, SUNO, bytes("RIFF1234WAVE").view_of())?
         let about = lib.about(song)
         assert about.formats == [SoundFormat.Wav, .Mp3]
-        assert about.sound is .Some(sound) && sound.path == "$HOME/song.wav"
+        assert about.sound is .Some(sound) && sound.path == "$HOME/versions/$SUNO.wav"
 
         song.value.sound_format = .Some(.Mp3)
         lib.save(mut song)?
@@ -179,7 +183,7 @@ test "the formats that are here, and the one that is used" {
 }
 
 test "the chosen version stands for the song, else the last one" {
-    provide { std.sys.MemFs } {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let song = library_with_song()?
         let lib = Library.open("/l")?
         let _ = lib.create_version(song, Version { suno_id: "new", made_at: "2026-02-01T00:00:00Z", seconds: .Some(2) })?
@@ -194,10 +198,11 @@ test "the chosen version stands for the song, else the last one" {
         std.sys.Fs.write("/sound", frame(stereo(), 16000))?
         let added = lib.add_version(song, Version { source: .FlStudio }, "/sound")?
         assert lib.about(song).source == .Some(.Suno)
-        lib.choose(mut song, "fl-1", [])?
+        let id = added.value.key()
+        lib.choose(mut song, id, [])?
         let about = lib.about(song)
         assert about.source == .Some(.FlStudio) && about.page == .None && about.seconds == .Some(1)
-        assert about.sound is .Some(sound) && sound.path == "$HOME/versions/fl-1.wav" || about.sound is .Some(other) && other.path == "$HOME/versions/fl-1.mp3"
+        assert about.sound is .Some(sound) && sound.path == "$HOME/versions/$id.wav" || about.sound is .Some(other) && other.path == "$HOME/versions/$id.mp3"
 
         // The id still says where it was from when the version is gone.
         let _ = lib.delete_version(added)?
@@ -228,19 +233,21 @@ test "an id from a file never leaves the song" {
 }
 
 test "the length of FLAC and AIFF" {
-    provide { std.sys.MemFs } {
-        // 44100 Hz, 2 channels, 16 bits and 441000 samples.
-        let packed: u64 = 44100 << 44 | 1 << 41 | 15 << 36 | 441000
-        let info = joined(Vec.filled<u8>(10, 0), joined(big((packed >> 32).to_u32()), big((packed & 0xffff_ffff).to_u32())))
-        let flac = joined(chunk_start("fLaC"), joined(big(34), joined(info, zeros(16))))
-        assert says(flac.clone(), .Flac, .Some(10))
-        assert says(joined(id3(5), flac), .Flac, .Some(10))
-        // 2 channels, 96000 frames of 16 bits at 48000 Hz.
-        let common = joined([0u8, 2], joined(big(96000), joined([0u8, 16, 0x40, 0x0e, 0xbb, 0x80], zeros(6))))
-        let body = joined(chunk_start("AIFF"), joined(chunk_start("COMM"), joined(big(18), common)))
-        let aiff = joined(chunk_start("FORM"), joined(big(body.len().to_u32()), body))
-        assert says(aiff, .Aiff, .Some(2))
-        assert says(chunk_start("fLaC"), .Flac, .None)
+    provide { std.sys.Random.Live } {
+        provide { std.sys.MemFs } {
+            // 44100 Hz, 2 channels, 16 bits and 441000 samples.
+            let packed: u64 = 44100 << 44 | 1 << 41 | 15 << 36 | 441000
+            let info = joined(Vec.filled<u8>(10, 0), joined(big((packed >> 32).to_u32()), big((packed & 0xffff_ffff).to_u32())))
+            let flac = joined(chunk_start("fLaC"), joined(big(34), joined(info, zeros(16))))
+            assert says(flac.clone(), .Flac, .Some(10))
+            assert says(joined(id3(5), flac), .Flac, .Some(10))
+            // 2 channels, 96000 frames of 16 bits at 48000 Hz.
+            let common = joined([0u8, 2], joined(big(96000), joined([0u8, 16, 0x40, 0x0e, 0xbb, 0x80], zeros(6))))
+            let body = joined(chunk_start("AIFF"), joined(chunk_start("COMM"), joined(big(18), common)))
+            let aiff = joined(chunk_start("FORM"), joined(big(body.len().to_u32()), body))
+            assert says(aiff, .Aiff, .Some(2))
+            assert says(chunk_start("fLaC"), .Flac, .None)
+        }
     }
 }
 
@@ -261,15 +268,17 @@ priv fn page(samples: u64) -> Vec<u8> {
 }
 
 test "the length of OGG Vorbis and Opus" {
-    provide { std.sys.MemFs } {
-        // Vorbis at 44100 Hz: rate at byte 12 of the first packet.
-        let vorbis = joined(page(0), joined([1u8, 'v', 'o', 'r', 'b', 'i', 's', 0, 0, 0, 0, 2], little(44100)))
-        assert says(joined(vorbis, joined(zeros(100), page(441000))), .Ogg, .Some(10))
-        // Opus leaves out the samples it names at byte 10, here 312.
-        let head = joined(chunk_start("OpusHead"), [1u8, 2, 0x38, 0x01, 0, 0, 0, 0])
-        let opus = joined(page(0), head)
-        assert says(joined(opus.clone(), page(96312)), .Opus, .Some(2))
-        // A last page on which nothing ends is passed over.
-        assert says(joined(opus, joined(page(96312), page(std.u64.MAX))), .Opus, .Some(2))
+    provide { std.sys.Random.Live } {
+        provide { std.sys.MemFs } {
+            // Vorbis at 44100 Hz: rate at byte 12 of the first packet.
+            let vorbis = joined(page(0), joined([1u8, 'v', 'o', 'r', 'b', 'i', 's', 0, 0, 0, 0, 2], little(44100)))
+            assert says(joined(vorbis, joined(zeros(100), page(441000))), .Ogg, .Some(10))
+            // Opus leaves out the samples it names at byte 10, here 312.
+            let head = joined(chunk_start("OpusHead"), [1u8, 2, 0x38, 0x01, 0, 0, 0, 0])
+            let opus = joined(page(0), head)
+            assert says(joined(opus.clone(), page(96312)), .Opus, .Some(2))
+            // A last page on which nothing ends is passed over.
+            assert says(joined(opus, joined(page(96312), page(std.u64.MAX))), .Opus, .Some(2))
+        }
     }
 }
