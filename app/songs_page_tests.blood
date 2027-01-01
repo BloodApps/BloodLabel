@@ -1163,6 +1163,7 @@ test "the buttons of a row have a tooltip with the whole title" {
     let d = on_songs(mut s, WINDOW)
     assert tip_at(s, .Song { ix: 0 }) == "Play: Paper Boats"
     assert tip_at(s, .Song { ix: 1 }) == "Play at Suno: Slow Morning"
+    assert tip_at(s, .SongFormat { ix: 1 }) == "Download: Slow Morning"
     assert tip_at(s, .SongLink { ix: 0 }) == "Open at Suno"
     s.by_key = true
     d.focus_on(mut s, .Song { ix: 0 })

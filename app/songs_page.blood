@@ -357,6 +357,8 @@ priv fn song_line(mut v: ui.View<Msg>, s: App, places: Vec<Place>, ix: u64, word
     let look = s.look.controls_for(song.title, s.less_motion)
     let row = s.song_row(p)
     let tip = if s.can_use(p) { s.sound_tip(row) } else { "" }
+    // The button in the place of the format downloads, while the one before plays at Suno.
+    let fetch_tip = if row.fetch { "${s.say(.Download)}: ${row.title}" } else { "" }
     if version.is_empty() {
         controls.media_row(mut v, key, row, words, look, wide) { action => .Row { folder: folder.clone(), action } }
     } else {
@@ -368,7 +370,7 @@ priv fn song_line(mut v: ui.View<Msg>, s: App, places: Vec<Place>, ix: u64, word
         mark(mut v, controls.media_fold_id(v.scope_id(), key), .SongFold { ix }, s.say(if open { .HideVersions } else { .ShowVersions }))
     }
     if s.has_keep(p) { mark(mut v, controls.media_keep_id(v.scope_id(), key), .SongKeep { ix }, s.say(if song.kept == version { .KeptVersion } else { .KeepVersion })) }
-    if s.has_format(p) { mark(mut v, controls.media_format_id(v.scope_id(), key), .SongFormat { ix }, "") }
+    if s.has_format(p) { mark(mut v, controls.media_format_id(v.scope_id(), key), .SongFormat { ix }, fetch_tip) }
     if s.has_link(p) { mark(mut v, controls.media_link_id(v.scope_id(), key), .SongLink { ix }, s.say(.OpenAtSuno)) }
     mark(mut v, controls.media_delete_id(v.scope_id(), key), .SongBin { ix }, s.say(.Delete))
 }

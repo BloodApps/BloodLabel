@@ -13,9 +13,38 @@ pub fn Library.holder_of_suno(lib: Library, suno_id: str) -> Option<str> needs {
     .None
 }
 
+/// The title of the song that has the song `suno_id` of Suno in the trash, if there is one: a
+/// deleted version of a song, a deleted song, or a song of a deleted artist.
+pub fn Library.trash_holder_of_suno(lib: Library, suno_id: str) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    for artist in lib.artists()?.entries {
+        for song in lib.songs(artist)?.entries {
+            for gone in lib.trashed_versions(song)? {
+                if gone.version.source == .Suno && gone.version.suno_id == suno_id { return .Some(song.value.title.clone()) }
+            }
+        }
+        for gone in lib.deleted_songs(artist)? {
+            let read: Option<Entry<Song>> = try read_entry<Song>("${gone.path}/song.json")
+            if read is .Some(song) && lib.has_suno(song, suno_id)? { return .Some(song.value.title.clone()) }
+        }
+    }
+    for gone in lib.deleted_artists()? {
+        let read: Option<Entry<Artist>> = try read_entry<Artist>("${gone.path}/artist.json")
+        let .Some(artist) = read else { continue }
+        for song in lib.songs(artist)?.entries {
+            if lib.has_suno(song, suno_id)? { return .Some(song.value.title.clone()) }
+        }
+    }
+    .None
+}
+
+priv fn Library.has_suno(lib: Library, song: Entry<Song>, suno_id: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+    lib.versions(song)?.entries.any({ version => version.value.source == .Suno && version.value.suno_id == suno_id })
+}
+
 /// Creates a song of `artist` with the songs of Suno `suno_ids` as its versions, without any sound.
 /// After a failure no song is left, also none in the trash. Whether another song has one of them
-/// already is for the caller to ask, see `Library.holder_of_suno`.
+/// already is for the caller to ask, see `Library.holder_of_suno` and
+/// `Library.trash_holder_of_suno`.
 pub fn Library.add_linked_song(lib: Library, artist: Entry<Artist>, move title: str, suno_ids: Vec<str>) -> Entry<Song> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Error } {
     let song = lib.create_song(artist, Song { title })?
     try {

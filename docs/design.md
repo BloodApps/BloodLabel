@@ -290,6 +290,8 @@ A song that is made at Suno can be added by its link, without a file. It then pl
 - **Accepted** are `suno.com/song/`, `/embed/` and the short `/s/` links, alone or in a shared message, at most 10. Two links pasted at once become two versions of one song.
 - **Title:** may stay empty. The app then asks Suno, which needs a sign-in. If Suno does not say it, the dialog asks for one and the keyboard goes to the field.
 - **A song of Suno that the label has already** is not added again. The dialog names the song that has it. For a new song nothing is added then; to an existing song the others are.
+- **A song that plays a file** keeps it: if no version was kept, the one with that file is kept before the link is added, so that the new version without a file does not take its place.
+- **A song of Suno that is in the trash** is not added again. The dialog says so, because the deleted one could not be restored afterwards.
 - **While the label is written,** Cancel waits. While Suno is asked, Cancel closes the dialog and the answer adds nothing.
 
 ### What a screen reader is told

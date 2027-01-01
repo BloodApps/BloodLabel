@@ -637,6 +637,8 @@ pub fn App.go_to(mut s: App, spot: Spot) {
 
 /// Sends the focus to `spot` if it is a stop now, otherwise to the button that adds a band.
 priv fn App.go_back(mut s: App) {
+    // The list has stops only for the row that has the keyboard, so it is asked from there.
+    s.focus = s.back
     for stop in s.stops() { if stop.spot.same_stop(s.back) { s.go_to(s.back); return } }
     s.go_to(if s.setup { if s.has(.LabelFolder) { .ChangeFolder } else { .Suno } } else if s.can_sign() && !s.is_phone() { .AddBand } else { .Roster })
 }

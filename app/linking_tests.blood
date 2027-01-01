@@ -58,6 +58,10 @@ test "the links are found in what was pasted, also two in one line" {
     assert links_in("${at_suno(ONE)}${at_suno(TWO)}") == .Ok([song.clone(), other.clone()])
     assert links_in("${at_suno(ONE)},${at_suno(TWO)}") == .Ok([song.clone(), other.clone()])
     assert links_in("Listen to my song: ${at_suno(ONE)}") == .Ok([song.clone()])
+    // Punctuation of the sentence around it, and a name of the site that is not a link.
+    assert links_in("My song: ${at_suno(ONE)}.") == .Ok([song.clone()])
+    assert links_in("Made with suno.com: (${at_suno(ONE)})") == .Ok([song.clone()])
+    assert links_in("«https://suno.com/s/AbC123»!") == .Ok([suno.PageLink.Short { code: "AbC123" }])
     assert links_in("${at_suno(ONE)} ${at_suno(ONE)}") == .Ok([song.clone()])
     assert links_in("https://suno.com/s/AbC123") == .Ok([suno.PageLink.Short { code: "AbC123" }])
     for text in ["", "Paper Boats", "https://example.com/song/$ONE", "${at_suno(ONE)} https://example.com/x", "suno.com/playlist/$ONE"] {
@@ -68,13 +72,10 @@ test "the links are found in what was pasted, also two in one line" {
     assert links_in(many) == .Err(.TooMany)
 }
 
-test "a new song is asked for at Suno and then written to the chosen band" {
+test "a new song with a title and a long link is written to the chosen band without asking Suno" {
     let s = label_to_link(.English)
-    let d = asking(mut s, at_suno(ONE), " Night Drive ")
-    assert s.suno_jobs == [.Lookup { number: 1, links: [.Song { id: ONE.clone() }], title: false }]
-    assert reads(d, "Adding …")
-    s.suno_jobs = []
-    s.answer(.LookedUp { number: 1, found: .Ok(Found { ids: [ONE.clone()] }) })
+    let _d = asking(mut s, at_suno(ONE), " Night Drive ")
+    assert s.suno_jobs == []
     assert s.jobs == [.AddLinks { folder: "/l", song: "", band: "/l/a", title: "Night Drive", ids: [ONE.clone()] }]
     // While it is written, Cancel waits.
     s.stop_linking()
@@ -91,6 +92,15 @@ test "an empty title is taken from Suno" {
     assert s.suno_jobs == [.Lookup { number: 1, links: [.Song { id: ONE.clone() }], title: true }]
     s.answer(.LookedUp { number: 1, found: .Ok(Found { ids: [ONE.clone()], title: "Example" }) })
     assert s.jobs == [.AddLinks { folder: "/l", song: "", band: "/l/a", title: "Example", ids: [ONE.clone()] }]
+}
+
+test "a short link is looked up at Suno first" {
+    let s = label_to_link(.English)
+    let d = asking(mut s, "https://suno.com/s/AbC123", "Night Drive")
+    assert s.suno_jobs == [.Lookup { number: 1, links: [.Short { code: "AbC123" }], title: false }]
+    assert s.jobs == [] && reads(d, "Adding …")
+    s.answer(.LookedUp { number: 1, found: .Ok(Found { ids: [ONE.clone()] }) })
+    assert s.jobs == [.AddLinks { folder: "/l", song: "", band: "/l/a", title: "Night Drive", ids: [ONE.clone()] }]
 }
 
 test "what is not a link is said, and nothing is asked" {
@@ -111,7 +121,7 @@ test "a title that Suno does not say is asked for" {
 
 test "an answer for a dialog that was left adds nothing" {
     let s = label_to_link(.English)
-    let d = asking(mut s, at_suno(ONE), "Night Drive")
+    let d = asking(mut s, at_suno(ONE), "")
     d.key(mut s, .Escape)
     assert s.dialog == .None && s.linking is .None
     s.answer(.LookedUp { number: 1, found: .Ok(Found { ids: [ONE.clone()] }) })
@@ -127,9 +137,8 @@ test "the button below the versions adds to that song, and says what the label h
     typed(mut s, at_suno(ONE), "")
     d.turn(mut s)
     d.click(mut s, .Done)
-    // The song has its title, so Suno is not asked for one.
-    assert s.suno_jobs == [.Lookup { number: 1, links: [.Song { id: ONE.clone() }], title: false }]
-    s.answer(.LookedUp { number: 1, found: .Ok(Found { ids: [ONE.clone()] }) })
+    // The song has its title, so Suno is not asked.
+    assert s.suno_jobs == []
     assert s.jobs == [.AddLinks { folder: "/l", song: PAPER_BOATS.clone(), band: "/l/a", title: "", ids: [ONE.clone()] }]
     s.answer(.LinksAdded { song: .None, added: 0, problem: .Some(.Already { title: "Harbour Lights" }) })
     d.turn(mut s)
@@ -139,7 +148,6 @@ test "the button below the versions adds to that song, and says what the label h
     typed(mut s, at_suno(TWO), "")
     d.turn(mut s)
     d.click(mut s, .Done)
-    s.answer(.LookedUp { number: 2, found: .Ok(Found { ids: [TWO.clone()] }) })
     let about = library.About { source: .Some(.Suno), page: .Some(at_suno(TWO)), sound: .None, seconds: .None }
     let listed = ListedSong { folder: PAPER_BOATS.clone(), title: "Paper Boats", about: about.clone(), versions: [ListedVersion { id: TWO.clone(), about }] }
     s.answer(.LinksAdded { song: .Some(listed), added: 1, problem: .None })
@@ -168,6 +176,62 @@ test "the keyboard goes through the dialog, and Escape shuts the menu of bands f
     assert s.dialog == .Some(.SunoLink) && s.focus == .LinkBand
     d.key(mut s, .Escape)
     assert s.dialog == .None
+}
+
+test "after the dialog the keyboard is back at the row it came from, also further down" {
+    let s = label_to_link(.English)
+    let first = ListedSong { folder: "/l/a/songs/Anchor", title: "Anchor", about: library.About { source: .Some(.File), page: .None, sound: .Some(library.Sound { path: "/x.wav", format: .Some(.Wav), bytes: 44, seconds: .None }), seconds: .None } }
+    let second = ListedSong { folder: PAPER_BOATS.clone(), title: "Paper Boats" }
+    s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Copper Lanterns", songs: [move first, move second] }], unreadable: 0, songs: 0 })
+    s.page = .Songs
+    let d = drawn(mut s)
+    d.click(mut s, .SongFold { ix: 1 })
+    d.click(mut s, .SongAddLink { ix: 2 })
+    d.key(mut s, .Escape)
+    assert s.dialog == .None && s.focus == .SongAddLink { ix: 2 }
+}
+
+test "a link added to a song that plays a file keeps that file for it" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("stands")?
+        defer close_linked(move temp)
+        let root = temp.join("label")?
+        let file = temp.join("take.wav")?
+        std.sys.Fs.write(file, tiny_wav())?
+        let lib = library.Library.create(root)?
+        let band = lib.create_artist(library.Artist { name: "Copper Lanterns", kind: .Band })?
+        let song = lib.create_song(band, library.Song { title: "Night Drive" })?
+        let own = lib.add_version(song, library.Version { source: .File }, file)?
+        let before = lib.about(song)
+        assert before.sound.is_some()
+
+        let more = perform(.AddLinks { folder: root.clone(), song: song.folder(), band: band.folder(), title: "", ids: [ONE.clone()] })
+        let .LinksAdded { song: .Some(listed), added, problem: _ } = move more else { assert false; return }
+        assert added == 1 && listed.about.sound == before.sound && listed.kept == own.value.key()
+    }
+}
+
+test "a link whose song is in the trash is not added again" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("trashed-links")?
+        defer close_linked(move temp)
+        let root = temp.join("label")?
+        let lib = library.Library.create(root)?
+        let band = lib.create_artist(library.Artist { name: "Copper Lanterns", kind: .Band })?
+        let _ = perform(.AddLinks { folder: root.clone(), song: "", band: band.folder(), title: "Night Drive", ids: [ONE.clone(), TWO.clone()] })
+        let song = lib.songs(band)?.entries[0].folder()
+
+        // One version of the song, and then the whole song.
+        let songs = lib.songs(band)?.entries
+        let version = lib.versions(songs[0])?.entries[0]
+        let gone = lib.delete_version(version)?
+        let refused: Answer = .LinksAdded { song: .None, added: 0, problem: .Some(.InTrash { title: "Night Drive" }) }
+        assert perform(.AddLinks { folder: root.clone(), song: "", band: band.folder(), title: "Copy", ids: [version.value.suno_id.clone()] }) == refused
+        let _ = lib.undo(gone)?
+        let _ = lib.delete_song(songs[0])?
+        assert perform(.AddLinks { folder: root.clone(), song: "", band: band.folder(), title: "Copy", ids: [TWO.clone()] }) == refused
+        assert !std.sys.Fs.exists(song)?
+    }
 }
 
 priv fn close_linked(move dir: std.r#test.TempDir) needs { std.sys.Fs } { std.r#test.TempDir.close_quiet(move dir) }
@@ -212,6 +276,20 @@ test "Suno says the id of a short link and the title of a song of the account" {
                 let order = suno.Order.new(suno.NewSong { style: "example pop", title: "Example" })?
                 let _ = suno.Suno.create(mut order)?
                 assert look_up([.Song { id: "song-1" }], true) == .Ok(Found { ids: ["song-1"], title: "Example" })
+
+                // Of the lookups that wait, only the last one has a dialog.
+                let jobs: std.sync.Channel<SunoJob> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move answers)
+                for number in [1u64, 2] { let _ = jobs.try_send(.Lookup { number, links: [.Song { id: ONE.clone() }], title: false }) }
+                scope {
+                    let asking = fork { lookup_work(jobs, answers) }
+                    let got = try answers.recv()
+                    let _ = jobs.try_send(.Quit)
+                    std.tasks.Task.join_ok(move asking)
+                    assert got is .Ok(answer) && answer == .LookedUp { number: 2, found: .Ok(Found { ids: [ONE.clone()] }) }
+                }
             }
         }
     }

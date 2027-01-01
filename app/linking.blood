@@ -48,6 +48,8 @@ pub enum LinkProblem {
     Offline,
     /// A song of the label has one of them already.
     Already { title: str },
+    /// The trash has one of them, with this song or among its versions.
+    InTrash { title: str },
     NotAdded,
 }
 
@@ -64,14 +66,28 @@ pub fn links_in(text: str) -> Result<Vec<suno.PageLink>, LinkProblem> {
     let links: Vec<suno.PageLink> = []
     // A field for one line can drop the line break between two pasted links.
     for word in text.replace("https://", " https://").replace("http://", " http://").replace(",", " ").split(" ") {
-        let one = word.trim()
-        if !std.text.ascii_lower_str("$one").contains("suno.com") && !one.contains("://") { continue }
+        let one = bare(word)
+        if !std.text.ascii_lower_str("$one").contains("suno.com/") && !one.contains("://") { continue }
         let .Some(link) = suno.page_link("$one") else { return .Err(.NotALink) }
         if !links.contains(link) { links.push(link.clone()) }
     }
     if links.is_empty() { return .Err(.NotALink) }
     if links.len() > LINKS_MOST { return .Err(.TooMany) }
     .Ok(move links)
+}
+
+// `word` without what a sentence puts around a link.
+priv fn bare(word: str) -> str {
+    let marks = ["(", ")", "[", "]", "<", ">", "{", "}", ".", ",", ";", ":", "!", "?", "\"", "'", "“", "”", "„", "«", "»", "…"]
+    let out = "${word.trim()}"
+    loop {
+        let before = out.len()
+        for mark in marks {
+            if out.starts_with(mark) { out = "${std.text.strip_prefix(out, mark) catch { std.NotFound => out.clone() }}" }
+            if out.ends_with(mark) { out = "${std.text.strip_suffix(out, mark) catch { std.NotFound => out.clone() }}" }
+        }
+        if out.len() == before { return out }
+    }
 }
 
 /// The button "Suno link": for a new song, or with `song` for one more version of that song.
@@ -120,7 +136,17 @@ pub fn App.link_done(mut s: App) {
             let title = l.song.is_empty() && l.title.value.trim().is_empty()
             s.linking = .Some(move l)
             s.lookups += 1
-            s.suno_jobs.push(.Lookup { number: s.lookups, links: links.clone(), title })
+            // Long links and a title that is there need no answer of Suno, so they do not wait
+            // behind a request that hangs.
+            let ids: Vec<str> = []
+            for link in links {
+                if link is .Song { id } && !ids.contains(id) { ids.push(id.clone()) }
+            }
+            if !title && links.all({ link => link is .Song { id: _ } }) {
+                s.looked_up(s.lookups, .Ok(Found { ids: move ids }))
+            } else {
+                s.suno_jobs.push(.Lookup { number: s.lookups, links: links.clone(), title })
+            }
         }
     }
 }
@@ -191,6 +217,7 @@ pub fn App.link_words(s: App, problem: LinkProblem) -> str {
         .NotFound => s.say(.LinkNotFound),
         .Offline => s.say(.LinkOffline),
         .Already { title } => s.language.fill(.LinkAlready, "title", s.song_title(title)),
+        .InTrash { title } => s.language.fill(.LinkInTrash, "title", s.song_title(title)),
         .NotAdded => s.say(.LinkFailed),
     }
 }
@@ -256,7 +283,15 @@ pub fn add_links(folder: str, song: str, band: str, move title: str, ids: Vec<st
         let held: Option<Option<str>> = try lib.holder_of_suno(id)
         match held {
             .Some(.Some(holder)) => problem = .Some(.Already { title: holder.clone() }),
-            .Some(.None) => new.push(id.clone()),
+            .Some(.None) => {
+                // Added again, it could not be restored any more, or would be there twice.
+                let trashed: Option<Option<str>> = try lib.trash_holder_of_suno(id)
+                match trashed {
+                    .Some(.Some(holder)) => problem = .Some(.InTrash { title: holder.clone() }),
+                    .Some(.None) => new.push(id.clone()),
+                    .None => problem = .Some(.NotAdded),
+                }
+            }
             .None => problem = .Some(.NotAdded),
         }
     }
@@ -274,6 +309,7 @@ pub fn add_links(folder: str, song: str, band: str, move title: str, ids: Vec<st
         }
         return .LinksAdded { song: .None, added: 0, problem: .Some(.NotAdded) }
     }
+    if !new.is_empty() && !keep_what_plays(folder, song) { return .LinksAdded { song: .None, added: 0, problem: .Some(.NotAdded) } }
     let .Some((found, entry)) = find_song(folder, song) else { return .LinksAdded { song: .None, added: 0, problem: .Some(.NotAdded) } }
     let added: u64 = 0
     for id in new {
@@ -281,4 +317,13 @@ pub fn add_links(folder: str, song: str, band: str, move title: str, ids: Vec<st
         if made is .Some(_) { added += 1 } else { problem = .Some(.NotAdded) }
     }
     .LinksAdded { song: .Some(song_listed(found, entry)), added, problem }
+}
+
+// While no version is kept, the newest one stands for the song. So that a link without a file does
+// not take the place of a file that plays, the version of that file is kept first.
+priv fn keep_what_plays(folder: str, song: str) -> bool needs { std.sys.Fs } {
+    let .Some((lib, entry)) = find_song(folder, song) else { return false }
+    if entry.value.chosen_version is .Some(_) || lib.about(entry).sound is .None { return true }
+    let .Some(standing) = lib.standing_version(entry) else { return true }
+    keep_version(folder, song, standing, true) is .SongChanged { song: _ }
 }

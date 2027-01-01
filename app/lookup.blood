@@ -6,8 +6,16 @@ namespace app
 pub fn lookup_work(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>) needs { suno.Suno } {
     loop {
         let .Ok(job) = try jobs.recv() else { return }
+        // Only the last one has a dialog that waits for it.
+        while jobs.try_recv() is .Ok(newer) { job = newer }
         match move job {
-            .Lookup { number, links, title } => { let _ = answers.try_send(.LookedUp { number, found: look_up(links, title) }) }
+            .Lookup { number, links, title } => {
+                let found = look_up(links, title)
+                let failed = found is .Err(_)
+                let _ = answers.try_send(.LookedUp { number, found: move found })
+                // Suno may have ended the sign-in: the settings show what is so now.
+                if failed && suno.Suno.state() is .SignedOut { keyring: _ } { let _ = answers.try_send(.Suno { state: suno.Suno.state() }) }
+            }
             .Quit => return,
             _ => (),
         }
