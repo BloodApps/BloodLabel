@@ -77,7 +77,7 @@ pub fn Library.retire(lib: Library, rel: str) needs { std.sys.Fs } fails { std.s
     let lock = hold(lib)?
     defer release(move lock)
     let path = way(lib.root, rel)?
-    if !(kind_of(path)? is .Some(std.sys.FileKind.Dir)) || has_plain_files(path)? { return () }
+    if !(kind_of(path)? is .Some(std.sys.FileKind.Dir)) || has_plain_files(path, rel)? { return () }
     move_aside(lib, path, rel)?
 }
 
@@ -138,11 +138,24 @@ priv fn expect(path: str, was: Option<str>) needs { std.sys.Fs } fails { std.sys
     if found != was { fail .ChangedOnDisk { path: path.clone() } }
 }
 
-/// Whether the folder holds anything but folders and what starts with a dot.
-priv fn has_plain_files(dir: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
+/// Whether the folder at `dir`, which is `rel` in the library, holds anything but folders, what
+/// starts with a dot and open orders, at Suno or for images and videos. Those belong to their song,
+/// artist or release and go with it.
+priv fn has_plain_files(dir: str, rel: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     for entry in list_or_empty(dir)? {
-        if entry.name.starts_with(".") { continue }
-        if !(entry.kind is .Dir) || has_plain_files("$dir/${entry.name}")? { return true }
+        if entry.name.starts_with(".") || entry.name == ORDER_FILE { continue }
+        if !(entry.kind is .Dir) { return true }
+        let inner = "$rel/${entry.name}"
+        if !holds_visual_orders(inner) && has_plain_files("$dir/${entry.name}", inner)? { return true }
     }
     false
+}
+
+/// Whether the folder at `rel` is where the orders for images and videos of an artist, a song or a
+/// release are kept. Only its place counts: any of those may have the same name.
+priv fn holds_visual_orders(rel: str) -> bool {
+    let parts = rel.split("/")
+    let len = parts.len()
+    if len == 2 { return parts[1] == VISUAL_ORDERS }
+    len == 4 && (parts[1] == "songs" || parts[1] == "releases") && parts[3] == VISUAL_ORDERS
 }

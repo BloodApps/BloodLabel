@@ -130,6 +130,22 @@ test "a folder without a file goes into the trash as a whole" {
     }
 }
 
+test "orders go with their folder, and a song named like their folder does not" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/l")?
+        for rel in ["songs/Paper Boats/visual-orders/a.json", "songs/Paper Boats/suno-order.json", "releases/Small Fires/visual-orders/b.json", "visual-orders/c.json"] {
+            write("/l/Mira Muster/$rel", "{}")?
+        }
+        write("/l/Lio Beispiel/songs/visual-orders/song.json", "{}")?
+        // The song is still there, so its artist stays.
+        lib.retire("Lio Beispiel")?
+        assert there("/l/Lio Beispiel/songs/visual-orders/song.json")?
+        lib.retire("Mira Muster")?
+        assert !there("/l/Mira Muster")?
+        assert there("/l/.trash/sync/1/Mira Muster/songs/Paper Boats/visual-orders/a.json")?
+    }
+}
+
 test "the checksum of a file is its SHA-256" {
     provide { std.sys.MemFs } {
         write("/f", "words")?
