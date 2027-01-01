@@ -43,6 +43,8 @@ pub struct ListedVersion {
     pub about: library.About = library.About { source: .None, page: .None, sound: .None, seconds: .None },
     /// When it was made, such as "2026-01-31T18:00:00Z", or empty.
     pub made_at: str = "",
+    /// How the user rated it, from 1 to 5, or 0.
+    pub rating: u8 = 0,
     /// What the user wrote to moments of it, see `library.Comment`.
     pub comments: Vec<library.Comment> = [],
 }

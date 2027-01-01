@@ -34,6 +34,17 @@ pub fn App.take_made_version(mut s: App, ix: u64, action: controls.RowAction) {
     s.take_version_row(song, id, action)
 }
 
+/// A star on the card of a version: `stars` from 1 to 5, or 0 to take the rating away.
+pub fn App.rate_made(mut s: App, ix: u64, stars: u8) {
+    let .Ordered { band: _, song } = s.page else { return }
+    let song = song.clone()
+    let .Some(one) = s.listed_song(song) else { return }
+    // While another folder opens, the job would look into the old one.
+    if ix >= one.versions.len() || s.switching > 0 { return }
+    let version = one.versions[ix].id.clone()
+    s.jobs.push(.RateVersion { folder: s.folder.clone(), song, version, stars })
+}
+
 /// Whether the version at `ix` of the song plays right now.
 pub fn App.plays_made(s: App, song: str, ix: u64) -> bool {
     let .Some(one) = s.listed_song(song) else { return false }
