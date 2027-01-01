@@ -30,6 +30,7 @@ The first version that installs like any other program.
 - The name of the app stands beside its logo, a record with a drop.
 - Every version of a song keeps its own sound file, so choosing another version removes nothing and needs no new download. New versions from your own files get a random id. A library from before opens as it is.
 - Menus come out of their button and fade away again, and switches and lists move with the times of the theme. With less motion, everything changes at once.
+- A new page fades in, all colours fade when you choose another theme or switch to light, and dialogs leave faster than they came.
 - BloodLabel is built with Blood 0.0.30. A notch of the mouse wheel scrolls further than before, and smoothly. On Linux with Wayland the window follows fractional scaling.
 - BloodTheme 0.2.1: cards cast a shadow and fade in, their buttons are pills, a highlight glides through menus, and the player bar is a card like the others.
 - The player bar is BloodTheme's music player. Play, pause, seeking, the states and the languages work as before.

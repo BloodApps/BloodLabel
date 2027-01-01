@@ -10,7 +10,7 @@ pub fn page(mut v: ui.View<Msg>, s: App, wide: f32) {
     let pad = s.page_pad()
     let inner = std.f32.max(wide - pad * 2.0, 1.0)
     let key = match s.page { .Roster => "roster", .Songs => "songs", .Settings => "settings", .Trash => "trash", .Band { folder } => "band $folder", .Release { band, release } => "release $band $release" }
-    v.scroll(key, ui.Box { h: .Fill }) { mut v =>
+    v.scroll(key, ui.Box { h: .Fill, style: v.style(s.page_comes()) }) { mut v =>
         mark(mut v, v.scope_id(), .PageScroll, "")
         // On a very wide screen the page stands in the middle, not against the side bar.
         let form = s.page is .Settings || s.page is .Release { band: _, release: _ } || !(s.label is .Ready)
