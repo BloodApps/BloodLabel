@@ -70,6 +70,36 @@ test "a song with versions opens and shuts, and the title stays the same for eac
     assert s.shown_rows().len() == 2 && !seen_text(d, "Add a version")
 }
 
+test "the heart of a song likes it and takes that back, and only the row of the song has one" {
+    let s = versions_label(.English)
+    let d = versions_page(mut s)
+    d.open_versions(mut s)
+    let rows = s.shown_rows()
+    assert s.has_like(rows[0]) && !s.has_like(rows[1]) && s.song_row(rows[1]).like == .None
+    assert s.song_row(rows[0]).like == .Some(false)
+    // The row changes at once, before the file is written.
+    d.click(mut s, .SongLike { ix: 0 })
+    assert s.song_row(rows[0]).like == .Some(true)
+    d.key(mut s, .Enter)
+    assert s.song_row(rows[0]).like == .Some(false)
+    assert s.jobs == [.LikeSong { folder: "/l", song: SONG.clone(), liked: true }, .LikeSong { folder: "/l", song: SONG.clone(), liked: false }]
+}
+
+test "the filter for liked songs shows only those, and the keyboard goes to it when a song leaves" {
+    let s = versions_label(.German)
+    let d = versions_page(mut s)
+    d.click(mut s, .SongLike { ix: 1 })
+    d.click(mut s, .LikedOnly)
+    assert s.filter.liked && s.filter.is_on() && seen_text(d, "Nur gelikte")
+    let rows = s.shown_rows()
+    assert rows.len() == 1 && s.bands[0].songs[rows[0].song].title == "Slow Morning"
+    d.put_on(mut s, .SongLike { ix: 0 })
+    d.key(mut s, .Enter)
+    assert s.shown_rows().is_empty() && s.focus == .LikedOnly
+    d.click(mut s, .LikedOnly)
+    assert !s.filter.liked && s.shown_rows().len() == 2
+}
+
 test "each version plays its own file" {
     let s = versions_label(.English)
     let d = versions_page(mut s)
@@ -215,6 +245,15 @@ test "versions are added, kept, deleted and brought back in the label" {
         let kept = perform(.KeepVersion { folder: root.clone(), song: song.clone(), version: id.clone(), keep: true })
         let .SongChanged { song: after } = move kept else { assert false; return }
         assert after.kept == id && after.about.sound is .Some(sound) && sound.path.contains(id)
+
+        // A like is written to the song and comes back with it, and the version to keep stays.
+        assert !after.liked
+        let liked = perform(.LikeSong { folder: root.clone(), song: song.clone(), liked: true })
+        let .SongChanged { song: loved } = move liked else { assert false; return }
+        assert loved.liked && loved.kept == id
+        let reread = perform(.Relist { folder: root.clone(), song: song.clone() })
+        let .SongChanged { song: still } = move reread else { assert false; return }
+        assert still.liked
 
         // The kept one goes to the trash: nothing is kept then, and the other one stands for the song.
         let deleted = perform(.DeleteVersion { folder: root.clone(), song: song.clone(), version: id.clone() })

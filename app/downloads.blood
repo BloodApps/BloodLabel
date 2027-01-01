@@ -159,9 +159,9 @@ pub fn App.credit_needed(mut s: App, song: str, version: str, asks: LoadState) {
 }
 
 // The row that the keyboard is on at `spot`: its song, and the version or the button below them.
-priv fn App.row_at(s: App, spot: Spot) -> Option<(str, str)> {
+fn App.row_at(s: App, spot: Spot) -> Option<(str, str)> {
     let ix: u64 = match spot {
-        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongFormat { ix } | .SongLink { ix } | .SongBin { ix } | .SongAdd { ix } | .SongAddLink { ix } => ix,
+        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongLike { ix } | .SongFormat { ix } | .SongLink { ix } | .SongBin { ix } | .SongAdd { ix } | .SongAddLink { ix } => ix,
         _ => return .None,
     }
     let places = s.shown_rows()
@@ -173,7 +173,7 @@ priv fn App.row_at(s: App, spot: Spot) -> Option<(str, str)> {
 // the filter that hid it, and never to another song.
 priv fn App.spot_after(s: App, spot: Spot, row: (str, str)) -> Spot {
     if s.row_of(row) is .Some(ix) { return s.same_column_as(spot, s.shown_rows(), ix) }
-    if s.filter.missing { .Missing } else { .Search }
+    if s.filter.liked { .LikedOnly } else if s.filter.missing { .Missing } else { .Search }
 }
 
 /// The sound of the song is in the label now, and its download is over.

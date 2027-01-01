@@ -1623,7 +1623,10 @@ priv fn App.take_filter(mut s: App, action: controls.FilterAction) {
         },
         .Close => s.close_filter(),
         .Pick { menu, option } => { s.pick(menu, option); s.close_filter(); s.turn_to_top() }
-        .Toggle { toggle: _ } => { s.filter.missing = !s.filter.missing; s.turn_to_top() }
+        .Toggle { toggle } => {
+            if toggle == 1 { s.filter.liked = !s.filter.liked } else { s.filter.missing = !s.filter.missing }
+            s.turn_to_top()
+        }
         .Step { down } => if s.open_filter is .Some(menu) {
             s.by_key = true
             let at = if s.focus is .FilterItem { ix } { ix } else { s.chosen_line(menu) }
@@ -1676,6 +1679,26 @@ fn App.turn_to_top(mut s: App) {
     if s.scrolls.page > 0.0 { s.turn_by = -s.scrolls.page }
 }
 
+// The heart of a row: likes the song, or takes that back. The row changes at once, so that a
+// second press takes it back even before the file is written.
+priv fn App.like_song(mut s: App, folder: str) {
+    // While another folder opens, the job would look into the old one.
+    if s.switching > 0 { return }
+    let held = s.row_at(s.focus)
+    for b in 0..s.bands.len() {
+        for t in 0..s.bands[b].songs.len() {
+            if s.bands[b].songs[t].folder != folder { continue }
+            let liked = !s.bands[b].songs[t].liked
+            s.bands[b].songs[t].liked = liked
+            s.jobs.push(.LikeSong { folder: s.folder.clone(), song: folder.clone(), liked })
+            // The row leaves the list of liked songs: the keyboard goes to the filter that hid
+            // it, not to the heart of the next song.
+            if !liked && s.filter.liked && held is .Some((on, _)) && on == folder { s.go_to(.LikedOnly) }
+            return
+        }
+    }
+}
+
 priv fn App.take_row(mut s: App, folder: str, action: controls.RowAction) {
     match action {
         .Download | .Format => s.open_formats(folder),
@@ -1698,6 +1721,7 @@ priv fn App.take_row(mut s: App, folder: str, action: controls.RowAction) {
         // The ring of a download that runs: there is nothing to do.
         .Wait => (),
         .Fold => s.fold(folder),
+        .Like => s.like_song(folder),
         // Only the row of a version has this.
         .Keep => (),
     }

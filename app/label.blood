@@ -82,6 +82,8 @@ pub enum Job {
     AddVersions { folder: str, song: str, paths: Vec<str> },
     /// A new song of the band `band` from songs of Suno, or with `song` more versions of it.
     AddLinks { folder: str, song: str, band: str, title: str, ids: Vec<str> },
+    /// Like the song in the folder `song`, or take that back.
+    LikeSong { folder: str, song: str, liked: bool },
     /// Make the version `version` of the song the one to keep, or with `keep` false none.
     KeepVersion { folder: str, song: str, version: str, keep: bool },
     /// Move one version of the song to the trash.
@@ -235,6 +237,7 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Clock, std.sys.Fs, std.s
         .AddSongs { folder, songs } => add_all(folder, songs),
         .AddVersions { folder, song, paths } => add_versions(folder, song, paths),
         .AddLinks { folder, song, band, title, ids } => add_links(folder, song, band, title.clone(), ids),
+        .LikeSong { folder, song, liked } => like_song(folder, song, liked),
         .KeepVersion { folder, song, version, keep } => keep_version(folder, song, version, keep),
         .DeleteVersion { folder, song, version } => delete_version(folder, song, version),
         .Rekeep { folder, song, version } => rekeep(folder, song, version),
@@ -245,6 +248,13 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Clock, std.sys.Fs, std.s
 
 priv fn relist(label: str, song: str) -> Answer needs { std.sys.Fs } {
     let .Some((lib, entry)) = find_song(label, song) else { return .SongNotChanged }
+    .SongChanged { song: song_listed(lib, entry) }
+}
+
+priv fn like_song(label: str, song: str, liked: bool) -> Answer needs { std.sys.Fs } {
+    let .Some((lib, entry)) = find_song(label, song) else { return .SongNotChanged }
+    entry.value.liked = liked
+    try { lib.save(mut entry)? } catch { e => { let _ = e; return .SongNotChanged } }
     .SongChanged { song: song_listed(lib, entry) }
 }
 
@@ -407,6 +417,7 @@ pub fn song_listed(lib: library.Library, song: library.Entry<library.Song>) -> L
         kept: song.value.chosen_version.clone() ?? ""
         id: song.value.id.clone()
         featured: names_of(song.value.featured)
+        liked: song.value.liked
     }
 }
 
