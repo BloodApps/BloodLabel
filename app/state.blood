@@ -1451,6 +1451,7 @@ priv fn App.act(mut s: App, spot: Spot) {
         .MakingCancel => if s.dialog is .None { s.cancel_making() },
         .MakingBack => if s.dialog is .None { s.back_to_idea() },
         .MakingSave => if s.dialog is .None { s.save_draft() },
+        .LyricsPart { ix } => if s.dialog is .None { s.take_part(ix) },
         .MakingWrite => if s.dialog is .None { s.write_lyrics() },
         .MakingWriteYes => if s.dialog is .None { s.confirm_lyrics() },
         .Trash => if !s.setup && s.dialog is .None { s.show_trash() },

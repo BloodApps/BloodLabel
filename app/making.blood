@@ -255,7 +255,8 @@ pub fn App.edit_making(mut s: App, field: Spot, move edit: AreaEdit) {
             let _ = s.makings[m].idea.edit(move edit)
             if !s.makings[m].idea.text().trim().is_empty() { s.makings[m].idea_missing = false }
         }
-        .MakingLyrics => { let _ = s.makings[m].lyrics.edit(move edit) }
+        // Enter behind an open bracket finishes the part, see tags.blood.
+        .MakingLyrics => if !s.finishes_part(edit) { let _ = s.makings[m].lyrics.edit(move edit) }
         _ => { let _ = s.makings[m].style.edit(move edit) }
     }
 }

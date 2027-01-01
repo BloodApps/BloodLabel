@@ -362,7 +362,8 @@ pub fn tall_field(mut v: ui.View<Msg>, s: App, spot: Spot, a: Area, hint: Text, 
             if a.text().is_empty() && a.composing.is_empty() {
                 v.col("hint", ui.Box { pad: ui.Insets.xy(12.0, 8.0) }) { mut v => write(mut v, s, "text", s.say(hint), .Text, l.p.quiet) }
             }
-            if a.is_laid() { about_lines(mut v, s, a, font, up, high, has_focus) }
+            // Lyrics have parts in square brackets, which stand out.
+            if a.is_laid() { about_lines(mut v, s, a, font, up, high, has_focus, spot == .MakingLyrics) }
         }
         v.decorative()
     }
@@ -372,11 +373,14 @@ pub fn tall_field(mut v: ui.View<Msg>, s: App, spot: Spot, a: Area, hint: Text, 
     v.on_input { move e => long_input(a, spot, s.dragging, up, step, move e) }
 }
 
+// How strong the ground of a part such as "[Chorus]" is.
+priv const PART_MARK: f32 = 0.24
+
 // Whether the line at `y` of the long field is in view. The field scrolls by whole lines, so a line
 // is there or not.
 priv fn in_field(high: f32, y: f32) -> bool { y > 7.5 && y + 7.5 < high }
 
-priv fn about_lines(mut v: ui.View<Msg>, s: App, a: Area, font: ui.Font, up: f32, high: f32, has_focus: bool) {
+priv fn about_lines(mut v: ui.View<Msg>, s: App, a: Area, font: ui.Font, up: f32, high: f32, has_focus: bool, parts: bool) {
     let l = s.look
     let step = font.line_height
     let (from, to) = (a.selection.start(), a.selection.end())
@@ -391,6 +395,12 @@ priv fn about_lines(mut v: ui.View<Msg>, s: App, a: Area, font: ui.Font, up: f32
                 let x1 = 12.0 + line.x_of(to) + (if to > line.to { 5.0 } else { 0.0 })
                 c.line(ui.canvas.Pt.new(x0, y + step / 2.0), ui.canvas.Pt.new(x1, y + step / 2.0), ui.canvas.StrokeStyle { width: step, ink: ink(l.p.raised) })
             }
+            if !parts { continue }
+            for span in tag_spans(a.text()[line.from..line.to].clone()) {
+                let x0 = 12.0 + line.x_of(line.from + span.0) - 3.0
+                let x1 = 12.0 + line.x_of(line.from + span.1) + 3.0
+                c.line(ui.canvas.Pt.new(x0, y + step / 2.0), ui.canvas.Pt.new(x1, y + step / 2.0), ui.canvas.StrokeStyle { width: step - 3.0, ink: ink(l.p.accent).with_alpha(PART_MARK) })
+            }
         }
     }
     v.decorative()
@@ -398,8 +408,23 @@ priv fn about_lines(mut v: ui.View<Msg>, s: App, a: Area, font: ui.Font, up: f32
         let line = a.lines[i]
         let y = 8.0 + step * i.to_f32() - up
         if !in_field(high, y) || line.from == line.to { continue }
-        v.col_ix(i, ui.Box { w: .Hug, pad: ui.Insets { left: 12.0, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
-            v.text("line", a.text()[line.from..line.to], v.style(ui.Style { font, color: .Some(ink(l.p.text)) }))
+        let shown = a.text()[line.from..line.to].clone()
+        let spans: Vec<(u64, u64)> = if parts { tag_spans(shown) } else { [] }
+        // The words and the parts of the line, each at its own place.
+        let cuts: Vec<(u64, u64, bool)> = []
+        let done: u64 = 0
+        for span in spans {
+            if span.0 > done { cuts.push((done, span.0, false)) }
+            cuts.push((span.0, span.1, true))
+            done = span.1
+        }
+        if done < shown.len() { cuts.push((done, shown.len(), false)) }
+        for k in 0..cuts.len() {
+            let (from, to, part) = cuts[k]
+            let x = 12.0 + line.x_of(line.from + from)
+            v.col("line$i-$k", ui.Box { w: .Hug, pad: ui.Insets { left: x, top: y, right: 0.0, bottom: 0.0 } }) { mut v =>
+                v.text("line", shown[from..to], v.style(ui.Style { font, color: .Some(ink(if part { l.p.accent_text } else { l.p.text })) }))
+            }
         }
     }
     if !has_focus { return }
