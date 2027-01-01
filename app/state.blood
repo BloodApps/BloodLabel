@@ -56,6 +56,8 @@ pub enum Dialog {
     SunoLink,
     /// The reference tracks of a song, see `App.references`.
     References,
+    /// The further artists of a song, see `App.featuring`.
+    Featuring,
     /// Asks before the band of the open page goes to the trash.
     DropBand,
     /// Asks before `App.doomed` is deleted for good: one thing, or all that the trash shows.
@@ -225,6 +227,8 @@ pub enum Msg {
     LinkTyped { title: bool, change: ui.FieldChange },
     /// Typing into the dialog of the comments: the comment, or with `text` false its time.
     MomentTyped { text: bool, change: ui.FieldChange },
+    /// Typing into the dialog "Featured artists": the name, or with `role` what the artist does.
+    FeatureTyped { role: bool, change: ui.FieldChange },
     /// Typing into the field of a reference link, or with `name` into that of its name.
     RefTyped { name: bool, change: ui.FieldChange },
     /// The search, a menu or a switch of the list of songs.
@@ -433,6 +437,8 @@ pub struct App {
     pub linking: Option<Linking> = .None
     /// The dialog of the comments, while it is open.
     pub moments: Option<Moments> = .None
+    /// The dialog "Featured artists", while it is open.
+    pub featuring: Option<Featuring> = .None
     /// The dialog "Reference tracks", while it is open.
     pub references: Option<References> = .None
     /// The folder of the song that gets the files that are being chosen as references.
@@ -1362,6 +1368,7 @@ priv fn App.cancel(mut s: App) {
         .Some(.AddSongs) => s.stop_adding(),
         .Some(.SunoLink) => s.stop_linking(),
         .Some(.References) => s.close_references(),
+        .Some(.Featuring) => s.close_featuring(),
         .Some(.FilePath) => {
             s.adding_version = .None
             let asked = std.mem.replace(mut s.adding_reference, .None)
@@ -1439,6 +1446,10 @@ priv fn App.act(mut s: App, spot: Spot) {
         .MomentRemove { ix } => if s.dialog is .Some(.Moments) { s.remove_moment(ix) },
         .SongAddLink { ix } => if s.dialog is .None { s.add_version_link(ix) },
         .SongReferences { ix } => s.open_references(ix),
+        .SongFeatured { ix } => s.open_featuring(ix),
+        .FeaturedRemove { ix } => if s.dialog is .Some(.Featuring) { s.remove_featured(ix) },
+        .FeaturedBand { ix } => if s.dialog is .Some(.Featuring) { s.add_featured_band(ix) },
+        .FeaturedAdd => if s.dialog is .Some(.Featuring) { s.add_featured() },
         .ReferenceAdd => s.add_reference_link(),
         .ReferenceFile => s.pick_reference_files(),
         .ReferenceUse { ix } => s.use_reference(ix),
@@ -1630,6 +1641,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .LinkTyped { title, change } => s.type_link(title, move change),
         .MomentTyped { text, change } => s.type_moment(text, move change),
         .RefTyped { name, change } => s.type_reference(name, move change),
+        .FeatureTyped { role, change } => s.type_featured(role, move change),
         .Row { folder, action } => s.take_row(folder, action),
         .VersionRow { folder, version, action } => s.take_version_row(folder, version, action),
         .Here { part: _ } => (),

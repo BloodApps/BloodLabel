@@ -1,0 +1,89 @@
+/// The picture of the dialog "Featured artists", see featuring.blood.
+namespace app
+
+// The room that the ring of the first and last button needs inside the part that scrolls.
+priv const LIST_RING: f32 = 5.0
+
+/// The dialog, `wide` points inside its edges.
+pub fn featuring_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let .Some(form) = s.featuring else { return }
+    let l = s.look
+    let (u, m) = (l.d.space.s.to_f32(), l.d.space.m.to_f32())
+    let people = s.featured_list()
+    let bands = s.featurable()
+    let title = s.song_title_of(form.song)
+    dialog_head(mut v, s, s.say(.Featuring), s.language.fill(.FeaturedLine, "title", title), wide, pad)
+    // Only this part scrolls, so that the fields and the buttons stay in the window.
+    let high = l.d.control_height.to_f32()
+    let around = pad * 2.0 + l.font(.Title, "").line_height + l.font(.Text, "").line_height * 2.0 + (l.font(.Label, "").line_height + high) * 2.0 + high * 2.0 + m * 5.0
+    let rows = people.len() + (bands.len() + 2) / 3
+    if rows > 0 {
+        let full = (high + u) * rows.to_f32() + l.font(.Label, "").line_height + LIST_RING * 2.0
+        let shown = std.f32.max(std.f32.min(full, s.size.h - DIALOG_ROOM * 2.0 - around), high + LIST_RING * 2.0)
+        v.scroll("items", ui.Box { h: .Fixed(shown) }) { mut v =>
+            mark(mut v, v.scope_id(), .DialogScroll, "")
+            v.col("in", ui.Box { gap: u, pad: ui.Insets.xy(pad, LIST_RING) }) { mut v =>
+                for ix in 0..people.len() { featured_row(mut v, s, people[ix], ix, wide) }
+                if !bands.is_empty() { featured_bands(mut v, s, bands, wide) }
+            }
+        }
+    }
+    v.col("name", ui.Box { gap: l.d.space.xs.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        write(mut v, s, "label", s.say(.FeaturedName), .Label, l.p.text)
+        featured_field(mut v, s, .FeaturedName, s.say(.FeaturedName), form.name, false, wide)
+        write(mut v, s, "role label", s.say(.FeaturedRole), .Label, l.p.text)
+        featured_field(mut v, s, .FeaturedRole, s.say(.FeaturedRole), form.role, true, wide)
+    }
+    v.row("buttons", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        button(mut v, s, .Cancel, "cancel", s.say(.ReferenceClose), false)
+        v.spacer("room", .Fill, .Hug)
+        button(mut v, s, .FeaturedAdd, "add", s.say(.FeaturedAdd), true)
+    }
+}
+
+priv fn featured_row(mut v: ui.View<Msg>, s: App, one: library.Person, ix: u64, wide: f32) {
+    let l = s.look
+    v.row_ix(ix, ui.Box { gap: l.d.space.s.to_f32(), align: .Center }) { mut v =>
+        let remove = s.say(.FeaturedRemove)
+        let last = button_wide(mut v, s, remove)
+        let text = std.f32.max(wide - last - l.d.space.s.to_f32(), 60.0)
+        v.col("words", ui.Box { w: .Fixed(text) }) { mut v =>
+            let _ = write_cut(mut v, "name", one.name, l.font(.Label, one.name), l.p.text, text)
+            if !one.role.is_empty() { let _ = write_cut(mut v, "role", one.role, l.font(.Small, one.role), l.p.quiet, text) }
+        }
+        named_button(mut v, s, .FeaturedRemove { ix }, "remove", remove, "$remove: ${one.name}", last)
+    }
+}
+
+// The other bands of the label, three to a row, each added with one press.
+priv fn featured_bands(mut v: ui.View<Msg>, s: App, bands: Vec<str>, wide: f32) {
+    let l = s.look
+    let u = l.d.space.s.to_f32()
+    write(mut v, s, "from", s.say(.FeaturedFromLabel), .Label, l.p.text)
+    let most = std.f32.max((wide - u * 2.0) / 3.0, 60.0)
+    for r in 0..(bands.len() + 2) / 3 {
+        v.row_ix(r, ui.Box { gap: u }) { mut v =>
+            for ix in r * 3..std.num.min(r * 3 + 3, bands.len()) {
+                let name = bands[ix]
+                let words = "+ $name"
+                named_button(mut v, s, .FeaturedBand { ix }, "band $ix", words, "${s.say(.FeaturedAdd)}: $name", std.f32.min(button_wide(mut v, s, words), most))
+            }
+        }
+    }
+}
+
+// A field of one line. Enter in it adds the artist.
+priv fn featured_field(mut v: ui.View<Msg>, s: App, spot: Spot, name: str, field: ui.TextField, role: bool, wide: f32) {
+    let l = s.look
+    let high = l.d.control_height.to_f32()
+    v.stack("field ${if role { "role" } else { "name" }}", ui.Box { h: .Fixed(high) }) { mut v =>
+        v.rect("back", ui.Box { h: .Fill, style: v.style(field_style(s, spot, false)) })
+        v.decorative()
+        focus_ring(mut v, s, spot, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
+        let text = v.style(ui.Style { font: l.font(.Text, field.value), color: .Some(ink(l.p.text)), caret_ink: .Some(ink(l.p.text)), pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+        v.text_field("input", "", field, ui.FieldSpec { w: .Fixed(wide), h: .Fixed(high), font: .Some(l.font(.Text, field.value)), style: text }, |move change| Msg.FeatureTyped { role, change })
+        v.on_key(.Enter, ui.Mods {}, .Press { spot: .FeaturedAdd })
+        v.describe_label(name)
+        mark(mut v, v.last_id(), spot, "")
+    }
+}

@@ -91,7 +91,7 @@ priv fn App.uncover(mut s: App, mut w: ui.Scene<Msg>, spot: Spot) -> bool {
         .AddCard => (s.card_top_end(), s.scrolls.page),
         // A row below the view comes in at its bottom edge, so that no row is passed over on the way
         // there. On the page of a band the rows begin further down, and `reveal` does the rest.
-        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongLike { ix } | .SongComments { ix } | .SongFormat { ix } | .SongLink { ix } | .SongAdd { ix } | .SongAddLink { ix } | .SongReferences { ix } => {
+        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongLike { ix } | .SongComments { ix } | .SongFormat { ix } | .SongLink { ix } | .SongAdd { ix } | .SongAddLink { ix } | .SongReferences { ix } | .SongFeatured { ix } => {
             let y = song_top(ix) + s.rows_offset()
             let room = std.f32.max(s.page_high - controls.MEDIA_ROW_HEIGHT, 0.0)
             (if y > s.scrolls.page + room { y - room } else { y }, s.scrolls.page)
