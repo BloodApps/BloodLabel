@@ -260,7 +260,7 @@ pub fn App.take_link_bands(mut s: App, action: controls.ChoiceAction) {
             l.band_menu = false
         }
         .Close => l.band_menu = false,
-        .Step { down: _ } => (),
+        .Step { down: _ } | .Set { .. } => (),
     }
     let open = l.band_menu
     s.linking = .Some(move l)

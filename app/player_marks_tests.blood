@@ -182,10 +182,11 @@ test "the eye chooses what the player shows, and that is kept" {
     let (d, s) = marked_song(5_000)
     d.click(mut s, .MarkLook)
     assert s.marking.menu && s.focus == (Spot.MarkMenuItem { ix: 0 })
-    d.key(mut s, .Down)
-    d.key(mut s, .Enter)
+    d.key(mut s, .Right)
     assert s.settings.popups == "subtle" && s.marking.menu
-    d.click(mut s, .MarkMenuItem { ix: 3 })
+    d.key(mut s, .Right)
+    assert s.settings.popups == "off"
+    d.click(mut s, .MarkMenuItem { ix: 1 })
     assert !s.settings.show_comments
     d.key(mut s, .Escape)
     assert !s.marking.menu && s.focus == .MarkLook
@@ -226,7 +227,7 @@ test "the eye changes the progress into the waveform, which is flat until the so
     let (d, s) = marked_song(5_000)
     assert s.wave_shown().is_empty()
     d.click(mut s, .MarkLook)
-    d.click(mut s, .MarkMenuItem { ix: 6 })
+    s.take_mark_menu(.Set { choice: 3, option: 1 })
     assert s.settings.player_line == "wave" && s.wave_shown() == [0.0]
     let high = s.island_high()
     s.deck.wave = .Some([0.5, 1.0, 0.25])
@@ -239,6 +240,23 @@ test "the eye changes the progress into the waveform, which is flat until the so
     assert s.is_marking()
     d.key(mut s, .Escape)
     d.click(mut s, .MarkLook)
-    d.click(mut s, .MarkMenuItem { ix: 5 })
+    s.take_mark_menu(.Set { choice: 3, option: 0 })
     assert s.settings.player_line == "lane" && s.wave_shown().is_empty()
+}
+
+test "a comment is removed from its open card, and with Delete on its sign" {
+    for by_key in [false, true] {
+        let (d, s) = marked_song(5_000)
+        let id = s.only_mark()
+        if by_key {
+            s.go_to(.MarkSign { id })
+            d.turn(mut s)
+            d.key(mut s, .Delete)
+        } else {
+            d.click(mut s, .MarkSign { id })
+            d.click(mut s, .NoteRemove)
+        }
+        assert s.deck_marks().is_empty() && !s.is_marking()
+        assert s.jobs == [comment_job(.Some(library.Comment { at_ms: 62_000, text: "the bridge" }), .None)]
+    }
 }

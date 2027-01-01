@@ -241,7 +241,7 @@ pub fn App.take_band_menu(mut s: App, action: controls.ChoiceAction) {
             a.band_menu = .None
         }
         .Close => a.band_menu = .None,
-        .Step { down: _ } => (),
+        .Step { down: _ } | .Set { .. } => (),
     }
     let still = a.band_menu is .Some(_)
     s.adding = .Some(move a)

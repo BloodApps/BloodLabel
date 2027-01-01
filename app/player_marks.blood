@@ -21,7 +21,7 @@ priv const REPEAT_NS: u64 = 700_000_000
 // How long hearts wait for the card they rise from to be drawn.
 priv const PLACE_WITHIN_NS: u64 = 200_000_000
 /// The lines of the menu of the eye.
-pub const MARK_MENU_LINES: u64 = 7
+pub const MARK_MENU_LINES: u64 = 4
 /// In how many parts the waveform of a song is measured, as many as the line of the player can show.
 pub const WAVE_PARTS: u64 = 160
 
@@ -267,6 +267,7 @@ pub fn App.take_mark(mut s: App, action: controls.MarkAction) {
             }
             s.marking.carried = .Some((id, at_ms))
         }
+        .Remove { id } => if s.deck_mark(id) is .Some(old) { s.remove_mark(old) },
         .Move { id, at_ms } => if !std.mem.replace(mut s.marking.let_go, false) { s.move_mark(id, at_ms) },
         .Leave => { s.marking.carried = .None; s.marking.let_go = false; s.marking.stretch = .None }
         .Stretch { stays_ms, moves_ms } => {
@@ -417,14 +418,19 @@ pub fn App.take_note(mut s: App, move action: controls.CommentAction) {
         }
         .Save => s.save_note(),
         .Remove => {
-            let .Some(e) = s.marking.edit else { return }
-            let .Some(old) = e.old.clone() else { return }
-            s.close_mark(false)
-            s.change_mark(.Some(move old), .None)
-            s.tell(s.say(.MarkRemoved))
-            s.go_to(if s.deck.can_jump() { .Progress } else { .Play })
+            let id = if s.marking.open is .Some(id) { id } else { 0 }
+            let old = if s.marking.edit is .Some(e) { e.old.clone() } else { s.deck_mark(id) }
+            if old is .Some(old) { s.remove_mark(old) }
         }
     }
+}
+
+// Takes a comment and its heart away, at once.
+priv fn App.remove_mark(mut s: App, old: library.Comment) {
+    s.close_mark(false)
+    s.change_mark(.Some(old.clone()), .None)
+    s.tell(s.say(.MarkRemoved))
+    s.go_to(if s.deck.can_jump() { .Progress } else { .Play })
 }
 
 // The mark as the card says it.
@@ -498,13 +504,10 @@ priv fn App.wish_hearts(mut s: App, place: HeartPlace, count: u64) {
 pub fn App.mark_menu(s: App) -> Vec<controls.Choice> {
     let how = s.settings.popups.clone()
     [
-        controls.Choice { label: s.say(.PopupsAnimated), on: .Some(how == "animated") },
-        controls.Choice { label: s.say(.PopupsSubtle), on: .Some(how == "subtle") },
-        controls.Choice { label: s.say(.PopupsOff), on: .Some(how == "off") },
+        controls.Choice { label: s.say(.Popups), options: [s.say(.PopupsAnimated), s.say(.PopupsSubtle), s.say(.PopupsOff)], chosen: if how == "off" { 2 } else if how == "subtle" { 1 } else { 0 } },
         controls.Choice { label: s.say(.ShowComments), on: .Some(s.settings.show_comments) },
         controls.Choice { label: s.say(.ShowHearts), on: .Some(s.settings.show_hearts) },
-        controls.Choice { label: s.say(.ViewLane), on: .Some(s.settings.player_line == "lane") },
-        controls.Choice { label: s.say(.ViewWave), on: .Some(s.settings.player_line == "wave") },
+        controls.Choice { label: s.say(.View), options: [s.say(.ViewLane), s.say(.ViewWave)], chosen: if s.settings.player_line == "wave" { 1 } else { 0 } },
     ]
 }
 
@@ -513,15 +516,14 @@ pub fn App.take_mark_menu(mut s: App, action: controls.ChoiceAction) {
     if !s.marking.menu { return }
     match action {
         .Pick { choice } => {
-            match choice {
-                0 => s.settings.popups = "animated",
-                1 => s.settings.popups = "subtle",
-                2 => s.settings.popups = "off",
-                3 => s.settings.show_comments = !s.settings.show_comments,
-                4 => s.settings.show_hearts = !s.settings.show_hearts,
-                5 => s.settings.player_line = "lane",
-                _ => s.settings.player_line = "wave",
-            }
+            if choice == 1 { s.settings.show_comments = !s.settings.show_comments }
+            if choice == 2 { s.settings.show_hearts = !s.settings.show_hearts }
+            if !s.hearts_fly() { s.marking.bursts = [] }
+            s.keep()
+        }
+        .Set { choice, option } => {
+            if choice == 0 { s.settings.popups = if option == 2 { "off" } else if option == 1 { "subtle" } else { "animated" } }
+            if choice == 3 { s.settings.player_line = if option == 1 { "wave" } else { "lane" } }
             if !s.hearts_fly() { s.marking.bursts = [] }
             s.keep()
         }
@@ -707,6 +709,7 @@ priv fn note_card(mut v: ui.View<Msg>, s: App, key: str, card: controls.CommentC
         .Open => {
             mark(mut v, face.part("play"), .NotePlay, "")
             mark(mut v, face.part("edit"), .NoteEdit, s.say(.MarkEditName))
+            mark(mut v, face.part("remove"), .NoteRemove, s.say(.CommentRemove))
         }
         .Edit => {
             mark(mut v, face.part("words"), .NoteWords, "")
@@ -729,7 +732,7 @@ pub fn App.note_stops(s: App) -> Vec<Spot> {
         if e.old is .Some(_) { out.push(.NoteRemove) }
         return out
     }
-    if s.marking.open is .Some(_) { [.NotePlay, .NoteEdit] } else { [] }
+    if s.marking.open is .Some(_) { [.NotePlay, .NoteEdit, .NoteRemove] } else { [] }
 }
 
 /// The stops of the line: its marks, and the ends of the part that is being written about.
