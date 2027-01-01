@@ -1,4 +1,5 @@
-/// The suggestion for the main style of a band, on a task of its own.
+/// What the writer is asked for: the main style of a band and the lyrics of a song, each on a task
+/// of its own.
 ///
 /// A model can take minutes to answer, and the key for Claude must not wait for it, so this is not
 /// part of `writer_work`. Nothing is sent before the user asked for it.
@@ -9,6 +10,8 @@ namespace app
 pub enum StyleJob {
     /// `number` comes back with the answer, so that a late one finds nobody.
     Suggest { number: u64, way: writer.Way, ask: writer.Ask },
+    /// The same for a whole song, which comes back as `Answer.SongWritten`.
+    Song { number: u64, way: writer.Way, ask: writer.Ask },
     /// Ends `style_work`.
     Quit,
 }
@@ -46,13 +49,26 @@ pub fn style_work(jobs: std.sync.Channel<StyleJob>, answers: std.sync.Channel<An
                 try { style = .Ok(suggested(number, way, move ask, current, dropped, closing)?) } catch { e => style = .Err(no_style_of(e)) }
                 let _ = answers.try_send(.StyleSuggested { number, style })
             }
+            .Song { number, way, ask } => {
+                if closing.load(.SeqCst) || number <= dropped.load(.SeqCst) { continue }
+                let written: Result<writer.Done, NoStyle> = .Err(.Failed)
+                try { written = .Ok(finished(number, way, move ask, current, dropped, closing)?) } catch { e => written = .Err(no_style_of(e)) }
+                let _ = answers.try_send(.SongWritten { number, written })
+            }
             .Quit => return,
         }
     }
 }
 
-// Runs one job of the writer to its end.
+// The text that one job of the writer ends with.
 priv fn suggested(number: u64, way: writer.Way, move ask: writer.Ask, current: std.sync.Atomic<u64>, dropped: std.sync.Atomic<u64>, closing: std.sync.Atomic<bool>) -> str needs { writer.Writer } fails { writer.Error } {
+    let done = finished(number, way, move ask, current, dropped, closing)?
+    if done.output is .Text(text) { return text.clone() }
+    fail .BadAnswer
+}
+
+// Runs one job of the writer to its end.
+priv fn finished(number: u64, way: writer.Way, move ask: writer.Ask, current: std.sync.Atomic<u64>, dropped: std.sync.Atomic<u64>, closing: std.sync.Atomic<bool>) -> writer.Done needs { writer.Writer } fails { writer.Error } {
     let job = writer.Writer.begin(way, ask)?
     current.store(job, .SeqCst)
     defer {
@@ -61,9 +77,6 @@ priv fn suggested(number: u64, way: writer.Way, move ask: writer.Ask, current: s
     }
     loop {
         if closing.load(.SeqCst) || number <= dropped.load(.SeqCst) { fail .Stopped }
-        if writer.Writer.next(job)? is .Done(done) {
-            if done.output is .Text(text) { return text.clone() }
-            fail .BadAnswer
-        }
+        if writer.Writer.next(job)? is .Done(done) { return done.clone() }
     }
 }

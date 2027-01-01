@@ -6,7 +6,7 @@ The first version that installs like any other program.
 
 ### Added
 
-- "Create music" on the page of a band starts a song from an idea: what it is about, its mood, who sings and who writes the lyrics, then title, lyrics, style and what to stay away from. It is saved as a draft that can be opened again. It asks nothing of Suno yet.
+- "Create music" on the page of a band starts a song from an idea: what it is about, its mood, who sings and who writes the lyrics, then title, lyrics, style and what to stay away from. It is saved as a draft that can be opened again. "Write the lyrics" asks the writer of the settings for them; for Claude, which costs money, only a second button sends. It asks nothing of Suno yet.
 - A song can have a cover: "Cover" below its versions takes a PNG or JPEG, and the list shows it on the button that plays the song.
 - Further artists of a song: "Featured artists" below the versions adds them by name, or from the bands of the label, and the list shows "feat." behind the band.
 - Songs can be liked with the heart in their row, and the list of songs can show the liked ones only.

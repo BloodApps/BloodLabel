@@ -400,6 +400,10 @@ pub struct App {
     pub style_asks: u64 = 0
     /// Suggestions up to this number are not wanted any more.
     pub style_dropped: u64 = 0
+    /// Songs that the writer is asked for, on a task of their own, see songwriting.blood.
+    pub song_jobs: Vec<StyleJob> = []
+    pub song_asks: u64 = 0
+    pub song_dropped: u64 = 0
     /// A `WriterJob.Check` has not been answered yet.
     pub checking: bool = false
     /// A `WriterJob.Forget` has not been answered yet.
@@ -1128,6 +1132,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .KeyKept { kept } => s.key_kept(kept),
         .KeyForgotten { failed } => s.key_forgotten(failed),
         .StyleSuggested { number, style } => s.style_suggested(number, style),
+        .SongWritten { number, written } => s.song_written(number, written),
         .Saved => (),
         .Installed { version } => s.take_installed(move version),
         .Updated { version, at } => s.take_update(move version, move at),
@@ -1446,6 +1451,8 @@ priv fn App.act(mut s: App, spot: Spot) {
         .MakingCancel => if s.dialog is .None { s.cancel_making() },
         .MakingBack => if s.dialog is .None { s.back_to_idea() },
         .MakingSave => if s.dialog is .None { s.save_draft() },
+        .MakingWrite => if s.dialog is .None { s.write_lyrics() },
+        .MakingWriteYes => if s.dialog is .None { s.confirm_lyrics() },
         .Trash => if !s.setup && s.dialog is .None { s.show_trash() },
         .SongAdd { ix } => if s.dialog is .None { s.add_version(ix) },
         .DropBand => s.ask_drop(),

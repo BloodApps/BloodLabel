@@ -1,6 +1,6 @@
 # The design of the app
 
-How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Add a member" and editing a member, "Sign a new band" and "Edit band", the first start and Settings, with the choice of who writes the lyrics, and [All songs](#all-songs) with the Suno link and the download. Nothing writes lyrics yet; the writer only suggests the main style of a band. Adding files has the button, dropping files onto the window and the dialog, [releases](#releases) have their list and their form, and [deleting](#deleting-and-the-trash) has Undo and the trash. Not built yet: the song page, the end of "Create music" (see [Create music](#create-music)), removing a member and "Hear the voice".
+How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Add a member" and editing a member, "Sign a new band" and "Edit band", the first start and Settings, with the choice of who writes the lyrics, and [All songs](#all-songs) with the Suno link and the download. The writer suggests the main style of a band and writes the lyrics in [Create music](#create-music). Adding files has the button, dropping files onto the window and the dialog, [releases](#releases) have their list and their form, and [deleting](#deleting-and-the-trash) has Undo and the trash. Not built yet: the song page, the end of "Create music" (see [Create music](#create-music)), removing a member and "Hear the voice".
 
 The owner approved the screens on 2026-12-30: roster, empty roster, new band, band page and song page in the [mockups](https://claude.ai/artifact/MMQU17NHLmFcXBWW6aHCzi), and "Create music", "Add a member", Settings and first start in [BloodLabel app screens](https://canva.link/zgy8wk7fzu3ikwv) (both private). The list of all songs and adding files were approved the same day in [the song list screens](https://claude.ai/artifact/NRKV5MuXrjgdRVncfMZLW3) (private), see [All songs](#all-songs). Where they and this page differ, this page wins, see [Differences](#differences-from-the-approved-pictures). Every band, person and song in the pictures is a placeholder: **the app never shows sample data**.
 
@@ -345,11 +345,13 @@ A square picture of a song, its `cover.png`. A first version with an own picture
 
 ### Create music
 
-"Create music" stands beside "Songs" on the page of a band. It opens two pages, as in the approved screens. The first asks what the song is about, its mood, who sings and who writes the lyrics. The second, "Words and sound", has the title, the lyrics, the style and what to stay away from. Neither spends anything.
+"Create music" stands beside "Songs" on the page of a band. It opens two pages, as in the approved screens. The first asks what the song is about, its mood, who sings and who writes the lyrics. The second, "Words and sound", has the title, the lyrics, the style and what to stay away from. Neither asks anything of Suno.
 
 The song folder is made when the first page is left with an idea in it. From then on "Create music", "Back", "Save draft" and closing the window save. A form that was changed is kept while other pages are looked at, and "Cancel" asks before it is thrown away. A draft has a button "Continue" below "Create music". A file that was changed outside the app meanwhile is not written over.
 
-Writing the lyrics for the user, the voice and the other settings of Suno, and "Make 2 versions" are not there yet.
+Where the writer is to write the lyrics, "Write the lyrics" stands below their field ("Write again" once there is text). A model on this computer is asked at once. Claude costs money, so the button only says what is sent, and "Yes, ask Claude" sends it. While it writes, the same button reads "Cancel". The answer fills the lyrics, and a title or style that is still empty. What was typed while waiting stays, with the suggestion below it, and Undo brings back what stood there.
+
+The voice and the other settings of Suno, and "Make 2 versions", are not there yet.
 
 ### What a screen reader is told
 
