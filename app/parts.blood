@@ -201,11 +201,12 @@ pub fn tag(mut v: ui.View<Msg>, s: App, key: str, text: str, width: f32) {
 }
 
 /// The round badge of a band or a person with the initials of `name`.
-pub fn badge(mut v: ui.View<Msg>, s: App, key: str, name: str, colour: Option<u32>, size: f32) {
+/// Where the window holds its logo as a picture, that fills the badge instead.
+pub fn badge(mut v: ui.View<Msg>, s: App, key: str, name: str, colour: Option<u32>, logo: ui.ImageId, size: f32) {
     let l = s.look
     let (fill, text) = l.badge(colour)
     v.row(key, ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ink(fill)), border: .Some(ink(l.p.quiet)), border_w: l.d.line_width.to_f32(), corners: .Circle }) }) { mut v =>
-        write(mut v, s, "text", initials(name), .Label, text)
+        if logo.is_none() { write(mut v, s, "text", initials(name), .Label, text) } else { v.image("logo", ui.Size { w: size, h: size }, logo) }
     }
     v.decorative()
 }

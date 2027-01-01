@@ -198,6 +198,7 @@ priv fn new_band(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
                 long_field(mut v, s, .About, s.draft.about, .AboutHint, .AboutBand)
             }
             v.col("colour", ui.Box { gap: u }) { mut v => badge_colour(mut v, s, wide, high) }
+            if d.editing is .Some(e) { v.col("logo", ui.Box { gap: u }) { mut v => logo_row(mut v, s, e.folder) } }
         }
     }
     if d.failed { v.col("failed", ui.Box { pad: side }) { mut v => write(mut v, s, "text", s.say(if editing { .BandNotSaved } else { .NotSigned }), .Small, l.p.bad); v.describe_live_polite() } }
@@ -225,7 +226,8 @@ priv fn badge_colour(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
     let (u, xs) = (l.d.space.s.to_f32(), l.d.space.xs.to_f32())
     v.row("head", ui.Box { gap: u, align: .Center }) { mut v =>
         let name = d.name.value.trim().clone()
-        badge(mut v, s, "badge", if name.is_empty() { "?" } else { name }, colour(d.colour.value.trim()), BADGE_PREVIEW)
+        let logo = if d.editing is .Some(e) { s.logo_of(e.folder) } else { ui.ImageId.none() }
+        badge(mut v, s, "badge", if name.is_empty() { "?" } else { name }, colour(d.colour.value.trim()), logo, BADGE_PREVIEW)
         v.col("words", ui.Box {}) { mut v =>
             write(mut v, s, "label", s.say(.BadgeColour), .Label, l.p.text)
             write(mut v, s, "line", s.say(.BadgeColourLine), .Small, l.p.quiet)
@@ -251,6 +253,20 @@ priv fn badge_colour(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
         mark(mut v, v.last_id(), .ColourName, "")
     }
     if d.colour_wrong { write(mut v, s, "wrong", s.say(.ColourWrong), .Small, l.p.bad); v.describe_live_polite() }
+}
+
+// The logo of a band that exists: choose its picture or remove it.
+priv fn logo_row(mut v: ui.View<Msg>, s: App, band: str) {
+    let l = s.look
+    let xs = l.d.space.xs.to_f32()
+    v.col("words", ui.Box {}) { mut v =>
+        write(mut v, s, "label", s.say(.Logo), .Label, l.p.text)
+        write(mut v, s, "line", s.say(.LogoLine), .Small, l.p.quiet)
+    }
+    v.row("buttons", ui.Box { gap: xs }) { mut v =>
+        button(mut v, s, .LogoPick, "pick", s.say(.LogoPick), false)
+        if s.has_logo(band) { button(mut v, s, .LogoRemove, "remove", s.say(.LogoRemove), false) }
+    }
 }
 
 // The fill and edge of a field.

@@ -1,0 +1,121 @@
+/// The logos of the bands: the round picture of a badge, the file in the label and the buttons of
+/// the form. The harness is that of keys_tests.blood.
+namespace app
+
+// A red picture of `w` times `h` pixels as a PNG file.
+priv fn red_png(w: u32, h: u32) -> Vec<u8> {
+    let pixels: Vec<u8> = []
+    for _i in 0..w.to_u64() * h.to_u64() {
+        for c in [255u8, 0, 0, 255] { pixels.push(c) }
+    }
+    let png: Option<Vec<u8>> = try image.png_encode(image.Image { w, h, pixels })
+    png ?? []
+}
+
+// The four values of one pixel of a badge picture.
+priv fn pixel_at(logo: BadgeLogo, x: u64, y: u64) -> [u8; 4] {
+    let at = (y * LOGO_SIDE.to_u64() + x) * 4
+    [logo.pixels[at], logo.pixels[at + 1], logo.pixels[at + 2], logo.pixels[at + 3]]
+}
+
+priv fn one_band(move logo: BadgeLogo) -> App {
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    s.jobs = []
+    s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Copper Lanterns", logo }], unreadable: 0, songs: 0 })
+    s
+}
+
+// Brings a part below the fields of the form into view and presses Enter on it.
+priv fn Desk.press(mut d: Desk, mut s: App, spot: Spot) {
+    s.go_to(spot)
+    d.turn(mut s)
+    assert s.focus == spot
+    d.key(mut s, .Enter)
+}
+
+test "a logo file becomes the round picture of a badge, whole and in the middle" {
+    let file = red_png(200, 100)
+    let made = badge_logo(file.view_of())
+    let .Some(logo) = move made else { assert false; return }
+    assert logo.pixels.len() == (LOGO_SIDE * LOGO_SIDE * 4).to_u64() && logo.mark != 0
+    assert pixel_at(logo, 48, 48) == [255u8, 0, 0, 255]
+    // Above the wide picture, and in the corner outside the circle, nothing is drawn.
+    assert pixel_at(logo, 48, 10)[3] == 0 && pixel_at(logo, 0, 24)[3] == 0
+    let words = std.bytes.of_str("not a picture")
+    assert badge_logo(words.view_of()) is .None && kept_logo(words.view_of()) is .None
+}
+
+test "the saved logo is no larger than it needs to be" {
+    let file = red_png(2000, 500)
+    let kept = kept_logo(file.view_of())
+    let .Some(png) = move kept else { assert false; return }
+    let read: Option<image.Image> = try image.decode(png.view_of(), image.Caps.default())
+    let .Some(small) = move read else { assert false; return }
+    assert small.w == 1024 && small.h == 256
+}
+
+test "a logo is set and removed in the label" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("logo")?
+        let dir = temp.path()
+        defer close(move temp)
+        let root = "$dir/label"
+        let _ = perform(.Sign { folder: root.clone(), create: true, artist: library.Artist { name: "Copper Lanterns", kind: .Band } })
+        let read = perform(.Read { folder: root.clone() })
+        let .Bands { bands } = move read else { assert false; return }
+        let band = bands[0].folder.clone()
+        assert bands[0].logo.mark == 0
+
+        std.sys.Fs.write("$dir/logo.png", red_png(40, 40))?
+        let set = perform(.SetLogo { folder: root.clone(), band: band.clone(), path: .Some("$dir/logo.png") })
+        let .LogoSaved { band: with } = move set else { assert false; return }
+        assert with.logo.mark != 0
+
+        std.sys.Fs.write("$dir/words.png", std.bytes.of_str("not a picture"))?
+        let refused = perform(.SetLogo { folder: root.clone(), band: band.clone(), path: .Some("$dir/words.png") })
+        assert refused is .LogoNotSaved { unreadable: true }
+
+        let removed = perform(.SetLogo { folder: root.clone(), band: band.clone(), path: .None })
+        let .LogoSaved { band: without } = move removed else { assert false; return }
+        assert without.logo.mark == 0
+    }
+}
+
+test "the form of a band chooses a logo, shows it and removes it" {
+    let s = one_band(BadgeLogo {})
+    let d = desk(WINDOW)
+    s.page = .Band { folder: "/l/a" }
+    d.turn(mut s)
+    d.click(mut s, .EditBand)
+    assert s.dialog == .Some(.NewBand)
+    d.press(mut s, .LogoPick)
+    assert s.folder_jobs == [.PickFiles { title: "Choose a picture" }]
+    s.answer(.Picked { picked: .Files { paths: ["/home/x/logo.png"], left_out: 0 } })
+    assert s.jobs.len() == 1
+    assert s.jobs == [.SetLogo { folder: "/l", band: "/l/a", path: .Some("/home/x/logo.png") }]
+    assert s.logo_for is .None && s.adding is .None
+
+    s.jobs = []
+    let picture = BadgeLogo { pixels: [1, 2, 3, 4], mark: 7 }
+    s.answer(.LogoSaved { band: Band { folder: "/l/a", name: "Copper Lanterns", logo: picture } })
+    // The form stays, and the window is asked to hold the picture.
+    assert s.dialog == .Some(.NewBand) && s.logo_to_show() == .Some(0u64) && s.logo_of("/l/a").is_none()
+    s.logo_shown(0, ui.ImageId { raw: 5 })
+    assert s.logo_to_show() == .None && s.logo_of("/l/a").raw == 5
+    d.turn(mut s)
+    d.press(mut s, .LogoRemove)
+    assert s.jobs == [.SetLogo { folder: "/l", band: "/l/a", path: .None }] && s.focus == .LogoPick
+}
+
+test "without a file dialog the app says that no logo can be chosen" {
+    let s = one_band(BadgeLogo {})
+    let d = desk(WINDOW)
+    s.page = .Band { folder: "/l/a" }
+    d.turn(mut s)
+    d.click(mut s, .EditBand)
+    d.press(mut s, .LogoPick)
+    s.answer(.Picked { picked: .NoFileDialog })
+    assert s.logo_for is .None
+    assert s.dialog == .Some(.NewBand)
+    assert s.notes.len() == 1 && s.notes[0].text == "This system offers no file dialog to choose a picture."
+}

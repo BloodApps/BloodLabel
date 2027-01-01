@@ -22,6 +22,8 @@ pub struct Band {
     pub colour: Option<u32> = .None,
     /// `colour` as the file writes it, empty for none.
     pub colour_text: str = "",
+    /// Its logo as the badges show it. Without one they show the initials.
+    pub logo: BadgeLogo = BadgeLogo {},
     pub members: Vec<library.Member> = [],
     pub songs: Vec<ListedSong> = [],
     /// Its singles, EPs and albums, by title.
@@ -84,6 +86,9 @@ pub enum Job {
     AddLinks { folder: str, song: str, band: str, title: str, ids: Vec<str> },
     /// Do something with the reference tracks of the song, and read them.
     ChangeReferences { folder: str, song: str, change: ReferenceChange },
+    /// Give the band in the folder `band` of the label in `folder` the logo in the file `path`, or
+    /// take its logo away without one.
+    SetLogo { folder: str, band: str, path: Option<str> },
     /// Like the song in the folder `song`, or take that back.
     LikeSong { folder: str, song: str, liked: bool },
     /// Take the comment `old` out of the version and put `new` into it, either or both.
@@ -168,6 +173,10 @@ pub enum Answer {
     /// The reference tracks of the song as they are now, `.None` if they cannot be read.
     References { song: str, items: Option<Vec<ListedReference>>, problem: Option<ReferenceProblem> },
     SongChanged { song: ListedSong },
+    /// The logo of a band was saved or removed.
+    LogoSaved { band: Band },
+    /// It was not. `unreadable` if the chosen file is no picture the app can read.
+    LogoNotSaved { unreadable: bool },
     /// The version to keep could not be changed, or the song could not be read again.
     SongNotChanged,
     /// Files were added as versions of one song. `song` is how it is now, if it can be read.
@@ -243,6 +252,7 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Clock, std.sys.Fs, std.s
         .AddLinks { folder, song, band, title, ids } => add_links(folder, song, band, title.clone(), ids),
         .ChangeReferences { folder, song, change } => change_references(folder, song, change),
         .LikeSong { folder, song, liked } => like_song(folder, song, liked),
+        .SetLogo { folder, band, path } => set_logo(folder, band, path.clone()),
         .Comment { folder, song, version, old, new } => comment(folder, song, version, old.clone(), new.clone()),
         .KeepVersion { folder, song, version, keep } => keep_version(folder, song, version, keep),
         .DeleteVersion { folder, song, version } => delete_version(folder, song, version),
@@ -483,6 +493,7 @@ fn band_of(lib: library.Library, entry: library.Entry<library.Artist>) -> (Band,
         writing_rules: a.writing_rules.clone()
         colour: if a.colours.is_empty() { .None } else { colour(a.colours[0]) }
         colour_text: if a.colours.is_empty() { "" } else { a.colours[0].clone() }
+        logo: logo_of(lib, entry)
         members: a.members.clone()
         songs
         releases: releases_listed(lib, entry)
@@ -529,6 +540,44 @@ fn edit_band(folder: str, band: str, before: BandWords, move after: BandWords, r
         return .BandNotSaved
     }
     .BandNotSaved
+}
+
+// The badge picture of the band's logo. One that cannot be read leaves the initials.
+priv fn logo_of(lib: library.Library, entry: library.Entry<library.Artist>) -> BadgeLogo needs { std.sys.Fs } {
+    let path = lib.logo(entry) catch { std.sys.IoError { .. } => .None }
+    let .Some(file) = move path else { return BadgeLogo {} }
+    let .Some(bytes) = read_picture(file) else { return BadgeLogo {} }
+    badge_logo(bytes.view_of()) ?? BadgeLogo {}
+}
+
+// The bytes of a picture file that is not too large to be a logo.
+priv fn read_picture(path: str) -> Option<Vec<u8>> needs { std.sys.Fs } {
+    let stat: Option<std.sys.Stat> = try std.sys.Fs.stat(path)
+    let .Some(stat) = move stat else { return .None }
+    if stat.len > LOGO_BYTES { return .None }
+    let bytes: Option<Vec<u8>> = try std.sys.Fs.read(path)
+    bytes
+}
+
+// Gives the band in the folder `band` the logo from the picture file `path`, or takes its logo away
+// without one.
+priv fn set_logo(folder: str, band: str, path: Option<str>) -> Answer needs { std.sys.Fs } {
+    let .Ok(lib) = try library.Library.open(folder) else { return .LogoNotSaved { unreadable: false } }
+    let .Ok(found) = try lib.artists() else { return .LogoNotSaved { unreadable: false } }
+    for entry in found.entries {
+        if entry.folder() != band { continue }
+        if path is .Some(file) {
+            let .Some(bytes) = read_picture(file.clone()) else { return .LogoNotSaved { unreadable: true } }
+            let .Some(png) = kept_logo(bytes.view_of()) else { return .LogoNotSaved { unreadable: true } }
+            let done: Option<()> = try lib.set_logo(entry, png.view_of())
+            if done is .None { return .LogoNotSaved { unreadable: false } }
+        } else {
+            let done: Option<()> = try lib.remove_logo(entry)
+            if done is .None { return .LogoNotSaved { unreadable: false } }
+        }
+        return .LogoSaved { band: band_of(lib, entry.clone()).0 }
+    }
+    .LogoNotSaved { unreadable: false }
 }
 
 // Copies a band under `name`. Songs stay with the original. The picture comes along when it is a

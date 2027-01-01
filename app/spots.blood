@@ -134,6 +134,8 @@ pub enum Spot {
     Swatch { ix: u64 },
     /// The field for an own badge colour.
     ColourName,
+    LogoPick,
+    LogoRemove,
     /// The field for the main style of a band, and the button that asks the writer for one.
     MainStyle,
     Suggest,
@@ -310,7 +312,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
         .ReleaseNew | .ReleaseOpen { ix: _ } | .ReleaseKind { ix: _ } | .ReleaseTitle | .ReleasePlanned | .ReleaseMove { ix: _ } | .ReleaseRemove { ix: _ } | .ReleaseAdd | .ReleaseDelete | .ReleaseCancel | .ReleaseSave => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Update | .Licences | .Key | .KeyButton | .Address => .PageScroll,
-        .Name | .GenreName | .Swatch { ix: _ } | .ColourName | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story | .LinkField | .LinkTitle | .LinkBand | .MomentPlay { ix: _ } | .MomentEdit { ix: _ } | .MomentRemove { ix: _ } | .ReferenceUse { ix: _ } | .ReferenceRemove { ix: _ } => .DialogScroll,
+        .Name | .GenreName | .Swatch { ix: _ } | .ColourName | .LogoPick | .LogoRemove | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story | .LinkField | .LinkTitle | .LinkBand | .MomentPlay { ix: _ } | .MomentEdit { ix: _ } | .MomentRemove { ix: _ } | .ReferenceUse { ix: _ } | .ReferenceRemove { ix: _ } => .DialogScroll,
         _ => .Nothing,
     }
 }
@@ -333,7 +335,12 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             for spot in [Spot.Name, Spot.GenreName, Spot.Genre { ix: genre }, Spot.MainStyle, Spot.Suggest] { out.push(Halt { zone: .Above, spot }) }
             if s.draft.sure { out.push(Halt { zone: .Above, spot: .SuggestYes }) }
             let swatch = if s.focus is .Swatch { ix } { ix } else { s.draft.colour_chip() ?? 0 }
-            for spot in [Spot.About, Spot.Swatch { ix: swatch }, Spot.ColourName, Spot.Cancel, Spot.Sign] { out.push(Halt { zone: .Above, spot }) }
+            for spot in [Spot.About, Spot.Swatch { ix: swatch }, Spot.ColourName] { out.push(Halt { zone: .Above, spot }) }
+            if s.draft.editing is .Some(e) {
+                out.push(Halt { zone: .Above, spot: .LogoPick })
+                if s.has_logo(e.folder) { out.push(Halt { zone: .Above, spot: .LogoRemove }) }
+            }
+            for spot in [Spot.Cancel, Spot.Sign] { out.push(Halt { zone: .Above, spot }) }
             return out
         }
         .Some(.Member) => {

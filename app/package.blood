@@ -9,6 +9,8 @@ Package {
     test_deps: [Dep { name: "suno_fake", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }]
     deps: [
         Dep { name: "library", caps: [.Clock, .Fs, .Random] }
+        // Makes the pictures of the logos.
+        Dep { name: "image", source: .Blood, caps: [] }
         Dep { name: "motion", caps: [] }
         Dep { name: "player", allow_ffi: true, caps: [] }
         Dep { name: "secrets", allow_ffi: true, caps: [] }

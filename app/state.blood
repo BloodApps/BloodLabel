@@ -434,6 +434,10 @@ pub struct App {
     /// How often Suno was asked about links, which tells its answers apart.
     pub lookups: u64 = 0
     pub folder_jobs: Vec<FolderJob> = []
+    /// The band whose logo the open file dialog is for.
+    pub logo_for: Option<str> = .None
+    /// The logos the window holds as pictures.
+    pub logos: Vec<ShownLogo> = []
 
     pub notes: Vec<Note> = []
     /// The message under the mouse.
@@ -1024,8 +1028,9 @@ pub fn App.answer(mut s: App, move a: Answer) {
         }
         .Picked { picked } => {
             s.picking = false
-            // The files for the dialog of the references, which stays while they are chosen.
-            if s.adding_reference is .Some(_) && s.dialog == .Some(.References) {
+            // A logo is chosen from the open form of its band, so its answer does not wait.
+            if s.logo_for is .Some(_) { s.take_logo(move picked) } else if s.adding_reference is .Some(_) && s.dialog == .Some(.References) {
+                // The files for the dialog of the references, which stays while they are chosen.
                 // The field for a path opens in its place, and what was typed is kept.
                 if picked is .NoFileDialog { s.close_dialog() }
                 s.take_picked(move picked)
@@ -1087,6 +1092,8 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .MemberNotSaved => { s.member_not_saved(); s.read_again() }
         .BandSaved { was, band } => s.band_saved(was, move band),
         .BandNotSaved => s.band_not_saved(),
+        .LogoSaved { band } => s.logo_saved(move band),
+        .LogoNotSaved { unreadable } => { let _ = s.notify(.Bad, s.say(if unreadable { .LogoUnreadable } else { .LogoNotSaved })) },
         .ReleaseSaved { was, title, band } => s.release_saved(was, title, move band),
         .ReleaseNotSaved => s.release_not_saved(),
         .Copied { band } => s.band_copied(move band),
@@ -1474,6 +1481,8 @@ priv fn App.act(mut s: App, spot: Spot) {
         },
         .Suggest => if s.dialog is .Some(.NewBand) { s.suggest_style() },
         .SuggestYes => if s.dialog is .Some(.NewBand) { s.confirm_suggestion() },
+        .LogoPick => s.pick_logo(),
+        .LogoRemove => s.remove_logo(),
         .Cancel => s.cancel(),
         .Format { ix } => if s.question is .Some(q) {
             let next = q.clone()

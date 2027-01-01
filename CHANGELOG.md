@@ -7,6 +7,7 @@ The first version that installs like any other program.
 ### Added
 
 - Songs can be liked with the heart in their row, and the list of songs can show the liked ones only.
+- A band can have its logo in the badge instead of the initials: "Choose a picture" in the form of the band takes a PNG or JPEG, and "Remove logo" takes it away again.
 - A moment of a song can be marked with a comment. The speech bubble in the row of a song or a version opens its comments; pressing the time of one plays the song from there.
 - The badge of a band can have its own colour: one of seven, or any other one typed as `#rrggbb`.
 - The side bar folds to a narrow column of signs and unfolds again, with the button beside it in the window bar or with Ctrl+B. The choice is kept.

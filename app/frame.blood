@@ -411,7 +411,7 @@ priv fn band_item(mut v: ui.View<Msg>, s: App, ix: u64, on: bool, inner: f32) {
     let folded = s.side_folded()
     let tip = if folded || cut { "${b.name}\n$second" } else { "" }
     press_box(mut v, s, .Band { ix }, "band", "${b.name}, $second", tip, nav_shape(s, TWO_LINES, on)) { mut v =>
-        badge(mut v, s, "badge", b.name, b.colour, BADGE_SIDE)
+        badge(mut v, s, "badge", b.name, b.colour, s.logo_of(b.folder), BADGE_SIDE)
         if !folded { let _ = two_lines(mut v, s, b.name, second, width, nav_texts(s, .Band { ix }, on, false)) }
     }
     if on { v.describe(ui.SELECTED, "") }

@@ -266,6 +266,11 @@ pub fn prepare(mut s: App, mut w: ui.Scene<Msg>, mut sh: ui.Window, fonts: str) 
         w.invalidate()
     }
     if use_clipboard(mut s, sh) { w.invalidate() }
+    while s.logo_to_show() is .Some(ix) {
+        let image = sh.upload_image(s.bands[ix].logo.pixels.view_of(), LOGO_SIDE.to_u64(), LOGO_SIDE.to_u64())
+        s.logo_shown(ix, image)
+        w.invalidate()
+    }
     let font = s.look.font(.Text, "")
     fit(mut s, mut w) { text => sh.measure_text(text, font.size_pt, font.face, "") }
 }
