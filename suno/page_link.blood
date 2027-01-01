@@ -1,0 +1,65 @@
+/// The links that Suno's "Share" and the browser give for a song. Reading a link asks nobody, only
+/// a short one has to be looked up.
+namespace suno
+
+/// What a link names: the song itself, or a short link that Suno turns into the song.
+@derive(Eq, Show)
+pub enum PageLink {
+    Song { id: str },
+    Short { code: str },
+}
+
+/// The link in `text`, which is one address without spaces: `https://suno.com/song/<id>`,
+/// `/embed/<id>` or the short `/s/<code>`. The `https://` may be left out, and what follows `?` or
+/// `#` is not looked at. `.None` for every other address.
+pub fn page_link(text: str) -> Option<PageLink> {
+    let rest = without(text, "https://") ?? without(text, "http://") ?? text.clone()
+    // Another scheme.
+    if rest.contains("://") { return .None }
+    let path = before(before(rest, '?'), '#')
+    let parts: Vec<str> = []
+    for part in path.split("/") { parts.push("$part") }
+    // A slash at the end leaves an empty fourth part.
+    if parts.len() != 3 && !(parts.len() == 4 && parts[3].is_empty()) { return .None }
+    let host = std.text.ascii_lower_str(parts[0].clone())
+    if host != "suno.com" && host != "www.suno.com" { return .None }
+    let last = parts[2].clone()
+    // It becomes a part of an address and of a file name.
+    if (try checked_id(last)) is .Err(_) { return .None }
+    match parts[1] {
+        "song" | "embed" => .Some(.Song { id: move last }),
+        "s" => .Some(.Short { code: move last }),
+        _ => .None,
+    }
+}
+
+priv fn before(text: str, end: u8) -> str {
+    for i in 0..text.len() {
+        if text.byte(i) == end { return text[0..i].clone() }
+    }
+    text.clone()
+}
+
+priv fn without(text: str, start: str) -> Option<str> {
+    if text.len() >= start.len() && std.text.ascii_lower_str(text[0..start.len()].clone()) == start {
+        .Some(text[start.len()..text.len()].clone())
+    } else {
+        .None
+    }
+}
+
+// Suno answers a short link with a redirect to the page of the song. It is read, not followed.
+priv fn resolve_short(site: Site, code: str) -> str needs { web.Transport } fails { Error } {
+    let request = web.Request { url: "${site.page}/s/${checked_id(code)?}", plain: site.local, connect_ms: site.connect_ms, total_ms: site.tool_ms }
+    // Only the headers count, so a long page is no problem.
+    let answer = read_answer(request, 4096, .Start)?
+    if answer.status == 404 || answer.status == 410 { fail .NotFound }
+    if answer.status >= 500 { fail .Server { status: answer.status } }
+    if answer.status < 300 || answer.status >= 400 { fail .BadAnswer }
+    let target = web.header(answer.headers, "location") ?? ""
+    // A path alone means the same server.
+    let full = if target.starts_with("/") { "suno.com$target" } else { move target }
+    // A code that leads nowhere is sent to another page.
+    if page_link(full) is .Some(.Song { id }) { return id.clone() }
+    fail .NotFound
+}

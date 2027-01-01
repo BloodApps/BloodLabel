@@ -354,6 +354,7 @@ priv fn place(r: Incoming, method: str, tool: str) -> str {
     if path.contains("/.well-known/") { return "metadata" }
     if path.starts_with("/file/") { return "file" }
     if path.starts_with("/v0/audio/") { return "stream" }
+    if path.starts_with("/s/") { return "short" }
     if path.starts_with("/auth/") { return path[6..path.len()].clone() }
     ""
 }
@@ -373,6 +374,7 @@ priv fn work(mut w: World, r: Incoming, message: std.json.Value, method: str, to
     if path.contains("/.well-known/") { return server_metadata(w, path) }
     if path.starts_with("/file/") { return file(w, r) }
     if path.starts_with("/v0/audio/") { return stream(w, r) }
+    if path.starts_with("/s/") { return short_link(r) }
     if r.method != "POST" { return refused(405, "method") }
     if path == "/auth/register" { return register(mut w, r, message) }
     if !header(r, "content-type").starts_with("application/x-www-form-urlencoded") { return refused(415, "form expected") }
@@ -762,6 +764,15 @@ priv fn file(w: World, r: Incoming) -> Reply {
     if r.path.ends_with(".png") { return Reply { status: 200, headers: "Content-Type: image/png\r\n", body: picture_bytes() } }
     if r.path.ends_with(".wav") { return Reply { status: 200, headers: "Content-Type: audio/wav\r\n", body: wav_bytes() } }
     Reply { status: 200, headers: "Content-Type: audio/mpeg\r\n", body: file_bytes() }
+}
+
+// `/s/share-<id>` leads to the song `<id>`, and every other code to the start page.
+priv fn short_link(r: Incoming) -> Reply {
+    // A short link is public: a token there would be one too many.
+    if !header(r, "authorization").is_empty() { return refused(400, "authorization") }
+    let code = r.path[3..r.path.len()].clone()
+    let target = if code.starts_with("share-") { "/song/${code[6..code.len()]}?sh=fake" } else { "/" }
+    Reply { status: 307, headers: "Location: $target\r\n", body: std.bytes.Bytes.new() }
 }
 
 priv fn stream(w: World, r: Incoming) -> Reply {
