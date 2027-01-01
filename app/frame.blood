@@ -399,7 +399,7 @@ priv fn side_column(mut v: ui.View<Msg>, s: App, across: f32, items: f32, inner:
                 v.col("head", ui.Box { w: .Fill }) { mut v =>
                     if s.name_in_bar() {
                         // The head of the window bar lies here, and on macOS the buttons of the system.
-                        v.row("move", ui.Box { w: .Fill, h: .Fixed(controls.WINDOW_BAR_HEIGHT + s.look.d.space.s.to_f32()) }) { mut v =>
+                        v.row("move", ui.Box { w: .Fill, h: .Fixed(controls.WINDOW_BAR_HEIGHT + m) }) { mut v =>
                             v.on_drag({ ev => if ev.kind == .Start { .Some(.Window { action: .Drag }) } else { .None } })
                         }
                     }

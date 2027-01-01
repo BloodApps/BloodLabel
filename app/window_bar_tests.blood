@@ -44,8 +44,9 @@ test "the side bar reaches the top of the window, and the window bar lies over t
         assert s.above() == 0.0 && s.size.h == size.h + controls.WINDOW_BAR_HEIGHT
         let .Some(first) = s.id_of(.Roster) else { assert false; return }
         let .Some(item) = d.w.rect_of(first) else { assert false; return }
-        // A little below the two buttons at the head of the side bar.
-        assert item.y == controls.WINDOW_BAR_HEIGHT + s.look.d.space.s.to_f32()
+        // Below the two buttons at the head of the side bar, with as much room as at its sides.
+        assert item.y == controls.WINDOW_BAR_HEIGHT + s.look.d.space.m.to_f32()
+        assert item.x == s.look.d.space.m.to_f32()
         let .Some(menu) = d.w.rect_of(top_menu_button()) else { assert false; return }
         let .Some(fold) = d.w.rect_of(side_button()) else { assert false; return }
         assert menu.x == 0.0 && menu.y == 0.0 && fold.x == menu.w && fold.x + fold.w <= s.side_wide()
