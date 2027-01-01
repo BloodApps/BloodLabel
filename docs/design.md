@@ -117,6 +117,7 @@ Sizes are in points. **[app]** applies to all of them, unless a field is named.
 - **Add a member:** a dialog (700 wide, on a phone the whole window): name, the role as chips (Vocals preselected), for a singer "Female"/"Male", the tone as chips and a field for the voice, then a field for the story and the card as it will look. Vocals and tone can stay empty. "Edit" opens the same form filled in. Closing asks first if something written would be lost.
 - **Player:** BloodTheme's `controls.player_island`, at the commit that `ui.sh` names. It is 72 high, floats above the bottom edge and is only there while a song is loaded. While nothing plays it is small: the play button, title and band. While a song plays it is wide and shows the progress. The arrow at its end changes that by hand: hidden while a song plays is kept for the next start, shown while nothing plays lasts until the song goes on. Wide: round play or pause button in `accent`, title and band, position, progress, length. The progress follows the theme. It follows `Player.moment` by `State`: `Idle`, `Playing`, `Paused`, `Waiting` (the text "Loading"), `Ended` (play again, position 0), `Failed` (the reason in `bad`). The player's own sentences are English only, so `app` translates them by `Problem` case. Only songs with sound on disk can play. Others open in the browser at Suno and never show a play button. Without a speaker the song waits, and a message says so.
 - **Dialog:** centred, 700 wide for forms, 440 for questions, at least 24 to every window edge, corners `large`, edge `line`, window shadow, padding `l`, gaps `m`. Title `h2` and one line, content, then Cancel on the left and the action on the right. If it is too high, the content scrolls and the buttons stay. Never two dialogs on top of each other.
+- **Marks in the player:** the wide island has a line above the progress with the comments and hearts of the version that plays: a bubble for a comment, a bubble with a heart if it is loved too, a heart for a loved place without words, and a bar below the sign for a part. See [Comments in the player](#comments-in-the-player).
 - **Message:** has its own place between the page and the player bar, so it never covers a control: the page gets lower, with a `line` where it ends. In the first start this place is above Skip and Finish, which do not move. At most 3 messages stand side by side, on the right with the newest last, each up to 340 wide, 16 from the edges and `s` apart. Padding 12 × 16, edge and icon in `ok`, `warn` or `bad`, text in `text`. `ok` leaves after 4 s, with "Undo" after 10 s, not while hovered. `warn` and `bad` stay until closed. A message that is still there is not shown twice, it fades in again. What belongs to one field or row is written there, not in a message.
 
 ## On a phone
@@ -301,6 +302,17 @@ A moment of a song can be marked with a comment. A comment belongs to one versio
 - **Play:** the time of a comment is a button, "Play from {t}" / "Ab {t} abspielen". It starts the version there, or jumps there if it is in the player. Without sound nothing happens.
 - **Edit** puts a comment back into the two fields, and [Add] becomes [Save] / [Speichern]. The bin removes it at once.
 - **Enter** in a field adds or saves. Escape and [Close] leave the dialog.
+
+### Comments in the player
+
+The same comments stand on the line of the player, where they can be written, loved, moved and removed while the song plays. A comment and its heart are one mark with one card.
+
+- **Pop-up:** when the song comes to a comment, its card comes up word by word above its sign. If the place is loved, hearts leap up from it, and while a loved part plays on, single hearts follow. The eye in the player chooses animated (at first), subtle (a fade, no hearts) or off, and whether comments and hearts show at all. "Less motion" leaves the card and no flying hearts.
+- **Open:** a press on a sign shows the same card with "Play from here" / "Ab hier abspielen" and a pen; a second press closes it. Only one card is there at a time.
+- **Write:** the pen, the bubble button or C turns the card into a field with save, heart and, for a comment that exists, the bin, which removes at once. The cross, Escape and a press elsewhere close it without saving. Play and pause stay allowed meanwhile.
+- **Heart:** a press on the heart button or H loves the place that plays, or the comment there. Holding the button loves the part that plays meanwhile.
+- **Mouse:** a sign can be dragged to another place, and Escape lets go of it. Dragging on the empty line marks a part. Dragging on the progress still seeks.
+- **Keyboard:** each sign is a Tab stop; Left and Right move it, Enter opens it. While a card is open, only the card and the player are stops. C and H work while no field has the keyboard.
 
 ### Links to Suno
 

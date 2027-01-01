@@ -29,6 +29,12 @@ pub struct Settings {
     pub side_width: u64 = 280
     /// The player hides the progress while a song plays.
     pub bar_hidden: bool = false
+    /// How comments pop up while a song plays: `"animated"` word by word and with hearts, `"subtle"` at
+    /// once, or `"off"`.
+    pub popups: str = "animated"
+    /// What of the marks the player shows.
+    pub show_comments: bool = true
+    pub show_hearts: bool = true
 }
 
 /// Whether the light mode was chosen.
@@ -58,6 +64,9 @@ pub fn read_settings(text: str, base: Settings) -> Option<Settings> {
     if flag_of(v, "side_folded") is .Some(on) { out.side_folded = on }
     if v.get_view("side_width") is .Some(found) { if found.as_u64() is .Some(wide) { out.side_width = wide } }
     if flag_of(v, "bar_hidden") is .Some(on) { out.bar_hidden = on }
+    if text_of(v, "popups") is .Some(how) { if how == "animated" || how == "subtle" || how == "off" { out.popups = move how } }
+    if flag_of(v, "show_comments") is .Some(on) { out.show_comments = on }
+    if flag_of(v, "show_hearts") is .Some(on) { out.show_hearts = on }
     .Some(out)
 }
 

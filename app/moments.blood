@@ -104,9 +104,15 @@ pub fn App.type_moment(mut s: App, text: bool, move change: ui.FieldChange) {
     s.moments = .Some(move m)
 }
 
-// Puts `new` in the place of `old` in the list that is shown, and writes that to the version.
+// The same for the version whose dialog is open.
 priv fn App.change_comment(mut s: App, move old: Option<library.Comment>, move new: Option<library.Comment>) {
-    let .Some((b, t, v)) = s.moment_of() else { return }
+    let .Some(place) = s.moment_of() else { return }
+    s.put_comment(place, old, new)
+}
+
+/// Puts `new` in the place of `old` in the version at `place` (band, song, version), and writes that.
+pub fn App.put_comment(mut s: App, place: (u64, u64, u64), move old: Option<library.Comment>, move new: Option<library.Comment>) {
+    let (b, t, v) = place
     let list: Vec<library.Comment> = []
     let gone = false
     let placed = false
@@ -264,15 +270,17 @@ priv fn moment_row(mut v: ui.View<Msg>, s: App, c: library.Comment, ix: u64, pla
     let time_wide = button_wide(mut v, s, "0:00:00")
     let text_wide = std.f32.max(wide - time_wide - edit_wide - bin - gap * 3.0, 40.0)
     v.row_ix(ix, ui.Box { h: .Fixed(high), gap, align: .Center }) { mut v =>
-        let name = "${s.say(.CommentPlay).replace("{t}", time)}: ${c.text}"
+        // A place that is only loved has no words of its own.
+        let words = if c.text.is_empty() { s.say(.MarkFavourite) } else { c.text.clone() }
+        let name = "${s.say(.CommentPlay).replace("{t}", time)}: $words"
         let b = Shape { w: .Fixed(time_wide), h: l.d.control_height.to_f32(), hover: .Some(l.p.raised), edge: .Some(l.p.quiet), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, justify: .Center, off: !playable, pad: ui.Insets.zero() }
         press_box(mut v, s, .MomentPlay { ix }, "play", name, "", b) { mut v => write(mut v, s, "text", time, .Label, if playable { l.p.text } else { l.p.quiet }) }
         v.col("text", ui.Box { w: .Fixed(text_wide) }) { mut v =>
-            let _ = write_lines(mut v, "lines", c.text, l.font(.Small, c.text), l.p.text, text_wide, LINES)
+            let _ = write_lines(mut v, "lines", words, l.font(.Small, words), l.p.text, text_wide, LINES)
         }
         button_sized(mut v, s, .MomentEdit { ix }, "edit", edit, false, edit_wide)
         let away = Shape { w: .Fixed(bin), h: bin, hover: .Some(l.p.raised), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, justify: .Center, pad: ui.Insets.zero() }
-        press_box(mut v, s, .MomentRemove { ix }, "remove", "${s.say(.CommentRemove)}: ${c.text}", s.say(.CommentRemove), away) { mut v =>
+        press_box(mut v, s, .MomentRemove { ix }, "remove", "${s.say(.CommentRemove)}: $words", s.say(.CommentRemove), away) { mut v =>
             controls.icon(mut v, "bin", .Bin, 18.0, ink(l.p.quiet))
         }
     }

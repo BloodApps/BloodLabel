@@ -19,8 +19,11 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
         .Failed => .Failed,
     }
     let song_compact = s.player_compact()
+    let marking = s.player_marks()
+    let marked = marking is .Some(_)
     let song = controls.MusicPlayer {
         state
+        marking
         title: title.clone()
         subtitle: d.band.clone()
         position_ms: d.shown_ms()
@@ -43,10 +46,15 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
         loading: s.say(.Loading)
         show_progress: s.say(.ShowProgress)
         hide_progress: s.say(.HideProgress)
+        comment: s.say(.MarkWrite)
+        love: s.say(.MarkLove)
+        look: s.say(.MarkLook)
+        part_start: s.say(.MarkStart)
+        part_end: s.say(.MarkEnd)
     }
     let look = s.look.controls_for(title, s.less_motion)
     let gap = s.look.d.space.m.to_f32()
-    let wide = std.f32.max(std.f32.min(room - gap * 2.0, PLAYER_WIDE), controls.PLAYER_MIN_WIDTH)
+    let wide = s.island_wide(room)
     v.row("island", ui.Box { w: .Fixed(room), justify: .Center }) { mut v =>
         controls.player_island(mut v, "player", song, words, look, wide, gap) { action =>
             match action {
@@ -55,8 +63,7 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
                 .Title => .Press { spot: .NowTitle },
                 .Subtitle => .Press { spot: .NowArtist },
                 .Fold => .Press { spot: .PlayerFold },
-                // The player takes no marks, so none arrive.
-                .Mark { action: _ } => .Press { spot: .Nothing },
+                .Mark { action } => .Mark { action },
             }
         }
         let scope = v.scope_id()
@@ -68,7 +75,10 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
             }
             mark(mut v, player_part(scope).child("play").child("action"), .Play, s.say(what))
         }
-        if d.can_jump() && !song_compact { mark(mut v, player_part(scope).child("progress").child("seek"), .Progress, "") }
+        mark(mut v, scope.child("player").child("card"), .Island, "")
+        if d.can_jump() && !song_compact {
+            if marked { mark_line(mut v, s, scope, wide) } else { mark(mut v, player_part(scope).child("progress").child("seek"), .Progress, "") }
+        }
         if d.can_play() { mark(mut v, player_part(scope).child("fold").child("action"), .PlayerFold, s.say(if song_compact { .ShowProgress } else { .HideProgress })) }
         if s.playing_song() is .Some(_) {
             let lines = player_part(scope).child("what")
@@ -76,6 +86,34 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
             mark(mut v, lines.child("subtitle").child("action"), .NowArtist, s.say(.ShowPlayingBand))
         }
     }
+}
+
+// The parts of the line with its marks, and the tools.
+priv fn mark_line(mut v: ui.View<Msg>, s: App, scope: ui.Id, wide: f32) {
+    mark(mut v, controls.player_seek_id(scope, "player", wide), .Progress, "")
+    mark(mut v, controls.player_line_id(scope, "player", wide), .MarkLine, "")
+    for spot in s.mark_stops() {
+        match spot {
+            .MarkSign { id } => mark(mut v, controls.player_mark_id(scope, "player", wide, id), spot, ""),
+            .MarkStart => mark(mut v, controls.player_handle_id(scope, "player", wide, true), spot, s.say(.MarkStart)),
+            .MarkEnd => mark(mut v, controls.player_handle_id(scope, "player", wide, false), spot, s.say(.MarkEnd)),
+            _ => (),
+        }
+    }
+    let tools: [(controls.MarkAction, Spot, Text); 3] = [(.Comment, .MarkComment, .MarkWrite), (.Love, .MarkLove, .MarkLove), (.Look, .MarkLook, .MarkLook)]
+    for (tool, spot, tip) in tools { if controls.player_tool_id(scope, "player", tool) is .Some(id) { mark(mut v, id, spot, s.say(tip)) } }
+}
+
+/// The width of the player in `room` points.
+priv fn App.island_wide(s: App, room: f32) -> f32 {
+    std.f32.max(std.f32.min(room - s.look.d.space.m.to_f32() * 2.0, PLAYER_WIDE), controls.PLAYER_MIN_WIDTH)
+}
+
+/// The height of the player. The line with its marks needs more than the progress alone.
+pub fn App.island_high(s: App) -> f32 {
+    if s.player_compact() || !s.can_mark() { return PLAYER_HIGH }
+    let room = s.size.w - if s.is_wide() { s.side_wide() } else { 0.0 }
+    controls.player_island_height(controls.MusicPlayer { state: .Playing, marking: .Some(controls.PlayerMarks {}) }, s.island_wide(room))
 }
 
 // The row of the island's card, under the scope that draws it.

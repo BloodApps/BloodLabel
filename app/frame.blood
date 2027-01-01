@@ -34,7 +34,7 @@ priv fn below_bar(mut v: ui.View<Msg>, s: App) {
 priv fn screen(mut v: ui.View<Msg>, s: App) {
     let l = s.look
     v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.bg)) }) }) { mut v =>
-        if s.dialog is .None && !s.menu && !s.tongues && s.open_filter is .None && s.format_menu is .None && s.song_menu is .None && s.window_menu is .None { shortcuts(mut v, s) }
+        if s.dialog is .None && !s.menu && !s.tongues && s.open_filter is .None && s.format_menu is .None && s.song_menu is .None && s.window_menu is .None && !s.marking.menu { shortcuts(mut v, s) }
         v.col("frame", ui.Box { h: .Fill }) { mut v =>
             if s.is_wide() {
                 v.row("over", ui.Box { h: .Fill }) { mut v =>
@@ -54,6 +54,7 @@ priv fn screen(mut v: ui.View<Msg>, s: App) {
             }
             if s.is_phone() && !s.setup { tabs(mut v, s) }
         }
+        if s.dialog is .None { marks_layer(mut v, s) }
         if s.menu { band_menu(mut v, s) }
         if s.tongues { language_menu(mut v, s) }
         if s.open_filter is .Some(_) && s.dialog is .None { filter_layer(mut v, s) }
@@ -69,8 +70,15 @@ priv fn screen(mut v: ui.View<Msg>, s: App) {
 
 // The page and the messages below it. The first start puts them above its own buttons.
 priv fn main_part(mut v: ui.View<Msg>, s: App, wide: f32) {
-    page(mut v, s, wide)
-    if !s.setup { notes(mut v, s, wide) }
+    // While the card of a comment is open, a press beside it closes the card and does nothing else. The
+    // player stays free, so the cover lies only over the page.
+    v.stack("page area", ui.Box { h: .Fill }) { mut v =>
+        v.col("page column", ui.Box { h: .Fill }) { mut v =>
+            page(mut v, s, wide)
+            if !s.setup { notes(mut v, s, wide) }
+        }
+        if s.marking.open is .Some(_) || s.marking.edit is .Some(_) { controls.comment_behind(mut v, "beside", .Note { action: .Close }) }
+    }
 }
 
 /// The keys that work everywhere. They have to be bound inside an open dialog again, because `ui`
@@ -84,7 +92,7 @@ pub fn shortcuts(mut v: ui.View<Msg>, s: App) {
     v.key(.Tab, ui.Mods {}, .Step { back: false })
     v.key(.Tab, shift, .Step { back: true })
     // On the roster of a phone the back key is left to Android, which leaves the app with it.
-    if !s.is_phone() || s.dialog is .Some(_) || s.tongues || s.format_menu is .Some(_) || s.open_filter is .Some(_) || s.can_go_back() {
+    if !s.is_phone() || s.dialog is .Some(_) || s.tongues || s.format_menu is .Some(_) || s.open_filter is .Some(_) || s.is_marking() || s.can_go_back() {
         v.key(.Escape, ui.Mods {}, .Escape)
     }
     let place = s.focus.place()
@@ -115,6 +123,11 @@ pub fn shortcuts(mut v: ui.View<Msg>, s: App) {
     v.key(.F { n: 6 }, shift, .Zones { back: true })
     v.key(.PageUp, ui.Mods {}, .Turn { up: true })
     v.key(.PageDown, ui.Mods {}, .Turn { up: false })
+    // C writes a comment where the song is, H loves that place. Not while something is typed.
+    if s.can_mark() && s.deck.can_jump() && !s.focus.is_field() {
+        v.key(.Char { ch: 'c' }, ui.Mods {}, .Mark { action: .Comment })
+        v.key(.Char { ch: 'h' }, ui.Mods {}, .Mark { action: .Love })
+    }
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewBand)
     v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .OpenSettings)
     if s.focus is .Nothing && s.deck.can_play() { v.key(.Space, ui.Mods {}, .Press { spot: .Play }) }
