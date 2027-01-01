@@ -34,6 +34,11 @@ The library folder is never inside the source code repository.
           .trash/                 see "Trash"
         .trash/                   sounds that were replaced
       .trash/
+    releases/
+      Small Fires/                one folder per single, EP or album
+        release.json
+        cover.png                 optional
+      .trash/
   .trash/
   .bloodlabel-tmp/                unfinished writes, only the app uses it
   .bloodlabel.lock                empty, keeps two running apps apart
@@ -41,8 +46,9 @@ The library folder is never inside the source code repository.
 
 - A folder in `<library>` is an artist if it holds `artist.json`. A folder without `artist.json` but with a `songs` folder is reported as a problem. Other folders and files are ignored, so the library can share a folder with other things.
 - Every folder in `songs` is a song. One without `song.json` is reported as a problem.
+- The same holds for `releases` and `release.json`.
 - Names that start with a dot are ignored, and so are file names that are not valid UTF-8.
-- Extra files in an artist or song folder stay where they are. They move with the folder.
+- Extra files in an artist, song or release folder stay where they are. They move with the folder.
 
 ## Text files
 
@@ -106,6 +112,7 @@ The last four are details. A key that says nothing is not written. A file that h
 |---|---|---|
 | `format` | `1` | required |
 | `title` | the title, may be empty | required |
+| `id` | `"song-"` and a random UUID, which releases keep. The app gives it when the song is put in a release for the first time | not written |
 | `state` | `"draft"`, `"in_progress"`, `"ready"`, `"kept"` or `"released"` | `"draft"` |
 | `idea` | what the song is about, as the user wrote it | `""` |
 | `style` | the style prompt for Suno | `""` |
@@ -144,6 +151,22 @@ The last four are details. A key that says nothing is not written. A file that h
   }
 }
 ```
+
+### `release.json`
+
+A single, an EP or an album: songs of one artist put together.
+
+| Key | Value | Default |
+|---|---|---|
+| `format` | `1` | required |
+| `title` | the title, may be empty | required |
+| `kind` | `"single"`, `"ep"` or `"album"`. A label only: nothing counts the songs against it | required |
+| `planned` | when it is meant to come out, such as `"2027-03-01"`, any text, not checked | `""` |
+| `songs` | the `id` of the songs, in their order | `[]` |
+
+An id without a song stays in the list: the song can be in the trash and come back. If a song folder was copied by hand, two songs have the same id, and a release means the first of them in the list of songs.
+
+The folder of a release is named after its title, like the folder of a song. The cover is `cover.png`.
 
 ### `versions/<id>.json`
 
@@ -266,7 +289,7 @@ The name of an artist or the title of a song is in the `.json` file. The folder 
 
 So `AC/DC?` becomes `AC_DC_`, and `..` becomes `Unnamed`. Renaming in the app changes the `.json` file first and the folder second. Renaming a folder by hand is allowed and does not change the name in the app.
 
-`Library.copy_artist` copies an artist under a new name. The copy has the same `artist.json` except the name, the picture and other files in the artist folder. Songs stay with the original, so the copy starts with an empty `songs` folder. Names that start with a dot and links are left out. The original is not changed. If the folder name is taken, the copy gets ` (2)` and so on, like a new artist.
+`Library.copy_artist` copies an artist under a new name. The copy has the same `artist.json` except the name, the picture and other files in the artist folder. Songs and releases stay with the original, so the copy starts with an empty `songs` folder. Names that start with a dot and links are left out. The original is not changed. If the folder name is taken, the copy gets ` (2)` and so on, like a new artist.
 
 ## Editing by hand
 
@@ -295,11 +318,12 @@ Deleting moves the folder or file, complete, into the `.trash` folder next to it
 
 - an artist into `<library>/.trash/<number>/`
 - a song into `<artist>/songs/.trash/<number>/`
+- a release into `<artist>/releases/.trash/<number>/`, without its songs
 - a version into `<song>/versions/.trash/<number>/`, together with its sound
 
 A sound that a new download replaces is kept in `<song>/.trash/<number>/`. The app does not list it there; the name of the file is the id of its version.
 
-The highest number was deleted last. Undo moves it back. If the name is taken by then, an artist or song gets ` (2)`; a version with the same id is refused. If the sound of a deleted Suno version was downloaded again since, Undo keeps the newer file and leaves the older one in the trash. Because the trash of an artist's songs lies in the artist's folder, undo still works after the artist was renamed.
+The highest number was deleted last. Undo moves it back. If the name is taken by then, an artist, song or release gets ` (2)`; a version with the same id is refused. If the sound of a deleted Suno version was downloaded again since, Undo keeps the newer file and leaves the older one in the trash. Because the trash of an artist's songs lies in the artist's folder, undo still works after the artist was renamed.
 
 An app that knows only format 1 brings back only the `.json` file when it undoes the deletion of a version that has its own sound. The sound stays in the same numbered folder of the trash; move it back by hand. The same goes for the download of a Suno version in an app written before downloads moved to `versions`, which also does not find it there.
 
