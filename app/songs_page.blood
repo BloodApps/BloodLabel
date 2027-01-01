@@ -406,6 +406,9 @@ priv fn add_line(mut v: ui.View<Msg>, s: App, song: ListedSong, ix: u64, wide: f
         let link = s.say(.AddLink)
         v.row("space", ui.Box { w: .Fixed(s.look.d.space.s.to_f32()) }) { mut _v => }
         named_button(mut v, s, .SongAddLink { ix }, "link", link, "$link: ${s.song_title(song.title)}", std.f32.min(button_wide(mut v, s, link), room))
+        v.row("space 2", ui.Box { w: .Fixed(s.look.d.space.s.to_f32()) }) { mut _v => }
+        let references = if song.references == 0 { s.say(.References) } else { "${s.say(.References)} (${song.references})" }
+        named_button(mut v, s, .SongReferences { ix }, "references", references, "$references: ${s.song_title(song.title)}", std.f32.min(button_wide(mut v, s, references), room))
     }
 }
 

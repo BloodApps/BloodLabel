@@ -306,6 +306,17 @@ A song that is made at Suno can be added by its link, without a file. It then pl
 - **A song of Suno that is in the trash** is not added again. The dialog says so, because the deleted one could not be restored afterwards.
 - **While the label is written,** Cancel waits. While Suno is asked, Cancel closes the dialog and the answer adds nothing.
 
+### Reference tracks
+
+Tracks that a song should sound like. They are kept beside the song and are no versions: its state, length and downloads never look at them. Nothing is sent to Suno, which would cost credits.
+
+- **Button:** "References" / "Referenzen" below the versions, with the number once there is one: "References (2)".
+- **Dialog** (700 wide) "References": a line with the title of the song, then one row per reference, the one added first on top: [Play] or [Pause] for a file, [Open] / [Öffnen] for a link, the name and below it the address or "Sound file" / "Tondatei", and [Remove] / [Entfernen]. Below, the fields "Link" and "Name (optional)" / "Name (freiwillig)", the buttons [Add link] [Add file] / [Link hinzufügen] [Datei hinzufügen], and [Close] / [Schliessen]. With many references only the list scrolls.
+- **Links** must begin with `https://`. Without a name, the host is the name. A link opens in the browser. What was typed stays until the link is in the list.
+- **Files** are copied, the original stays. Only what the player can play is taken; the dialog says why a file is not added, and a message does once the dialog is closed. The name is the name of the file. The dialog of the system chooses them; without one, a field takes a path.
+- **Removing** asks nothing: the reference goes to the trash of the app, where it is listed under "References" and can be restored or deleted for good, with its song named.
+- Desktop only, like "Add files".
+
 ### What a screen reader is told
 
 Told without moving the keyboard: every message at the bottom of the window, the number of songs after the search or a filter changes it (for the search once the typing rests), a download that is done ("“{title}” is downloaded." / "«{title}» ist heruntergeladen.", also shown as a message) and why a download failed. `ui` marks live regions but does not announce them, so these go to the window's own announcement. Other live regions in the app, such as errors in dialogs, are still silent.

@@ -161,7 +161,7 @@ pub fn App.credit_needed(mut s: App, song: str, version: str, asks: LoadState) {
 // The row that the keyboard is on at `spot`: its song, and the version or the button below them.
 fn App.row_at(s: App, spot: Spot) -> Option<(str, str)> {
     let ix: u64 = match spot {
-        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongLike { ix } | .SongComments { ix } | .SongFormat { ix } | .SongLink { ix } | .SongBin { ix } | .SongAdd { ix } | .SongAddLink { ix } => ix,
+        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongLike { ix } | .SongComments { ix } | .SongFormat { ix } | .SongLink { ix } | .SongBin { ix } | .SongAdd { ix } | .SongAddLink { ix } | .SongReferences { ix } => ix,
         _ => return .None,
     }
     let places = s.shown_rows()

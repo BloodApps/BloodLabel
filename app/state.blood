@@ -54,6 +54,8 @@ pub enum Dialog {
     FilePath,
     /// Links to Suno that become a song or versions, see `App.linking`.
     SunoLink,
+    /// The reference tracks of a song, see `App.references`.
+    References,
     /// Asks before the band of the open page goes to the trash.
     DropBand,
     /// Asks before `App.doomed` is deleted for good: one thing, or all that the trash shows.
@@ -221,6 +223,8 @@ pub enum Msg {
     LinkTyped { title: bool, change: ui.FieldChange },
     /// Typing into the dialog of the comments: the comment, or with `text` false its time.
     MomentTyped { text: bool, change: ui.FieldChange },
+    /// Typing into the field of a reference link, or with `name` into that of its name.
+    RefTyped { name: bool, change: ui.FieldChange },
     /// The search, a menu or a switch of the list of songs.
     Filter { action: controls.FilterAction },
     /// The search of the roster.
@@ -423,6 +427,10 @@ pub struct App {
     pub linking: Option<Linking> = .None
     /// The dialog of the comments, while it is open.
     pub moments: Option<Moments> = .None
+    /// The dialog "Reference tracks", while it is open.
+    pub references: Option<References> = .None
+    /// The folder of the song that gets the files that are being chosen as references.
+    pub adding_reference: Option<str> = .None
     /// How often Suno was asked about links, which tells its answers apart.
     pub lookups: u64 = 0
     pub folder_jobs: Vec<FolderJob> = []
@@ -855,10 +863,12 @@ priv fn App.sign(mut s: App) {
 fn App.in_use(s: App, band: str) -> bool {
     for b in s.bands {
         if b.folder != band { continue }
-        for t in b.songs { if s.on_deck(t.folder) || s.load_of(t.folder) is .Some(_) { return true } }
+        // A reference of a song plays from its folder, too.
+        for t in b.songs { if s.on_deck(t.folder) || s.load_of(t.folder) is .Some(_) || s.deck.path.starts_with("${t.folder}/references/") { return true } }
     }
     // The files that are being chosen go to the song by its folder.
     if s.adding_version is .Some(song) && song.starts_with("$band/") { return true }
+    if s.adding_reference is .Some(song) && song.starts_with("$band/") { return true }
     // So does "Undo" of a deleted song, which looks for it in the trash of the band's folder.
     for n in s.notes { if n.undo is .Some(undo) && undo.folder.starts_with("$band/") { return true } }
     false
@@ -980,6 +990,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
         }
         .LookedInto { files } => s.take_looked(move files),
         .Deleted { undo } => { s.deleted(undo); s.read_again() }
+        .References { song, items, problem } => s.references_read(song, items.clone(), problem.clone()),
         .NotDeleted => {
             let _ = s.notify(.Warn, s.say(.NotDeleted))
             // The list shows it again.
@@ -1013,7 +1024,12 @@ pub fn App.answer(mut s: App, move a: Answer) {
         }
         .Picked { picked } => {
             s.picking = false
-            if s.dialog is .Some(_) || s.finishing { s.later = .Some(picked) } else { s.take_picked(move picked) }
+            // The files for the dialog of the references, which stays while they are chosen.
+            if s.adding_reference is .Some(_) && s.dialog == .Some(.References) {
+                // The field for a path opens in its place, and what was typed is kept.
+                if picked is .NoFileDialog { s.close_dialog() }
+                s.take_picked(move picked)
+            } else if s.dialog is .Some(_) || s.finishing { s.later = .Some(picked) } else { s.take_picked(move picked) }
         }
         .SetUp { made, saved } => {
             s.finishing = false
@@ -1189,9 +1205,10 @@ fn App.take_picked(mut s: App, move picked: Picked) {
         .Folder { path } => s.take_folder(move path),
         .Files { paths, left_out } => {
             if left_out > 0 { let _ = s.notify(.Warn, s.language.fill(.NamesLeftOut, "n", "$left_out")) }
-            if s.adding_version is .None { s.take_files(move paths) } else { s.take_version_files(move paths) }
+            if s.adding_reference is .Some(_) { s.take_reference_files(move paths) }
+            else if s.adding_version is .None { s.take_files(move paths) } else { s.take_version_files(move paths) }
         }
-        .Nothing => s.adding_version = .None,
+        .Nothing => { s.adding_version = .None; s.adding_reference = .None }
         .NoFileDialog => {
             s.path = ui.TextField {}
             s.path_wrong = false
@@ -1264,7 +1281,8 @@ priv fn App.done(mut s: App) {
         .Some(.FilePath) => match typed_folder(s.path.value, s.home) {
             .Some(file) => {
                 s.close_dialog()
-                if s.adding_version is .None { s.take_files([file]) } else { s.take_version_files([file]) }
+                if s.adding_reference is .Some(_) { s.take_reference_files([file]) }
+                else if s.adding_version is .None { s.take_files([file]) } else { s.take_version_files([file]) }
             }
             .None => { s.path_wrong = true; s.go_to(.Path) }
         },
@@ -1286,9 +1304,13 @@ priv fn App.cancel(mut s: App) {
         .Some(.Credit) => s.answer_question(false),
         .Some(.AddSongs) => s.stop_adding(),
         .Some(.SunoLink) => s.stop_linking(),
+        .Some(.References) => s.close_references(),
         .Some(.FilePath) => {
             s.adding_version = .None
+            let asked = std.mem.replace(mut s.adding_reference, .None)
             s.close_dialog()
+            // Back to the references it was asked from.
+            if asked is .Some(_) && s.references is .Some(_) { s.open_form(.References, .ReferenceFile) }
         }
         // The file dialog can still be open behind this one, so what it was asked for stays.
         .Some(.DropBand) | .Some(.Licences) => s.close_dialog(),
@@ -1358,6 +1380,11 @@ priv fn App.act(mut s: App, spot: Spot) {
         .MomentEdit { ix } => if s.dialog is .Some(.Moments) { s.edit_moment(ix) },
         .MomentRemove { ix } => if s.dialog is .Some(.Moments) { s.remove_moment(ix) },
         .SongAddLink { ix } => if s.dialog is .None { s.add_version_link(ix) },
+        .SongReferences { ix } => s.open_references(ix),
+        .ReferenceAdd => s.add_reference_link(),
+        .ReferenceFile => s.pick_reference_files(),
+        .ReferenceUse { ix } => s.use_reference(ix),
+        .ReferenceRemove { ix } => s.remove_reference(ix),
         .LinkBand => if s.dialog is .Some(.SunoLink) { s.open_link_bands() },
         .LeaveOut { ix } => if s.dialog is .Some(.AddSongs) { s.leave_out(ix) },
         .SongOwn { ix } => if s.dialog is .Some(.AddSongs) { s.set_made_with(ix, false) },
@@ -1539,6 +1566,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .BandMenu { action } => if s.dialog is .Some(.SunoLink) { s.take_link_bands(action) } else { s.take_band_menu(action) },
         .LinkTyped { title, change } => s.type_link(title, move change),
         .MomentTyped { text, change } => s.type_moment(text, move change),
+        .RefTyped { name, change } => s.type_reference(name, move change),
         .Row { folder, action } => s.take_row(folder, action),
         .VersionRow { folder, version, action } => s.take_version_row(folder, version, action),
         .Here { part: _ } => (),

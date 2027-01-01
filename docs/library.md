@@ -33,6 +33,11 @@ The library folder is never inside the source code repository.
           <id>.json               one small file per version
           <id>.wav, .mp3, .flac, .aiff, .ogg or .opus   the sound of that version, optional for Suno
           .trash/                 see "Trash"
+        references/
+          A mood/                 one folder per reference track, see "`references/<name>/reference.json`"
+            reference.json
+            sound.wav             only for an added file, or .mp3, .flac, .aiff, .ogg or .opus
+          .trash/
         .trash/                   sounds that were replaced
       .trash/
     releases/
@@ -228,6 +233,18 @@ In a version file of format 1, `source` and `id` mean nothing, and a `seconds` t
 A Suno version is its id, from making a song in the app or from a link that the user gives (`Library.add_suno_version`, or `Library.add_linked_song` for a new song; `holder_of_suno` names the song that has an id already). Sound is kept only from Suno's own download, because Suno allows nothing else. The page of the version at Suno is `https://suno.com/song/<suno_id>`.
 
 Sound from FL Studio or from a file of the user belongs to the user. It is copied into `versions`, and the original is never changed.
+
+### `references/<name>/reference.json`
+
+A reference track is what a song should sound like: a link, or a copy of a sound file. It is not a version. The state, the length, the downloads and `chosen_version` never look at it. The folder is named after the reference, see "Folder names".
+
+| Key | Meaning | Without it |
+|---|---|---|
+| `name` | a name, may be `""` | required |
+| `link` | an address that begins with `https://`, left out for an added file | `""` |
+| `added_at` | when it was added | `""` |
+
+A reference without `link` has its sound in `sound.<ending>` in the same folder. The original file is copied and never changed. Removing a reference moves its folder to `references/.trash/`.
 
 ### `lyrics.txt`
 
