@@ -8,8 +8,13 @@ It ships empty: no artists, songs, keys or account data come with it. Your data 
 
 **State:** early development, no release yet.
 
-- **Works:** the first start and the settings with the sign-in to Suno, signing bands and seeing them in your roster, and a list of songs that plays them and can download the ones from Suno. Downloading has only been tested against a fake Suno.
-- **Not yet:** adding solo artists or band members, and making a song or writing lyrics in the app. The rest is planned, see [docs/architecture.md](docs/architecture.md).
+- **Works:**
+  - The first start and the settings, with the sign-in to Suno.
+  - Signing bands, editing and searching the roster, copying and dropping a band or solo artist, and adding and editing band members.
+  - A list of all songs with search and filters. It plays them and downloads the ones from Suno. Downloading has only been tested against a fake Suno.
+  - Adding your own WAV, MP3, FLAC, AIFF, OGG and Opus files as songs, also by dragging them onto the window.
+  - A trash for deleted songs and bands, with undo and restore.
+- **Not yet:** signing solo artists, and making a song or writing lyrics in the app. The rest is planned, see [docs/architecture.md](docs/architecture.md) and the [changelog](CHANGELOG.md).
 
 BloodLabel is written in [Blood](https://blood-lang.org/) ([source](https://github.com/anomalyco/blood)). Another language is also called Blood (`jkindrix/blood`), and its documentation does not apply here. Blood is early pre-alpha, so the version is pinned in `workspace.blood`.
 
@@ -77,11 +82,11 @@ Keys, tokens, account data, e-mail addresses, paths from your home folder and re
 | `writer/` | Suggests artists, lyrics and style prompts, see [docs/writer.md](docs/writer.md) |
 | `ui-patch/` | Our Linux patch of Blood's window library `ui` |
 
-`setup.sh`, `ui.sh`, `ui-patch/`, `check.sh` and `sound/` come from [BloodRunner](https://github.com/BloodApps/BloodRunner) (MIT). Its `docs/window.md` explains the patch.
+`setup.sh`, `ui.sh`, `ui-patch/`, `check.sh` and `sound/` come from [BloodCode](https://github.com/BloodApps/BloodCode) (MIT). Its `docs/window.md` explains the patch.
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md). The [Code of Conduct](https://github.com/BloodApps/BloodRunner/blob/main/CODE_OF_CONDUCT.md) of BloodApps applies.
+See [CONTRIBUTING.md](CONTRIBUTING.md). The [Code of Conduct](https://github.com/BloodApps/BloodCode/blob/main/CODE_OF_CONDUCT.md) of BloodApps applies.
 
 ## License
 
