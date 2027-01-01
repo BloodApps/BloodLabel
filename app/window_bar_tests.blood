@@ -106,3 +106,42 @@ test "the window bar speaks German" {
     d.turn(mut s)
     assert d.w.a11y.speak(bar_button(.Close)) == "Schliessen, button"
 }
+
+test "a button of the bar folds the side bar to a rail of signs and unfolds it again" {
+    let (d, s) = framed(WINDOW)
+    s.config = "/home/x/.config/bloodlabel/settings.json"
+    s.jobs = []
+    let .Some(id) = s.id_of(.Band { ix: 0 }) else { assert false; return }
+    let .Some(wide) = d.w.rect_of(id) else { assert false; return }
+    assert s.side_wide() == SIDE_WIDE
+    d.press_id(mut s, bar_button(.ToggleLeft))
+    d.turn(mut s)
+    assert s.settings.side_folded && s.side_wide() < 100.0
+    // The choice is written down for the next start.
+    assert s.jobs.len() == 1 && s.jobs[0] is .Save { path: _, text: _ }
+    // The name leaves the bar, and the pictures of the bands stay where they were.
+    assert !has_text(d, title(), 0.0, controls.WINDOW_BAR_HEIGHT)
+    let .Some(narrow_id) = s.id_of(.Band { ix: 0 }) else { assert false; return }
+    let .Some(narrow) = d.w.rect_of(narrow_id) else { assert false; return }
+    assert narrow.x == wide.x && narrow.y == wide.y && narrow.x + narrow.w <= s.side_wide()
+    // The signs still lead to their pages.
+    d.click(mut s, .AllSongs)
+    assert s.page is .Songs
+    d.click(mut s, .Settings)
+    assert s.page is .Settings
+    d.press_id(mut s, bar_button(.ToggleLeft))
+    d.turn(mut s)
+    assert !s.settings.side_folded && s.side_wide() == SIDE_WIDE
+    assert has_text(d, title(), 0.0, controls.WINDOW_BAR_HEIGHT)
+}
+
+test "Ctrl+B folds the side bar, and a narrow window has none to fold" {
+    let (d, s) = framed(WINDOW)
+    d.ctrl(mut s, .Char { ch: 98 })
+    assert s.settings.side_folded
+    d.ctrl(mut s, .Char { ch: 98 })
+    assert !s.settings.side_folded
+    let (small, t) = framed(WINDOW_MIN)
+    small.ctrl(mut t, .Char { ch: 98 })
+    assert !t.settings.side_folded && small.w.rect_of(bar_button(.ToggleLeft)) is .None
+}
