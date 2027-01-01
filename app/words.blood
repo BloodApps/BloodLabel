@@ -565,6 +565,10 @@ pub enum Text {
     PurgeSunoVersionLinePhone,
     PurgeBandLinePhone,
     EmptyAskLinePhone,
+    WaitingBrowserPhone,
+    KeyringMemoryPhone,
+    KeyringStuckPhone,
+    OpenBrowserPhone,
     // Updating the app.
     Updates,
     CheckUpdates,
@@ -768,6 +772,17 @@ pub fn Text.on_phone(t: Text) -> Text {
         .PurgeSunoVersionLine => .PurgeSunoVersionLinePhone,
         .PurgeBandLine => .PurgeBandLinePhone,
         .EmptyAskLine => .EmptyAskLinePhone,
+        _ => t,
+    }
+}
+
+/// The text where the system itself is one of a phone, and not only the window narrow: a phone stops an
+/// app that is not in front, and has no keyring that the user knows or could unlock. Else `t` itself.
+pub fn Text.on_phone_system(t: Text) -> Text {
+    match t {
+        .WaitingBrowser => .WaitingBrowserPhone,
+        .KeyringMemory => .KeyringMemoryPhone,
+        .KeyringStuck => .KeyringStuckPhone,
         _ => t,
     }
 }
@@ -1571,6 +1586,19 @@ pub fn Text.both(t: Text) -> (str, str) {
             "This removes {what}, with the sound files, from this phone. It cannot be undone.",
             "Das entfernt {what} mit den Tondateien von diesem Handy. Es lässt sich nicht rückgängig machen.",
         ),
+        .WaitingBrowserPhone => (
+            "Agree in your browser, then come back here, even if the page there keeps loading.",
+            "Stimm im Browser zu und komm dann hierher zurück, auch wenn die Seite dort noch lädt.",
+        ),
+        .KeyringMemoryPhone => (
+            "This phone cannot keep the sign-in. You sign in again after each start.",
+            "Dieses Handy kann die Anmeldung nicht behalten. Du meldest dich nach jedem Start neu an.",
+        ),
+        .KeyringStuckPhone => (
+            "The sign-in could not be removed from this phone. Try to sign out again.",
+            "Die Anmeldung liess sich nicht von diesem Handy entfernen. Versuch nochmal, dich abzumelden.",
+        ),
+        .OpenBrowserPhone => ("Open browser", "Browser öffnen"),
         .SettingsLinePhone => ("Everything here stays on this phone.", "Alles hier bleibt auf diesem Handy."),
         .SongsLineOnePhone => ("1 song, {m} with sound on this phone.", "1 Song, {m} davon mit Ton auf diesem Handy."),
         .SongsLinePhone => ("{n} songs, {m} with sound on this phone.", "{n} Songs, {m} davon mit Ton auf diesem Handy."),

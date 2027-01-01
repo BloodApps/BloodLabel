@@ -1,0 +1,102 @@
+namespace phone.suno
+
+/// How long pictures are asked for after the last touch: for a sign-in longer than the 5 minutes that
+/// it may take, and for any other answer.
+priv const SIGN_IN_NS: u64 = 360_000_000_000
+priv const ANSWER_NS: u64 = 120_000_000_000
+/// A page that does not open is said at once, and one that opens is not said at all.
+priv const PAGE_NS: u64 = 2_000_000_000
+/// The most that one picture counts, so that the time the app slept does not.
+priv const STEP_NS: u64 = 100_000_000
+
+/// What the app waits for. Android gives the app no time of its own while nothing is drawn, so an
+/// answer of the worker would lie there until the next touch. While one is awaited the app asks for
+/// pictures, but not for ever: that would empty the battery.
+@derive(Copy)
+pub struct Waits {
+    /// An answer to `.Check` and to `.SignOut` is on its way.
+    state: bool = false
+    signing_out: bool = false
+    /// The number of the last question for the credits, `.None` if it was answered.
+    credits: Option<u64> = .None
+    /// How long a page that is to open is still looked after.
+    page_ns: u64 = 0
+    /// Something new is awaited since the last look.
+    fresh: bool = false
+    left_ns: u64 = 0
+    last_ns: u64 = 0
+}
+
+/// Whether the next picture is needed for an answer, at the time `now_ns`. Call it once after each
+/// event; `touched` is false for an event that only draws.
+pub fn Waits.wants_frames(mut w: Waits, s: app.App, now_ns: u64, touched: bool) -> bool {
+    let most = if s.signing { SIGN_IN_NS } else { ANSWER_NS }
+    let passed = if now_ns > w.last_ns { std.num.min(now_ns - w.last_ns, STEP_NS) } else { 0 }
+    w.last_ns = now_ns
+    w.left_ns = if touched || w.fresh { most } else { w.left_ns - std.num.min(w.left_ns, passed) }
+    w.page_ns -= std.num.min(w.page_ns, passed)
+    w.fresh = false
+    let asks = s.signing || w.state || w.signing_out || w.credits.is_some() || w.page_ns > 0 || (s.linking is .Some(l) && l.step is .Asking)
+    asks && w.left_ns > 0
+}
+
+/// These jobs go to the worker now.
+fn Waits.sent(mut w: Waits, jobs: Vec<app.SunoJob>) {
+    for job in jobs {
+        w.fresh = true
+        match job {
+            .Check => w.state = true,
+            .SignOut => w.signing_out = true,
+            // Only the last one is surely answered.
+            .Credits { number } => w.credits = .Some(number),
+            .Open { url: _ } => w.page_ns = PAGE_NS,
+            _ => (),
+        }
+    }
+}
+
+/// These answers came.
+fn Waits.got(mut w: Waits, answers: Vec<app.Answer>) {
+    for answer in answers {
+        match answer {
+            .Suno { state: _ } | .SignInEnded { state: _, problem: _ } => w.state = false,
+            .SignedOut { state: _, stuck: _, unconfirmed: _ } => { w.state = false; w.signing_out = false }
+            .Credits { number, left: _ } => if w.credits == .Some(number) { w.credits = .None },
+            .NotOpened => w.page_ns = 0,
+            _ => (),
+        }
+    }
+}
+
+/// Something that the phone test does not have yet.
+@derive(Copy, Eq, Show)
+pub enum Missing { Download, Making }
+
+/// Takes the jobs out of `suno_jobs` that must not reach the worker, and fails them: downloads, and
+/// making songs, which spends credits. Returns what was asked for, to say so.
+pub fn keep_back(mut s: app.App) -> Vec<Missing> {
+    let kept: Vec<app.SunoJob> = []
+    let orders: Vec<app.SunoJob> = []
+    let songs: Vec<str> = []
+    let found: Vec<Missing> = []
+    for job in move std.mem.replace(mut s.suno_jobs, []) {
+        match job {
+            .Download { job: load } => {
+                if load is .Get { label: _, song, format: _, yes: _, version: _, target: _ } { songs.push(song.clone()) }
+                if !found.contains(.Download) { found.push(.Download) }
+            }
+            .Order { job: order } => {
+                // Without a balance the question before "Make" never comes.
+                if order is .Balance { number } {
+                    for i in 0..s.makings.len() { if s.makings[i].pricing == number { s.makings[i].pricing = 0 } }
+                } else { orders.push(job.clone()) }
+                if !found.contains(.Making) { found.push(.Making) }
+            }
+            _ => kept.push(job.clone()),
+        }
+    }
+    s.suno_jobs = move kept
+    for song in songs { s.answer(.DownloadFailed { song: song.clone(), problem: .Other }) }
+    if !orders.is_empty() { for answer in move missed_orders(s, orders) { s.answer(move answer) } }
+    found
+}

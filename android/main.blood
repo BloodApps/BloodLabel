@@ -1,7 +1,9 @@
 /// What Android calls: the pages of the app in Blood's window for Android.
 ///
-/// This is a build for trying the look and the handling on a phone. Sound, Suno and the writer
-/// need their own Android code, which does not exist yet: what asks for them says so.
+/// This is a build for trying the look and the handling on a phone. Sound and the
+/// writer need their own Android code, which does not exist yet: what asks for them says so. Suno
+/// works on a thread of its own, see `app.phone`: signing in, the credits, links and pages. Downloads
+/// and making songs are not in this build.
 namespace phone
 
 /// Everything that lives between two calls of Android.
@@ -10,6 +12,8 @@ pub struct Phone {
     pub surface: ui.android.Surface<app.Msg>
     /// The fonts are loaded once, at the first event that has a window.
     pub fonts: bool = false
+    /// What Suno still has to answer.
+    pub waits: phone.suno.Waits = phone.suno.Waits {}
 }
 
 /// The slots of the fonts, the same as in `app/look.blood`.
@@ -38,12 +42,26 @@ pub fn main() {}
 @export("blood_android_open")
 pub fn open(snapshot: [u8]) -> u64 {
     let _ = snapshot
-    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv } {
+    provide { std.sys.FsSys, std.sys.SystemFs, std.sys.SystemEnv, app.phone.Main } {
+        // `app.start` asks at once whether somebody is signed in, and the first event passes it on.
+        phone.suno.begin()
         let phone = Phone { app: app.start(app.Options { system: .Android }), surface: ui.android.Surface.new<app.Msg>(1024, .Dark) }
         match std.hot.try_box_new(move phone) {
             .Ok(handle) => handle,
             .Err(_) => 0u64,
         }
+    }
+}
+
+/// The work with Suno, which phone.c calls on a thread of its own. It never waits for the app, and it
+/// outlives the activity.
+///
+/// From C this is `void bloodlabel_phone_work(uint64_t work)`. A trap ends it, and
+/// `blood_last_trap_code()` says so at once on the same thread.
+@export("bloodlabel_phone_work")
+pub fn work(handle: u64) {
+    provide { app.phone.Host, std.tasks.PoolTasks } {
+        provide { suno.Suno.Live(suno.Site.suno()) } { phone.suno.serve(handle) }
     }
 }
 
@@ -65,7 +83,7 @@ pub fn snapshot(handle: u64, mut out: [u8]) -> u64 {
 pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, reduce_motion: bool, text: [u8]) -> u32 {
     let _ = text
     let .Some(phone) = std.hot.try_box_take<Phone>(handle) else { return 0u32 }
-    provide { ui.WindowHost, std.sys.Clock.Live, std.sys.FsSys, std.sys.SystemFs, std.sys.Random.Live, Screen } {
+    provide { ui.WindowHost, std.sys.Clock.Live, std.sys.FsSys, std.sys.SystemFs, std.sys.Random.Live, Screen, app.phone.Main } {
         if !phone.fonts { load_fonts(mut phone, handle) }
         if reduce_motion { phone.app.less_motion = true }
         let top = Screen.top().to_f32() / 16.0
@@ -74,14 +92,16 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         let ev = ui.engine.HostEvent { kind, mods, a, b, t_ns: now_ns }
         // The window takes every event, also the one for the next picture, which moves its clock.
         ui.android.route_with(mut phone.surface.inner.window, mut phone.app, ev, app.draw, app.on)
-        if do_jobs(mut phone.app) { phone.surface.inner.window.invalidate() }
+        if do_jobs(mut phone.app, mut phone.waits) { phone.surface.inner.window.invalidate() }
         if kind == ui.engine.EV_TICK { tick(mut phone, handle, now_ns) }
         // `ui` has no screen reader support on Android: nothing would take these.
         phone.app.said = []
         let keyboard: u32 = if is_field(phone.app.focus) { KEYBOARD_BYTES } else { 0u32 }
         let flags = phone.surface.requests(keyboard, false)
         // Messages go away by themselves and tooltips come by themselves, so go on drawing then.
-        if moved || phone.app.movement.is_moving() || phone.app.is_flowing() || !phone.app.notes.is_empty() {
+        // The same while Suno has to answer: what it says is taken with the next event.
+        let waiting = phone.waits.wants_frames(phone.app, now_ns, kind != ui.engine.EV_TICK)
+        if waiting || moved || phone.app.movement.is_moving() || phone.app.is_flowing() || !phone.app.notes.is_empty() {
             flags = flags | ui.android.REQ_WANTS_FRAME
         }
         let _ = std.hot.try_box_put(handle, move phone)
@@ -90,7 +110,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
 }
 
 /// Moves on in time and draws the picture.
-priv fn tick(mut p: Phone, handle: u64, now_ns: u64) needs { ui.WindowHost, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+priv fn tick(mut p: Phone, handle: u64, now_ns: u64) needs { ui.WindowHost, app.phone.Phone, std.sys.Clock, std.sys.Fs, std.sys.Random } {
     let moving = p.app.tick(now_ns)
     if p.app.restyle {
         p.app.restyle = false
@@ -101,7 +121,7 @@ priv fn tick(mut p: Phone, handle: u64, now_ns: u64) needs { ui.WindowHost, std.
     app.fit(mut p.app, mut p.surface.inner.window) { text =>
         ui.WindowHost.measure_text(handle, std.bytes.of_str(text).view_of(), font.size_pt, font.face.to_u64(), [])
     }
-    if do_jobs(mut p.app) || moving { p.surface.inner.window.invalidate() }
+    if do_jobs(mut p.app, mut p.waits) || moving { p.surface.inner.window.invalidate() }
     p.surface.frame_with(p.app, handle, app.draw)
     if app.settle(mut p.app, mut p.surface.inner.window) {
         p.surface.inner.window.invalidate()
@@ -134,28 +154,18 @@ priv fn missing(mut s: app.App, english: str, german: str) {
     let _ = s.notify(.Warn, move text)
 }
 
-/// Does what the app wrote down. On the desktop, tasks of their own do this. Says whether there was
+/// Does what the app wrote down, and passes on what Suno answered. On the desktop, tasks of their own
+/// do this. Says whether there was
 /// anything, so that the picture has to be drawn again.
-priv fn do_jobs(mut s: app.App) -> bool needs { std.sys.Clock, std.sys.Fs, std.sys.Random } {
+priv fn do_jobs(mut s: app.App, mut waits: phone.suno.Waits) -> bool needs { app.phone.Phone, std.sys.Clock, std.sys.Fs, std.sys.Random } {
+    let told = ask_suno(mut s, mut waits)
     let rounds: u64 = 0
     while rounds < ROUNDS && !(s.jobs.is_empty() && s.suno_jobs.is_empty() && s.writer_jobs.is_empty() && s.folder_jobs.is_empty() && s.orders.is_empty()) {
         rounds += 1
         for job in move std.mem.replace(mut s.jobs, []) {
             if !(job is .Quit) { s.answer(app.perform(move job)) }
         }
-        for job in move std.mem.replace(mut s.suno_jobs, []) {
-            match move job {
-                .SignIn => {
-                    missing(mut s, "Suno is not in the phone test yet.", "Suno geht im Handy-Test noch nicht.")
-                    s.answer(.SignInEnded { state: .SignedOut { keyring: .None }, problem: .None })
-                }
-                .Open { url: _ } => missing(mut s, "Opening pages is not in the phone test yet.", "Seiten öffnen geht im Handy-Test noch nicht."),
-                .Download { job } => if job is .Get { label: _, song, format: _, yes: _, version: _ } {
-                    s.answer(.DownloadFailed { song: song.clone(), problem: .Offline })
-                },
-                _ => (),
-            }
-        }
+        if !s.suno_jobs.is_empty() { let _ = ask_suno(mut s, mut waits) }
         for job in move std.mem.replace(mut s.writer_jobs, []) {
             match move job {
                 .Check => s.answer(.KeyFound { found: .Missing }),
@@ -177,5 +187,18 @@ priv fn do_jobs(mut s: app.App) -> bool needs { std.sys.Clock, std.sys.Fs, std.s
         }
     }
     s.clip = .None
-    rounds > 0
+    told || rounds > 0
+}
+
+/// Lets the worker and the app talk, without waiting. Says whether the picture has to be drawn again.
+priv fn ask_suno(mut s: app.App, mut waits: phone.suno.Waits) -> bool needs { app.phone.Phone } {
+    let held = phone.suno.keep_back(mut s)
+    for what in held {
+        match what {
+            .Download => missing(mut s, "Downloading is not in the phone test yet.", "Herunterladen geht im Handy-Test noch nicht."),
+            .Making => missing(mut s, "Making songs is not in the phone test yet.", "Songs machen geht im Handy-Test noch nicht."),
+        }
+    }
+    let told = phone.suno.exchange(mut s, mut waits)
+    told || !held.is_empty()
 }

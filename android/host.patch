@@ -89,18 +89,20 @@
          host->blur_pending = false;
          if (!was_focused) {
              host->keyboard_dismissed = false;
-@@ -2546,6 +2614,10 @@
+@@ -2546,6 +2614,12 @@
      (void)activity;
  }
  
 +// BloodLabel: package secrets.phone (secrets/phone/vault.c) keeps sign-ins with the Keystore of
 +// Android. It uses the activity only during this call, to ask for the folder for its files.
 +void bl_vault_attach(JavaVM *vm, jobject context);
++// Package app.phone (app/phone/phone.c) opens addresses in the browser, in the same way.
++void bl_phone_attach(JavaVM *vm, jobject context);
 +
  BLOOD_ANDROID_EXPORT void ANativeActivity_onCreate(
      ANativeActivity *activity, void *saved_state, size_t saved_state_size) {
      if (activity == NULL || activity->callbacks == NULL) return;
-@@ -2591,6 +2663,19 @@
+@@ -2591,6 +2665,20 @@
          AConfiguration_fromAssetManager(host->config, activity->assetManager);
      }
  
@@ -109,8 +111,9 @@
 +    if (activity->internalDataPath != NULL) {
 +        (void)setenv("HOME", activity->internalDataPath, 1);
 +    }
-+    // Before the first call of Blood, which may look for a sign-in.
++    // Before the first call of Blood, which starts the worker that looks for a sign-in.
 +    bl_vault_attach(activity->vm, activity->clazz);
++    bl_phone_attach(activity->vm, activity->clazz);
 +    if (host->config != NULL) {
 +        char language[2] = {0, 0};
 +        AConfiguration_getLanguage(host->config, language);

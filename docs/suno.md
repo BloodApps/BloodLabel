@@ -46,6 +46,18 @@ A program provides `{ secrets.Host, web.tls.Blood, suno.Browser.System, suno.Sun
 
 **Paying once:** Suno remembers the key of an order for 24 hours and answers a repeated call with the first songs, says its tool description. An `Order` fixes the key and the exact arguments. After a lost, late or unclear answer, `create` sends the same order again, three times at most. Once an attempt is in doubt, a later refusal says nothing about it, so the result stays `Unknown`. After 23 hours an order is not sent any more.
 
+## On a phone
+
+The Android test build signs in, shows the credits, looks up links and opens pages. `android/suno-test/` tries the sign-in against the fake server in an emulator; nobody has signed in to the real Suno on a phone yet.
+
+- **A thread of its own.** Android ends an app whose main thread does not answer, so one worker (`app/phone/`) does everything with Suno, for as long as the process lives. Android's main thread only hands over jobs and takes answers, after each event, and never waits. While an answer is awaited the app asks for pictures, at most 6 minutes after the last touch for a sign-in and 2 minutes for the rest, because Android gives it no other time of its own.
+- **The browser** gets only HTTPS addresses, through Android's `ACTION_VIEW`. Android can drop that without telling the app, so the app always shows the address of a sign-in too, with "Open browser" to ask for the page again. A phone cannot copy text yet.
+- **Coming back.** The browser calls `http://127.0.0.1:<port>/callback` as on a computer. Android may freeze the app while the browser is in front. The page then keeps loading until the user comes back to BloodLabel, and the text says so. If Android ended the process, the sign-in has to be started again.
+- **Another activity** of the same process finds the same worker, with a sign-in that waits, and can cancel it.
+- **Tokens** lie in a file in the private folder of the app, sealed with a key of Android's Keystore (`secrets/phone/`), and in no backup.
+- **After a fault** on the worker, the app goes on, and everything it waits for from Suno fails until the app is started again. The log gets the number of the fault, never an address, a code or a token.
+- **Not built:** downloads and making songs. The app says so, and nothing of it reaches the worker, so a phone spends no credits.
+
 ## Images and videos
 
 Images and videos cost Visuals credits, which are not the credits for songs. `visual_price` asks with a dry run and spends nothing. `make_visual` takes a key, and Suno answers a repeated call with the same key with the first job, for 24 hours. Pictures to go by would have to be uploaded to Suno first, which is not built.

@@ -188,3 +188,55 @@ test "a menu opens at its button below the camera" {
     let line = rect_at(d, s, .FilterItem { ix: 0 })
     assert line.y > chip.y + chip.h && line.y < chip.y + chip.h + 20.0
 }
+
+test "a phone always offers the address of a sign-in, and says to come back" {
+    let url = "https://suno.example/a-long-address-to-sign-in-with"
+    for size in [PHONE, SMALL] {
+        for (language, line) in [
+            (Language.English, "Agree in your browser, then come back here, even if the page there keeps loading."),
+            (.German, "Stimm im Browser zu und komm dann hierher zurück, auch wenn die Seite dort noch lädt."),
+        ] {
+            for setup in [false, true] {
+                let s = small_label(language)
+                s.page = .Settings
+                s.setup = setup
+                s.signing = true
+                // Android may drop the page without a word, so this can be wrong.
+                s.suno = .SigningIn { url: url.clone(), opened: true }
+                assert s.address() == .Some(url.clone())
+                let d = phone_shown(mut s, size)
+                assert phone_reads(d, line) && s.id_of(.CopyAddress) is .Some(_)
+                assert phone_faults(d, "${size.w} $language $setup") == ""
+                // On a computer the browser says whether it started, also when the window is narrow.
+                s.system = .Desktop
+                assert s.address() is .None && s.say(.WaitingBrowser) != line
+            }
+        }
+    }
+}
+
+test "a phone speaks of no keyring that the user could unlock" {
+    for (text, english) in [
+        (Text.KeyringMemory, "This phone cannot keep the sign-in. You sign in again after each start."),
+        (.KeyringStuck, "The sign-in could not be removed from this phone. Try to sign out again."),
+    ] {
+        let s = small_label(.English)
+        assert s.say(text) == english
+        s.language = .German
+        assert !s.say(text).contains("Schlüsselbund") && !s.say(text).contains("Computer")
+        s.system = .Desktop
+        assert s.say(text).contains("Schlüsselbund")
+    }
+}
+
+test "a phone cannot copy, so it opens the sign-in address in the browser again" {
+    let url = "https://suno.example/sign-in"
+    let s = small_label(.English)
+    s.page = .Settings
+    s.signing = true
+    s.suno = .SigningIn { url: url.clone(), opened: true }
+    let d = phone_shown(mut s, PHONE)
+    assert phone_reads(d, "Open browser") && !phone_reads(d, "Copy")
+    d.click(mut s, .CopyAddress)
+    assert s.suno_jobs == [SunoJob.Open { url: url.clone() }] && s.clip is .None
+}

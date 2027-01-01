@@ -12,9 +12,14 @@ pub fn begin() needs { app.phone.Phone } { app.phone.begin<app.SunoJob, app.Answ
 /// When there is no worker any more, or none could start, everything the app waits for from Suno
 /// fails, also what was asked for earlier: a sign-in with the problem `.Other`, downloads, links and
 /// orders in the same way.
-pub fn exchange(mut s: app.App) -> bool needs { app.phone.Phone } {
+///
+/// `waits` learns what is awaited now, see `Waits.wants_frames`.
+pub fn exchange(mut s: app.App, mut waits: Waits) -> bool needs { app.phone.Phone } {
+    waits.sent(s.suno_jobs)
     let talk = app.phone.exchange<app.SunoJob, app.Answer>(std.mem.replace(mut s.suno_jobs, []))
     let app.phone.Talk { answers, refused } = move talk
+    waits.got(answers)
+    if refused is .Some(_) { waits = Waits {} }
     take_in(mut s, move answers, move refused)
 }
 
