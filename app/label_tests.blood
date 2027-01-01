@@ -175,3 +175,25 @@ test "the roster search finds a name, a member or a rule, whatever the capitals"
     assert band_fits(bands[0], "") && band_fits(bands[0], "copper") && band_fits(bands[0], "ada") && band_fits(bands[0], "short")
     assert !band_fits(bands[0], "paper") && band_fits(bands[1], "rough") && !band_fits(bands[1], "folk")
 }
+
+test "the further artists of a song are written, but not over a change on the disk" {
+    provide { std.sys.Host } {
+        let temp = std.r#test.TempDir.with_prefix("app-")?
+        let folder = "${temp.path()}/label"
+        defer close(move temp)
+        let .Signed { band } = perform(.Sign { folder: folder.clone(), create: true, artist: library.Artist { name: "Copper Lanterns", kind: .Band } }) else { assert false; return }
+        let lib = library.Library.open(folder)?
+        let found = lib.artists()?
+        let _ = lib.create_song(found.entries[0], library.Song { title: "Paper Boats" })?
+        let .Bands { bands } = perform(.Read { folder: folder.clone() }) else { assert false; return }
+        assert bands[0].name == band.name
+        let song = bands[0].songs[0].folder.clone()
+        let with: Vec<library.Person> = [library.Person { name: "Ada Example", role: "voice" }]
+        let .SongChanged { song: changed } = perform(.Feature { folder: folder.clone(), song: song.clone(), before: [], after: with.clone() }) else { assert false; return }
+        assert changed.featured == with
+        // Somebody else added a name since the dialog was filled.
+        assert perform(.Feature { folder: folder.clone(), song: song.clone(), before: [], after: [] }) == .SongNotChanged
+        let .Bands { bands: again } = perform(.Read { folder }) else { assert false; return }
+        assert again[0].songs[0].featured == with
+    }
+}

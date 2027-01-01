@@ -6,6 +6,7 @@ The first version that installs like any other program.
 
 ### Added
 
+- Further artists of a song: "Featured artists" below the versions adds them by name, or from the bands of the label, and the list shows "feat." behind the band.
 - Songs can be liked with the heart in their row, and the list of songs can show the liked ones only.
 - A band can have its logo in the badge instead of the initials: "Choose a picture" in the form of the band takes a PNG or JPEG, and "Remove logo" takes it away again.
 - A moment of a song can be marked with a comment. The speech bubble in the row of a song or a version opens its comments; pressing the time of one plays the song from there.

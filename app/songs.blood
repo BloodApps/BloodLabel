@@ -18,7 +18,7 @@ pub struct ListedSong {
     /// `Song.id`, which releases keep. Empty until the song was put into one.
     pub id: str = "",
     /// The further artists of the song, by name.
-    pub featured: Vec<str> = [],
+    pub featured: Vec<library.Person> = [],
     /// How many reference tracks it has.
     pub references: u64 = 0,
     /// Whether the user marked the song with the heart of its row.

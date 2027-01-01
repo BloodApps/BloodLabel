@@ -58,7 +58,7 @@ pub fn App.release_items(s: App) -> Vec<controls.OrderItem> {
         let pick = s.drafts[d].picks[at]
         for song in band.songs {
             if song.folder != pick.folder { continue }
-            let artists = if song.featured.is_empty() { band.name.clone() } else { "${band.name} feat. ${std.text.join(song.featured, ", ")}" }
+            let artists = if song.featured.is_empty() { band.name.clone() } else { "${band.name} feat. ${featured_names(song.featured)}" }
             let length = if song.about.seconds is .Some(seconds) { clock_text(seconds.to_u64() * 1000) } else { "" }
             out.push(controls.OrderItem { id: pick.key, title: s.song_title(song.title), sub: artists, end: length })
             break
