@@ -177,6 +177,12 @@ pub enum Answer {
     StyleSuggested { number: u64, style: Result<str, NoStyle> },
     /// The writer wrote a song, or says why not, see songwriting.blood.
     SongWritten { number: u64, written: Result<writer.Done, NoStyle> },
+    /// The balance that the question before "Make" names, see ordering.blood.
+    Balanced { number: u64, credits: Result<Option<u64>, OrderProblem> },
+    /// An order was answered, or forgotten.
+    Sent { song: str, problem: Option<OrderProblem>, kept: bool },
+    /// One round of waiting for the songs of Suno is over.
+    Waited { song: str, done: bool, problem: Option<OrderProblem> },
     /// What Suno said about the links of the dialog. `number` is the one of the `SunoJob`.
     LookedUp { number: u64, found: Result<Found, LinkProblem> },
     /// The links were written, see `App.links_added`.
@@ -477,7 +483,13 @@ pub fn song_listed(lib: library.Library, song: library.Entry<library.Song>) -> L
         }
     }
     let about = lib.about(song)
-    let draft = song.value.state == .Draft && !song.value.idea.is_empty() && versions.is_empty() && about.sound is .None && about.source is .None
+    // An order that cannot be read counts: it may have been paid.
+    let order: Option<Option<str>> = try lib.order(song)
+    let ordered = match order { .Some(found) => found.is_some(), .None => true }
+    let waiting = song.value.suno_waiting().len()
+    let failed: Vec<str> = []
+    for one in versions { if song.value.suno_failed(one.id) is .Some(words) { failed.push(words.clone()) } }
+    let draft = !ordered && waiting == 0 && song.value.state == .Draft && !song.value.idea.is_empty() && versions.is_empty() && about.sound is .None && about.source is .None
     ListedSong {
         folder: song.folder()
         title: song.value.title.clone()
@@ -491,6 +503,9 @@ pub fn song_listed(lib: library.Library, song: library.Entry<library.Song>) -> L
         references: references_of(lib, song)
         liked: song.value.liked
         draft
+        ordered
+        waiting
+        failed
     }
 }
 

@@ -105,6 +105,7 @@ pub fn App.nav_band(s: App) -> Option<u64> {
     let band = match s.page {
         .Release { band, release: _ } => band.clone(),
         .Making { band, song: _ } => band.clone(),
+        .Ordered { band, song: _ } => band.clone(),
         _ => return s.open_band(),
     }
     for i in 0..s.bands.len() { if s.bands[i].folder == band { return .Some(i) } }

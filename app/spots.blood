@@ -115,6 +115,13 @@ pub enum Spot {
     MakingAvoid,
     MakingBack,
     MakingSave,
+    /// "Make 2 versions", or "Connect Suno" in its place.
+    MakingMake,
+    /// The buttons of the page of a song that is on its way.
+    CheckAgain,
+    ForgetTry,
+    TryWaiting,
+    OrderedBack,
     /// A part such as "[Chorus]", offered below the lyrics.
     LyricsPart { ix: u64 },
     /// "Write the lyrics", and the yes to its cost.
@@ -356,7 +363,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
         .MenuBand { ix: _ } => .MenuScroll,
         .SignNew | .RosterSearch | .ClearRosterSearch | .ClearRosterSearchHere | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .SongFold { ix: _ } | .SongKeep { ix: _ } | .SongLike { ix: _ } | .SongComments { ix: _ } | .SongAdd { ix: _ } | .SongAddLink { ix: _ } | .SongReferences { ix: _ } | .SongFeatured { ix: _ } | .SongCover { ix: _ } | .ClearFiltersHere | .DropBand | .EditBand | .CopyBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
         .ReleaseNew | .ReleaseOpen { ix: _ } | .ReleaseKind { ix: _ } | .ReleaseTitle | .ReleasePlanned | .ReleaseMove { ix: _ } | .ReleaseRemove { ix: _ } | .ReleaseAdd | .ReleaseDelete | .ReleaseCancel | .ReleaseSave => .PageScroll,
-        .MakeMusic | .ContinueDraft { ix: _ } | .MakingIdea | .MakingMood { ix: _ } | .MakingSinger { ix: _ } | .MakingWrites { ix: _ } | .MakingCancel | .MakingGo | .MakingTitle | .MakingLyrics | .MakingStyle | .MakingAvoid | .MakingBack | .MakingSave | .MakingWrite | .MakingWriteYes | .LyricsPart { ix: _ } => .PageScroll,
+        .MakeMusic | .ContinueDraft { ix: _ } | .MakingIdea | .MakingMood { ix: _ } | .MakingSinger { ix: _ } | .MakingWrites { ix: _ } | .MakingCancel | .MakingGo | .MakingTitle | .MakingLyrics | .MakingStyle | .MakingAvoid | .MakingBack | .MakingSave | .MakingMake | .CheckAgain | .ForgetTry | .TryWaiting | .OrderedBack | .MakingWrite | .MakingWriteYes | .LyricsPart { ix: _ } => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Drive | .DriveLeave | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .Update | .Licences | .Key | .KeyButton | .Address => .PageScroll,
         .Name | .GenreName | .Swatch { ix: _ } | .ColourName | .LogoPick | .LogoRemove | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story | .LinkField | .LinkTitle | .LinkBand | .MomentPlay { ix: _ } | .MomentEdit { ix: _ } | .MomentRemove { ix: _ } | .ReferenceUse { ix: _ } | .ReferenceRemove { ix: _ } | .FeaturedRemove { ix: _ } | .FeaturedBand { ix: _ } => .DialogScroll,
@@ -438,7 +445,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             for spot in s.drive_dialog_stops() { out.push(Halt { zone: .Above, spot }) }
             return out
         }
-        .Some(.DropBand) | .Some(.Purge) | .Some(.EmptyTrash) | .Some(.LeaveRelease) | .Some(.LeaveDraft) => {
+        .Some(.DropBand) | .Some(.Purge) | .Some(.EmptyTrash) | .Some(.LeaveRelease) | .Some(.LeaveDraft) | .Some(.MakeSongs) | .Some(.ForgetOrder) => {
             for spot in [Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
             return out
         }
@@ -580,6 +587,19 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             if s.label is .Ready && empty && !(s.suno is .SignedIn { kept: _ }) { out.push(Halt { zone: .Page, spot: .ConnectSuno }) }
             s.row_stop(mut out)
         }
+        .Ordered { band: _, song } => {
+            if s.is_phone() { out.push(Halt { zone: .Header, spot: .Back }) }
+            let problem = s.order_problem_of(song)
+            match s.ordered(song) {
+                .InDoubt => {
+                    if problem != .Some(.TooOld) { out.push(Halt { zone: .Page, spot: .CheckAgain }) }
+                    out.push(Halt { zone: .Page, spot: .ForgetTry })
+                }
+                .Waiting => if problem is .Some(_) { out.push(Halt { zone: .Page, spot: .TryWaiting }) },
+                _ => (),
+            }
+            out.push(Halt { zone: .Page, spot: .OrderedBack })
+        }
         .Making { band: _, song: _ } => {
             if s.is_phone() { out.push(Halt { zone: .Header, spot: .Back }) }
             if s.label is .Ready && s.making_ix() is .Some(m) && s.nav_band() is .Some(b) {
@@ -592,7 +612,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
                     if form.writes == .Writer { out.push(Halt { zone: .Page, spot: .MakingWrite }) }
                     if form.writes == .Writer && form.sure { out.push(Halt { zone: .Page, spot: .MakingWriteYes }) }
                     for spot in [Spot.MakingStyle, Spot.MakingAvoid] { out.push(Halt { zone: .Page, spot }) }
-                    if s.is_phone() { [.MakingSave, .MakingBack] } else { [.MakingBack, .MakingSave] }
+                    if s.is_phone() { [.MakingMake, .MakingSave, .MakingBack] } else { [.MakingBack, .MakingSave, .MakingMake] }
                 } else {
                     out.push(Halt { zone: .Page, spot: .MakingIdea })
                     let mood: u64 = 0

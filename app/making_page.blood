@@ -135,6 +135,27 @@ priv fn two_ends(mut v: ui.View<Msg>, s: App, wide: f32, left: (Spot, Text), rig
     }
 }
 
+// "Back", "Save draft" and "Make 2 versions". Without Suno the last one connects it.
+priv fn words_buttons(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let u = s.look.d.space.s.to_f32()
+    let make = s.say(if s.suno is .SignedIn { kept: _ } { .MakeTwo } else { .ConnectSunoNow })
+    let (back, save) = (s.say(.BackStep), s.say(.SaveDraft))
+    if s.is_phone() {
+        v.col("buttons", ui.Box { gap: u }) { mut v =>
+            button_sized(mut v, s, .MakingMake, "make", make, true, wide)
+            button_sized(mut v, s, .MakingSave, "save", save, false, wide)
+            button_sized(mut v, s, .MakingBack, "other", back, false, wide)
+        }
+        return
+    }
+    v.row("buttons", ui.Box { w: .Fixed(wide), gap: u }) { mut v =>
+        button(mut v, s, .MakingBack, "other", back, false)
+        v.spacer("room", .Fill, .Hug)
+        button(mut v, s, .MakingSave, "save", save, false)
+        button(mut v, s, .MakingMake, "make", make, true)
+    }
+}
+
 priv fn words_page(mut v: ui.View<Msg>, s: App, m: u64, band: Band) {
     let l = s.look
     let (content, left, right) = s.making_widths()
@@ -149,7 +170,7 @@ priv fn words_page(mut v: ui.View<Msg>, s: App, m: u64, band: Band) {
         v.col("left", ui.Box { w: .Fixed(left), gap: l.d.space.m.to_f32() }) { mut v => words_left(mut v, s, form, left) }
         v.col("right", ui.Box { w: .Fixed(right), gap: l.d.space.m.to_f32() }) { mut v => words_right(mut v, s, form, right) }
     }
-    two_ends(mut v, s, content, (.MakingBack, .BackStep), (.MakingSave, .SaveDraft))
+    words_buttons(mut v, s, content)
 }
 
 priv fn words_left(mut v: ui.View<Msg>, s: App, form: Making, wide: f32) {
@@ -246,7 +267,8 @@ pub fn songs_head(mut v: ui.View<Msg>, s: App, wide: f32) {
     v.col("drafts", ui.Box { gap: u }) { mut v =>
         for ix in 0..drafted.len() {
             let song = s.bands[b].songs[drafted[ix]]
-            let text = s.language.fill(.ContinueDraft, "title", s.song_title(song.title))
+            let made = s.ordered(song.folder) != .Done
+            let text = s.language.fill(if made { .BeingMadeName } else { .ContinueDraft }, "title", s.song_title(song.title))
             button_sized(mut v, s, .ContinueDraft { ix }, "draft$ix", text, false, std.f32.min(wide, TEXT_WIDE))
         }
     }

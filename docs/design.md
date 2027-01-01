@@ -1,6 +1,6 @@
 # The design of the app
 
-How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Add a member" and editing a member, "Sign a new band" and "Edit band", the first start and Settings, with the choice of who writes the lyrics, and [All songs](#all-songs) with the Suno link and the download. The writer suggests the main style of a band and writes the lyrics in [Create music](#create-music). Adding files has the button, dropping files onto the window and the dialog, [releases](#releases) have their list and their form, and [deleting](#deleting-and-the-trash) has Undo and the trash. Not built yet: the song page, the end of "Create music" (see [Create music](#create-music)), removing a member and "Hear the voice".
+How BloodLabel looks, moves and speaks. The package `app` (#8) is built from this page. Built so far: the frame, the player bar, the roster, the band page with its line-up and songs as lists, "Add a member" and editing a member, "Sign a new band" and "Edit band", the first start and Settings, with the choice of who writes the lyrics, and [All songs](#all-songs) with the Suno link and the download. The writer suggests the main style of a band and writes the lyrics in [Create music](#create-music). Adding files has the button, dropping files onto the window and the dialog, [releases](#releases) have their list and their form, and [deleting](#deleting-and-the-trash) has Undo and the trash. Not built yet: the song page, the settings, versions and details of "Create music" (see [Create music](#create-music)), removing a member and "Hear the voice".
 
 The owner approved the screens on 2026-12-30: roster, empty roster, new band, band page and song page in the [mockups](https://claude.ai/artifact/MMQU17NHLmFcXBWW6aHCzi), and "Create music", "Add a member", Settings and first start in [BloodLabel app screens](https://canva.link/zgy8wk7fzu3ikwv) (both private). The list of all songs and adding files were approved the same day in [the song list screens](https://claude.ai/artifact/NRKV5MuXrjgdRVncfMZLW3) (private), see [All songs](#all-songs). Where they and this page differ, this page wins, see [Differences](#differences-from-the-approved-pictures). Every band, person and song in the pictures is a placeholder: **the app never shows sample data**.
 
@@ -345,7 +345,7 @@ A square picture of a song, its `cover.png`. A first version with an own picture
 
 ### Create music
 
-"Create music" stands beside "Songs" on the page of a band. It opens two pages, as in the approved screens. The first asks what the song is about, its mood, who sings and who writes the lyrics. The second, "Words and sound", has the title, the lyrics, the style and what to stay away from. Neither asks anything of Suno.
+"Create music" stands beside "Songs" on the page of a band. It opens two pages, as in the approved screens. The first asks what the song is about, its mood, who sings and who writes the lyrics. The second, "Words and sound", has the title, the lyrics, the style and what to stay away from. Nothing is asked of Suno before "Make 2 versions".
 
 The song folder is made when the first page is left with an idea in it. From then on "Create music", "Back", "Save draft" and closing the window save. A form that was changed is kept while other pages are looked at, and "Cancel" asks before it is thrown away. A draft has a button "Continue" below "Create music". A file that was changed outside the app meanwhile is not written over.
 
@@ -353,7 +353,15 @@ Where the writer is to write the lyrics, "Write the lyrics" stands below their f
 
 Parts in square brackets, such as "[Verse 1]", stand out in the lyrics in `accent` on a light ground of it. Below the field up to five parts are offered, as quiet buttons: the next verse, "[Chorus]", "[Bridge]", "[Intro]" and "[Outro]". One goes on a line of its own where the caret is, with a blank line before it. While a "[" is typed, the buttons show the parts that fit what follows it, and Enter or a press takes one. The names stay English, because Suno reads them.
 
-The voice and the other settings of Suno, and "Make 2 versions", are not there yet.
+#### Making the songs
+
+"Make 2 versions" stands at the end of "Words and sound"; without Suno the same button reads "Connect Suno" and leads to the settings. It saves the draft, reads the balance and then asks "Make 2 versions?": that this uses Suno credits, how many there are, and that Suno does not tell the price in advance. The keyboard stands on [Cancel]. Only [Make 2 versions] sends an order.
+
+The order is written beside the song before it is sent. While Suno makes the songs, the page of the song says so and can be left; the draft shows in the songs of the band, and "Continue" leads back to the page. The app asks Suno until both versions are done, also after a restart, and adds them to the song. A version that Suno could not make is named with Suno's words.
+
+When the answer to an order is lost, the page says "Suno may have made the songs." "Check again" sends the same order, which Suno charges once; "Forget this try" asks first. A clear no, such as no credits left, removes the order and shows the draft again.
+
+The voice and the other settings of Suno are not there yet.
 
 ### What a screen reader is told
 
