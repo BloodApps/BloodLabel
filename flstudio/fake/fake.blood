@@ -214,6 +214,9 @@ pub struct World {
     pub ports: u64
     /// The titles of the windows that were asked to close, in order.
     pub asked_to_close: Vec<str>
+    /// The picked channel, and whether the piano roll is shown.
+    pub selected_channel: u64
+    pub piano_roll: bool
 }
 
 /// The file name of our copy, which the title begins with.
@@ -333,7 +336,7 @@ pub layer Fake.Live: Fake needs { std.sys.Clock } {
         state.with { mut s =>
             let fl = shown_fl(s)
             World {
-                tracks: fl.tracks.clone(), channels: fl.channels.clone(), tempo: fl.tempo, playing: fl.playing, patterns: used_patterns(fl), title: fl.title.clone(), changed: fl.changed,
+                tracks: fl.tracks.clone(), channels: fl.channels.clone(), tempo: fl.tempo, playing: fl.playing, patterns: used_patterns(fl), title: fl.title.clone(), changed: fl.changed, selected_channel: fl.picked, piano_roll: fl.shown.contains(3),
                 orders: s.orders, longest: s.longest, highest_byte: s.highest_byte,
                 registry: lines_of(s.keys), wine: s.wine.clone(),
                 files: s.files.clone(), starts: s.starts, user_heard: s.user_heard, ports: s.ports,

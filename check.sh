@@ -160,8 +160,9 @@ for program in $programs; do
       limited "$out" midi </dev/null
       # The only Python here. It runs inside FL Studio, so this finds no more than wrong syntax.
       "$out" script >build/device_BloodLabel.py
-      if ! has python3; then echo "FL Studio: the script was NOT compiled (it needs python3)"
-      else python3 -I -m py_compile build/device_BloodLabel.py; echo "FL Studio: the script compiles"; fi
+      "$out" roll >build/piano_roll.py
+      if ! has python3; then echo "FL Studio: the scripts were NOT compiled (that needs python3)"
+      else python3 -I -m py_compile build/device_BloodLabel.py build/piano_roll.py; echo "FL Studio: the scripts compile"; fi
       continue ;;
     *) limited "$out" </dev/null; continue ;;
   esac

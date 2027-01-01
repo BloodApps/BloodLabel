@@ -1,0 +1,126 @@
+namespace flstudio
+
+// Notes in the piano roll. The MIDI script inside FL Studio cannot write notes, only a piano roll
+// script can, and FL Studio gives it no files to read (FL Studio 2025 and later). So BloodLabel writes
+// the notes into the script itself. The user, or later BloodLabel, runs it in the piano roll of the
+// channel that is picked.
+
+/// A note for the piano roll.
+@derive(Copy, Eq, Show)
+pub struct RollNote {
+    /// In beats from the start of the pattern.
+    pub at: f64
+    /// In beats.
+    pub len: f64
+    /// The MIDI number of the pitch, 0 to 131.
+    pub key: u32
+    /// From 0 to 1.
+    pub vel: f64
+}
+
+/// The most notes of one channel.
+pub const MAX_NOTES: u64 = 20000
+
+/// The name of the script in the menu Tools > Scripting of the piano roll.
+pub const ROLL_NAME: str = "BloodLabel notes"
+
+/// The first line of every script that we write. A file without it is not ours.
+priv const ROLL_MARK: str = "# BloodLabel piano roll script. It is written again for each channel."
+
+/// The highest key of the piano roll.
+priv const MAX_KEY: u32 = 131
+
+/// Fails unless the piano roll can take these notes.
+priv fn check_notes(notes: Vec<RollNote>) fails { Error } {
+    let fine = notes.len() > 0 && notes.len() <= MAX_NOTES && notes.all { n =>
+        n.at >= 0.0 && n.at <= 100_000.0 && n.len > 0.0 && n.len <= 100_000.0 && n.key <= MAX_KEY && n.vel >= 0.0 && n.vel <= 1.0
+    }
+    if !fine { fail .BadValue { field: "notes" } }
+}
+
+/// The Python text that puts `notes` into the piano roll that is shown, in place of what is there.
+/// It holds only numbers, so nothing in it can come from a name.
+pub fn roll_script(notes: Vec<RollNote>) -> str {
+    let rows: Vec<str> = []
+    for n in notes { rows.push("    (${n.key}, ${decimal(n.at)}, ${decimal(n.len)}, ${decimal(n.vel)}),\n") }
+    """
+$ROLL_MARK
+# Run it from the piano roll: Tools > Scripting > $ROLL_NAME. Ctrl+Alt+Y runs it again.
+import flpianoroll as flp
+
+# (key, start, length, velocity), start and length in beats
+NOTES = [
+${std.text.join(rows, "")}]
+
+
+def apply(form=None):
+    score = flp.score
+    score.clearNotes(True)
+    for key, at, length, velocity in NOTES:
+        note = flp.Note()
+        note.number = key
+        note.time = int(round(at * score.PPQ))
+        note.length = max(1, int(round(length * score.PPQ)))
+        note.velocity = velocity
+        score.addNote(note)
+
+
+# Without a dialog FL Studio runs this file itself. A second call by FL Studio would change nothing.
+apply()
+
+"""
+}
+
+/// A number with a point, as Python writes it.
+priv fn decimal(x: f64) -> str {
+    let text = "$x"
+    if text.contains(".") || text.contains("e") { text } else { "$text.0" }
+}
+
+/// Where the script lies. `hardware` is the folder of the MIDI script, which is in the same settings.
+priv fn roll_folder(hardware: str) -> str { "${above(hardware, 2)}/Piano roll scripts" }
+
+priv fn roll_file(hardware: str) -> str { "${roll_folder(hardware)}/$ROLL_NAME.pyscript" }
+
+/// Whether the file at `path` is one that we wrote.
+priv fn is_our_roll(path: str) -> bool needs { std.sys.Fs } {
+    match try std.sys.Fs.read(path) {
+        .Ok(bytes) => std.text.from_utf8_lossy(bytes).starts_with(ROLL_MARK)
+        .Err(_) => false
+    }
+}
+
+/// Writes the script into the settings of this FL Studio. A file of the user with the same name stays.
+priv fn write_roll(place: Place, folder: str, notes: Vec<RollNote>) needs { std.sys.Fs, Machine } fails { Error, std.sys.IoError } {
+    let now = look(place, folder)?
+    let .Some(hardware) = now.script else { fail .NotSetUp { why: .NeverStarted } }
+    let path = roll_file(hardware)
+    if std.sys.Fs.exists(path)? && !is_our_roll(path) { fail .System { what: "a file of yours has the name of our piano roll script" } }
+    std.sys.Fs.make_dir_all(roll_folder(hardware))?
+    std.sys.write_text(path, roll_script(notes))?
+}
+
+// --- Picking the channel ---
+
+/// The number that FL Studio's scripting has for the window of the piano roll.
+priv const PIANO_ROLL: u32 = 3
+
+/// Picks the channel and shows its piano roll. Neither is a change of the project.
+priv fn show_roll(mut s: Session, w: Watch, index: u32) needs { Midi, Machine, Desk, std.sys.Clock } fails { Error } {
+    let pick = fl_call("channels.selectOneChannel", [.Int(index.to_i64()), ALL_GROUPS])
+    // The first value would let it answer "none", the second counts among the picked channels.
+    let picked = fl_call("channels.selectedChannel", [.Int(0), .Int(0), ALL_GROUPS])
+    settle(mut s, w, "channel", pick, picked, near(index.to_f64(), 0.0))?
+    settle(mut s, w, "piano roll", call_at("ui.showWindow", PIANO_ROLL), call_at("ui.getVisible", PIANO_ROLL), flag(true))?
+}
+
+/// The whole of `Studio.write_notes`, once it is known that only ours runs.
+priv fn put_notes(mut s: Session, w: Watch, place: Place, folder: str, index: u32, notes: Vec<RollNote>) -> Channel needs { Midi, Machine, Desk, std.sys.Fs, std.sys.Clock } fails { Error } {
+    if index >= channel_count(mut s, w)? { fail .BadValue { field: "index" } }
+    try { write_roll(place, folder, notes)? } catch {
+        std.sys.IoError { kind, .. } => fail trouble(kind)
+        e => fail e
+    }
+    show_roll(mut s, w, index)?
+    read_channels_at(mut s, w, [index])?[0].clone()
+}

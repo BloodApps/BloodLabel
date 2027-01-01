@@ -101,6 +101,11 @@ pub shareable service Studio {
     /// `index` as in `Channel`. The fields go out one after the other, in the order of `ChannelChange`.
     /// If one fails, those before it have changed and those after it have not.
     fn change_channel(index: u32, change: ChannelChange) -> Channel fails { Error }
+    /// Writes a piano roll script with these notes into FL Studio's settings, picks the channel and
+    /// shows its piano roll. The notes are there only after the script ran: from the piano roll, Tools >
+    /// Scripting > `ROLL_NAME`, once per start of FL Studio, and with Ctrl+Alt+Y from then on. It
+    /// replaces the notes of the channel in the selected pattern.
+    fn write_notes(channel: u32, notes: Vec<RollNote>) -> Channel fails { Error }
     /// All of them, also those that nobody uses. The first one is the master.
     fn tracks() -> Vec<Track> fails { Error }
     /// As `change_channel`.
@@ -286,6 +291,16 @@ pub layer Studio.Live(place: Place, folder: str, limits: Limits): Studio needs {
             let w = Watch { shown, before, silent_ms: limits.silent_ms }
             let s = ours(mut l, place, folder, limits, w)?
             let result = try write_channel(mut s, w, index, change)
+            keep(mut l, limits, w, s, move result)?
+        }
+    }
+    fn write_notes(channel: u32, notes: Vec<RollNote>) -> Channel fails { Error } {
+        check_notes(notes)?
+        let before = stops_of(shown)
+        line.with { mut l =>
+            let w = Watch { shown, before, silent_ms: limits.silent_ms }
+            let s = ours(mut l, place, folder, limits, w)?
+            let result = try put_notes(mut s, w, place, folder, channel, notes)
             keep(mut l, limits, w, s, move result)?
         }
     }

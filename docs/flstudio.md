@@ -13,9 +13,10 @@ BloodLabel starts FL Studio on a copy of a template and drives it through a smal
 | Patterns | `patterns`, `select_pattern`, `new_pattern`, `change_pattern` |
 | Channels and mixer tracks | `channels`, `change_channel`, `tracks`, `change_track` |
 | Plugins and their parameters | `effects`, `parameters`, `set_parameter` |
+| Notes into the piano roll, run by the user with a key press | `Studio.write_notes` |
 | Save and close | `save`, `close` |
 
-It cannot write notes, add plugins, or render.
+It cannot add plugins or render. It does not read notes back either.
 
 ## Using it
 
@@ -26,6 +27,22 @@ A program provides `{ flstudio.Alsa, flstudio.X11, flstudio.Machine.System }`, a
 - **`Unknown` means that the change may have run.** Read the value before trying again.
 - **`Blocked` means that FL Studio waits, mostly for a window that it shows.** Show its title to the user, but do not store it.
 - **`NotOurs` means that nothing was touched.** With `User` or `EarlierRun`, the user has to close that FL Studio. With `TakenOver`, another project is open in ours, or ours was saved as another file. That stays until FL Studio is closed, so offer the user a way to save a copy from the app, which copies the file after `save`.
+
+## Writing notes
+
+The MIDI script inside FL Studio cannot write notes. Only a script of the piano roll can, and FL Studio 2025 and later give it no files to read. So `Studio.write_notes` does this:
+
+1. It writes the notes into a piano roll script of its own, `BloodLabel notes`.
+2. It picks the channel in the channel rack and shows its piano roll.
+
+Then the user runs the script:
+
+- **The first time after each start of FL Studio:** in the piano roll, menu > Tools > Scripting > BloodLabel notes.
+- **From then on:** click into the piano roll and press Ctrl+Alt+Y.
+
+The script replaces the notes of that channel in the selected pattern, so select the pattern first. BloodLabel does not learn whether the script ran and cannot check the notes. A file of the user with the same name is not overwritten, and the call fails.
+
+This has run only against the fake FL Studio. Whether the real one runs the script as described is not tried yet.
 
 ## Where it looks
 
@@ -40,6 +57,7 @@ The file, in the user data folder of FL Studio, which normally is `Documents/Ima
 | File | Content |
 |---|---|
 | `FL Studio/Settings/Hardware/BloodLabel/device_BloodLabel.py` | the script |
+| `FL Studio/Settings/Piano roll scripts/BloodLabel notes.pyscript` | the notes of the last `write_notes`, written by that call and not by `install` |
 
 The settings, in Wine's registry below `HKEY_CURRENT_USER\Software\Image-Line\FL Studio 26`. The number is that of the program folder without the 20: `FL Studio 2026` has 26.
 
@@ -80,6 +98,7 @@ The caller names a folder for the package. `flstudio_try` uses `~/.local/share/b
 ## What `remove` does
 
 - It deletes the script, what Python made of it in `__pycache__`, and the two keys.
+- It deletes the piano roll script, if BloodLabel wrote it. The folder of piano roll scripts stays.
 - `Enable MIDI output` gets its old value, or is removed if there was none.
 - Folders and keys that `install` made are deleted if they are empty now.
 
@@ -232,7 +251,7 @@ The output of the tour has only states, numbers and times, so it can go into an 
 ## Undo it by hand
 
 1. Close FL Studio.
-2. In the user data folder, delete `BloodLabel` in `FL Studio/Settings/Hardware`. Keep files of your own that are in it.
+2. In the user data folder, delete `BloodLabel` in `FL Studio/Settings/Hardware`. Keep files of your own that are in it. Delete `BloodLabel notes.pyscript` in `FL Studio/Settings/Piano roll scripts`, if it is there.
 3. Open Wine's registry editor for the prefix: `WINEPREFIX=<prefix> wine regedit`.
 4. Go to `HKEY_CURRENT_USER\Software\Image-Line\FL Studio <number>\Devices`. Delete `BloodLabel - to FL` in `MIDI input` and `BloodLabel - from FL` in `MIDI output`.
 5. If `setup.json` says that `midi_output_before` was something else than `"1"`, set `Enable MIDI output` in `General` back to that. For `null`, delete the value.

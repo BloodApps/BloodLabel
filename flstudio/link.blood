@@ -198,8 +198,9 @@ priv fn change(mut l: Link, w: Watch, call: Call, loads: u64) needs { Midi, std.
         .Err(.Stopped) => l.unsettled
         .Err(_) => false
     }
-    // Playing and moving leave nothing to save.
-    let edits = call.name != "save" && (!call.name.starts_with("transport.") || call.name == "transport.setLoopMode")
+    // Playing, moving, picking a channel and showing a window leave nothing to save.
+    let looking = call.name == "channels.selectOneChannel" || call.name.starts_with("ui.")
+    let edits = call.name != "save" && !looking && (!call.name.starts_with("transport.") || call.name == "transport.setLoopMode")
     if ran && edits { l.changes += 1 }
     let _ = move result?
 }

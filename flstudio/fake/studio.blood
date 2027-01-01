@@ -48,6 +48,9 @@ priv struct Studio {
     windows: Vec<str> = []
     hidden: bool = false
     calls: Vec<str> = []
+    // The picked channel, over all groups, and the numbers of the shown windows.
+    picked: u64 = 0
+    shown: Vec<u64> = []
     // Functions that fail or do nothing the next time.
     raises: Vec<str> = []
     ignores: Vec<str> = []
@@ -136,11 +139,13 @@ priv fn run_function(mut fl: Studio, c: std.json.Value) -> std.json.Value fails 
         "patterns" => patterns(mut fl, name, c)?,
         "channels" => channels(mut fl, name, c)?,
         "plugins" => plugins(mut fl, name, c)?,
+        "ui" => ui(mut fl, name, c)?,
         _ => fail unknown(name),
     }
     // Only getters return something. Playing is no change of the project, and the real one is said not
     // to mark every change as one: not the name of a pattern, and perhaps not the mode.
-    if result is .Null && !name.starts_with("transport.") && name != "patterns.setPatternName" { fl.changed = true }
+    let looking = name == "channels.selectOneChannel" || name == "ui.showWindow"
+    if result is .Null && !looking && !name.starts_with("transport.") && name != "patterns.setPatternName" { fl.changed = true }
     result
 }
 
@@ -266,6 +271,10 @@ priv fn channels(mut fl: Studio, name: str, c: std.json.Value) -> std.json.Value
         let all = all_groups(c, 1)?
         return std.json.Value.from_u64(fl.channels.filter({ h => all || !h.hidden }).len())
     }
+    if name == "channels.selectedChannel" {
+        takes(c, 0, 3)?
+        return std.json.Value.from_u64(fl.picked)
+    }
     // Where `useGlobalIndex` is.
     let last: u64 = match name {
         "channels.setChannelVolume" | "channels.setChannelPan" => 4
@@ -281,6 +290,7 @@ priv fn channels(mut fl: Studio, name: str, c: std.json.Value) -> std.json.Value
         "channels.getChannelPan" => return float(fl.channels[i].pan),
         "channels.isChannelMuted" => return int(fl.channels[i].muted),
         "channels.getTargetFxTrack" => return std.json.Value.from_u64(fl.channels[i].track),
+        "channels.selectOneChannel" => fl.picked = i,
         "channels.setChannelName" => fl.channels[i].name = text(c, 2)?,
         "channels.setChannelVolume" => fl.channels[i].volume = number(c, 2)?,
         "channels.setChannelPan" => fl.channels[i].pan = number(c, 2)?,
@@ -289,6 +299,17 @@ priv fn channels(mut fl: Studio, name: str, c: std.json.Value) -> std.json.Value
             fl.channels[i].muted = if on == -1 { !fl.channels[i].muted } else { on != 0 }
         }
         "channels.setTargetFxTrack" => fl.channels[i].track = index(c, 2, 0, fl.tracks.len())?,
+        _ => fail unknown(name),
+    }
+    .Null
+}
+
+priv fn ui(mut fl: Studio, name: str, c: std.json.Value) -> std.json.Value fails { Raised } {
+    takes(c, 1, 1)?
+    let window = index(c, 1, 0, 8)?
+    match name {
+        "ui.getVisible" => return .Bool { value: fl.shown.contains(window) }
+        "ui.showWindow" => if !fl.shown.contains(window) { fl.shown.push(window) },
         _ => fail unknown(name),
     }
     .Null
