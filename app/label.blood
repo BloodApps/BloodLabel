@@ -74,6 +74,8 @@ pub enum Job {
     AddSongs { folder: str, songs: Vec<NewSong> },
     /// Add each of these files as a further version of the song in the folder `song`.
     AddVersions { folder: str, song: str, paths: Vec<str> },
+    /// A new song of the band `band` from songs of Suno, or with `song` more versions of it.
+    AddLinks { folder: str, song: str, band: str, title: str, ids: Vec<str> },
     /// Make the version `version` of the song the one to keep, or with `keep` false none.
     KeepVersion { folder: str, song: str, version: str, keep: bool },
     /// Move one version of the song to the trash.
@@ -132,6 +134,10 @@ pub enum Answer {
     KeyForgotten { failed: Option<secrets.Error> },
     /// The writer suggested a main style, or says why not. `number` is the one of the `StyleJob`.
     StyleSuggested { number: u64, style: Result<str, NoStyle> },
+    /// What Suno said about the links of the dialog. `number` is the one of the `SunoJob`.
+    LookedUp { number: u64, found: Result<Found, LinkProblem> },
+    /// The links were written, see `App.links_added`.
+    LinksAdded { song: Option<ListedSong>, added: u64, problem: Option<LinkProblem> },
     /// The dialog for a folder was closed, or there is none.
     Picked { picked: Picked },
     /// How far the download of the song in the folder `song` is, from 0 to 100.
@@ -211,6 +217,7 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Clock, std.sys.Fs, std.s
         .LookInto { paths } => look_into_all(paths),
         .AddSongs { folder, songs } => add_all(folder, songs),
         .AddVersions { folder, song, paths } => add_versions(folder, song, paths),
+        .AddLinks { folder, song, band, title, ids } => add_links(folder, song, band, title.clone(), ids),
         .KeepVersion { folder, song, version, keep } => keep_version(folder, song, version, keep),
         .DeleteVersion { folder, song, version } => delete_version(folder, song, version),
         .Rekeep { folder, song, version } => rekeep(folder, song, version),

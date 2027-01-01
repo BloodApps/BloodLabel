@@ -1,0 +1,49 @@
+/// Asks Suno about the links of the dialog "Add a Suno link", on a task of its own, so that neither
+/// a sign-in nor a download makes it wait.
+namespace app
+
+/// Answers each `SunoJob.Lookup` of `jobs`, until `SunoJob.Quit`.
+pub fn lookup_work(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>) needs { suno.Suno } {
+    loop {
+        let .Ok(job) = try jobs.recv() else { return }
+        match move job {
+            .Lookup { number, links, title } => { let _ = answers.try_send(.LookedUp { number, found: look_up(links, title) }) }
+            .Quit => return,
+            _ => (),
+        }
+    }
+}
+
+/// The ids of the songs that `links` name, and with `title` the title of the first one at Suno.
+pub fn look_up(links: Vec<suno.PageLink>, title: bool) -> Result<Found, LinkProblem> needs { suno.Suno } {
+    let ids: Vec<str> = []
+    for link in links {
+        let id = match link {
+            .Song { id } => id.clone(),
+            .Short { code } => match try suno.Suno.resolve(code) {
+                .Ok(found) => found.clone(),
+                .Err(e) => return .Err(link_problem(e)),
+            },
+        }
+        // A short link and a long one can name the same song.
+        if !ids.contains(id) { ids.push(id.clone()) }
+    }
+    let name = ""
+    if title {
+        match try suno.Suno.song(ids[0]) {
+            .Ok(song) => name = "${song.title.trim()}",
+            // Nobody is signed in, or this is not a song that the user may ask about.
+            .Err(e) => return .Err(if link_problem(e) is .Offline { .Offline } else { .NoTitle }),
+        }
+        if name.is_empty() { return .Err(.NoTitle) }
+    }
+    .Ok(Found { ids: move ids, title: move name })
+}
+
+priv fn link_problem(e: suno.Error) -> LinkProblem {
+    match e {
+        .NotFound => .NotFound,
+        .Offline | .Tls | .TimedOut | .Lost | .Server { status: _ } => .Offline,
+        _ => .NotAdded,
+    }
+}

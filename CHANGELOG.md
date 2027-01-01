@@ -18,6 +18,7 @@
 
 ### Added
 
+- "Suno link" adds a song, or one more version of a song, by its link at Suno, without a file. Two links pasted at once become two versions. A song that is only at Suno plays there, in the browser, and has its download button in the column of the format.
 - A song with several versions opens and shuts in the list. Each version has its own letter, colour, source and day, plays its own file and can be kept, deleted and brought back. "Add a version" adds your own files to a song.
 - A website for BloodLabel in English and German says what the app is, how far it is and how to build it.
 - The genre of a band can be any text, with the old genres as suggestions. A band also has a main style that new songs start with. "Suggest one" lets Claude or a local model write it. With Claude it asks first, because that costs money.

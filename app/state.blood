@@ -46,6 +46,8 @@ pub enum Dialog {
     AddSongs,
     /// The path of a sound file, where there is no dialog of the system.
     FilePath,
+    /// Links to Suno that become a song or versions, see `App.linking`.
+    SunoLink,
     /// Asks before the band of the open page goes to the trash.
     DropBand,
     /// Asks before `App.doomed` is deleted for good: one thing, or all that the trash shows.
@@ -197,6 +199,8 @@ pub enum Msg {
     Seek { ms: u64 },
     SeekBy { ms: i64 },
     PathTyped { change: ui.FieldChange },
+    /// Typing the link, or with `title` the title, in the dialog that adds links.
+    LinkTyped { title: bool, change: ui.FieldChange },
     /// The search, a menu or a switch of the list of songs.
     Filter { action: controls.FilterAction },
     /// The search of the roster.
@@ -380,6 +384,10 @@ pub struct App {
     /// What `ui` was last told about motion.
     pub told_less: bool = false
     pub suno_jobs: Vec<SunoJob> = []
+    /// The dialog that adds links, while it is open.
+    pub linking: Option<Linking> = .None
+    /// How often Suno was asked about links, which tells its answers apart.
+    pub lookups: u64 = 0
     pub folder_jobs: Vec<FolderJob> = []
 
     pub notes: Vec<Note> = []
@@ -921,6 +929,8 @@ pub fn App.answer(mut s: App, move a: Answer) {
             s.read_again()
         }
         .VersionsAdded { song, added, failed } => s.versions_added(move song, added, move failed),
+        .LookedUp { number, found } => s.looked_up(number, move found),
+        .LinksAdded { song, added, problem } => s.links_added(move song, added, move problem),
         .Downloading { song, percent } => s.download_moved(song, percent),
         .CreditNeeded { song, left, again, version, mp3 } => s.credit_needed(song, version, .Asks { left, again, mp3 }),
         .Downloaded { song, about } => s.downloaded(song, about),
@@ -1174,6 +1184,7 @@ priv fn App.done(mut s: App) {
         }
         .Some(.Credit) => s.answer_question(true),
         .Some(.AddSongs) => s.write_songs(),
+        .Some(.SunoLink) => s.link_done(),
         .Some(.DropBand) => s.drop_band(),
         .Some(.Purge) | .Some(.EmptyTrash) => s.purge(),
         .Some(.FilePath) => match typed_folder(s.path.value, s.home) {
@@ -1200,6 +1211,7 @@ priv fn App.cancel(mut s: App) {
         .Some(.FolderPath) | .Some(.FolderAsk) | .Some(.FolderCreate) => s.close_dialog(),
         .Some(.Credit) => s.answer_question(false),
         .Some(.AddSongs) => s.stop_adding(),
+        .Some(.SunoLink) => s.stop_linking(),
         .Some(.FilePath) => {
             s.adding_version = .None
             s.close_dialog()
@@ -1250,6 +1262,9 @@ priv fn App.act(mut s: App, spot: Spot) {
         .CopyBand => s.copy_open_band(),
         .Settings => if !s.setup { s.show(.Settings) },
         .AddFiles => s.add_files(),
+        .AddLink => s.add_link(""),
+        .SongAddLink { ix } => if s.dialog is .None { s.add_version_link(ix) },
+        .LinkBand => if s.dialog is .Some(.SunoLink) { s.open_link_bands() },
         .LeaveOut { ix } => if s.dialog is .Some(.AddSongs) { s.leave_out(ix) },
         .SongOwn { ix } => if s.dialog is .Some(.AddSongs) { s.set_made_with(ix, false) },
         .SongFl { ix } => if s.dialog is .Some(.AddSongs) { s.set_made_with(ix, true) },
@@ -1364,6 +1379,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Escape => {
             s.by_key = true
             if s.adding is .Some(a) && a.band_menu is .Some(_) { s.take_band_menu(.Close) }
+            else if s.linking is .Some(l) && l.band_menu { s.take_link_bands(.Close) }
             else { match s.dialog {
                 .Some(.Discard) => s.act(.KeepWriting),
                 .Some(_) => s.cancel(),
@@ -1414,7 +1430,8 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .RosterFilter { action } => s.take_roster_filter(action),
         .Formats { action } => s.take_format(action),
         .SongTitle { ix, change } => s.type_title(ix, move change),
-        .BandMenu { action } => s.take_band_menu(action),
+        .BandMenu { action } => if s.dialog is .Some(.SunoLink) { s.take_link_bands(action) } else { s.take_band_menu(action) },
+        .LinkTyped { title, change } => s.type_link(title, move change),
         .Row { folder, action } => s.take_row(folder, action),
         .VersionRow { folder, version, action } => s.take_version_row(folder, version, action),
         .Here { part: _ } => (),

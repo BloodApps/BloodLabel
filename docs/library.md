@@ -221,7 +221,7 @@ A song can have many versions. Their names may be the same, and the title belong
 
 In a version file of format 1, `source` and `id` mean nothing, and a `seconds` that is no whole number is left as it is. Before format 2 they were unknown keys.
 
-A Suno version is its id, from making a song in the app or from a link that the user gives (`Library.add_suno_version`). Sound is kept only from Suno's own download, because Suno allows nothing else. The page of the version at Suno is `https://suno.com/song/<suno_id>`.
+A Suno version is its id, from making a song in the app or from a link that the user gives (`Library.add_suno_version`, or `Library.add_linked_song` for a new song; `holder_of_suno` names the song that has an id already). Sound is kept only from Suno's own download, because Suno allows nothing else. The page of the version at Suno is `https://suno.com/song/<suno_id>`.
 
 Sound from FL Studio or from a file of the user belongs to the user. It is copied into `versions`, and the original is never changed.
 
