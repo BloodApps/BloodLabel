@@ -1,0 +1,82 @@
+// Reference tracks: what a song should sound like. Each has a folder in `references/` of its song,
+// with `reference.json` and, for an added file, `sound.<ending>`. They are no versions: nothing
+// about the state, the length or the downloads of the song looks at them. See "Reference tracks"
+// in docs/library.md.
+namespace library
+
+/// The references of `song`, the one added first on top.
+pub fn Library.references(_lib: Library, song: Entry<Song>) -> Listing<Reference> needs { std.sys.Fs } fails { std.sys.IoError } {
+    let listing = read_all<Reference>(references_folder(song), "reference.json", true)?
+    listing.entries.sort_by { a, b => a.value.added_at.cmp(b.value.added_at) }
+    move listing
+}
+
+/// The sound of a reference that was added as a file. `.None` for a link, or if the file is gone.
+pub fn Library.reference_sound(_lib: Library, reference: Entry<Reference>) -> Option<str> needs { std.sys.Fs } fails { std.sys.IoError } {
+    sound_at("${reference.folder()}/sound", sound_extensions())?
+}
+
+/// Adds the https address `link` as a reference of `song`. Fails with `BadLink` for anything else,
+/// and with `NotFound` if the folder of `song` is gone.
+pub fn Library.add_reference_link(lib: Library, song: Entry<Song>, move name: str, link: str) -> Entry<Reference> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Error } {
+    if !is_https(link) { fail .BadLink }
+    let lock = hold(lib)?
+    defer release(move lock)
+    let folder = references_of(song)?
+    let title = name.clone()
+    create_folder(lib, folder, title, Shape { file: "reference.json", subfolder: "" }, Reference { name, link: link.clone(), added_at: now_text() })?
+}
+
+/// Adds a copy of the sound file `from` as a reference of `song`. The file itself is never changed.
+/// Fails with `UnknownSound` if it does not begin like a sound file the app can play, and with
+/// `NotFound` if it or the folder of `song` is gone. After a failure nothing is added.
+pub fn Library.add_reference_file(lib: Library, song: Entry<Song>, move name: str, from: str) -> Entry<Reference> needs { std.sys.Fs, std.sys.Clock } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    // Everything that needs space comes first.
+    let slot = staging(lib)?
+    defer discard(slot)
+    let new = "$slot/new"
+    std.sys.Fs.create_dir(new)?
+    let copy = "$new/sound"
+    copy_durable(from, copy)?
+    let extension = extension_of(copy)?
+    move_item(copy, "$copy$extension")?
+    let dir = references_of(song)?
+    let value = Reference { name: name.clone(), added_at: now_text() }
+    let text = to_text("$dir/${folder_name(name)}/reference.json", value, std.json.Value.Null)?
+    let seen = std.bytes.of_str(text)
+    std.sys.Fs.write_durable("$new/reference.json", seen.view_of(), std.os.SyncMode.Stable)?
+    sync_dir(new)?
+    // The folder arrives with both files or not at all.
+    let folder = place_folder(new, dir, folder_name(name))?
+    Entry { value: move value, file: "$folder/reference.json", seen: move seen }
+}
+
+/// Moves the reference into the trash of its song, with its sound. `Library.undo` brings it back.
+pub fn Library.delete_reference(lib: Library, reference: Entry<Reference>) -> Deleted needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    to_trash(reference.folder())?
+}
+
+/// The deleted references of `song`, the last deleted one first.
+pub fn Library.deleted_references(_lib: Library, song: Entry<Song>) -> Vec<Deleted> needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    deleted_in(references_folder(song))?
+}
+
+priv fn references_folder(song: Entry<Song>) -> str { "${song.folder()}/references" }
+
+// The folder for the references of `song`, made when the first one is added.
+priv fn references_of(song: Entry<Song>) -> str needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let folder = references_folder(song)
+    ensure_dir(folder)?
+    if is_link(folder)? { fail .Link { path: move folder } }
+    folder
+}
+
+// An address that a browser may be sent to: https, with a host, and nothing that could end it.
+priv fn is_https(link: str) -> bool {
+    let rest = std.text.strip_prefix(link, "https://") catch { std.NotFound => return false }
+    !rest.is_empty() && !rest.starts_with("/") && !link.contains(" ") && !link.contains("\n") && !link.contains("\r") && !link.contains("\t")
+}
