@@ -115,12 +115,17 @@ priv fn font_folder() -> str needs { std.sys.Fs } {
 
 /// Opens the window and starts the tasks behind it. Answers the exit code.
 pub fn run(move app: App, o: Options, fonts: str) -> u8 needs { ui.WindowHost, player.Decoder, sound.Native, std.sys.Clock, std.sys.Fs, std.sys.Random, std.sys.Stdio, std.tasks.Tasks, suno.Suno, suno.Browser, Folders, writer.Writer, std.sys.Process } {
-    let sh = ui.Window.open(WINDOW.w, WINDOW.h, title(), app.look.window_theme(), .Standard { min_w_pt: WINDOW_MIN.w, min_h_pt: WINDOW_MIN.h })
+    // The window bar is drawn inside the window, so the window is that much higher.
+    let bar = controls.WINDOW_BAR_HEIGHT
+    let sh = ui.Window.open(WINDOW.w, WINDOW.h + bar, title(), app.look.window_theme(), .Standard { min_w_pt: WINDOW_MIN.w, min_h_pt: WINDOW_MIN.h + bar })
     if !sh.is_open() {
         std.sys.Stdio.eprintln("Cannot open a window. On Linux this needs Vulkan and Wayland or X11.")
         return 1
     }
     app.look.load_fonts(mut sh, fonts)
+    // Where this fails, the system keeps its title bar and the app draws none.
+    app.own_frame = sh.frame(.Own)
+    app.system_buttons = app.own_frame && std.os.macos()
     let p = player.Player.new("")
     let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded()
     let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
@@ -269,7 +274,7 @@ pub fn prepare(mut s: App, mut w: ui.Scene<Msg>, mut sh: ui.Window, fonts: str) 
 /// picture. `measure` says how wide a piece of normal text is.
 pub fn fit(mut s: App, mut w: ui.Scene<Msg>, measure: |str| -> f32) {
     let window = w.vp()
-    let size = ui.Size { w: window.w, h: std.f32.max(window.h - s.top_inset, 0.0) }
+    let size = ui.Size { w: window.w, h: std.f32.max(window.h - s.above(), 0.0) }
     if s.size != size { s.size = size; w.invalidate() }
     let wide = s.about_wide()
     if s.dialog is .Some(.NewBand) {
@@ -324,6 +329,19 @@ priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, ans
         open = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 32u64)
             sh.poll_inputs_with(wait, mut into, mut w, mut app, ui.OutlineText {}, draw, on)
+        }
+        // While the button that started a drag is still held.
+        for action in move std.mem.replace(mut app.frame_orders, []) {
+            let _ = match action {
+                .Drag => sh.frame(.Move),
+                .Minimize => sh.frame(.Minimize),
+                .Maximize => sh.frame(.ToggleMaximize),
+                .ToggleLeft | .ToggleRight | .Close => false,
+            }
+        }
+        if app.own_frame {
+            let full = sh.frame(.IsMaximized)
+            if full != app.maximized { app.maximized = full; w.invalidate() }
         }
         // Closing asks first if a new band would be lost. A window whose desktop is gone takes no
         // title any more, and nobody could answer there.

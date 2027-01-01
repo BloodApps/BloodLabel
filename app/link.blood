@@ -169,19 +169,20 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
     let long = s.movement.now_ns >= s.hover_since_ns + TIP_AFTER_MS * 1_000_000
     let over = if !(s.press is .Nothing) { Spot.Nothing } else if long && !(s.hover is .Nothing) { s.hover } else if s.by_key && s.hover is .Nothing { s.focus } else { Spot.Nothing }
     let tip: Option<(str, ui.Rect)> = .None
-    if s.open_filter is .Some(menu) { if s.id_of(.FilterChip { ix: menu }) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_camera(r); if r != s.filter_at { s.filter_at = r; changed = true } } } }
-    if s.format_menu is .Some(song) { if s.format_spot(song) is .Some(spot) { if s.id_of(spot) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_camera(r); if r != s.format_at { s.format_at = r; changed = true } } } } }
-    if s.adding is .Some(a) && a.band_menu is .Some(ix) { if s.id_of(.SongBand { ix }) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_camera(r); if r != a.band_at { if s.set_band_at(r) { changed = true } } } } }
-    if s.id_of(.LanguageMenu) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_camera(r); if r != s.anchor { s.anchor = r; changed = true } } }
+    if s.open_filter is .Some(menu) { if s.id_of(.FilterChip { ix: menu }) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != s.filter_at { s.filter_at = r; changed = true } } } }
+    if s.format_menu is .Some(song) { if s.format_spot(song) is .Some(spot) { if s.id_of(spot) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != s.format_at { s.format_at = r; changed = true } } } } }
+    if s.adding is .Some(a) && a.band_menu is .Some(ix) { if s.id_of(.SongBand { ix }) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != a.band_at { if s.set_band_at(r) { changed = true } } } } }
+    if s.id_of(.LanguageMenu) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != s.anchor { s.anchor = r; changed = true } } }
     let text = s.tip_of(over)
-    if !text.is_empty() { if s.id_of(over) is .Some(id) { if w.rect_of(id) is .Some(r) { tip = .Some((text, s.below_camera(r))) } } }
+    if !text.is_empty() { if s.id_of(over) is .Some(id) { if w.rect_of(id) is .Some(r) { tip = .Some((text, s.below_top(r))) } } }
     if tip != s.tip { s.tip = move tip; changed = true }
     let at = Scrolls { page: s.scrolled(w, .PageScroll), side: s.scrolled(w, .SideScroll), menu: s.scrolled(w, .MenuScroll) }
     if at != s.scrolls { s.scrolls = at; changed = true }
     changed
 }
 
-// Where a part is drawn, as the floating layers count: they begin below the camera of a phone.
-priv fn App.below_camera(s: App, r: ui.Rect) -> ui.Rect { ui.Rect { x: r.x, y: r.y - s.top_inset, w: r.w, h: r.h } }
+// Where a part is drawn, as the floating layers count: they begin below the camera of a phone, or
+// below the window bar.
+priv fn App.below_top(s: App, r: ui.Rect) -> ui.Rect { ui.Rect { x: r.x, y: r.y - s.above(), w: r.w, h: r.h } }
 
 priv fn App.scrolled(s: App, w: ui.Scene<Msg>, spot: Spot) -> f32 { if s.id_of(spot) is .Some(id) { w.scroll_of(id) } else { 0.0 } }

@@ -1,0 +1,72 @@
+/// The window bar that the app draws itself on a computer, in place of the title bar of the system.
+/// It is BloodTheme's `controls.window_bar`. With the side bar, the name of the app stands at the
+/// head of that bar, so that the side bar reaches the top of the window.
+namespace app
+
+/// How much of the window lies above the screen: the camera strip of a phone, or the window bar.
+/// Everything below, the floating layers too, counts from there.
+pub fn App.above(s: App) -> f32 { s.top_inset + if s.own_frame { controls.WINDOW_BAR_HEIGHT } else { 0.0 } }
+
+/// Whether the name of the app stands in the window bar, above the side bar. On macOS the buttons of
+/// the system are there, so the name stays below them.
+pub fn App.name_in_bar(s: App) -> bool { s.own_frame && !s.system_buttons && s.is_wide() }
+
+/// The bar across the top of the window.
+pub fn window_strip(mut v: ui.View<Msg>, s: App) {
+    let l = s.look
+    let look = l.controls_for(title(), s.less_motion)
+    let high = controls.WINDOW_BAR_HEIGHT
+    let wide = s.is_wide()
+    let words = controls.WindowWords {
+        minimize: s.say(.WindowMinimize)
+        maximize: s.say(.WindowMaximize)
+        restore: s.say(.WindowRestore)
+        close: s.say(.WindowClose)
+    }
+    v.row("strip", ui.Box { w: .Fixed(s.size.w), h: .Fixed(high), style: v.style(ui.Style { bg: .Some(ink(l.p.bg)) }) }) { mut v =>
+        if wide { window_head(mut v, s, look, words) }
+        // Without the side bar, the buttons of macOS lie at the start of this bar.
+        let bar = controls.WindowBar { buttons: !s.system_buttons, system: s.system_buttons && !wide, maximized: s.maximized }
+        let across = if wide { s.size.w - SIDE_WIDE } else { s.size.w }
+        controls.window_bar(mut v, "bar", bar, words, look, across) { move action => .Window { action } }
+    }
+}
+
+// The part of the bar above the side bar, in its colour and with its line.
+priv fn window_head(mut v: ui.View<Msg>, s: App, look: controls.Look, words: controls.WindowWords) {
+    let l = s.look
+    let high = controls.WINDOW_BAR_HEIGHT
+    let line = l.d.line_width.to_f32()
+    let inner = SIDE_WIDE - line
+    v.row("head", ui.Box { w: .Fixed(SIDE_WIDE), h: .Fixed(high), style: v.style(ui.Style { bg: .Some(ink(l.p.side)) }) }) { mut v =>
+        v.col("main", ui.Box { w: .Fixed(inner), h: .Fixed(high) }) { mut v =>
+            if s.system_buttons {
+                let bar = controls.WindowBar { buttons: false, system: true }
+                controls.window_bar(mut v, "system", bar, words, look, inner) { move action => .Window { action } }
+            } else {
+                let pad = ui.Insets.xy(l.d.space.m.to_f32() + l.d.space.s.to_f32(), 0.0)
+                v.row("name", ui.Box { w: .Fixed(inner), h: .Fixed(high - line), gap: l.d.space.s.to_f32(), align: .Center, pad }) { mut v =>
+                    // The name is a handle for the window, as the rest of the bar.
+                    v.on_drag({ ev => if ev.kind == .Start { .Some(.Window { action: .Drag }) } else { .None } })
+                    logo(mut v, "logo", 20.0)
+                    let font = l.font(.Label, title())
+                    v.text("text", title(), v.style(ui.Style { font, color: .Some(ink(l.p.side_text)) }))
+                }
+                divider(mut v, "line", line, l.p.line)
+            }
+        }
+        v.rect("side line", ui.Box { w: .Fixed(line), h: .Fixed(high), style: v.style(ui.Style { bg: .Some(ink(l.p.line)) }) })
+    }
+}
+
+/// The user pressed a part of the window bar. What concerns the window itself waits for the window
+/// loop in `frame_orders`.
+pub fn App.window_action(mut s: App, action: controls.WindowAction) {
+    match action {
+        // As with the button of the system: a new band that would be lost is asked about first.
+        .Close => if s.may_close() { s.gone = true },
+        .Minimize | .Maximize | .Drag => s.frame_orders.push(action),
+        // There are no side areas to show or hide.
+        .ToggleLeft | .ToggleRight => (),
+    }
+}
