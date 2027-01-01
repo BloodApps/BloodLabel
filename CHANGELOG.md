@@ -10,6 +10,7 @@ The first version that installs like any other program.
 
 ### Fixed
 
+- A new window no longer shows an empty strip below the player.
 - After pause or the end of a song, going on no longer leaves a short gap in the sound.
 
 ### Changed

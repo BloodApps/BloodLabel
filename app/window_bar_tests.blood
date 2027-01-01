@@ -39,6 +39,14 @@ test "the screen below the window bar is as high as the window was without it" {
     }
 }
 
+test "a new window leaves the screen its size, with no gap below" {
+    let s = label(3)
+    s.own_frame = true
+    let d = desk(opening_size())
+    d.turn(mut s)
+    assert s.size == WINDOW
+}
+
 test "with the side bar, the name of the app stands at its head in the window bar" {
     let (d, s) = framed(WINDOW)
     assert s.name_in_bar()
