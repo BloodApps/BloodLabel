@@ -6,6 +6,7 @@ The first version that installs like any other program.
 
 ### Added
 
+- The badge of a band can have its own colour: one of seven, or any other one typed as `#rrggbb`.
 - Singles, EPs and albums: the page of a band lists its releases, and a form puts the songs in order, by dragging or with the keyboard. A deleted release goes to the trash, and its songs stay.
 
 ### Fixed

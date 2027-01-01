@@ -10,6 +10,9 @@ pub fn title() -> str { "BloodLabel" }
 /// The genres that the dialog for a new band offers. They are not translated.
 pub const GENRES: [str; 6] = ["Pop", "Rock", "Electronic", "Folk", "Jazz", "Synthwave"]
 
+/// The colours offered for the badge of a band without a logo. Any other one can be typed.
+pub const BAND_COLOURS: [str; 7] = ["#5fbf8a", "#f2cc74", "#f2853b", "#e11d39", "#c68af0", "#7ea6f0", "#ecebe7"]
+
 /// The pages. Until the first start is done, it takes the place of `Roster`, see `App.setup`.
 @derive(Eq, Show)
 pub enum Page {
@@ -96,6 +99,10 @@ pub struct Draft {
     /// The user has pressed the button for a suggestion once and was told that it costs money.
     pub sure: bool = false
     pub about: Area
+    /// The colour of the badge as `#rrggbb`, empty for the one of the theme.
+    pub colour: ui.TextField = ui.TextField {}
+    /// Somebody tried to save with a colour that is none.
+    pub colour_wrong: bool = false
     /// The band has no name, and somebody tried to sign it.
     pub name_missing: bool = false
     /// It is on its way to the disk.
@@ -199,6 +206,8 @@ pub enum Msg {
     MemberTyped { change: ui.FieldChange },
     /// The field for the genre of a band changed.
     GenreTyped { change: ui.FieldChange },
+    /// The colour of the badge is typed.
+    ColourTyped { change: ui.FieldChange },
     /// What is done in the field for the key, and in that for the address of the local model.
     KeyEdit { edit: KeyEdit },
     AddressTyped { change: ui.FieldChange },
@@ -702,11 +711,12 @@ priv fn App.open_edit_band(mut s: App) {
     if !s.can_sign() || s.dialog is .Some(_) || s.switching > 0 { return }
     let .Some(ix) = s.open_band() else { return }
     let b = s.bands[ix]
-    let words = BandWords { name: b.name.clone(), genre: b.genre.clone(), main_style: b.main_style.clone(), about: b.about.clone() }
+    let words = BandWords { name: b.name.clone(), genre: b.genre.clone(), main_style: b.main_style.clone(), about: b.about.clone(), colour: b.colour_text.clone() }
     s.back = .EditBand
     let draft = Draft { about: Area.new(), main_style: Area.new() }
     draft.name.set(words.name.clone())
     draft.genre.set(words.genre.clone())
+    draft.colour.set(words.colour.clone())
     let _ = draft.main_style.edit(.Put { text: words.main_style.clone() })
     let _ = draft.about.edit(.Put { text: words.about.clone() })
     draft.editing = .Some(EditedBand { folder: b.folder.clone(), words })
@@ -717,7 +727,7 @@ priv fn App.open_edit_band(mut s: App) {
 
 // The words about a band as the form has them.
 priv fn Draft.words(d: Draft) -> BandWords {
-    BandWords { name: d.name.value.trim().clone(), genre: d.genre.value.trim().clone(), main_style: d.main_style.text().trim().clone(), about: d.about.text().trim().clone() }
+    BandWords { name: d.name.value.trim().clone(), genre: d.genre.value.trim().clone(), main_style: d.main_style.text().trim().clone(), about: d.about.text().trim().clone(), colour: d.colour.value.trim().clone() }
 }
 
 pub fn App.open_dialog(mut s: App, dialog: Dialog) {
@@ -771,8 +781,8 @@ pub fn App.closing_asked(s: App) -> bool { s.closing }
 
 /// Whether nothing is written that could be lost.
 pub fn Draft.is_untouched(d: Draft) -> bool {
-    let (name, genre, style, about) = if d.editing is .Some(e) { (e.words.name.trim().clone(), e.words.genre.trim().clone(), e.words.main_style.trim().clone(), e.words.about.trim().clone()) } else { ("", "", "", "") }
-    d.name.value.trim() == name && d.genre.value.trim() == genre && d.main_style.text().trim() == style && d.about.text().trim() == about
+    let (name, genre, style, about, colour) = if d.editing is .Some(e) { (e.words.name.trim().clone(), e.words.genre.trim().clone(), e.words.main_style.trim().clone(), e.words.about.trim().clone(), e.words.colour.trim().clone()) } else { ("", "", "", "", "") }
+    d.name.value.trim() == name && d.genre.value.trim() == genre && d.main_style.text().trim() == style && d.about.text().trim() == about && d.colour.value.trim() == colour
 }
 
 /// Cancel and Escape in the form for a new band or a member: asks first if text would be lost.
@@ -805,6 +815,14 @@ priv fn App.sign(mut s: App) {
         s.go_to(.Name)
         return
     }
+    // A colour that was in the file and nobody touched stays as it is, whatever it says.
+    let typed = s.draft.colour.value.trim().clone()
+    let kept = s.draft.editing is .Some(e) && e.words.colour.trim() == typed
+    if !typed.is_empty() && !kept && colour(typed).is_none() {
+        s.draft.colour_wrong = true
+        s.go_to(.ColourName)
+        return
+    }
     s.draft.saving = true
     s.draft.failed = false
     let words = s.draft.words()
@@ -821,6 +839,7 @@ priv fn App.sign(mut s: App) {
         style: words.genre.clone()
         main_style: words.main_style.clone()
         bio: words.about.clone()
+        colours: if words.colour.is_empty() { [] } else { [words.colour.clone()] }
     } })
 }
 
@@ -1401,6 +1420,12 @@ priv fn App.act(mut s: App, spot: Spot) {
             for i in 0..GENRES.len() { if GENRES[i] == was { s.movement.go(.Genre { ix: i }, .On, 1.0, 0.0, ms) } }
             if was == GENRES[ix] { s.draft.genre.set("") } else { s.movement.go(spot, .On, 0.0, 1.0, ms); s.draft.genre.set(GENRES[ix].clone()) }
         },
+        // A second press on the chosen colour takes it off.
+        .Swatch { ix } => if s.dialog is .Some(.NewBand) && ix < BAND_COLOURS.len() && !s.draft.saving {
+            let same = s.draft.colour_chip() == .Some(ix)
+            s.draft.colour.set(if same { "" } else { BAND_COLOURS[ix].clone() })
+            s.draft.colour_wrong = false
+        },
         .Suggest => if s.dialog is .Some(.NewBand) { s.suggest_style() },
         .SuggestYes => if s.dialog is .Some(.NewBand) { s.confirm_suggestion() },
         .Cancel => s.cancel(),
@@ -1433,6 +1458,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             let next = s.roved(to)
             // In a row of chips or cards the arrow keys choose, as with radio buttons.
             if next is .Genre { ix } && s.draft.genre.value != GENRES[ix] && (s.draft.genre.value.is_empty() || s.draft.genre_chip() is .Some(_)) { s.act(next) }
+            if next is .Swatch { ix } && s.draft.colour_chip() != .Some(ix) { s.act(next) }
             // Arrows choose only what is not on: a second choice would take it off again.
             if (next is .Role { ix: _ } || next is .Sex { ix: _ } || next is .ToneChip { ix: _ }) && !s.member_chips().contains(next) { s.act(next) }
             if next is .ThemeCard { ix: _ } || next is .Mode { ix: _ } || next is .ReleaseKind { ix: _ } { s.act(next) }
@@ -1465,6 +1491,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             s.path_wrong = false
         }
         .GenreTyped { change } => if !s.draft.saving { let _ = s.draft.genre.apply_change(change) },
+        .ColourTyped { change } => if !s.draft.saving { let _ = s.draft.colour.apply_change(change); s.draft.colour_wrong = false },
         .Typed { change } => if !s.draft.saving {
             let _ = s.draft.name.apply_change(change)
             if !s.draft.name.value.trim().is_empty() { s.draft.name_missing = false }
