@@ -217,6 +217,8 @@ priv struct World {
     downloads_left: u64 = 10
     songs: Vec<FakeSong> = []
     paid: Vec<Paid> = []
+    // Images and videos: one entry per paid generation, and what they cost together.
+    visuals: Vec<Paid> = []
 }
 
 priv fn new_world(port: u16) -> World { World { port } }
@@ -571,7 +573,7 @@ priv fn mcp(mut w: World, r: Incoming, message: std.json.Value, method: str, too
         if !right { return json_reply(400, "{\"jsonrpc\":\"2.0\",\"id\":${rpc_id(message)},\"error\":{\"code\":-32022,\"message\":\"version\",\"data\":{\"supported\":[\"2026-07-28\"]}}}") }
     }
     if method == "tools/list" {
-        let names: Vec<str> = ["account-usage", "voices-list", "audio-create", "audio-wait", "audio-retrieve", "audio-download"]
+        let names: Vec<str> = ["account-usage", "voices-list", "audio-create", "audio-wait", "audio-retrieve", "audio-download", "image-create", "video-create", "visuals-wait", "visuals-download"]
         let tools = names.map { n => "{\"name\":\"$n\",\"inputSchema\":{\"type\":\"object\"}}" }
         return result_reply(w, message, "{\"tools\":[${std.text.join(tools, ",")}]}")
     }
@@ -609,6 +611,10 @@ priv fn run_tool(mut w: World, tool: str, a: std.json.Value) -> str fails { Refu
         }
         "audio-retrieve" => song(mut w, field(a, "id"))?,
         "audio-download" => download(mut w, a)?,
+        "image-create" => visual(mut w, a, false)?,
+        "video-create" => visual(mut w, a, true)?,
+        "visuals-wait" => visual_wait(mut w, field(a, "ids"))?,
+        "visuals-download" => visual_download(mut w, field(a, "id"))?,
         _ => fail Refusal { code: "not_found", reason: "tool" },
     }
 }
@@ -633,6 +639,53 @@ priv fn create(mut w: World, a: std.json.Value) -> str fails { Refusal } {
     w.counts.credits_spent += 10
     w.paid.push(Paid { key, arguments, ids: ids.clone() })
     created(ids)
+}
+
+/// An image costs 1 Visuals credit, a video 30. A prompt with "refused" in it is refused, one
+/// with "fails" is taken and then fails.
+priv fn visual(mut w: World, a: std.json.Value, video: bool) -> str fails { Refusal } {
+    let key = field(a, "idempotency_key")
+    if key.is_empty() { fail Refusal { code: "invalid_request", reason: "key" } }
+    let credits: u64 = if video { 30 } else { 1 }
+    if a.get_view("dry_run") is .Some(d) && (d.as_bool() ?? false) { return "{\"dry_run\":true,\"credits\":$credits,\"visuals_credits_remaining\":100}" }
+    if field(a, "prompt").contains("refused") { fail Refusal { code: "invalid_request", reason: "prompt_refused" } }
+    let arguments = a.encode()
+    for i in 0..w.visuals.len() {
+        if w.visuals[i].key == key {
+            if w.visuals[i].arguments != arguments { fail Refusal { code: "invalid_request", reason: "key was used for something else" } }
+            return "{\"id\":${quoted(w.visuals[i].ids[0])},\"status\":\"processing\"}"
+        }
+    }
+    let id = "gen-${w.visuals.len() + 1}"
+    w.visuals.push(Paid { key, arguments, ids: [id.clone()] })
+    "{\"id\":${quoted(id)},\"status\":\"processing\"}"
+}
+
+/// An image generation has two takes, a video one. `Setting.Preparing` holds it back.
+priv fn visual_wait(mut w: World, id: str) -> str fails { Refusal } {
+    for i in 0..w.visuals.len() {
+        if w.visuals[i].ids[0] != id { continue }
+        let arguments = w.visuals[i].arguments.clone()
+        if w.waits > 0 {
+            w.waits -= 1
+            return "{\"status\":\"processing\",\"jobs\":[{\"id\":${quoted(id)},\"status\":\"processing\",\"assets\":[]}]}"
+        }
+        if arguments.contains("fails") { return "{\"status\":\"done\",\"jobs\":[{\"id\":${quoted(id)},\"status\":\"failed\",\"error\":\"Example: could not be made\"}]}" }
+        let takes = if arguments.contains("duration_s") { 1u64 } else { 2u64 }
+        let assets: Vec<str> = []
+        for k in 1..takes + 1 { assets.push("{\"asset_id\":\"$id-$k\",\"status\":\"ready\"}") }
+        return "{\"status\":\"done\",\"jobs\":[{\"id\":${quoted(id)},\"status\":\"ready\",\"assets\":[${std.text.join(assets, ",")}]}]}"
+    }
+    fail Refusal { code: "not_found", reason: "generation" }
+}
+
+priv fn visual_download(mut w: World, asset: str) -> str fails { Refusal } {
+    if !asset.starts_with("gen-") { fail Refusal { code: "not_found", reason: "invalid_asset" } }
+    if w.preparing > 0 {
+        w.preparing -= 1
+        return "{\"status\":\"processing\"}"
+    }
+    "{\"url\":${quoted("${base(w)}/file/$asset.png?signature=fake-signature")}}"
 }
 
 priv fn created(ids: Vec<str>) -> str {
@@ -682,6 +735,15 @@ priv fn download(mut w: World, a: std.json.Value) -> str fails { Refusal } {
 /// The bytes of a fake MP3 file: the mark of its beginning and a counter, not music.
 pub fn file_bytes() -> std.bytes.Bytes { counted("ID3") }
 
+/// The bytes of a fake picture or clip: how a PNG begins and a counter.
+pub fn picture_bytes() -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_byte(0x89)
+    b.push_str("PNG")
+    for i in 4..4096 { b.push_byte((i % 251).to_u8()) }
+    b
+}
+
 /// The bytes of a fake WAV file, of the same length.
 pub fn wav_bytes() -> std.bytes.Bytes { counted("RIFF\0\0\0\0WAVE") }
 
@@ -697,6 +759,7 @@ priv fn file(w: World, r: Incoming) -> Reply {
     if r.query != "signature=fake-signature" { return refused(403, "signature") }
     // Like a content server that wants no other sign-in beside its own signature.
     if !header(r, "authorization").is_empty() { return refused(400, "authorization") }
+    if r.path.ends_with(".png") { return Reply { status: 200, headers: "Content-Type: image/png\r\n", body: picture_bytes() } }
     if r.path.ends_with(".wav") { return Reply { status: 200, headers: "Content-Type: audio/wav\r\n", body: wav_bytes() } }
     Reply { status: 200, headers: "Content-Type: audio/mpeg\r\n", body: file_bytes() }
 }

@@ -12,6 +12,8 @@ BloodLabel uses the user's own Suno account through [Suno's official MCP server]
 | Make two songs, without paying twice | `create` with an `Order` |
 | Follow songs | `wait`, `song` |
 | Download as MP3 or WAV, and spend a download credit only after a yes | `download`, `accept`, `save`, `save_telling` (says how far it is) |
+| What an image or a video costs, order it without paying twice, follow it | `visual_price`, `make_visual`, `visual_job` |
+| Download a finished image or video | `visual_file`, `save` |
 
 **Listening:** `song_url` is a web page and not a sound file. Suno's stream address answered our sign-in with 403, so the app cannot stream a song. To listen, the app opens the song's page in the browser, which the owner chose on 2026-12-30 over downloading first. Downloading stays an extra and can cost a download credit.
 
@@ -39,6 +41,12 @@ A program provides `{ secrets.Host, suno.Curl, suno.Browser.System, suno.Suno.Li
 
 **Paying once:** Suno remembers the key of an order for 24 hours and answers a repeated call with the first songs, says its tool description. An `Order` fixes the key and the exact arguments. After a lost, late or unclear answer, `create` sends the same order again, three times at most. Once an attempt is in doubt, a later refusal says nothing about it, so the result stays `Unknown`. After 23 hours an order is not sent any more.
 
+## Images and videos
+
+Images and videos cost Visuals credits, which are not the credits for songs. `visual_price` asks with a dry run and spends nothing. `make_visual` takes a key, and Suno answers a repeated call with the same key with the first job, for 24 hours. Pictures to go by would have to be uploaded to Suno first, which is not built.
+
+The package `visuals_suno` offers the same through the services of `visuals`, which is what the app will use for every provider.
+
 ## What is not protected
 
 - A program that runs as the same user can read an open keyring and the memory of the app. Tokens are wiped from memory only where that is easy.
@@ -47,6 +55,7 @@ A program provides `{ secrets.Host, suno.Curl, suno.Browser.System, suno.Suno.Li
 ## Not known yet
 
 - Whether a download that costs a credit works with Suno. The test stopped at the question.
+- Whether images and videos work with the real Suno. Only the list of models and a dry run for the price were tried, which cost nothing. Which field names the finished files, and where their downloads come from, is not confirmed.
 - Whether sign-out and renewing the token work with Suno.
 
 ## Limits from Suno's terms
