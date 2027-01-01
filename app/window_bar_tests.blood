@@ -13,8 +13,17 @@ priv fn framed(size: ui.Size) -> (Desk, App) {
 
 // The button of the bar that does `action`.
 priv fn bar_button(action: controls.WindowAction) -> ui.Id {
-    controls.window_button_id(ui.Id.root().child("window").child("strip"), "bar", action)
+    controls.window_button_id(strip_page(), "bar", action)
 }
+
+priv fn strip() -> ui.Id { ui.Id.root().child("window").child("strip") }
+
+priv fn strip_page() -> ui.Id { strip().child("page") }
+
+// The buttons at the top left, over the side bar: the window menu and the one that folds the side bar.
+priv fn top_menu_button() -> ui.Id { controls.window_button_id(strip(), "side", .Menu) }
+
+priv fn side_button() -> ui.Id { controls.window_button_id(strip(), "side", .ToggleLeft) }
 
 priv fn Desk.press_id(mut d: Desk, mut s: App, id: ui.Id) {
     let .Some(r) = d.w.rect_of(id) else { assert false; return }
@@ -29,25 +38,46 @@ priv fn has_text(d: Desk, text: str, top: f32, bottom: f32) -> bool {
     false
 }
 
-test "the screen below the window bar is as high as the window was without it" {
-    for size in [WINDOW_MIN, WINDOW] {
+test "the side bar reaches the top of the window, and the window bar lies over the page" {
+    for size in [ui.Size { w: SIDE_FROM, h: 700.0 }, WINDOW] {
         let (d, s) = framed(size)
-        assert s.size.h == size.h && s.size.w == size.w
-        assert s.above() == controls.WINDOW_BAR_HEIGHT
+        assert s.above() == 0.0 && s.size.h == size.h + controls.WINDOW_BAR_HEIGHT
+        let .Some(first) = s.id_of(.Roster) else { assert false; return }
+        let .Some(item) = d.w.rect_of(first) else { assert false; return }
+        // Below the two buttons at the head of the side bar, with as much room as at its sides.
+        assert item.y == controls.WINDOW_BAR_HEIGHT + s.look.d.space.m.to_f32()
+        assert item.x == s.look.d.space.m.to_f32()
+        let .Some(menu) = d.w.rect_of(top_menu_button()) else { assert false; return }
+        let .Some(fold) = d.w.rect_of(side_button()) else { assert false; return }
+        assert menu.x == 0.0 && menu.y == 0.0 && fold.x == menu.w && fold.x + fold.w <= s.side_wide()
         let .Some(close) = d.w.rect_of(bar_button(.Close)) else { assert false; return }
         assert close.y == 0.0 && close.x + close.w == size.w
     }
 }
 
-test "a new window leaves the screen its size, with no gap below" {
+test "the buttons at the top left fit on the folded side bar, too" {
+    let (d, s) = framed(WINDOW)
+    d.press_id(mut s, side_button())
+    d.turn(mut s)
+    let .Some(fold) = d.w.rect_of(side_button()) else { assert false; return }
+    assert s.side_folded() && fold.x + fold.w <= s.side_wide()
+}
+
+test "without the side bar, the screen begins below the window bar" {
+    let narrow = ui.Size { w: SIDE_FROM - 100.0, h: 700.0 }
+    let (d, s) = framed(narrow)
+    assert s.size == narrow && s.above() == controls.WINDOW_BAR_HEIGHT
+}
+
+test "a new window opens as high as the page and the window bar" {
     let s = label(3)
     s.own_frame = true
     let d = desk(opening_size())
     d.turn(mut s)
-    assert s.size == WINDOW
+    assert s.size == opening_size()
 }
 
-test "with the side bar, the name of the app stands at its head in the window bar" {
+test "with the side bar, the name of the app stands in the window bar" {
     let (d, s) = framed(WINDOW)
     assert s.name_in_bar()
     assert has_text(d, title(), 0.0, controls.WINDOW_BAR_HEIGHT)
@@ -61,15 +91,15 @@ test "without the side bar, the name stays in the bar of the app" {
     assert has_text(d, title(), controls.WINDOW_BAR_HEIGHT, controls.WINDOW_BAR_HEIGHT + TOP_HIGH)
 }
 
-test "where the system draws its buttons, the app draws none and keeps its name below them" {
+test "where the system draws its buttons, the app draws none and keeps its name in the bar" {
     let s = label(3)
     s.own_frame = true
     s.system_buttons = true
     let d = desk(ui.Size { w: WINDOW.w, h: WINDOW.h + controls.WINDOW_BAR_HEIGHT })
     d.turn(mut s)
     assert d.w.rect_of(bar_button(.Close)) is .None
-    assert !s.name_in_bar()
-    assert has_text(d, title(), controls.WINDOW_BAR_HEIGHT, 200.0)
+    assert s.name_in_bar()
+    assert has_text(d, title(), 0.0, controls.WINDOW_BAR_HEIGHT) && !has_text(d, title(), controls.WINDOW_BAR_HEIGHT, 200.0)
 }
 
 test "minimize and maximize wait for the window loop" {
@@ -114,13 +144,13 @@ test "a button of the bar folds the side bar to a rail of signs and unfolds it a
     let .Some(id) = s.id_of(.Band { ix: 0 }) else { assert false; return }
     let .Some(wide) = d.w.rect_of(id) else { assert false; return }
     assert s.side_wide() == SIDE_WIDE
-    d.press_id(mut s, bar_button(.ToggleLeft))
+    d.press_id(mut s, side_button())
     d.turn(mut s)
     assert s.settings.side_folded && s.side_wide() < 100.0
     // The choice is written down for the next start.
     assert s.jobs.len() == 1 && s.jobs[0] is .Save { path: _, text: _ }
-    // The name leaves the bar, and the pictures of the bands stay where they were.
-    assert !has_text(d, title(), 0.0, controls.WINDOW_BAR_HEIGHT)
+    // The name stays in the bar, and the pictures of the bands stay where they were.
+    assert has_text(d, title(), 0.0, controls.WINDOW_BAR_HEIGHT)
     let .Some(narrow_id) = s.id_of(.Band { ix: 0 }) else { assert false; return }
     let .Some(narrow) = d.w.rect_of(narrow_id) else { assert false; return }
     assert narrow.x == wide.x && narrow.y == wide.y && narrow.x + narrow.w <= s.side_wide()
@@ -129,7 +159,7 @@ test "a button of the bar folds the side bar to a rail of signs and unfolds it a
     assert s.page is .Songs
     d.click(mut s, .Settings)
     assert s.page is .Settings
-    d.press_id(mut s, bar_button(.ToggleLeft))
+    d.press_id(mut s, side_button())
     d.turn(mut s)
     assert !s.settings.side_folded && s.side_wide() == SIDE_WIDE
     assert has_text(d, title(), 0.0, controls.WINDOW_BAR_HEIGHT)
@@ -143,7 +173,7 @@ test "Ctrl+B folds the side bar, and a narrow window has none to fold" {
     assert !s.settings.side_folded
     let (small, t) = framed(WINDOW_MIN)
     small.ctrl(mut t, .Char { ch: 98 })
-    assert !t.settings.side_folded && small.w.rect_of(bar_button(.ToggleLeft)) is .None
+    assert !t.settings.side_folded && small.w.rect_of(side_button()) is .None && small.w.rect_of(bar_button(.ToggleLeft)) is .None
 }
 
 test "on a very wide screen the page stands in the middle of the room it has" {
@@ -219,4 +249,38 @@ test "while nothing plays the player is small, until the progress is opened by h
     // Playing on shows the player as usual again.
     d.click(mut s, .Play)
     assert !s.bar_peek
+}
+
+test "the name stands in the middle of the window" {
+    for size in [ui.Size { w: SIDE_FROM, h: 700.0 }, WINDOW] {
+        let (d, s) = framed(size)
+        let name = strip_page().child("name").child("row").child("text")
+        let .Some(word) = d.w.rect_of(name) else { assert false; return }
+        assert std.f32.abs(word.x + word.w / 2.0 - size.w / 2.0) <= 1.5
+    }
+}
+
+// Takes the edge of the side bar and lets it go at `x`.
+priv fn Desk.drag_edge(mut d: Desk, mut s: App, x: f32) {
+    let column = ui.Id.root().child("window").child("below").child("root").child("frame").child("over").child("side")
+    let .Some(r) = d.w.rect_of(controls.side_handle_id(column, "edge")) else { assert false; return }
+    let (from, y) = (r.x + r.w / 2.0, r.y + r.h / 2.0)
+    d.send(mut s, .Move { x: from, y })
+    d.send(mut s, .Down { x: from, y })
+    d.send(mut s, .Move { x, y })
+    d.send(mut s, .Up { x, y })
+}
+
+test "the edge of the side bar is dragged wider, up to its widest, and shut to fold it" {
+    let (d, s) = framed(WINDOW)
+    d.drag_edge(mut s, 340.0)
+    assert s.side_wide() == 340.0 && !s.settings.side_folded
+    d.drag_edge(mut s, 900.0)
+    assert s.side_wide() == SIDE_MAX
+    d.drag_edge(mut s, 190.0)
+    assert s.side_wide() == SIDE_MIN && !s.settings.side_folded
+    d.drag_edge(mut s, 10.0)
+    assert s.settings.side_folded && s.side_wide() == s.side_rail()
+    d.drag_edge(mut s, 300.0)
+    assert !s.settings.side_folded && s.side_wide() == 300.0
 }

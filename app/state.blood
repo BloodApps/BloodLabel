@@ -274,6 +274,10 @@ pub enum Msg {
     Here { part: Seen },
     /// A press or a drag on the window bar.
     Window { action: controls.WindowAction },
+    /// A press or a key in the open window menu.
+    WindowMenu { action: controls.MenuAction },
+    /// The mouse drags the edge of the side bar and asks for this width.
+    SideDragged { wanted: f32 },
     /// A button of the dialog of the Google sign-in.
     DriveSignIn { action: controls.SignInAction },
 }
@@ -320,6 +324,10 @@ pub struct App {
     pub maximized: bool = false
     /// What the window loop still has to do with the window.
     pub frame_orders: Vec<controls.WindowAction> = []
+    /// The window menu while it is open.
+    pub window_menu: Option<controls.WindowMenu> = .None
+    /// Where the button of the window menu is, in the whole window.
+    pub window_menu_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
 
     /// The folder of the label, and the home folder, to shorten it.
     pub folder: str
@@ -761,6 +769,8 @@ pub fn App.go_to(mut s: App, spot: Spot) {
 priv fn App.go_back(mut s: App) {
     // The list has stops only for the row that has the keyboard, so it is asked from there.
     s.focus = s.back
+    // The button of the window menu is always there, and no stop of the Tab key.
+    if s.back is .MenuButton && s.own_frame { s.go_to(s.back); return }
     for stop in s.stops() { if stop.spot.same_stop(s.back) { s.go_to(s.back); return } }
     s.go_to(if s.setup { if s.has(.LabelFolder) { .ChangeFolder } else { .Suno } } else if s.can_sign() && !s.is_phone() { .AddBand } else { .Roster })
 }
@@ -1307,6 +1317,18 @@ pub fn App.toggle_side(mut s: App) {
     s.keep()
 }
 
+/// Takes the width the mouse asks for: dragged shut the side bar folds, dragged out it opens again.
+pub fn App.drag_side(mut s: App, wanted: f32) {
+    if !s.is_wide() { return }
+    let limits = controls.SideLimits { min: SIDE_MIN, max: SIDE_MAX }
+    let size = controls.side_size(wanted, s.side_rail(), limits)
+    let wide = if size.folded { s.settings.side_width } else { size.width.to_u64() }
+    if size.folded == s.settings.side_folded && wide == s.settings.side_width { return }
+    s.settings.side_folded = size.folded
+    s.settings.side_width = wide
+    s.keep()
+}
+
 // Writes the settings file. Before the first start is done there is none.
 pub fn App.keep(mut s: App) {
     if s.setup || s.config.is_empty() { return }
@@ -1722,6 +1744,8 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
     if msg is .Press { spot } { s.leave_mark(spot) }
     match move msg {
         .Window { action } => s.window_action(action),
+        .WindowMenu { action } => s.take_window_menu(action),
+        .SideDragged { wanted } => s.drag_side(wanted),
         .DriveSignIn { action } => s.take_drive_sign_in(action),
         .Press { spot } => s.act(spot),
         .Step { back } => { s.by_key = true; s.go_to(s.next_stop(back)) }
@@ -1993,5 +2017,65 @@ priv fn App.take_row(mut s: App, folder: str, action: controls.RowAction) {
         .Comments => s.open_moments(folder, ""),
         // Only the row of a version has this.
         .Keep => (),
+    }
+}
+
+/// Opens the window menu with the keyboard in its search, or closes it. A dialog is answered first.
+pub fn App.toggle_window_menu(mut s: App) {
+    if s.window_menu is .Some(_) { s.close_window_menu(); return }
+    if s.dialog is .Some(_) || !s.own_frame { return }
+    s.menu = false
+    s.tongues = false
+    s.tip = .None
+    s.close_formats()
+    s.close_filter()
+    s.song_menu = .None
+    // A card or the menu of the player's line would come back when the window menu closes.
+    if s.marking.menu { s.take_mark_menu(.Close) }
+    if s.is_marking() { s.take_note(.Close) }
+    s.window_menu = .Some(controls.WindowMenu {})
+    s.go_to(.MenuSearch)
+}
+
+// The keyboard goes back to the button of the menu.
+priv fn App.close_window_menu(mut s: App) {
+    s.window_menu = .None
+    // A dialog that an entry opens gives the keyboard back to where it came from.
+    s.focus = .MenuButton
+    s.go_to(.MenuButton)
+}
+
+priv fn App.take_window_menu(mut s: App, move action: controls.MenuAction) {
+    let sections = s.sections()
+    let groups = s.menu_groups(sections)
+    let close = action is .Close
+    let .Some(menu) = s.window_menu else { return }
+    let changed = controls.WindowMenu { group: menu.group, query: menu.query.clone(), marked: menu.marked }
+    let picked = changed.update(move action, groups)
+    s.window_menu = .Some(move changed)
+    if close { s.close_window_menu() }
+    if picked is .Some(pick) {
+        s.close_window_menu()
+        if pick.group < sections.len() && pick.item < sections[pick.group].commands.len() {
+            s.run_command(sections[pick.group].commands[pick.item])
+        }
+    }
+}
+
+// Does what the part of the app with the same words does.
+priv fn App.run_command(mut s: App, command: Command) {
+    match command {
+        .NewBand => s.open_new_band(),
+        .AddFiles => s.add_files(),
+        .AddLink => s.add_link(""),
+        .Settings => if s.dialog is .None && !s.setup { s.show(.Settings); s.go_to(.Settings) },
+        .Quit => s.window_action(.Close),
+        .SideBar => s.toggle_side(),
+        .Roster => s.act(.Roster),
+        .AllSongs => s.act(.AllSongs),
+        .Trash => s.act(.Trash),
+        .Minimize => s.window_action(.Minimize),
+        .Maximize => s.window_action(.Maximize),
+        .Licences => s.act(.Licences),
     }
 }

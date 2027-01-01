@@ -171,6 +171,7 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
     let long = s.movement.now_ns >= s.hover_since_ns + TIP_AFTER_MS * 1_000_000
     let over = if !(s.press is .Nothing) { Spot.Nothing } else if long && !(s.hover is .Nothing) { s.hover } else if s.by_key && s.hover is .Nothing { s.focus } else { Spot.Nothing }
     let tip: Option<(str, ui.Rect)> = .None
+    if s.window_menu is .Some(_) { if s.id_of(.MenuButton) is .Some(id) { if w.rect_of(id) is .Some(r) { if r != s.window_menu_at { s.window_menu_at = r; changed = true } } } }
     if s.open_filter is .Some(menu) { if s.id_of(.FilterChip { ix: menu }) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != s.filter_at { s.filter_at = r; changed = true } } } }
     if s.format_menu is .Some(song) { if s.format_spot(song) is .Some(spot) { if s.id_of(spot) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != s.format_at { s.format_at = r; changed = true } } } } }
     if s.linking is .Some(l) && l.band_menu { if s.id_of(.LinkBand) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != l.band_at { if s.set_link_band_at(r) { changed = true } } } } }

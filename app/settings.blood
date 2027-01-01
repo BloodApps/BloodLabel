@@ -25,6 +25,8 @@ pub struct Settings {
     pub landr: bool = false
     /// The side bar is folded to a narrow rail of signs.
     pub side_folded: bool = false
+    /// How wide the open side bar is, as the user dragged it.
+    pub side_width: u64 = 280
     /// The player hides the progress while a song plays.
     pub bar_hidden: bool = false
     /// How comments pop up while a song plays: `"animated"` word by word and with hearts, `"subtle"` at
@@ -62,6 +64,7 @@ pub fn read_settings(text: str, base: Settings) -> Option<Settings> {
     if flag_of(v, "less_motion") is .Some(on) { out.less_motion = on }
     if flag_of(v, "landr") is .Some(on) { out.landr = on }
     if flag_of(v, "side_folded") is .Some(on) { out.side_folded = on }
+    if v.get_view("side_width") is .Some(found) { if found.as_u64() is .Some(wide) { out.side_width = wide } }
     if flag_of(v, "bar_hidden") is .Some(on) { out.bar_hidden = on }
     if text_of(v, "popups") is .Some(how) { if how == "animated" || how == "subtle" || how == "off" { out.popups = move how } }
     if text_of(v, "player_line") is .Some(line) { if line == "lane" || line == "wave" { out.player_line = move line } }

@@ -302,7 +302,7 @@ pub fn prepare(mut s: App, mut w: ui.Scene<Msg>, mut sh: ui.Window, fonts: str) 
 /// picture. `measure` says how wide a piece of normal text is.
 pub fn fit(mut s: App, mut w: ui.Scene<Msg>, measure: |str| -> f32) {
     let window = w.vp()
-    let size = ui.Size { w: window.w, h: std.f32.max(window.h - s.above(), 0.0) }
+    let size = ui.Size { w: window.w, h: std.f32.max(window.h - s.above_at(window.w), 0.0) }
     if s.size != size { s.size = size; w.invalidate() }
     let wide = s.about_wide()
     if s.dialog is .Some(.NewBand) {

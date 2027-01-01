@@ -10,6 +10,10 @@ pub const PLAYER_HIGH: f32 = 72.0
 pub const PLAYER_WIDE: f32 = 960.0
 /// Width of the side bar.
 pub const SIDE_WIDE: f32 = 280.0
+/// The narrowest and the widest the user can drag the open side bar.
+pub const SIDE_MIN: f32 = 220.0
+/// See `SIDE_MIN`.
+pub const SIDE_MAX: f32 = 420.0
 /// Height of the top bar, which replaces the side bar in a narrow window.
 pub const TOP_HIGH: f32 = 64.0
 /// The window width from which there is a side bar.
