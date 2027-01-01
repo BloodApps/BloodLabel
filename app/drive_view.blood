@@ -28,7 +28,7 @@ pub enum LastSync {
 priv fn App.drive_connected(s: App) -> bool { s.drive.access is .SignedIn { who: _, drive: .On, kept: _ } }
 
 /// The line below "Settings": with Drive connected, not everything stays on this computer.
-pub fn App.settings_line(s: App) -> Text { if s.drive_connected() { .SettingsLineDrive } else { .SettingsLine } }
+pub fn App.settings_line(s: App) -> Text { if s.drive_connected() && !(s.drive.last is .Some(.NotYet)) { .SettingsLineDrive } else { .SettingsLine } }
 
 /// Asks who is signed in, and brings the label up to date if Drive is connected. For the start of
 /// the app and for another label.
@@ -151,7 +151,7 @@ pub fn App.leave_drive_sign_in(mut s: App) {
 /// Stops a sign-in that still runs and forgets its step. For the dialog, and for another dialog that
 /// takes its place: no later answer may then move the keyboard onto a button of that one.
 pub fn App.stop_drive_sign_in(mut s: App) {
-    if s.drive.step is .Some(.Waiting { address: _, copied: _ }) || s.drive.step is .Some(.Finishing) { s.drive_jobs.push(.Cancel) }
+    if s.drive.step is .Some(.Waiting { address: _, copied: _ }) || s.drive.step is .Some(.Finishing) { s.drive_jobs.push(.Cancel { number: s.drive.attempt }) }
     s.drive.step = .None
 }
 
@@ -268,7 +268,7 @@ priv fn App.drive_line_connected(s: App, who: str) -> str {
     match s.drive.last {
         .None => s.language.fill(.DriveConnected, "account", who),
         .Some(.Failed { why }) => s.say(sync_problem(why)).clone(),
-        .Some(.NotYet) => s.language.fill(.DriveNotYet, "account", who),
+        .Some(.NotYet) => s.say(.DriveNotYet).clone(),
         .Some(.Done { at, left, path }) => {
             if left == 0 {
                 if at.is_empty() { s.language.fill(.DriveUpToDate, "account", who) }

@@ -14,8 +14,8 @@ pub enum DriveJob {
     /// Sign in, connect Drive, then sync the label in `folder`. `number` tells one attempt from
     /// the next, so that a late answer is not taken for the new one.
     Connect { folder: str, number: u64 },
-    /// Stop a sign-in that waits.
-    Cancel,
+    /// Stop the sign-in with this number. If it has just connected Drive, disconnect again.
+    Cancel { number: u64 },
     /// Bring the label in `folder` and Drive to the same state. Without a connection nothing happens.
     Sync { folder: str },
     /// End the connection to Drive. The account stays signed in.
@@ -64,6 +64,8 @@ priv const DRIVE_LOOK_MS: i64 = 20
 pub fn drive_work(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channel<Answer>) needs { drive.Drive, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     // A job that arrived while another one ran.
     let next: Option<DriveJob> = .None
+    // The attempt that connected Drive, for a "Cancel" that comes just after it ended.
+    let fresh: Option<u64> = .None
     loop {
         let job = match std.mem.replace(mut next, .None) {
             .Some(job) => job,
@@ -73,18 +75,19 @@ pub fn drive_work(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channel<An
             .Start { folder } => {
                 drive.Drive.load()
                 say_state(answers)
-                if connected() {
-                    // A label that was never synced is joined with Drive only when the user says so:
-                    // it may be another one than the one that lies there.
-                    if sync.synced_before(folder) { next = .Some(.Sync { folder }) }
-                    else { let _ = answers.try_send(.Drive { answer: .Unjoined }) }
-                }
+                // By itself only a label that was joined with this Drive before: another one may
+                // lie there.
+                if connected() { next = sync_label(jobs, answers, folder, true, fresh) }
             }
-            .Connect { folder, number } => next = connect_drive(jobs, answers, folder, number),
-            .Sync { folder } => if connected() { next = sync_label(jobs, answers, folder) },
+            .Connect { folder, number } => {
+                let (after, connected_by) = connect_drive(jobs, answers, folder, number)
+                next = after
+                fresh = connected_by
+            }
+            .Sync { folder } => if connected() { next = sync_label(jobs, answers, folder, false, fresh) },
             .Disconnect => part(answers, false),
             .SignOut => part(answers, true),
-            .Cancel => (),
+            .Cancel { number } => if fresh == .Some(number) { part(answers, false) },
             .Quit => return,
         }
     }
@@ -108,21 +111,16 @@ priv fn say_state(answers: std.sync.Channel<Answer>) needs { drive.Drive } {
 }
 
 priv fn part(answers: std.sync.Channel<Answer>, whole: bool) needs { drive.Drive } {
+    // A sign-in that was never in a keyring cannot be left behind in one.
+    let in_memory = access() is .SignedIn { who: _, drive: _, kept: .Memory { why: _ } }
     // Only this device: ending the access at Google would sign out the user's other devices, too.
     let parted = if whole { drive.Drive.sign_out(.ThisDevice) } else { drive.Drive.disconnect(.ThisDevice) }
-    let _ = answers.try_send(.Drive { answer: .Parted { access: access(), stuck: still_kept(parted.keyring) } })
+    let _ = answers.try_send(.Drive { answer: .Parted { access: access(), stuck: !in_memory && parted.keyring is .Some(_) } })
 }
 
-// Whether a keyring may still hold what it was told to drop. A computer without one holds nothing.
-priv fn still_kept(problem: Option<secrets.Error>) -> bool {
-    match problem {
-        .None | .Some(.NoLibrary) | .Some(.NoBus) | .Some(.NoService) => false,
-        _ => true,
-    }
-}
-
-// Waits for the sign-in and passes on how it goes. Answers what is to be done next.
-priv fn connect_drive(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channel<Answer>, folder: str, number: u64) -> Option<DriveJob> needs { drive.Drive, std.sys.Clock, std.tasks.Tasks } {
+// Waits for the sign-in and passes on how it goes. Answers what is to be done next, and the number
+// of the attempt if it connected Drive.
+priv fn connect_drive(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channel<Answer>, folder: str, number: u64) -> (Option<DriveJob>, Option<u64>) needs { drive.Drive, std.sys.Clock, std.tasks.Tasks } {
     let was = connected()
     let done = std.sync.Atomic.new(false)
     let problem: Option<drive.Error> = .None
@@ -145,7 +143,7 @@ priv fn connect_drive(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channe
         while !done.load(.SeqCst) {
             while jobs.try_recv() is .Ok(job) {
                 match move job {
-                    .Cancel => { ending = true; cancelled = true; again = .None }
+                    .Cancel { number: _ } => { ending = true; cancelled = true; again = .None }
                     .Quit => { ending = true; quit = true }
                     // Leaving the account ends the sign-in first. Signing out includes disconnecting.
                     .Disconnect => { ending = true; if leave is .None { leave = .Some(false) } }
@@ -173,16 +171,19 @@ priv fn connect_drive(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channe
     if cancelled && !was && connected() { let _ = drive.Drive.disconnect(.ThisDevice) }
     let _ = answers.try_send(.Drive { answer: .SignInEnded { access: access(), problem, number } })
     if leave is .Some(whole) { part(answers, whole) }
-    if quit { return .Some(.Quit) }
-    if again is .Some(_) { return again }
+    let connected_by: Option<u64> = if !was && connected() { .Some(number) } else { .None }
+    if quit { return (.Some(.Quit), connected_by) }
+    if again is .Some(_) { return (again, connected_by) }
     // Another label is asked about as at the start.
-    if other is .Some(opened) { return .Some(.Start { folder: opened.clone() }) }
-    if connected() { return .Some(.Sync { folder: folder.clone() }) }
-    .None
+    if other is .Some(opened) { return (.Some(.Start { folder: opened.clone() }), connected_by) }
+    if connected() { return (.Some(.Sync { folder: folder.clone() }), connected_by) }
+    (.None, connected_by)
 }
 
-// Syncs the label and passes on how far it is. Answers what is to be done next.
-priv fn sync_label(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channel<Answer>, folder: str) -> Option<DriveJob> needs { drive.Drive, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
+// Syncs the label and passes on how far it is. Answers what is to be done next. `by_itself`: nobody
+// asked for this run, so a label that was never joined with this Drive is left alone. `fresh` is the
+// attempt that has just connected.
+priv fn sync_label(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channel<Answer>, folder: str, by_itself: bool, fresh: Option<u64>) -> Option<DriveJob> needs { drive.Drive, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
     let lib: Option<library.Library> = try library.Library.open(folder)
     let .Some(lib) = move lib else {
         let _ = answers.try_send(.Drive { answer: .NotSynced { why: .Disk { kind: .NotFound } } })
@@ -196,15 +197,19 @@ priv fn sync_label(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channel<A
     let halt = std.sync.Atomic.new(false)
     let quit = false
     let leave: Option<bool> = .None
-    // Another label, and whether this one is to run once more.
+    // A new sign-in, another label, and whether this one is to run once more.
+    let connect: Option<DriveJob> = .None
     let other: Option<DriveJob> = .None
     let again = false
     let ended: Option<DriveAnswer> = .None
     scope {
         let running = fork {
             let answer = try {
-                let report = sync.run(lib, told, halt)?
-                DriveAnswer.Synced { report, at: time_of_day() }
+                let report: Option<sync.Report> = if by_itself { sync.run_joined(lib, told, halt)? } else { .Some(sync.run(lib, told, halt)?) }
+                match move report {
+                    .Some(report) => DriveAnswer.Synced { report, at: time_of_day() },
+                    .None => DriveAnswer.Unjoined,
+                }
             } catch { why => .NotSynced { why } }
             done.store(true, .SeqCst)
             answer
@@ -216,14 +221,16 @@ priv fn sync_label(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channel<A
                     // Kept on its own: nothing that comes later may replace it.
                     .Disconnect => { halt.store(true, .SeqCst); if leave is .None { leave = .Some(false) } }
                     .SignOut => { halt.store(true, .SeqCst); leave = .Some(true) }
-                    // Another label ends this run. The same one runs once more afterwards.
+                    // Another label ends this run. "Sync now" for the same one runs it once more.
                     .Start { folder: opened } => {
-                        if opened == folder && !halt.load(.SeqCst) { again = true } else { halt.store(true, .SeqCst); other = .Some(.Start { folder: opened }) }
+                        if opened != folder || halt.load(.SeqCst) { halt.store(true, .SeqCst); other = .Some(.Start { folder: opened }) }
                     }
                     .Sync { folder: asked } => {
                         if asked == folder && !halt.load(.SeqCst) { again = true } else { halt.store(true, .SeqCst); other = .Some(.Sync { folder: asked }) }
                     }
-                    .Connect { folder: _, number: _ } | .Cancel => (),
+                    // "Cancel" for the sign-in that has just connected: it was pressed in time.
+                    .Cancel { number } => if fresh == .Some(number) { halt.store(true, .SeqCst); if leave is .None { leave = .Some(false) } },
+                    .Connect { folder: wanted, number } => connect = .Some(.Connect { folder: wanted, number }),
                 }
             }
             // Again and again: a request that starts just now would be missed.
@@ -242,6 +249,7 @@ priv fn sync_label(jobs: std.sync.Channel<DriveJob>, answers: std.sync.Channel<A
     }
     if leave is .Some(whole) { part(answers, whole) }
     if quit { return .Some(.Quit) }
+    if connect is .Some(_) { return connect }
     if other is .Some(_) { return other }
     if again { return .Some(.Sync { folder: folder.clone() }) }
     .None

@@ -78,7 +78,7 @@ test "Cancel closes the dialog and stops the sign-in" {
     drive_press(mut s, .Drive)
     s.drive_jobs = []
     drive_choose(mut s, .Cancel)
-    assert s.dialog is .None && s.drive.step is .None && s.drive_jobs == [.Cancel]
+    assert s.dialog is .None && s.drive.step is .None && s.drive_jobs == [.Cancel { number: 1 }]
     // What still arrives opens nothing.
     drive_tell(mut s, .SignInEnded { access: drive_nobody(), problem: .None, number: 1 })
     assert s.dialog is .None && s.drive.step is .None
@@ -90,7 +90,7 @@ test "Escape cancels the sign-in too" {
     drive_press(mut s, .Drive)
     s.drive_jobs = []
     let _ = on(mut s, .Escape, ui.Cmds.new<Msg>())
-    assert s.dialog is .None && s.drive_jobs == [.Cancel]
+    assert s.dialog is .None && s.drive_jobs == [.Cancel { number: 1 }]
 }
 
 test "connected, the buttons sync and disconnect" {
@@ -175,7 +175,7 @@ test "another dialog in place of the sign-in stops it, and no answer moves the k
     s.dialog = .None
     s.open_dialog(.LeaveRelease)
     s.go_to(.Cancel)
-    assert s.drive.step is .None && s.drive_jobs == [.Cancel]
+    assert s.drive.step is .None && s.drive_jobs == [.Cancel { number: 1 }]
     drive_tell(mut s, .SignInEnded { access: drive_signed(.On), problem: .None, number: 1 })
     assert s.focus == .Cancel && s.dialog == .Some(.LeaveRelease)
 }
@@ -228,7 +228,9 @@ test "a label that was never synced says what Sync now does" {
     let s = drive_label()
     drive_tell(mut s, drive_seen(move drive_signed(.On)))
     drive_tell(mut s, .Unjoined)
-    assert s.drive_line() == "Connected as ada@example.org. This folder was never synced. \"Sync now\" joins it with the label in your Drive."
+    assert s.drive_line() == "This folder was never synced. \"Sync now\" joins it with the label in your Drive."
+    // So not everything is in Drive.
+    assert s.settings_line() == .SettingsLine
 }
 
 test "a sync with no time of day says what was left out" {
