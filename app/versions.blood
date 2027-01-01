@@ -20,8 +20,8 @@ pub fn App.take_version_row(mut s: App, folder: str, version: str, action: contr
         .Play => s.play_version(folder, version),
         .Pause => s.orders.push(.Pause),
         .Keep => s.keep_version(folder, version),
-        // The ring of a download that runs, and a button that only the row of a song has.
-        .Wait | .Fold => (),
+        // The ring of a download that runs, and buttons that only the row of a song has.
+        .Wait | .Fold | .Like => (),
     }
 }
 
