@@ -4,6 +4,8 @@ namespace web.tls
 priv const SLICE_NS: u64 = 50_000_000
 /// The longest piece that is read from a plain socket at once.
 priv const PLAIN_PIECE: u64 = 65536
+/// The longest piece of a body that TLS takes at once. Between two pieces the server is listened to.
+priv const SEND_PIECE: u64 = 16384
 
 /// The socket of a request, encrypted or not.
 priv enum Wire {
@@ -54,10 +56,16 @@ priv fn next_end(limits: Limits) -> u64 needs { std.sys.Clock } {
     std.num.min(limits.total_end, std.sys.Clock.now() + limits.idle_ns)
 }
 
-/// Waits until the socket can be read from, or written to when `writing` is set.
-priv fn wait(fd: std.os.BorrowedFd, mut poll: std.sys.Poller, mut events: Vec<std.sys.PollEvent>, writing: bool, until: u64, cancel: std.tasks.CancelToken)
+/// What to wait for on a socket.
+priv fn readiness(reading: bool, writing: bool) -> std.sys.Interest {
+    if !writing { return std.sys.Interest.of(.Readable) }
+    let interest = std.sys.Interest.of(.Writable)
+    if reading { std.sys.Interest.with(interest, .Readable) } else { interest }
+}
+
+/// Waits until the socket is ready for what `interest` names.
+priv fn wait(fd: std.os.BorrowedFd, mut poll: std.sys.Poller, mut events: Vec<std.sys.PollEvent>, interest: std.sys.Interest, until: u64, cancel: std.tasks.CancelToken)
     needs { std.sys.Poll, std.sys.Clock } fails { web.TransportError } {
-    let interest = std.sys.Interest.of(if writing { .Writable } else { .Readable })
     try { std.sys.Poll.modify_fd(mut poll, fd, std.sys.Token { raw: 1 }, interest)? } catch { _ => fail .Lost }
     loop {
         if cancelled(cancel) { fail .Stopped }
@@ -72,8 +80,44 @@ priv fn drop_poll(mut poll: std.sys.Poller) needs { std.sys.Poll } {
     std.sys.Poll.close(mut poll) ?? ()
 }
 
-/// Connects to `host`, trying one address after the other. Nothing is sent yet.
-priv fn dial(host: str, port: u16, until: u64, cancel: std.tasks.CancelToken) -> std.os.Fd needs { http.HostLookup, std.sys.Net, std.sys.Clock } fails { web.TransportError } {
+/// Waits for a connection that has been started on `fd`.
+priv fn await_connected(fd: std.os.BorrowedFd, until: u64, cancel: std.tasks.CancelToken) needs { std.sys.Poll, std.sys.Clock } fails { web.TransportError } {
+    let poll: std.sys.Poller = match move (try std.sys.Poll.open()) {
+        .Ok(opened) => opened,
+        .Err(_) => fail .NotSent,
+    }
+    let events: Vec<std.sys.PollEvent> = []
+    let waited: Result<(), web.TransportError> = try {
+        try { std.sys.Poll.register_fd(mut poll, fd, std.sys.Token { raw: 1 }, readiness(false, true))? } catch { _ => fail web.TransportError.NotSent }
+        wait(fd, mut poll, mut events, readiness(false, true), until, cancel)?
+    }
+    drop_poll(mut poll)
+    if waited is .Err(error) { fail error }
+}
+
+/// Connects to one address, looking at `close` and `stop_all` while it waits. `None` when this
+/// address has not taken the connection by `until`.
+priv fn reach(address: std.sys.SocketAddr, until: u64, cancel: std.tasks.CancelToken)
+    -> Option<std.os.Fd> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { web.TransportError } {
+    let started: Result<std.os.TcpConnectStart, std.sys.IoError> = try std.sys.Net.connect_start(address)
+    let fd: std.os.Fd = match move started {
+        .Ok(.Connected { fd }) => return .Some(fd),
+        .Ok(.InProgress { fd }) => fd,
+        .Err(_) => return .None,
+    }
+    let waited: Result<(), web.TransportError> = try await_connected(fd.borrow(), until, cancel)
+    if waited is .Ok(_) {
+        let finished: Result<(), std.sys.IoError> = try std.sys.Net.connect_finish(fd)
+        if finished is .Ok(_) { return .Some(fd) }
+    }
+    std.sys.Net.close_quiet(move fd)
+    if waited is .Err(web.TransportError.Stopped) { fail .Stopped }
+    .None
+}
+
+/// Connects to `host`, trying one address after the other. Nothing is sent yet. The name lookup
+/// cannot be interrupted; `close`, `stop_all` and the time limits are looked at again after it.
+priv fn dial(host: str, port: u16, until: u64, cancel: std.tasks.CancelToken) -> std.os.Fd needs { http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { web.TransportError } {
     let addresses: Vec<str> = try { http.HostLookup.resolve(host)? } catch { _ => fail .NotSent }
     for i in 0..addresses.len() {
         if cancelled(cancel) { fail .Stopped }
@@ -85,10 +129,10 @@ priv fn dial(host: str, port: u16, until: u64, cancel: std.tasks.CancelToken) ->
         }
         // An address that does not answer must leave time for the ones after it.
         let share = time / (addresses.len() - i)
-        let limit = std.os.Timespec { sec: (share / 1_000_000_000).to_i64(), nsec: (share % 1_000_000_000).to_i64() }
-        let connected: Result<std.os.Fd, std.sys.IoError> = try std.sys.Net.connect(std.sys.SocketAddr.from_ip(ip, port), .Some(limit))
-        if move connected is .Ok(fd) { return fd }
+        let reached: Option<std.os.Fd> = reach(std.sys.SocketAddr.from_ip(ip, port), std.sys.Clock.now() + share, cancel)?
+        if move reached is .Some(fd) { return fd }
     }
+    if cancelled(cancel) { fail .Stopped }
     if left(until) is .None { fail .TimedOut }
     fail .NotSent
 }
@@ -121,7 +165,7 @@ priv fn handshake(move fd: std.os.Fd, host: str, mut poll: std.sys.Poller, mut e
             .Ok(.Open { stream }) => break stream,
             .Ok(.Waiting { hs: waiting }) => {
                 let writing = tls.io.Handshake.wants_write(waiting)
-                let waited: Result<(), web.TransportError> = try wait(tls.io.Handshake.borrow_fd(waiting), mut poll, mut events, writing, until, cancel)
+                let waited: Result<(), web.TransportError> = try wait(tls.io.Handshake.borrow_fd(waiting), mut poll, mut events, readiness(false, writing), until, cancel)
                 if waited is .Err(error) {
                     tls.io.Handshake.close(move waiting)
                     fail error
@@ -176,67 +220,119 @@ fn disconnect(move link: Link) needs { tls.Tls, std.sys.Net, std.sys.Poll } {
     drop_poll(mut poll)
 }
 
-/// Sends `head` and then `body`. A failure here is never `NotSent` or `Tls`: the server may have
-/// seen a part of the request.
-fn send(move link: Link, head: [u8], body: [u8], limits: Limits, cancel: std.tasks.CancelToken)
-    -> (Link, Result<(), web.TransportError>) needs { tls.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+/// Sends `head` and then `body`, and listens meanwhile: a server may refuse a request before it
+/// has all of it. What it says goes to `raw`, and an answer whose head is complete is returned. A
+/// refusal (a status of 300 or more) ends the sending; an answer below that waits until the request
+/// is out. A failure here is never `NotSent` or `Tls`: the server may have seen a part of the
+/// request. Nothing is sent twice.
+fn send(move link: Link, head: [u8], body: [u8], mut raw: std.bytes.Bytes, limits: Limits, cancel: std.tasks.CancelToken)
+    -> (Link, Result<Option<Reply>, web.TransportError>) needs { tls.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } {
     let Link { wire, poll, events } = move link
     match move wire {
         .Plain { fd } => {
             let all = std.bytes.Bytes.with_capacity(head.len + body.len)
             all.push_bytes(head)
             all.push_bytes(body)
-            let sent: Result<(), web.TransportError> = try send_plain(fd, all, mut poll, mut events, limits, cancel)
+            let sent: Result<Option<Reply>, web.TransportError> = try send_plain(fd, all, mut raw, mut poll, mut events, limits, cancel)
             all.zeroize()
-            (Link { wire: .Plain { fd }, poll, events }, sent)
+            (Link { wire: .Plain { fd }, poll, events }, move sent)
         }
         .Tls { stream } => {
-            let (after, sent) = send_tls(move stream, head, body, mut poll, mut events, limits, cancel)
-            (Link { wire: .Tls { stream: after }, poll, events }, sent)
+            let (after, sent) = send_tls(move stream, head, body, mut raw, mut poll, mut events, limits, cancel)
+            (Link { wire: .Tls { stream: after }, poll, events }, move sent)
         }
     }
 }
 
-priv fn send_plain(fd: std.os.Fd, all: std.bytes.Bytes, mut poll: std.sys.Poller, mut events: Vec<std.sys.PollEvent>, limits: Limits, cancel: std.tasks.CancelToken)
-    needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { web.TransportError } {
+priv fn send_plain(fd: std.os.Fd, all: std.bytes.Bytes, mut raw: std.bytes.Bytes, mut poll: std.sys.Poller, mut events: Vec<std.sys.PollEvent>, limits: Limits, cancel: std.tasks.CancelToken)
+    -> Option<Reply> needs { std.sys.Net, std.sys.Poll, std.sys.Clock } fails { web.TransportError } {
     let at: u64 = 0
+    let listening = true
+    let heard: Option<Reply> = .None
     while at < all.len() {
         if cancelled(cancel) { fail .Stopped }
+        if left(limits.total_end) is .None { fail .TimedOut }
+        if listening {
+            let read: Result<u64, std.sys.IoError> = try std.sys.Net.recv_upto(fd, mut raw, PLAIN_PIECE)
+            match read {
+                .Ok(count) => {
+                    if count == 0 { listening = false }
+                    let found: Option<Reply> = take_reply(mut raw)?
+                    if move found is .Some(reply) {
+                        listening = false
+                        let refused = reply.head.status >= 300
+                        heard = .Some(move reply)
+                        if refused { break }
+                    }
+                }
+                .Err(error) => {
+                    if !(error.kind is .WouldBlock) { listening = false }
+                }
+            }
+        }
         let wrote: Result<u64, std.sys.IoError> = try std.sys.Net.send_from(fd, all, at)
         match wrote {
             .Ok(count) => at += count,
             .Err(error) => {
                 if !(error.kind is .WouldBlock) { fail .Lost }
-                wait(fd.borrow(), mut poll, mut events, true, next_end(limits), cancel)?
+                wait(fd.borrow(), mut poll, mut events, readiness(listening, true), next_end(limits), cancel)?
             }
         }
     }
+    heard
 }
 
-priv fn send_tls(move stream: tls.io.Stream, head: [u8], body: [u8], mut poll: std.sys.Poller, mut events: Vec<std.sys.PollEvent>, limits: Limits, cancel: std.tasks.CancelToken)
-    -> (tls.io.Stream, Result<(), web.TransportError>) needs { tls.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } {
-    let accepted = false
+priv fn send_tls(move stream: tls.io.Stream, head: [u8], body: [u8], mut raw: std.bytes.Bytes, mut poll: std.sys.Poller, mut events: Vec<std.sys.PollEvent>, limits: Limits, cancel: std.tasks.CancelToken)
+    -> (tls.io.Stream, Result<Option<Reply>, web.TransportError>) needs { tls.Tls, std.sys.Net, std.sys.Poll, std.sys.Clock } {
+    let started = false
+    let at: u64 = 0
+    let heard: Option<Reply> = .None
     loop (current: tls.io.Stream = stream) {
         if cancelled(cancel) { return (move current, .Err(.Stopped)) }
-        if !accepted {
-            let (after, flow) = tls.io.Stream.write_pair(move current, head, body)
+        if left(limits.total_end) is .None { return (move current, .Err(.TimedOut)) }
+        // Listen first: once a write has failed, nothing can be read from the session any more.
+        if heard is .None {
+            let (after, flow) = tls.io.Stream.read(move current, mut raw)
+            current = move after
+            let found: Result<Option<Reply>, web.TransportError> = try take_reply(mut raw)
+            match move found {
+                .Ok(.Some(reply)) => {
+                    if reply.head.status >= 300 { return (move current, .Ok(.Some(move reply))) }
+                    heard = .Some(move reply)
+                }
+                .Ok(.None) => {
+                    // The server has said all it will say, and that was no answer.
+                    if !(flow is .Moved { .. } || flow is .Blocked) { return (move current, .Err(.Lost)) }
+                }
+                .Err(error) => return (move current, .Err(error)),
+            }
+        }
+        if !started || at < body.len {
+            let end = std.num.min(at + SEND_PIECE, body.len)
+            let (after, flow) = if started {
+                tls.io.Stream.write_pair(move current, body[at..end], "")
+            } else {
+                tls.io.Stream.write_pair(move current, head, body[at..end])
+            }
             current = move after
             match flow {
-                .Moved { .. } => accepted = true,
+                .Moved { .. } => {
+                    started = true
+                    at = end
+                }
                 .Blocked => (),
                 _ => return (move current, .Err(.Lost)),
             }
         }
-        if accepted {
-            match tls.io.Stream.flush(mut current) {
-                .Done => return (move current, .Ok(())),
-                .Pending => (),
-                .Failed { .. } => return (move current, .Err(.Lost)),
+        match tls.io.Stream.flush(mut current) {
+            .Done => {
+                if started && at == body.len { return (move current, .Ok(std.mem.replace(mut heard, .None))) }
+                continue(current)
             }
-        } else {
-            let _ = tls.io.Stream.flush(mut current)
+            .Pending => (),
+            .Failed { .. } => return (move current, .Err(.Lost)),
         }
-        let waited: Result<(), web.TransportError> = try wait(tls.io.Stream.borrow_fd(current), mut poll, mut events, true, next_end(limits), cancel)
+        let waited: Result<(), web.TransportError> = try wait(tls.io.Stream.borrow_fd(current), mut poll, mut events, readiness(heard is .None, true), next_end(limits), cancel)
         if waited is .Err(error) { return (move current, .Err(error)) }
         continue(current)
     }
@@ -269,7 +365,7 @@ priv fn receive_plain(fd: std.os.Fd, mut into: std.bytes.Bytes, mut poll: std.sy
             .Ok(count) => break if count == 0 { Received.Done } else { Received.Bytes },
             .Err(error) => {
                 if !(error.kind is .WouldBlock) { fail .Lost }
-                wait(fd.borrow(), mut poll, mut events, false, until, cancel)?
+                wait(fd.borrow(), mut poll, mut events, readiness(true, false), until, cancel)?
             }
         }
     }
@@ -292,8 +388,9 @@ priv fn receive_tls(move stream: tls.io.Stream, mut into: std.bytes.Bytes, mut p
             }
             .Blocked => (),
         }
-        let writing = tls.io.Stream.wants_write(current)
-        let waited: Result<(), web.TransportError> = try wait(tls.io.Stream.borrow_fd(current), mut poll, mut events, writing, until, cancel)
+        // The answer may arrive while a part of a refused request still waits to be sent.
+        let interest = readiness(true, tls.io.Stream.wants_write(current))
+        let waited: Result<(), web.TransportError> = try wait(tls.io.Stream.borrow_fd(current), mut poll, mut events, interest, until, cancel)
         if waited is .Err(error) { return (move current, .Err(error)) }
         continue(current)
     }

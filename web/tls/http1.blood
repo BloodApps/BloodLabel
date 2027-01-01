@@ -73,12 +73,17 @@ priv fn parse_reply(text: str) -> Reply fails { web.TransportError } {
 priv fn framing(status: u64, headers: Vec<(str, str)>) -> Body fails { web.TransportError } {
     if status < 200 || status == 204 || status == 304 { return .Ended }
     let coded = false
-    let last = ""
     let length: Option<u64> = .None
     for h in headers {
         if h.0 == "transfer-encoding" {
-            coded = true
-            for part in h.1.split(",") { last = std.text.ascii_lower_str(part.trim().clone()) }
+            for part in h.1.split(",") {
+                let coding = std.text.ascii_lower_str(part.trim().clone())
+                // A list may have empty elements (RFC 9110, section 5.6.1).
+                if coding.is_empty() { continue }
+                // No coding was asked for, so chunked is the only one to expect, and only once.
+                if coded || coding != "chunked" { fail .Lost }
+                coded = true
+            }
         }
         if h.0 == "content-length" {
             let value = std.num.parse_u64(h.1) ?? fail .Lost
@@ -87,9 +92,8 @@ priv fn framing(status: u64, headers: Vec<(str, str)>) -> Body fails { web.Trans
             length = .Some(value)
         }
     }
-    if coded {
-        return if last == "chunked" { .Chunked { decoder: http.ChunkedDecoder.new() } } else { .UntilClose }
-    }
+    // Chunks say where the body ends, whatever a length claims.
+    if coded { return .Chunked { decoder: http.ChunkedDecoder.new() } }
     match length {
         .Some(0) => .Ended,
         .Some(count) => .Sized { left: count },

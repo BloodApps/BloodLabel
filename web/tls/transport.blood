@@ -335,14 +335,22 @@ priv fn perform(move request: web.Request, cancel: std.tasks.CancelToken) -> Ans
     let named = url.host
     let host = if named.starts_with("[") && named.ends_with("]") { named[1..named.len() - 1].clone() } else { named.clone() }
     let link = connect(host, url.port, !request.plain, connect_end, cancel)?
-    let (after, sent) = send(move link, head, body.view_of(), limits, cancel)
-    if sent is .Err(error) {
-        disconnect(move after)
-        fail error
-    }
     let raw = std.bytes.Bytes.new()
+    let (after, sent) = send(move link, head, body.view_of(), mut raw, limits, cancel)
+    // The head of the answer, when it arrived while the request was still going out.
+    let heard: Option<Reply> = match move sent {
+        .Ok(found) => found,
+        .Err(error) => {
+            disconnect(move after)
+            fail error
+        }
+    }
     loop (open: Link = after) {
-        let parsed: Result<Option<Reply>, web.TransportError> = try take_reply(mut raw)
+        let early: Option<Reply> = std.mem.replace(mut heard, .None)
+        let parsed: Result<Option<Reply>, web.TransportError> = match move early {
+            .Some(reply) => .Ok(.Some(move reply)),
+            .None => try take_reply(mut raw),
+        }
         match move parsed {
             .Ok(.Some(reply)) => {
                 let Reply { head: found, body: rest } = move reply

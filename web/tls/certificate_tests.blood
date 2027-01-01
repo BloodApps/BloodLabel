@@ -10,6 +10,8 @@ priv struct Certificates {
     other_name: (Vec<u8>, Vec<u8>),
     expired: (Vec<u8>, Vec<u8>),
     unknown_issuer: (Vec<u8>, Vec<u8>),
+    /// Good for the name api.example.com only.
+    named: (Vec<u8>, Vec<u8>),
 }
 
 priv fn openssl(args: Vec<str>) needs { std.sys.Process } fails { std.sys.IoError, std.sys.Nonzero } {
@@ -53,7 +55,7 @@ priv fn certificates(dir: std.r#test.TempDir) -> Certificates needs { std.sys.Pr
         new_key(["-x509", "-days", "2", "-subj", "/CN=test $authority"], path(dir, "$authority.key")?, path(dir, "$authority.pem")?)?
     }
     // name, what it is valid for, who signs it
-    for leaf in [("other", "DNS:other.example", "ca"), ("unknown", "IP:127.0.0.1", "stranger")] {
+    for leaf in [("other", "DNS:other.example", "ca"), ("unknown", "IP:127.0.0.1", "stranger"), ("named", "DNS:api.example.com", "ca")] {
         new_key(["-subj", "/CN=test server", "-addext", "subjectAltName=${leaf.1}"], path(dir, "${leaf.0}.key")?, path(dir, "${leaf.0}.csr")?)?
         openssl(["x509", "-req", "-in", path(dir, "${leaf.0}.csr")?, "-CA", path(dir, "${leaf.2}.pem")?, "-CAkey", path(dir, "${leaf.2}.key")?, "-CAcreateserial", "-days", "2", "-copy_extensions", "copy", "-out", path(dir, "${leaf.0}.pem")?])?
     }
@@ -65,12 +67,32 @@ priv fn certificates(dir: std.r#test.TempDir) -> Certificates needs { std.sys.Pr
         other_name: (read(dir, "other.pem")?, read(dir, "other.key")?),
         expired: (read(dir, "expired.pem")?, read(dir, "expired.key")?),
         unknown_issuer: (read(dir, "unknown.pem")?, read(dir, "unknown.key")?),
+        named: (read(dir, "named.pem")?, read(dir, "named.key")?),
     }
 }
 
 /// How the test server ends a connection after it has answered.
 @derive(Copy, Eq)
 priv enum Ending { Clean, Cut }
+
+/// The handshake of the test server on a connection it has accepted. `None` when the client did not
+/// want the certificate.
+priv fn greet(server: tls.Server, move fd: std.os.Fd) -> Option<tls.io.Stream> needs { tls.Tls, std.sys.Net, std.sys.Clock } {
+    let seed: [u8; 32] = [7; 32]
+    let started = try tls.io.Handshake.server(server, move fd, seed, std.sys.Clock.now() / 1_000_000, 10_000)
+    let current: tls.io.Handshake = match move started {
+        .Ok(hs) => hs,
+        .Err(_) => return .None,
+    }
+    loop (hs: tls.io.Handshake = current) {
+        let driven = try tls.io.Handshake.drive(move hs, std.sys.Clock.now() / 1_000_000)
+        match move driven {
+            .Ok(.Open { stream }) => break .Some(stream),
+            .Ok(.Waiting { hs: waiting }) => continue(waiting),
+            .Err(_) => break .None,
+        }
+    }
+}
 
 /// Accepts one connection, reads one request and answers with `reply`. Returns the request, or ""
 /// when the client did not want the certificate.
@@ -79,22 +101,7 @@ priv fn serve(listener: std.os.Fd, identity: (Vec<u8>, Vec<u8>), reply: str, end
     let certified = tls.ServerIdentity.from_pem(identity.0.view_of(), identity.1.view_of(), [])?
     let server = tls.Tls.open_server(tls.ServerConfig { identities: [move certified], fallback: .Some(0) })?
     defer tls.Tls.close_server(move server)
-    let fd = std.sys.Net.accept(listener)?
-    let seed: [u8; 32] = [7; 32]
-    let started = try tls.io.Handshake.server(server, move fd, seed, std.sys.Clock.now() / 1_000_000, 10_000)
-    let current: tls.io.Handshake = match move started {
-        .Ok(hs) => hs,
-        .Err(_) => return "",
-    }
-    let stream: Option<tls.io.Stream> = loop (hs: tls.io.Handshake = current) {
-        let driven = try tls.io.Handshake.drive(move hs, std.sys.Clock.now() / 1_000_000)
-        match move driven {
-            .Ok(.Open { stream }) => break .Some(stream),
-            .Ok(.Waiting { hs: waiting }) => continue(waiting),
-            .Err(_) => break .None,
-        }
-    }
-    let .Some(open) = move stream else { return "" }
+    let .Some(open) = greet(server, std.sys.Net.accept(listener)?) else { return "" }
     let got = std.bytes.Bytes.new()
     let request = ""
     let connection: tls.io.Stream = loop (s: tls.io.Stream = open) {
