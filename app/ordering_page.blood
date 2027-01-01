@@ -32,13 +32,30 @@ pub fn ordered_page(mut v: ui.View<Msg>, s: App, wide: f32) {
                     v.row("buttons", ui.Box { gap: u }) { mut v => button(mut v, s, .TryWaiting, "try", s.say(.TryAgain), false) }
                 }
             }
-            .Done => { ordered_line(mut v, s, "line", s.say(.VersionsReady), wide); v.describe_live_polite() }
+            .Done => ready_versions(mut v, s, song, wide)
         }
     }
     if listed is .Some(one) {
         for i in 0..one.failed.len() { ordered_line(mut v, s, "failed$i", s.language.fill(.VersionFailed, "words", one.failed[i]), wide) }
     }
     v.row("back", ui.Box { w: .Fixed(wide) }) { mut v => button(mut v, s, .OrderedBack, "band", s.say(.BackToBand), false) }
+}
+
+// The new versions are there. One button loads them, to play and compare them in the app.
+priv fn ready_versions(mut v: ui.View<Msg>, s: App, song: str, wide: f32) {
+    let missing = s.to_load(song)
+    let loaded = s.listed_song(song) is .Some(one) && one.versions.any({ it => it.about.source == .Some(.Suno) && it.about.sound is .Some(_) })
+    let line: Text = if s.loading(song) { .LoadingVersions } else if missing.is_empty() && loaded { .VersionsLoaded } else { .VersionsReady }
+    ordered_line(mut v, s, "line", s.say(line), wide)
+    v.describe_live_polite()
+    if s.load_of(song) is .Some(.Failed { problem }) {
+        ordered_line(mut v, s, "trouble", s.say(problem_line(problem)), wide)
+        v.describe_live_polite()
+    }
+    if !missing.is_empty() && !s.loading(song) {
+        let text: Text = if missing.len() > 1 { .LoadBoth } else { .LoadOne }
+        v.row("load", ui.Box { w: .Fixed(wide) }) { mut v => button(mut v, s, .LoadVersions, "load", s.say(text), true) }
+    }
 }
 
 priv fn ordered_line(mut v: ui.View<Msg>, s: App, key: str, text: str, wide: f32) {

@@ -123,6 +123,47 @@ test "another version of the song in the player starts at the same place" {
     assert s.orders == [.Play { path: "$SONG/versions/song-2.wav", title: "Paper Boats", band: "Copper Lanterns" }]
 }
 
+// The page of a song that Suno just made two versions of.
+priv fn made_label() -> App {
+    let s = versions_label(.English)
+    s.bands[0].songs[0].versions = [version_entry("song-1", false), version_entry("song-2", false)]
+    s.bands[0].songs[0].kept = ""
+    s.page = .Ordered { band: "/l/a", song: SONG.clone() }
+    s
+}
+
+priv fn fetch_job(target: str, yes: bool, version: str) -> SunoJob { .Download { job: .Get { label: "/l", song: SONG.clone(), format: .Wav, yes, version: version.clone(), target: target.clone() } } }
+
+test "one button loads both new versions, and each credit is asked for on its own" {
+    let s = made_label()
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.click(mut s, .LoadVersions)
+    assert s.suno_jobs == [fetch_job("song-1", false, "")] && seen_text(d, "Loading into the app…")
+    s.suno_jobs = []
+    s.credit_needed(SONG, "song-1", .Asks { left: .Some(5), again: false, mp3: false })
+    let _ = s.ask_next()
+    s.movement.now_ns += 1_000_000_000
+    s.answer_question(true)
+    assert s.suno_jobs == [fetch_job("song-1", true, "song-1")]
+    s.suno_jobs = []
+    // The second one follows the first, and asks for itself.
+    s.downloaded(SONG, s.bands[0].songs[0].versions[0].about.clone())
+    assert s.suno_jobs == [fetch_job("song-2", false, "")] && s.next_loads.is_empty()
+}
+
+test "a no or a failed download ends the loading of both" {
+    let s = made_label()
+    s.load_versions(SONG)
+    s.credit_needed(SONG, "song-1", .Asks { left: .Some(1), again: false, mp3: false })
+    let _ = s.ask_next()
+    s.answer_question(false)
+    assert s.next_loads.is_empty() && !s.loading(SONG)
+    s.load_versions(SONG)
+    s.download_failed(SONG, .Offline)
+    assert s.next_loads.is_empty() && s.to_load(SONG) == ["song-1", "song-2"]
+}
+
 test "keeping is asked for the version of the row, and the kept one lets go" {
     let s = versions_label(.English)
     let d = versions_page(mut s)

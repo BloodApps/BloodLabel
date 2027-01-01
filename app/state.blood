@@ -392,6 +392,8 @@ pub struct App {
     pub format_target: str = ""
     /// The songs whose versions show, by their folders.
     pub unfolded: Vec<str> = []
+    /// The versions that are loaded one after the other, by song, see `App.load_versions`.
+    pub next_loads: Vec<(str, str)> = []
     /// The folder of the song that the file dialog is open for, to add a version to it.
     pub adding_version: Option<str> = .None
     pub dialog: Option<Dialog> = .None
@@ -1580,7 +1582,13 @@ priv fn App.act(mut s: App, spot: Spot) {
         .CheckAgain => if s.dialog is .None { s.check_again() },
         .ForgetTry => if s.dialog is .None { s.ask_forget() },
         .TryWaiting => if s.dialog is .None { s.try_waiting() },
-        .OrderedBack => if s.dialog is .None && s.page is .Ordered { band, song: _ } { s.show(.Band { folder: band.clone() }); s.go_to(.MakeMusic) },
+        .OrderedBack => if s.dialog is .None && s.page is .Ordered { band, song } {
+            // The new versions are in view under their song.
+            if s.ordered(song) == .Done && !s.unfolded.contains(song) { s.unfolded.push(song.clone()) }
+            s.show(.Band { folder: band.clone() })
+            s.go_to(.MakeMusic)
+        },
+        .LoadVersions => if s.dialog is .None && s.page is .Ordered { band: _, song } { s.load_versions(song.clone()) },
         .LyricsPart { ix } => if s.dialog is .None { s.take_part(ix) },
         .MakingWrite => if s.dialog is .None { s.write_lyrics() },
         .MakingWriteYes => if s.dialog is .None { s.confirm_lyrics() },

@@ -126,6 +126,7 @@ pub fn App.open_version_page(mut s: App, song: str, version: str) {
 /// asked for later, because they run one after another. `orphans` notes that answer as nobody's.
 pub fn App.forget_load(mut s: App, song: str) {
     if s.load_of(song) is .Some(.Running { percent: _ }) { s.orphans.push(song.clone()) }
+    s.drop_next(song)
     s.loads.retain(|load| load.song != song)
     s.tidy_loads()
 }
@@ -144,6 +145,44 @@ priv fn App.was_orphan(mut s: App, song: str) -> bool {
 pub fn App.download_moved(mut s: App, song: str, percent: u32) {
     if s.orphans.contains(song) { return }
     if s.load_of(song) is .Some(.Running { percent: _ }) { s.set_load(song, .Running { percent }) }
+}
+
+/// The versions of the song that Suno made and that are not on this computer, the newest two, the
+/// older one first: what one order makes.
+pub fn App.to_load(s: App, song: str) -> Vec<str> {
+    let .Some(one) = s.listed_song(song) else { return [] }
+    let missing: Vec<str> = []
+    for v in one.versions { if v.about.source == .Some(.Suno) && v.about.sound is .None { missing.push(v.id.clone()) } }
+    let out: Vec<str> = []
+    for i in 0..missing.len() { if i + 2 >= missing.len() { out.push(missing[i].clone()) } }
+    out
+}
+
+/// Whether a download of the song runs or its question waits.
+pub fn App.loading(s: App, song: str) -> bool {
+    match s.load_of(song) { .Some(.Running { percent: _ }) | .Some(.Asks { left: _, again: _, mp3: _ }) => true, _ => false }
+}
+
+/// "Load both into the app": one download after the other, because a song has one at a time. Each
+/// one that costs a credit is asked for on its own.
+pub fn App.load_versions(mut s: App, song: str) {
+    let ids = s.to_load(song)
+    if ids.is_empty() || s.loading(song) { return }
+    s.drop_next(song)
+    for i in 1..ids.len() { s.next_loads.push((song.clone(), ids[i].clone())) }
+    s.press_download(song, ids[0], .Wav)
+}
+
+// No further version of the song is loaded by itself.
+priv fn App.drop_next(mut s: App, song: str) { s.next_loads.retain(|one| one.0 != song) }
+
+// The next version that `load_versions` waits with, in the format of the one before.
+priv fn App.load_next(mut s: App, song: str, format: suno.AudioFormat) {
+    let next: Option<str> = .None
+    let left: Vec<(str, str)> = []
+    for one in s.next_loads { if one.0 == song && next is .None { next = .Some(one.1.clone()) } else { left.push(one.clone()) } }
+    s.next_loads = move left
+    if next is .Some(id) { s.press_download(song, id, format) }
 }
 
 /// Suno wants a credit: the question comes as soon as nothing else is open.
@@ -188,9 +227,11 @@ pub fn App.downloaded(mut s: App, song: str, about: library.About) {
     let wanted: library.SoundFormat = if s.asked_format(song) is .Mp3 { .Mp3 } else { .Wav }
     // For another version `about` is not the one that got the file, and it came all the same.
     let asked = s.load_of(song) is .Some(.Running { percent: _ }) && (about.formats.contains(wanted) || !s.target_of(song).is_empty())
+    let format = s.asked_format(song)
     s.loads.retain(|load| load.song != song)
     s.take_about(song, about, held, back)
     if asked && s.has_song(song) { let _ = s.notify(.Ok, s.language.fill(.SongDownloaded, "title", s.song_title_of(song))) }
+    s.load_next(song, format)
 }
 
 /// A file of the song is in the label now, and the download that was asked for goes on.
@@ -243,6 +284,7 @@ pub fn App.song_changed(mut s: App, move song: ListedSong) {
 pub fn App.download_failed(mut s: App, song: str, problem: DownloadProblem) {
     if s.was_orphan(song) { return }
     let running = s.load_of(song) is .Some(.Running { percent: _ })
+    s.drop_next(song)
     if s.load_of(song) is .Some(_) { s.set_load(song, .Failed { problem }) }
     // The row says why. A screen reader that is elsewhere hears it, too.
     if running && s.has_song(song) { s.tell("${s.song_title_of(song)}: ${s.say(problem_line(problem))}") }
@@ -253,6 +295,9 @@ pub fn App.tidy_loads(mut s: App) {
     let kept: Vec<Load> = []
     for load in s.loads { if s.has_song(load.song) { kept.push(load.clone()) } }
     s.loads = move kept
+    let next: Vec<(str, str)> = []
+    for one in s.next_loads { if s.has_song(one.0) { next.push(one.clone()) } }
+    s.next_loads = move next
     if s.format_menu is .Some(song) && !s.has_song(song) { s.close_formats() }
     // A question about a song that is gone cannot be answered any more.
     if s.question is .Some(q) && s.load_of(q.song) is .None {
@@ -306,7 +351,10 @@ pub fn App.answer_question(mut s: App, yes: bool) {
         if yes {
             s.send_download(q.song, s.target_of(q.song), if q.mp3 { .Mp3 } else { .Wav }, true, q.version.clone())
             s.ask_anew(q.song)
-        } else { s.loads.retain(|load| load.song != q.song) }
+        } else {
+            s.drop_next(q.song)
+            s.loads.retain(|load| load.song != q.song)
+        }
     }
     s.close_dialog()
 }
