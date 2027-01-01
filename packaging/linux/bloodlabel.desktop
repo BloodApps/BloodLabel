@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=BloodLabel
+GenericName=Record label
+GenericName[de]=Plattenlabel
+Comment=Create bands and artists and make songs with your own Suno account
+Comment[de]=Bands und Künstler anlegen und Songs mit dem eigenen Suno-Konto machen
+Exec=bloodlabel
+Icon=bloodlabel
+Terminal=false
+Categories=AudioVideo;Audio;Music;
+StartupWMClass=bloodlabel

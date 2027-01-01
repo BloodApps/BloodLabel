@@ -15,6 +15,10 @@ pub struct ListedSong {
     pub versions: Vec<ListedVersion> = [],
     /// The id of the version to keep, empty while none is.
     pub kept: str = "",
+    /// `Song.id`, which releases keep. Empty until the song was put into one.
+    pub id: str = "",
+    /// The further artists of the song, by name.
+    pub featured: Vec<str> = [],
 }
 
 /// What the row of one version shows.
