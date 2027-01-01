@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Keystore test of the emulator. It asks for no permission. It is debuggable, so that the
+     test can look at the files of the app (`run-as`) and Android checks each JNI call of it
+     (CheckJNI). The app itself is not debuggable. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.bloodapps.bloodlabel.vaulttest"
+    android:versionCode="1"
+    android:versionName="1">
+    <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="34" />
+    <application
+        android:label="BloodLabel Keystore test"
+        android:hasCode="false"
+        android:allowBackup="false"
+        android:debuggable="true"
+        android:extractNativeLibs="true">
+        <!-- Exported only so that `am start` can open it. -->
+        <activity android:name="android.app.NativeActivity" android:exported="true">
+            <meta-data android:name="android.app.lib_name" android:value="app" />
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+    </application>
+</manifest>

@@ -7,6 +7,8 @@ Package {
         Dep { name: "app", allow_ffi: true, caps: [.Clock, .Env, .Fs, .Net, .Process, .Random, .Scheduler, .Stdio] }
         Dep { name: "library", caps: [.Clock, .Fs, .Random] }
         Dep { name: "secrets", allow_ffi: true, caps: [] }
+        // Its C code is what the host calls in ANativeActivity_onCreate, see host.patch.
+        Dep { name: "secrets.phone", allow_ffi: true, caps: [.Fs] }
         Dep { name: "suno", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }
         Dep { name: "writer", allow_ffi: true, caps: [.Clock, .Fs, .Net, .Process, .Random] }
         Dep { name: "theme" }

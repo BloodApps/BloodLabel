@@ -51,7 +51,7 @@ To sign in to Suno, the app also needs `ca-certificates libsecret-1-0 xdg-utils`
 
 ## Android test build
 
-`android/` builds an APK for trying the pages on a phone (64-bit ARM, Android 9 or newer). It is not a release: sound, Suno and the writer do not work there. On a phone the app has [its own layout](docs/design.md#on-a-phone), in portrait and on the whole screen; a tablet shows the desktop layout, drawn smaller to fit. The workflow `android` builds it on GitHub; with the Android SDK and NDK, `./android/build.sh` builds it at home. The same workflow tests [HTTPS with Blood's TLS](docs/https.md) in an emulator (`android/tls-test/`).
+`android/` builds an APK for trying the pages on a phone (64-bit ARM, Android 9 or newer). It is not a release: sound, Suno and the writer do not work there. On a phone the app has [its own layout](docs/design.md#on-a-phone), in portrait and on the whole screen; a tablet shows the desktop layout, drawn smaller to fit. The workflow `android` builds it on GitHub; with the Android SDK and NDK, `./android/build.sh` builds it at home. The same workflow tests in an emulator [HTTPS with Blood's TLS](docs/https.md) (`android/tls-test/`) and secrets sealed with the Keystore (`android/vault-test/`).
 
 ## Check
 
@@ -94,7 +94,7 @@ Keys, tokens, account data, e-mail addresses, paths from your home folder and re
 | `app/` | The app: its window, look, pages and texts. `ui.sh` puts the fonts of BloodTheme and their licences into `app/fonts/` |
 | `sound/` | Plays and records sound through PulseAudio or PipeWire |
 | `player/` | Plays songs from files and streams, and measures them for pictures |
-| `secrets/` | Keeps tokens and keys in the system keyring through libsecret |
+| `secrets/` | Keeps tokens and keys in the system keyring through libsecret, and on Android in files sealed with a key of its Keystore (`secrets/phone/`, not used by the app yet) |
 | `web/` | Requests to servers, opening the browser, and the callback of a sign-in |
 | `web/tls/` | [HTTPS with Blood's own TLS](docs/https.md) |
 | `drive/` | Signs in with the user's own Google account and connects Google Drive, see [docs/drive.md](docs/drive.md). The app does not use it yet. `drive/fake/` is a fake Google for tests, `drive/try/` a command to try it |
