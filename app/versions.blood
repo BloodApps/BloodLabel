@@ -35,7 +35,12 @@ priv fn App.play_version(mut s: App, folder: str, version: str) {
     for b in s.bands {
         for t in b.songs { if t.folder == folder { found = .Some((s.song_title(t.title), b.name.clone())) } }
     }
-    if found is .Some((title, band)) { s.orders.push(.Play { path: sound.path.clone(), title: title.clone(), band: band.clone() }) }
+    let .Some((title, band)) = found else { return }
+    // Another version of the song in the player goes on at the same place, so that two can be
+    // compared.
+    let at = if s.on_deck(folder) && s.deck.path != sound.path { s.deck.shown_ms() } else { 0 }
+    s.orders.push(.Play { path: sound.path.clone(), title: title.clone(), band: band.clone() })
+    if at > 0 { s.orders.push(.Jump { ms: at }) }
 }
 
 // The id of the version that stands for the song: the kept one, else the newest. "" for none.

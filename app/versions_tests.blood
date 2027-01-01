@@ -108,6 +108,21 @@ test "each version plays its own file" {
     assert s.orders == [.Play { path: "$SONG/versions/file-1.wav", title: "Paper Boats", band: "Copper Lanterns" }]
 }
 
+test "another version of the song in the player starts at the same place" {
+    let s = versions_label(.English)
+    s.bands[0].songs[0].versions[1] = version_entry("song-2", true)
+    let d = versions_page(mut s)
+    d.open_versions(mut s)
+    s.deck = Deck { state: .Playing, path: "$SONG/versions/file-1.wav", position_ms: 42_000, loaded_ms: 189_000 }
+    d.click(mut s, .Song { ix: 2 })
+    assert s.orders == [.Play { path: "$SONG/versions/song-2.wav", title: "Paper Boats", band: "Copper Lanterns" }, .Jump { ms: 42_000 }]
+    // A song from somewhere else starts at its beginning.
+    s.orders = []
+    s.deck = Deck { state: .Playing, path: "/l/a/songs/Slow Morning/song.wav", position_ms: 42_000, loaded_ms: 189_000 }
+    d.click(mut s, .Song { ix: 2 })
+    assert s.orders == [.Play { path: "$SONG/versions/song-2.wav", title: "Paper Boats", band: "Copper Lanterns" }]
+}
+
 test "keeping is asked for the version of the row, and the kept one lets go" {
     let s = versions_label(.English)
     let d = versions_page(mut s)
