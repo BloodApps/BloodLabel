@@ -12,6 +12,34 @@ pub fn App.fold(mut s: App, folder: str) {
 }
 
 /// What a button of the row of the version `version` does.
+/// The places, among the versions of the song, of the newest two that Suno made: what one order
+/// makes, and what the page of the order shows.
+pub fn App.made_versions(s: App, song: str) -> Vec<u64> {
+    let .Some(one) = s.listed_song(song) else { return [] }
+    let made: Vec<u64> = []
+    for i in 0..one.versions.len() { if one.versions[i].about.source == .Some(.Suno) { made.push(i) } }
+    let out: Vec<u64> = []
+    for i in 0..made.len() { if i + 2 >= made.len() { out.push(made[i]) } }
+    out
+}
+
+/// A button on the card of a version, on the page of the order: it does what the same button in the
+/// row of the version does.
+pub fn App.take_made_version(mut s: App, ix: u64, action: controls.RowAction) {
+    let .Ordered { band: _, song } = s.page else { return }
+    let song = song.clone()
+    let .Some(one) = s.listed_song(song) else { return }
+    if ix >= one.versions.len() { return }
+    let id = one.versions[ix].id.clone()
+    s.take_version_row(song, id, action)
+}
+
+/// Whether the version at `ix` of the song plays right now.
+pub fn App.plays_made(s: App, song: str, ix: u64) -> bool {
+    let .Some(one) = s.listed_song(song) else { return false }
+    ix < one.versions.len() && one.versions[ix].about.sound is .Some(sound) && s.deck.path == sound.path && s.deck.state is .Playing
+}
+
 pub fn App.take_version_row(mut s: App, folder: str, version: str, action: controls.RowAction) {
     match action {
         .Download | .Format => s.open_version_formats(folder, version),
