@@ -2039,8 +2039,8 @@ priv fn App.take_row(mut s: App, folder: str, action: controls.RowAction) {
         .Fold => s.fold(folder),
         .Like => s.like_song(folder),
         .Comments => s.open_moments(folder, ""),
-        // Only the row of a version has this.
-        .Keep => (),
+        // Only the row of a version has this, and no row of this list a box or a menu.
+        .Keep | .Select | .More => (),
     }
 }
 

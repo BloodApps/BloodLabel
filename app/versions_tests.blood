@@ -70,6 +70,15 @@ test "a song with versions opens and shuts, and the title stays the same for eac
     assert s.shown_rows().len() == 2 && !seen_text(d, "Add a version")
 }
 
+test "the row of a song shows the badge of the version to keep" {
+    let s = versions_label(.English)
+    let rows = s.shown_rows()
+    assert s.song_row(rows[0]).chosen == .None
+    let id = s.bands[rows[0].band].songs[rows[0].song].versions[1].id.clone()
+    s.bands[rows[0].band].songs[rows[0].song].kept = move id
+    assert s.song_row(rows[0]).chosen == .Some(controls.RowMark { text: "B", kind: 1 })
+}
+
 test "the heart of a song likes it and takes that back, and only the row of the song has one" {
     let s = versions_label(.English)
     let d = versions_page(mut s)

@@ -6,6 +6,7 @@ The first version that installs like any other program.
 
 ### Added
 
+- The row of a song shows the letter of the version to keep, also while its versions are shut.
 - The player floats over the page, which reaches down to the bottom of the window. The button on the page of a band is now called "New song".
 - After Suno has made a song, one button loads both versions into the app. Each download credit is still asked for first.
 - The page of a new song shows a card for each version, to play it, keep it or open it at Suno.
