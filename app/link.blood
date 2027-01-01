@@ -193,6 +193,9 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
     } } }
     if tip != s.tip { s.tip = move tip; changed = true }
     if s.place_marks(s.mark_places(w)) { changed = true }
+    let speaker: Option<ui.Rect> = .None
+    if s.id_of(.Mute) is .Some(id) { if w.rect_of(id) is .Some(r) { speaker = .Some(s.below_top(r)) } }
+    if speaker != s.sound.at { s.sound.at = speaker; changed = true }
     let at = Scrolls { page: s.scrolled(w, .PageScroll), side: s.scrolled(w, .SideScroll), menu: s.scrolled(w, .MenuScroll), dialog: s.scrolled(w, .DialogScroll) }
     if at != s.scrolls { s.scrolls = at; changed = true }
     changed

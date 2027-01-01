@@ -1,0 +1,80 @@
+/// The volume of the player: the speaker in it, the card with the fader above, and the key M.
+///
+/// How loud it is stays in the settings. That the sound is off does not, so that no later start is
+/// silent without a reason.
+namespace app
+
+// The card stays this long after the mouse has left it, and after a key changed the volume.
+priv const LINGER_NS: u64 = 250_000_000
+priv const KEY_LINGER_NS: u64 = 900_000_000
+// The settings are written once the volume has stayed the same for this long.
+priv const KEEP_AFTER_NS: u64 = 500_000_000
+
+/// What of the volume is not in the settings.
+pub struct Volume {
+    pub muted: bool = false
+    /// The card with the fader shows.
+    pub open: bool = false
+    /// Where the speaker is, as the floating layers count.
+    pub at: Option<ui.Rect> = .None
+    /// The gain that the player was told last.
+    pub told: f32 = 1.0
+    priv open_until_ns: u64 = 0
+    priv keep_at_ns: Option<u64> = .None
+}
+
+/// What the player shows of the volume.
+pub fn App.volume(s: App) -> controls.PlayerVolume {
+    controls.PlayerVolume { level: std.num.min(s.settings.volume, 100).to_f32() / 100.0, muted: s.sound.muted }
+}
+
+/// What the sound is multiplied with. The ear hears half the gain as much more than half as loud, so the
+/// fader counts squared.
+pub fn App.gain(s: App) -> f32 {
+    let v = s.volume()
+    if v.muted { 0.0 } else { v.level * v.level }
+}
+
+/// Turns the sound off, or on again. A fader at 0 goes to half, so that something is heard.
+pub fn App.toggle_mute(mut s: App) {
+    if s.settings.volume == 0 { s.set_volume(0.5); return }
+    s.sound.muted = !s.sound.muted
+}
+
+/// Sets the volume, from 0 to 1, and turns the sound on.
+pub fn App.set_volume(mut s: App, level: f32) {
+    s.sound.muted = false
+    let percent = std.f32.round(ui.clamp01(level) * 100.0).to_u64()
+    s.show_volume(KEY_LINGER_NS)
+    if percent == s.settings.volume { return }
+    s.settings.volume = percent
+    s.sound.keep_at_ns = .Some(s.movement.now_ns + KEEP_AFTER_NS)
+}
+
+// Shows the card for at least this long.
+priv fn App.show_volume(mut s: App, for_ns: u64) {
+    s.sound.open = true
+    s.sound.open_until_ns = std.num.max(s.sound.open_until_ns, s.movement.now_ns + for_ns)
+}
+
+/// Moves the card and the settings on to the time of this picture. Says whether there is more to come.
+pub fn App.tick_volume(mut s: App) -> bool {
+    let now = s.movement.now_ns
+    // `hover` and `press` are those of the last picture.
+    if s.hover is .Mute || s.hover is .VolumeLevel || s.press is .VolumeLevel { s.show_volume(LINGER_NS) }
+    if s.sound.open && (now >= s.sound.open_until_ns || s.sound.at is .None) { s.sound.open = false; s.sound.open_until_ns = 0; return true }
+    if s.sound.keep_at_ns is .Some(at) && now >= at {
+        s.sound.keep_at_ns = .None
+        s.keep()
+    }
+    s.sound.open || s.sound.keep_at_ns is .Some(_)
+}
+
+/// The card with the fader, above the page and the player.
+pub fn volume_layer(mut v: ui.View<Msg>, s: App) {
+    if !s.sound.open { return }
+    let .Some(at) = s.sound.at else { return }
+    controls.volume_card(mut v, "volume", s.say(.Volume), s.volume(), s.look.controls_for("", s.less_motion), at, s.size) { level => .Volume { level } }
+    let scope = v.scope_id()
+    mark(mut v, controls.volume_card_id(scope, "volume"), .VolumeLevel, "")
+}

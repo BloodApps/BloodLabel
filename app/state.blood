@@ -259,6 +259,8 @@ pub enum Msg {
     MakingTyped { avoid: bool, change: ui.FieldChange },
     /// The marks on the line of the player, the card of a comment, and the menu of the eye.
     Mark { action: controls.MarkAction },
+    /// The fader of the player, from 0 to 1.
+    Volume { level: f32 },
     Note { action: controls.CommentAction },
     MarkMenu { action: controls.ChoiceAction },
     /// Moving and removing the songs of a release.
@@ -575,6 +577,8 @@ pub struct App {
     pub turn_by: f32 = 0.0
     pub jobs: Vec<Job> = []
     pub orders: Vec<Order> = []
+    /// The volume, as far as it is not in the settings.
+    pub sound: Volume = Volume {}
     pub clip: Option<Clip> = .None
     /// The parts in the last picture.
     pub seen: Vec<Seen> = []
@@ -693,7 +697,8 @@ pub fn App.tick(mut s: App, now_ns: u64) -> bool {
     if s.count_due is .Some((was, at)) && now_ns >= at { s.tell_count(was) }
     let asked = s.ask_next()
     let marks = s.tick_marks()
-    asked || moved || marks || s.notes.len() != before || now_ns < s.room_until_ns || s.is_flowing()
+    let volume = s.tick_volume()
+    asked || volume || moved || marks || s.notes.len() != before || now_ns < s.room_until_ns || s.is_flowing()
 }
 
 /// Whether something on the screen moves without an end: the progress of a song or the glass.
@@ -1747,6 +1752,7 @@ priv fn App.act(mut s: App, spot: Spot) {
         .Play => s.play_or_pause(),
         .NowTitle => s.show_playing_song(),
         .PlayerFold => s.fold_player(),
+        .Mute => s.toggle_mute(),
         .NowArtist => s.show_playing_band(),
         .Genre { ix } => if ix < GENRES.len() && !s.draft.saving {
             let ms = s.look.d.motion.switch_ms
@@ -1873,6 +1879,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .ReleaseTyped { planned, change } => s.type_release(planned, move change),
         .MakingTyped { avoid, change } => s.type_making(avoid, move change),
         .Mark { action } => s.take_mark(action),
+        .Volume { level } => s.set_volume(level),
         .Note { action } => s.take_note(move action),
         .MarkMenu { action } => s.take_mark_menu(action),
         .Reorder { action } => s.take_order(action),

@@ -35,6 +35,7 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
         subtitle_opens: s.playing_song() is .Some(_)
         compact: song_compact
         folds: d.can_play()
+        volume: .Some(s.volume())
     }
     let words = controls.PlayerWords {
         idle: s.say(.PlayerIdle)
@@ -51,6 +52,8 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
         look: s.say(.MarkLook)
         part_start: s.say(.MarkStart)
         part_end: s.say(.MarkEnd)
+        mute: s.say(.SoundOff)
+        unmute: s.say(.SoundOn)
     }
     let look = s.look.controls_for(title, s.less_motion)
     let gap = s.island_gap()
@@ -64,6 +67,8 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
                 .Subtitle => .Press { spot: .NowArtist },
                 .Fold => .Press { spot: .PlayerFold },
                 .Mark { action } => .Mark { action },
+                .Mute => .Press { spot: .Mute },
+                .Volume { level } => .Volume { level },
             }
         }
         let scope = v.scope_id()
@@ -80,6 +85,8 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
             if marked { mark_line(mut v, s, scope, wide) } else { mark(mut v, player_part(scope).child("progress").child("seek"), .Progress, "") }
         }
         if d.can_play() { mark(mut v, player_part(scope).child("fold").child("action"), .PlayerFold, s.say(if song_compact { .ShowProgress } else { .HideProgress })) }
+        // While the card shows, its fader says enough.
+        if !song_compact { mark(mut v, controls.player_volume_id(scope, "player"), .Mute, if s.sound.open { "" } else { s.say(if s.gain() > 0.0 { .SoundOff } else { .SoundOn }) }) }
         if s.playing_song() is .Some(_) {
             let lines = player_part(scope).child("what")
             mark(mut v, lines.child("title").child("action"), .NowTitle, s.say(.ShowPlayingSong))

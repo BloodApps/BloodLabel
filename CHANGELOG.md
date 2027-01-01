@@ -9,6 +9,7 @@ The first version that installs like any other program.
 - The row of a song shows the letter of the version to keep, also while its versions are shut.
 - "Details" of a song: change its title, say who made the lyrics, music and voice, and keep the credits.
 - The player floats over the page, which reaches down to the bottom of the window. The button on the page of a band is now called "New song".
+- The player has a speaker: a press or M turns the sound off and on, and a fader above it, the wheel and the keys Up and Down set the volume. The volume is kept.
 - After Suno has made a song, one button loads both versions into the app. Each download credit is still asked for first.
 - The page of a new song shows a card for each version, to play it, rate it with stars, keep it or open it at Suno.
 - Playing another version of the song in the player starts it at the same place, to compare two versions.

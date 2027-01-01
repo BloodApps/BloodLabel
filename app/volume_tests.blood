@@ -1,0 +1,68 @@
+/// The volume of the player: the speaker, its card and the key M. The harness is that of
+/// keys_tests.blood.
+namespace app
+
+priv fn playing_desk() -> (Desk, App) {
+    let s = commented(.English)
+    let d = desk(WINDOW)
+    s.deck = Deck { state: .Playing, title: "Paper Boats", band: "Copper Lanterns", path: "$NOTED/versions/file-1.wav", position_ms: 5_000, loaded_ms: 189_000, complete: true }
+    s.jobs = []
+    d.turn(mut s)
+    (d, s)
+}
+
+test "the speaker and M turn the sound off and on, and the volume stays" {
+    let (d, s) = playing_desk()
+    s.settings.volume = 50
+    assert std.f32.abs(s.gain() - 0.25) < 0.001
+    d.click(mut s, .Mute)
+    assert s.sound.muted && s.gain() == 0.0 && s.settings.volume == 50
+    d.key(mut s, .Char { ch: 'm' })
+    assert !s.sound.muted && s.settings.volume == 50
+    // At 0 there is nothing to turn on, so it goes to half.
+    s.settings.volume = 0
+    d.key(mut s, .Char { ch: 'm' })
+    assert !s.sound.muted && s.settings.volume == 50
+}
+
+test "Up and Down on the speaker change the volume, which is kept once it rests" {
+    let (d, s) = playing_desk()
+    s.config = "/nowhere/settings.json"
+    s.settings.volume = 50
+    d.click(mut s, .Mute)
+    d.click(mut s, .Mute)
+    d.key(mut s, .Up)
+    d.key(mut s, .Up)
+    assert s.settings.volume == 60 && s.sound.open
+    // A fader that moves does not write a file for each picture.
+    s.jobs = []
+    let now = s.movement.now_ns
+    for percent in 1..9u64 {
+        s.set_volume(percent.to_f32() / 10.0)
+        let _ = s.tick(now + percent * 20_000_000)
+    }
+    assert s.jobs.is_empty()
+    let _ = s.tick(now + 2_000_000_000)
+    assert s.jobs == [Job.Save { path: "/nowhere/settings.json", text: s.settings.to_text() }]
+}
+
+test "the card shows while the mouse is on the speaker, and its fader sets the volume" {
+    let (d, s) = playing_desk()
+    d.click(mut s, .Mute)
+    let _ = s.tick(s.movement.now_ns + 1_000_000)
+    d.turn(mut s)
+    assert s.sound.open && s.id_of(.VolumeLevel) is .Some(_)
+    d.click(mut s, .VolumeLevel)
+    assert !s.sound.muted && s.settings.volume > 30 && s.settings.volume < 70
+    // Away from both it goes after a moment.
+    d.send(mut s, .Move { x: s.side_wide() + 200.0, y: 200.0 })
+    let _ = s.tick(s.movement.now_ns + 2_000_000_000)
+    d.turn(mut s)
+    assert !s.sound.open
+}
+
+test "a volume outside 0 to 100 in the settings file is ignored" {
+    let base = Settings { volume: 40 }
+    for text in ["{\"volume\":101}", "{\"volume\":\"loud\"}", "{\"volume\":-1}"] { assert read_settings(text, base) == .Some(base.clone()) }
+    assert read_settings("{\"volume\":0}", base) == .Some(Settings { volume: 0, ..base.clone() })
+}
