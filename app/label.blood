@@ -82,6 +82,8 @@ pub enum Job {
     AddVersions { folder: str, song: str, paths: Vec<str> },
     /// A new song of the band `band` from songs of Suno, or with `song` more versions of it.
     AddLinks { folder: str, song: str, band: str, title: str, ids: Vec<str> },
+    /// Do something with the reference tracks of the song, and read them.
+    ChangeReferences { folder: str, song: str, change: ReferenceChange },
     /// Like the song in the folder `song`, or take that back.
     LikeSong { folder: str, song: str, liked: bool },
     /// Make the version `version` of the song the one to keep, or with `keep` false none.
@@ -163,6 +165,8 @@ pub enum Answer {
     /// `again`: an earlier yes may have cost one already.
     CreditNeeded { song: str, left: Option<u64>, again: bool, version: str, mp3: bool },
     /// How the song is now, with its versions.
+    /// The reference tracks of the song as they are now, `.None` if they cannot be read.
+    References { song: str, items: Option<Vec<ListedReference>>, problem: Option<ReferenceProblem> },
     SongChanged { song: ListedSong },
     /// The version to keep could not be changed, or the song could not be read again.
     SongNotChanged,
@@ -237,6 +241,7 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Clock, std.sys.Fs, std.s
         .AddSongs { folder, songs } => add_all(folder, songs),
         .AddVersions { folder, song, paths } => add_versions(folder, song, paths),
         .AddLinks { folder, song, band, title, ids } => add_links(folder, song, band, title.clone(), ids),
+        .ChangeReferences { folder, song, change } => change_references(folder, song, change),
         .LikeSong { folder, song, liked } => like_song(folder, song, liked),
         .KeepVersion { folder, song, version, keep } => keep_version(folder, song, version, keep),
         .DeleteVersion { folder, song, version } => delete_version(folder, song, version),
@@ -338,6 +343,11 @@ priv fn trash_of(label: str) -> Option<Vec<TrashItem>> needs { std.sys.Fs } {
         // Versions that were deleted from a song that is still there.
         let .Ok(listed_songs) = try lib.songs(artist) else { return .None }
         for song in listed_songs.entries {
+            let removed: Option<Vec<library.TrashedReference>> = try lib.trashed_references(song)
+            let .Some(references) = move removed else { return .None }
+            for one in references {
+                out.push(TrashItem { item: one.item.clone(), kind: .Reference, name: one.name.clone(), band: artist.value.name.clone(), song: song.value.title.clone(), colour: tint })
+            }
             let gone: Option<Vec<library.TrashedVersion>> = try lib.trashed_versions(song)
             let .Some(versions) = move gone else { return .None }
             for one in versions {
@@ -417,8 +427,14 @@ pub fn song_listed(lib: library.Library, song: library.Entry<library.Song>) -> L
         kept: song.value.chosen_version.clone() ?? ""
         id: song.value.id.clone()
         featured: names_of(song.value.featured)
+        references: references_of(lib, song)
         liked: song.value.liked
     }
+}
+
+priv fn references_of(lib: library.Library, song: library.Entry<library.Song>) -> u64 needs { std.sys.Fs } {
+    let listing: Option<library.Listing<library.Reference>> = try lib.references(song)
+    if listing is .Some(found) { found.entries.len() } else { 0 }
 }
 
 priv fn names_of(people: Vec<library.Person>) -> Vec<str> {

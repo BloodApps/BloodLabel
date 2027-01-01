@@ -31,6 +31,8 @@ pub enum Error {
     /// The source of the version does not allow this. Versions from Suno have no sound of their
     /// own, the others always have one, see `create_version`, `add_version` and `choose`.
     WrongSource,
+    /// Not an https address.
+    BadLink,
 }
 
 /// Something read from the library. Change `value`, then save it.
