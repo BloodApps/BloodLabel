@@ -229,7 +229,7 @@ test "the page repeats nothing from the request" {
         }
         for answer in answers {
             assert !answer.contains("script")
-            for line in ["Cache-Control: no-store", "Referrer-Policy: no-referrer", "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'", "Connection: close"] {
+            for line in ["Cache-Control: no-store", "Referrer-Policy: no-referrer", "Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:", "Connection: close"] {
                 assert answer.contains("\r\n$line\r\n")
             }
         }
@@ -286,13 +286,17 @@ test "the page is in two languages and loads nothing" {
         let page = browser_page(done)
         assert page.contains("<section lang=\"en\">")
         assert page.contains("prefers-color-scheme:light")
-        for load in ["<script", "src=", "href=", "url(", "@import", "\u{df}"] { assert !page.contains(load) }
+        for load in ["<script", "url(", "@import", "http://www.w3.org/1999", "\u{df}"] { assert !page.contains(load) }
+        // The drawing and the empty icon are inside the page, so nothing is asked of a server.
+        assert !page.replace("src=\"data:image/svg+xml;base64,", "").contains("src=")
+        assert !page.replace("href=\"data:,\"", "").contains("href=")
+        assert page.contains("class=\"art\" alt=\"\" src=\"data:image/svg+xml;base64,")
     }
     assert browser_page(true) != browser_page(false)
     // The tokens come only after it, so it must not promise that all is done.
-    // On a phone the window is not closed: the user goes back to the app.
-    assert browser_page(true).contains("Wechsle zurück zu BloodLabel, dort siehst du, ob alles geklappt hat. Dieses Fenster kannst du schliessen.")
-    assert browser_page(true).contains("Go back to BloodLabel, it shows you whether everything worked. You can close this window.")
-    assert browser_page(false).contains("Wechsle zurück zu BloodLabel und versuche es noch einmal. Dieses Fenster kannst du schliessen.")
-    assert browser_page(false).contains("Go back to BloodLabel and try again. You can close this window.")
+    assert browser_page(true).contains("Anmeldung angekommen")
+    assert browser_page(true).contains("Du kannst dieses Fenster schliessen und in BloodLabel weitermachen.")
+    assert browser_page(true).contains("You can close this window and carry on in BloodLabel.")
+    assert browser_page(false).contains("Schliess dieses Fenster und versuche es in BloodLabel noch einmal.")
+    assert browser_page(false).contains("Close this window and try again in BloodLabel.")
 }

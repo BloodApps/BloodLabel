@@ -204,7 +204,7 @@ priv fn decode_value(text: str) -> Option<str> {
 priv fn answer_caller(fd: std.os.Fd, status: u16, done: bool) needs { std.sys.Net } {
     let reason = if status == 200 { "OK" } else if status == 404 { "Not Found" } else { "Bad Request" }
     let page = browser_page(done)
-    let answer = "HTTP/1.1 $status $reason\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.len()}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'\r\nConnection: close\r\n\r\n$page"
+    let answer = "HTTP/1.1 $status $reason\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: ${page.len()}\r\nCache-Control: no-store\r\nReferrer-Policy: no-referrer\r\nContent-Security-Policy: default-src 'none'; style-src 'unsafe-inline'; img-src data:\r\nConnection: close\r\n\r\n$page"
     std.sys.Net.send(fd, answer) ?? ()
     std.sys.Net.shutdown_write(fd) ?? ()
 }
