@@ -35,6 +35,16 @@ for server in "8443 good" "8444 other"; do
   started="$started $!"
 done
 
+# Right after the boot the emulator may have no network yet. Wait until Android has seen that one
+# of its networks reaches the internet, and try the test also when that never shows.
+SECONDS=0
+until state=$(timeout 30 adb shell dumpsys connectivity 2>/dev/null) &&
+  grep -qE 'lastValidated\{true\}|NetworkAgentInfo.*[&: ]VALIDATED' <<<"$state"; do
+  [ "$SECONDS" -lt 120 ] || break
+  sleep 2
+done
+echo "Waited ${SECONDS}s for the network"
+
 timeout 180 adb install "$out/test.apk"
 timeout 30 adb logcat -c
 timeout 60 adb shell am start -n "$app/android.app.NativeActivity"
