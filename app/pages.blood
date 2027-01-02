@@ -49,7 +49,11 @@ pub fn header_with(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str
     let l = s.look
     let (u, m, gap) = (l.d.space.s.to_f32(), l.d.space.m.to_f32(), l.d.space.l.to_f32())
     let widths: Vec<f32> = []
-    for (_, t) in actions { widths.push(button_wide(mut v, s, s.say(t))) }
+    let signs = true
+    for (spot, t) in actions {
+        if sign_of(spot) is .Some(_) { widths.push(l.d.control_height.to_f32()) }
+        else { signs = false; widths.push(button_wide(mut v, s, s.say(t))) }
+    }
     let reach: f32 = 0.0
     for i in 0..widths.len() { reach += widths[i] + if i > 0 { u } else { 0.0 } }
     // The gap comes twice: on both sides of the empty room between text and buttons.
@@ -69,14 +73,15 @@ pub fn header_with(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str
                 v.row("actions", ui.Box { w: .Fixed(reach), gap: u }) { mut v =>
                     for i in 0..actions.len() {
                         let (spot, t) = actions[i]
-                        button(mut v, s, spot, "action$i", s.say(t), leads(spot))
+                        action(mut v, s, spot, "action$i", s.say(t))
                     }
                 }
             }
         }
         if !beside && !actions.is_empty() {
             let below = ui.Box { gap: u }
-            if s.is_phone() {
+            // Buttons that are only a sign fit beside each other on a phone too.
+            if s.is_phone() && !signs {
                 v.col("actions below", below) { mut v =>
                     for i in 0..actions.len() {
                         let (spot, t) = actions[i]
@@ -87,13 +92,32 @@ pub fn header_with(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str
                 v.row("actions below", below) { mut v =>
                     for i in 0..actions.len() {
                         let (spot, t) = actions[i]
-                        button(mut v, s, spot, "action$i", s.say(t), leads(spot))
+                        action(mut v, s, spot, "action$i", s.say(t))
                     }
                 }
             }
         }
         divider(mut v, "divider", l.d.line_width.to_f32(), l.p.line)
     }
+}
+
+// The sign that stands for a button of a header, for those that are only a sign.
+priv fn sign_of(spot: Spot) -> Option<controls.Icon> {
+    match spot {
+        .EditBand => .Some(.Edit),
+        .CopyBand => .Some(.Copy),
+        .DropBand => .Some(.Leave),
+        _ => .None,
+    }
+}
+
+// A button of a header: its words, or its sign with the words as its tip and for a screen reader.
+priv fn action(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, words: str) {
+    let .Some(sign) = sign_of(spot) else { button(mut v, s, spot, key, words, leads(spot)); return }
+    let l = s.look
+    let size = l.d.control_height.to_f32()
+    let b = Shape { w: .Fixed(size), h: size, fill: .Some(l.soft()), hover: .Some(l.soft_over()), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text }
+    press_box(mut v, s, spot, key, words, words, b) { mut v => controls.icon(mut v, "sign", sign, 18.0, ink(l.p.text)) }
 }
 
 // Whether the button of a header is what the page is for, and so has the accent.
