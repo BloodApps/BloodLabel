@@ -73,6 +73,9 @@ pub enum Spot {
     SongBin { ix: u64 },
     /// The three dots of the row of a song, which open its menu.
     SongMore { ix: u64 },
+    /// "Move to band" in the menu of a song, and a band it lists then.
+    SongMove { ix: u64 },
+    MoveTo { ix: u64 },
     /// The button that opens and shuts the versions of the song in the row.
     SongFold { ix: u64 },
     /// The button that keeps the version of the row.
@@ -343,7 +346,7 @@ pub fn Spot.place(spot: Spot) -> Option<u64> {
         .Song { ix } => .Some(ix),
         .SongLink { ix } => .Some(ix),
         .SongFormat { ix } => .Some(ix),
-        .SongBin { ix } | .SongMore { ix } => .Some(ix),
+        .SongBin { ix } | .SongMore { ix } | .SongMove { ix } | .MoveTo { ix } => .Some(ix),
         .SongFold { ix } => .Some(ix),
         .SongKeep { ix } => .Some(ix),
         .SongLike { ix } => .Some(ix),
@@ -384,6 +387,8 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
         .SongFormat { ix: _ } => .SongFormat { ix },
         .SongBin { ix: _ } => .SongBin { ix },
         .SongMore { ix: _ } => .SongMore { ix },
+        .SongMove { ix: _ } => .SongMove { ix },
+        .MoveTo { ix: _ } => .MoveTo { ix },
         .SongFold { ix: _ } => .SongFold { ix },
         .SongKeep { ix: _ } => .SongKeep { ix },
         .SongLike { ix: _ } => .SongLike { ix },

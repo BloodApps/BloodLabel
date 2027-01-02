@@ -68,6 +68,8 @@ pub enum Job {
     UseSound { folder: str, song: str, format: library.SoundFormat },
     /// Move the song in the folder `song` to the trash.
     DeleteSong { folder: str, song: str },
+    /// Move the song in the folder `song` to the band in the folder `band`.
+    MoveSong { folder: str, song: str, band: str },
     /// Move the band in the folder `band` to the trash, with its songs.
     DropBand { folder: str, band: str },
     /// List what the trash holds.
@@ -228,6 +230,8 @@ pub enum Answer {
     /// It is in the trash, and `undo` brings it back.
     Deleted { undo: Undo },
     NotDeleted,
+    /// The song `title` is with the band `band` now, or stayed where it was without `ok`.
+    SongMoved { ok: bool, title: str, band: str },
     /// What the trash holds. `.None` if it cannot be read.
     Trash { items: Option<Vec<TrashItem>> },
     Restored { ok: bool, name: str },
@@ -273,6 +277,7 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Clock, std.sys.Fs, std.s
         }
         .UseSound { folder, song, format } => switch_sound(folder, song, format),
         .DeleteSong { folder, song } => delete(folder, song, .Song),
+        .MoveSong { folder, song, band } => move_song(folder, song, band),
         .DropBand { folder, band } => delete(folder, band, .Band),
         .SaveRelease { folder, band, before, after, picks } => save_release(folder, band, before, after, picks),
         .DeleteRelease { folder, band, release } => delete_release(folder, band, release),
@@ -416,6 +421,19 @@ priv fn delete(label: str, what: str, kind: TrashKind) -> Answer needs { std.sys
         }
     }
     .NotDeleted
+}
+
+priv fn move_song(label: str, song: str, band: str) -> Answer needs { std.sys.Fs } {
+    let stayed = Answer.SongMoved { ok: false, title: "", band: "" }
+    let .Some((lib, entry)) = find_song(label, song) else { return move stayed }
+    let .Ok(artists) = try lib.artists() else { return move stayed }
+    for artist in artists.entries {
+        if artist.folder() != band { continue }
+        let moved: Option<str> = try lib.move_song(entry, artist)
+        if moved is .None { return move stayed }
+        return .SongMoved { ok: true, title: entry.value.title.clone(), band: artist.value.name.clone() }
+    }
+    move stayed
 }
 
 // The bands in the trash, then the deleted songs of the other bands.
