@@ -6,8 +6,9 @@ namespace player
 /// The C side, which turns one MP3 frame into samples, and whole OGG files. Several tasks may call it at once.
 pub shareable extern service Decoder {
     /// `data` is exactly one frame, `state` belongs to one song and starts as zeros, and `out`
-    /// gets the number of channels. Returns the samples for each channel, 0 when the frame cannot
-    /// be decoded, or -1 when a buffer has the wrong size.
+    /// gets the number of channels and, for a frame without sound, 1 if it is whole and only
+    /// needs sound data of an earlier frame. Returns the samples for each channel, 0 when the
+    /// frame cannot be decoded, or -1 when a buffer has the wrong size.
     fn decode(mut state: [u8], data: [u8], mut pcm: [i16], mut out: [u32]) -> i64 = "br_mp3_decode"
     /// The frames of a whole OGG file, with its rate in `rate`, or an error of ogg.c.
     fn ogg_open(kind: i32, data: [u8], mut rate: [u32]) -> i64 = "br_ogg_open"
@@ -365,14 +366,16 @@ priv fn tag_bytes(d: [u8]) -> u64 fails { Problem } {
 /// Decodes the frame at `at` and puts its sound into `ready`.
 priv fn Mp3.decode(mut m: Mp3, at: u64, h: Header) needs { Decoder } {
     for i in 0..2304 { m.pcm[i] = 0 }
-    let out: [u32; 1] = [0]
+    let out: [u32; 2] = [0, 0]
     let got = Decoder.decode(mut m.state.items.slice_mut(0, STATE_BYTES), m.input.view_of()[at..(at + h.bytes)], mut m.pcm.items.slice_mut(0, 2304), mut out)
     let good = got == h.samples.to_i64() && out[0].to_u64() == h.channels
     m.frames += 1
     if !good {
         // Usually a frame that needs bytes of one that is missing. Silence keeps the time right.
         m.gap = true
-        if !m.started && !m.informed && m.unheard < MAX_UNHEARD {
+        // Behind an information frame the song was not cut at the front, unless a tool trimmed it
+        // without encoding it again: then its first frames reach back to sound that is gone.
+        if !m.started && (!m.informed || out[1] == 1) && m.unheard < MAX_UNHEARD {
             m.unheard += 1
             return
         }

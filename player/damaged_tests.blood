@@ -560,3 +560,32 @@ test "a frame that only misses earlier sound data fades out and in" {
         assert found > 0
     }
 }
+
+/// The info frame of `data` in front of its frames from `from` on, as a tool leaves a song that it
+/// trimmed without encoding it again: the count of frames in the info frame is that of the rest.
+priv fn trimmed(data: [u8], from: u64) -> Vec<u8> {
+    let starts = frames_of(data)
+    let out = data[0..starts[1]].to_vec()
+    let at: u64 = 0
+    while at + 4 < out.len() && !(out[at] == 'I' && out[at + 1] == 'n' && out[at + 2] == 'f' && out[at + 3] == 'o') && !(out[at] == 'X' && out[at + 1] == 'i' && out[at + 2] == 'n' && out[at + 3] == 'g') { at += 1 }
+    // Behind the name are the flags, and with the first of them the count of frames.
+    if out[at + 7] & 1 != 0 {
+        let count = (starts.len() - from).to_u32()
+        for i in 0..4u64 { out[at + 8 + i] = ((count >> (24 - 8 * i.to_u32())) & 0xFF).to_u8() }
+    }
+    out.push_bytes(data[starts[from]..])
+    out
+}
+
+test "a song trimmed without encoding it again is not damaged" {
+    provide { Decoder } {
+        for data in [stereo_44100(), mono_22050(), vbr_48000(), mono_8000()] {
+            let count = frames_of(data).len()
+            for from in 2..(count / 2) {
+                let h = whole(trimmed(data.view_of(), from).view_of())
+                assert h.problem is .None
+                assert h.samples.len() > 0
+            }
+        }
+    }
+}
