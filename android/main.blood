@@ -186,7 +186,8 @@ priv fn do_jobs(mut s: app.App, mut waits: phone.suno.Waits) -> bool needs { app
             }
         }
     }
-    s.clip = .None
+    // Only copying goes to Android. Pasting comes in through the keyboard of the phone.
+    if move std.mem.replace(mut s.clip, .None) is .Some(.Copy { text }) { let _ = app.phone.Phone.copy_text(text) }
     told || rounds > 0
 }
 

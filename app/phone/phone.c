@@ -1,9 +1,9 @@
 // The Android side of `Native`, see worker.blood: the thread of the worker, and opening an address
-// in the browser through JNI. The app needs no Java of its own for it.
+// in the browser and copying a text through JNI. The app needs no Java of its own for it.
 //
-// No address is ever logged, and a Java exception is cleared, never described, because its text can
-// hold the address. The only line that is logged is the code of a trap on the worker.
-// On any system but Android no thread starts and no address is opened.
+// No address and no copied text is ever logged, and a Java exception is cleared, never described,
+// because its text can hold them. The only line that is logged is the code of a trap on the worker.
+// On any system but Android no thread starts, no address is opened and nothing is copied.
 
 #include <stddef.h>
 #include <stdint.h>
@@ -32,12 +32,18 @@ int32_t bl_phone_open_url(const uint8_t *url, size_t len) {
     return 0;
 }
 
+int32_t bl_phone_copy(const uint8_t *text, size_t len) {
+    (void)text, (void)len;
+    return 0;
+}
+
 #else
 
 #include <android/log.h>
 #include <jni.h>
 #include <pthread.h>
 #include <stdatomic.h>
+#include <stdlib.h>
 #include <string.h>
 
 // --- The worker ---
@@ -224,6 +230,91 @@ int32_t bl_phone_open_url(const uint8_t *url, size_t len) {
     int opened = view(env, context, text);
     leave(vm, env, attached);
     return opened;
+}
+
+// --- The clipboard ---
+
+// Far more than any address or song text.
+#define MAX_COPY (1 << 20)
+
+// `text` in UTF-16, as Java keeps it, in `out`, which holds `len` units. NewStringUTF would take
+// another encoding, which an emoji does not survive. Returns the number of units.
+static size_t utf16(const uint8_t *text, size_t len, jchar *out) {
+    size_t units = 0;
+    for (size_t i = 0; i < len;) {
+        uint32_t c = text[i];
+        size_t more = c < 0x80 ? 0 : (c & 0xe0) == 0xc0 ? 1 : (c & 0xf0) == 0xe0 ? 2 : 3;
+        if (more >= len - i) break;
+        if (more) c &= 0x3f >> more;
+        for (size_t k = 1; k <= more; k++) c = (c << 6) | (text[i + k] & 0x3f);
+        i += more + 1;
+        if (c < 0x10000) {
+            out[units++] = (jchar)c;
+        } else {
+            c -= 0x10000;
+            out[units++] = (jchar)(0xd800 | (c >> 10));
+            out[units++] = (jchar)(0xdc00 | (c & 0x3ff));
+        }
+    }
+    return units;
+}
+
+// clipboard.setPrimaryClip(ClipData.newPlainText("BloodLabel", text)). As `view` above.
+static int put(JNIEnv *env, jobject context, const jchar *text, jsize len) {
+#define OK(step) if (!(step) || (*env)->ExceptionCheck(env)) return 0
+    jclass contexts = (*env)->FindClass(env, CONTEXT);
+    OK(contexts);
+    jmethodID service = (*env)->GetMethodID(env, contexts, "getSystemService", "(Ljava/lang/String;)Ljava/lang/Object;");
+    OK(service);
+    jstring name = (*env)->NewStringUTF(env, "clipboard");
+    OK(name);
+    jobject board = (*env)->CallObjectMethod(env, context, service, name);
+    OK(board);
+
+    jclass clips = (*env)->FindClass(env, "android/content/ClipData");
+    OK(clips);
+    jmethodID make = (*env)->GetStaticMethodID(env, clips, "newPlainText",
+        "(Ljava/lang/CharSequence;Ljava/lang/CharSequence;)Landroid/content/ClipData;");
+    OK(make);
+    jstring label = (*env)->NewStringUTF(env, "BloodLabel");
+    OK(label);
+    jstring value = (*env)->NewString(env, text, len);
+    OK(value);
+    jobject clip = (*env)->CallStaticObjectMethod(env, clips, make, label, value);
+    OK(clip);
+
+    jclass boards = (*env)->FindClass(env, "android/content/ClipboardManager");
+    OK(boards);
+    jmethodID set = (*env)->GetMethodID(env, boards, "setPrimaryClip", "(Landroid/content/ClipData;)V");
+    OK(set);
+    (*env)->CallVoidMethod(env, board, set, clip);
+    OK(1);
+    return 1;
+#undef OK
+}
+
+// Puts a text on the clipboard. Only for the main thread. Returns 0 when Android takes none.
+int32_t bl_phone_copy(const uint8_t *text, size_t len) {
+    if (!text || !len || len > MAX_COPY) return 0;
+
+    pthread_mutex_lock(&lock);
+    JavaVM *vm = machine;
+    jobject context = application;
+    pthread_mutex_unlock(&lock);
+    if (!vm || !context) return 0;
+
+    jchar *wide = malloc(len * sizeof *wide);
+    if (!wide) return 0;
+    jsize units = (jsize)utf16(text, len, wide);
+    int copied = 0;
+    int attached;
+    JNIEnv *env = enter(vm, &attached);
+    if (env) {
+        copied = put(env, context, wide, units);
+        leave(vm, env, attached);
+    }
+    free(wide);
+    return copied;
 }
 
 // What the host of the app calls before Blood runs, for each activity: `ANativeActivity_onCreate`

@@ -37,6 +37,8 @@ priv layer FakePhone: Phone, Lab {
         urls.with { mut u => u.push(url.clone()) }
         true
     }
+    // No test here copies anything.
+    fn copy_text(text: str) -> bool { !text.is_empty() }
     fn end() { over.store(true, .SeqCst) }
     fn refuse() { refuses.store(true, .SeqCst) }
     fn work() -> u64 { given.load(.SeqCst) }

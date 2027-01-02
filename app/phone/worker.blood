@@ -23,6 +23,7 @@ priv shareable extern service Native {
     fn keep(link: u64) = "bl_phone_keep"
     fn kept() -> u64 = "bl_phone_kept"
     fn open_url(url: [u8]) -> i32 = "bl_phone_open_url"
+    fn copy_text(text: [u8]) -> i32 = "bl_phone_copy"
 }
 
 /// What this package needs of the phone.
@@ -42,6 +43,8 @@ pub shareable service Phone {
     /// front. So on a phone the app always offers the address as well. C takes only HTTPS, as a second
     /// check behind `Browser`.
     fn open_url(url: str) -> bool
+    /// Puts a text on the clipboard. Only for the main thread. False when Android takes none.
+    fn copy_text(text: str) -> bool
 }
 
 /// The phone itself, through phone.c. On any system but Android no thread starts and no address is
@@ -52,6 +55,7 @@ pub layer Phone.Android: Phone needs { Native } {
     fn keep(link: u64) { Native.keep(link) }
     fn kept() -> u64 { Native.kept() }
     fn open_url(url: str) -> bool { Native.open_url(url) == 1 }
+    fn copy_text(text: str) -> bool { Native.copy_text(text) == 1 }
 }
 
 /// What the main thread provides for `begin` and `exchange`.
