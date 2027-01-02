@@ -548,11 +548,27 @@ priv fn band_list(mut v: ui.View<Msg>, s: App, inner: f32) {
     let open = s.nav_band()
     v.scroll("bands", ui.Box { h: .Fixed(high + RING_ROOM), pad: ui.Insets { left: s.look.d.space.m.to_f32(), top: RING_ROOM, right: s.look.d.space.m.to_f32(), bottom: 0.0 } }) { mut v =>
         mark(mut v, v.scope_id(), .SideScroll, "")
-        v.rect("above", ui.Box { h: .Fixed(step * from.to_f32()) })
+        // The band with the keyboard is drawn also out of sight, so that the mouse wheel does not
+        // take the keyboard away.
+        let count = s.bands.len()
+        let kept: Option<u64> = if s.focus is .Band { ix } && ix < count && (ix < from || ix >= to) { Option.Some(ix) } else { Option.None }
+        let above = from
+        if kept is .Some(k) && k < from {
+            v.rect("before kept", ui.Box { h: .Fixed(step * k.to_f32()) })
+            v.col_ix(k, ui.Box { h: .Fixed(step) }) { mut v => band_item(mut v, s, k, open == .Some(k), inner) }
+            above = from - k - 1
+        }
+        v.rect("above", ui.Box { h: .Fixed(step * above.to_f32()) })
         for ix in from..to {
             v.col_ix(ix, ui.Box { h: .Fixed(step) }) { mut v => band_item(mut v, s, ix, open == .Some(ix), inner) }
         }
-        v.rect("below", ui.Box { h: .Fixed(step * (s.bands.len() - to).to_f32()) })
+        let below = count - to
+        if kept is .Some(k) && k >= to {
+            v.rect("until kept", ui.Box { h: .Fixed(step * (k - to).to_f32()) })
+            v.col_ix(k, ui.Box { h: .Fixed(step) }) { mut v => band_item(mut v, s, k, open == .Some(k), inner) }
+            below = count - k - 1
+        }
+        v.rect("below", ui.Box { h: .Fixed(step * below.to_f32()) })
     }
 }
 

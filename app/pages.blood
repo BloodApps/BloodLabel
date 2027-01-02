@@ -169,18 +169,59 @@ priv fn roster(mut v: ui.View<Msg>, s: App, wide: f32) {
     // The cards begin about 400 points down the page, and `seen_rows` draws that much more.
     let (from, to) = seen_rows(rows, step, s.size.h, s.scrolls.page - 400.0)
     let sliding = s.movement.now_ns < s.room_until_ns
+    // The row with the card that has the keyboard is drawn also out of sight: `ui` drops the focus of
+    // a part that is not drawn.
+    let line = Cards { shown: shown.clone(), across, wide: card, high, sliding, add: !phone }
+    let kept: Option<u64> = if s.focused_card(shown) is .Some(at) && (at / across < from || at / across >= to) { Option.Some(at / across) } else { Option.None }
     v.col("cards", ui.Box { w: .Fixed(wide) }) { mut v =>
-        v.rect("above", ui.Box { h: .Fixed(step * from.to_f32()) })
-        for row in from..to {
-            v.row_ix(row, ui.Box { h: .Fixed(step), gap: 16.0 }) { mut v =>
-                for column in 0..across {
-                    let at = row * across + column
-                    if at < shown.len() { band_card(mut v, s, shown[at], card, high, sliding) }
-                    else if at == shown.len() && !phone { add_card(mut v, s, card, high) }
-                }
-            }
+        let above = from
+        if kept is .Some(k) && k < from {
+            v.rect("before kept", ui.Box { h: .Fixed(step * k.to_f32()) })
+            card_row(mut v, s, line, k)
+            above = from - k - 1
         }
-        v.rect("below", ui.Box { h: .Fixed(step * (rows - to).to_f32()) })
+        v.rect("above", ui.Box { h: .Fixed(step * above.to_f32()) })
+        for row in from..to { card_row(mut v, s, line, row) }
+        let below = rows - to
+        if kept is .Some(k) && k >= to {
+            v.rect("until kept", ui.Box { h: .Fixed(step * (k - to).to_f32()) })
+            card_row(mut v, s, line, k)
+            below = rows - k - 1
+        }
+        v.rect("below", ui.Box { h: .Fixed(step * below.to_f32()) })
+    }
+}
+
+// What the rows of cards of the roster have in common.
+priv struct Cards {
+    shown: Vec<u64>
+    across: u64
+    wide: f32
+    high: f32
+    sliding: bool
+    /// A card that adds a band follows the last one.
+    add: bool
+}
+
+// The place of the card with the keyboard among the cards, if one has it.
+priv fn App.focused_card(s: App, shown: Vec<u64>) -> Option<u64> {
+    match s.focus {
+        .OpenBand { ix } => {
+            for at in 0..shown.len() { if shown[at] == ix { return .Some(at) } }
+            .None
+        }
+        .AddCard => .Some(shown.len()),
+        _ => .None,
+    }
+}
+
+priv fn card_row(mut v: ui.View<Msg>, s: App, cards: Cards, row: u64) {
+    v.row_ix(row, ui.Box { h: .Fixed(cards.high + 16.0), gap: 16.0 }) { mut v =>
+        for column in 0..cards.across {
+            let at = row * cards.across + column
+            if at < cards.shown.len() { band_card(mut v, s, cards.shown[at], cards.wide, cards.high, cards.sliding) }
+            else if at == cards.shown.len() && cards.add { add_card(mut v, s, cards.wide, cards.high) }
+        }
     }
 }
 

@@ -378,6 +378,29 @@ test "the mouse shows no ring, and the keyboard does" {
     assert s.by_key
 }
 
+test "paging and the wheel keep the keyboard on a card and a band that left the view" {
+    let s = label(200)
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    for _i in 0..60u64 {
+        if s.focus == (Spot.OpenBand { ix: 0 }) { break }
+        d.key(mut s, .Tab)
+    }
+    assert s.focus == .OpenBand { ix: 0 }
+    for _i in 0..3u64 { d.key(mut s, .PageDown) }
+    assert s.scrolls.page > 1_000.0
+    assert s.focus == .OpenBand { ix: 0 } && d.w.focused() == (s.id_of(.OpenBand { ix: 0 }) ?? ui.Id.none())
+    d.send(mut s, .Wheel { x: 700.0, y: 500.0, dy: 4_000.0 })
+    assert d.w.focused() == (s.id_of(.OpenBand { ix: 0 }) ?? ui.Id.none())
+    for _i in 0..8u64 { d.key(mut s, .PageUp) }
+    assert s.scrolls.page == 0.0 && s.focus == .OpenBand { ix: 0 }
+    // The same for the list of bands at the side.
+    s.go_to(.Band { ix: 0 })
+    d.turn(mut s)
+    d.send(mut s, .Wheel { x: 100.0, y: 400.0, dy: 4_000.0 })
+    assert s.scrolls.side > 1_000.0 && s.focus == .Band { ix: 0 } && d.w.focused() == (s.id_of(.Band { ix: 0 }) ?? ui.Id.none())
+}
+
 test "Page down scrolls the page" {
     let s = label(60)
     let d = desk(WINDOW)
