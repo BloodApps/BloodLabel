@@ -572,3 +572,19 @@ test "a download that cannot replace the old one leaves it in place" {
         assert holds("$FOLDER/versions/one.mp3", "ID31")
     }
 }
+
+test "the portrait of a member is kept in the pictures folder" {
+    provide { std.sys.MemFs } {
+        let _song = one_song()?
+        let lib = Library.open("/l")?
+        let artist = first_artist()?
+        let file = lib.add_member_picture(artist, png("one").view_of())?
+        // The same picture again is the same file.
+        assert lib.add_member_picture(artist, png("one").view_of())? == file
+        let member = Member { name: "M", picture: file.clone() }
+        assert lib.member_picture(artist, member)? == .Some("/l/A/pictures/$file")
+        assert lib.member_picture(artist, Member { name: "M", picture: "../artist.json" })?.is_none()
+        assert lib.member_picture(artist, Member { name: "M" })?.is_none()
+        assert is_tidy()?
+    }
+}

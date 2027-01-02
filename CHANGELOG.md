@@ -6,6 +6,7 @@ The first version that installs like any other program.
 
 ### Added
 
+- A member of a band can have a portrait, shown on their card.
 - The buttons to edit, copy and let go of a band are signs.
 - Several songs can be added to a release at once, from a dialog with a search.
 - A download that is being prepared or runs can be stopped, at the ring of its row or in the choice of the format.

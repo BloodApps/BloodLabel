@@ -550,6 +550,8 @@ pub struct App {
     pub folder_jobs: Vec<FolderJob> = []
     /// The band whose logo the open file dialog is for.
     pub logo_for: Option<str> = .None
+    /// The band a portrait is being chosen for.
+    pub face_for: Option<str> = .None
     /// The logos and covers the window holds as pictures.
     pub pictures: Vec<ShownPicture> = []
 
@@ -1192,7 +1194,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .Picked { picked } => {
             s.picking = false
             // A logo is chosen from the open form of its band, so its answer does not wait.
-            if s.logo_for is .Some(_) { s.take_logo(move picked) } else if s.cover_for is .Some(_) { s.take_cover(move picked) } else if s.release_cover_for is .Some(_) { s.take_release_cover(move picked) } else if s.adding_reference is .Some(_) && s.dialog == .Some(.References) {
+            if s.logo_for is .Some(_) { s.take_logo(move picked) } else if s.face_for is .Some(_) { s.take_face(move picked) } else if s.cover_for is .Some(_) { s.take_cover(move picked) } else if s.release_cover_for is .Some(_) { s.take_release_cover(move picked) } else if s.adding_reference is .Some(_) && s.dialog == .Some(.References) {
                 // The files for the dialog of the references, which stays while they are chosen.
                 // The field for a path opens in its place, and what was typed is kept.
                 if picked is .NoFileDialog { s.close_dialog() }
@@ -1266,6 +1268,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .BandSaved { was, band } => s.band_saved(was, move band),
         .BandNotSaved => s.band_not_saved(),
         .LogoSaved { band } => s.logo_saved(move band),
+        .FaceKept { face } => s.face_kept(move face),
         .CoverNotSaved { unreadable } => { let _ = s.notify(.Bad, s.say(if unreadable { .CoverUnreadable } else { .CoverNotSaved })) },
         .LogoNotSaved { unreadable } => { let _ = s.notify(.Bad, s.say(if unreadable { .LogoUnreadable } else { .LogoNotSaved })) },
         .ReleaseSaved { was, title, band, cover_kept } => s.release_saved(was, title, move band, cover_kept),
@@ -1845,6 +1848,8 @@ pub fn App.act(mut s: App, spot: Spot) {
         .SuggestYes => if s.dialog is .Some(.NewBand) { s.confirm_suggestion() },
         .LogoPick => s.pick_logo(),
         .LogoRemove => s.remove_logo(),
+        .FacePick => s.pick_face(),
+        .FaceRemove => if s.dialog is .Some(.Member) { s.member.picture = ""; s.go_to(.FacePick) },
         .Cancel => s.cancel(),
         .Format { ix } => if s.question is .Some(q) {
             let next = q.clone()

@@ -25,6 +25,8 @@ pub struct Band {
     /// Its logo as the badges show it. Without one they show the initials.
     pub logo: Thumb = Thumb {},
     pub members: Vec<library.Member> = [],
+    /// The portraits of its members, by the names of their files.
+    pub faces: Vec<Face> = [],
     pub songs: Vec<ListedSong> = [],
     /// Its singles, EPs and albums, by title.
     pub releases: Vec<ListedRelease> = [],
@@ -100,6 +102,8 @@ pub enum Job {
     /// Give the band in the folder `band` of the label in `folder` the logo in the file `path`, or
     /// take its logo away without one.
     SetLogo { folder: str, band: str, path: Option<str> },
+    /// Keep the picture file `path` as a portrait in the folder of the band in `band`.
+    KeepFace { folder: str, band: str, path: str },
     /// Like the song in the folder `song`, or take that back.
     LikeSong { folder: str, song: str, liked: bool },
     /// Take the comment `old` out of the version and put `new` into it, either or both.
@@ -216,6 +220,8 @@ pub enum Answer {
     CoverNotSaved { unreadable: bool },
     /// The logo of a band was saved or removed.
     LogoSaved { band: Band },
+    /// A portrait for the member whose form is open is kept, or `.None` if it could not be.
+    FaceKept { face: Option<Face> },
     /// It was not. `unreadable` if the chosen file is no picture the app can read.
     LogoNotSaved { unreadable: bool },
     /// The version to keep could not be changed, or the song could not be read again.
@@ -300,6 +306,7 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Clock, std.sys.Fs, std.s
         .ChangeReferences { folder, song, change } => change_references(folder, song, change),
         .LikeSong { folder, song, liked } => like_song(folder, song, liked),
         .SetLogo { folder, band, path } => set_logo(folder, band, path.clone()),
+        .KeepFace { folder, band, path } => keep_face(folder, band, path),
         .SetCover { folder, song, path } => set_cover(folder, song, path.clone()),
         .Feature { folder, song, before, after } => feature(folder, song, before.clone(), after.clone()),
         .Detail { folder, song, before, after } => detail(folder, song, before.clone(), after.clone()),
@@ -613,10 +620,38 @@ fn band_of(lib: library.Library, entry: library.Entry<library.Artist>) -> (Band,
         colour_text: if a.colours.is_empty() { "" } else { a.colours[0].clone() }
         logo: logo_of(lib, entry)
         members: a.members.clone()
+        faces: faces_of(lib, entry)
         songs
         releases: releases_listed(lib, entry)
     }
     (band, damaged)
+}
+
+// The portraits of the members of `entry`, made small for their cards.
+priv fn faces_of(lib: library.Library, entry: library.Entry<library.Artist>) -> Vec<Face> needs { std.sys.Fs } {
+    let out: Vec<Face> = []
+    for member in entry.value.members {
+        let .Ok(.Some(path)) = try lib.member_picture(entry, member) else { continue }
+        let .Some(bytes) = read_picture(path) else { continue }
+        if face_thumb(bytes.view_of()) is .Some(thumb) { out.push(Face { file: member.picture.clone(), thumb }) }
+    }
+    move out
+}
+
+// Makes the picture file `path` a portrait of the band in `band`.
+priv fn keep_face(folder: str, band: str, path: str) -> Answer needs { std.sys.Fs } {
+    let .Ok(lib) = try library.Library.open(folder) else { return .FaceKept { face: .None } }
+    let .Ok(found) = try lib.artists() else { return .FaceKept { face: .None } }
+    for entry in found.entries {
+        if entry.folder() != band { continue }
+        let .Some(bytes) = read_picture(path.clone()) else { break }
+        let .Some(png) = kept_logo(bytes.view_of()) else { break }
+        let .Some(thumb) = face_thumb(png.view_of()) else { break }
+        let kept: Option<str> = try lib.add_member_picture(entry, png.view_of())
+        let .Some(file) = move kept else { break }
+        return .FaceKept { face: .Some(Face { file, thumb }) }
+    }
+    .FaceKept { face: .None }
 }
 
 // `colours` with `first` in the place of the first one, which goes if `first` is empty.

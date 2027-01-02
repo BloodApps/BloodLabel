@@ -1164,6 +1164,9 @@ test "the band page offers Suno only while nobody is signed in" {
     let d = desk(WINDOW)
     d.turn(mut s)
     assert s.id_of(.ConnectSuno) is .Some(_)
+    // Below the members and their portraits.
+    s.go_to(.ConnectSuno)
+    d.turn(mut s)
     d.click(mut s, .ConnectSuno)
     assert s.page == .Settings && s.focus == .Suno
     s.suno = .SignedIn { kept: .Keyring }
