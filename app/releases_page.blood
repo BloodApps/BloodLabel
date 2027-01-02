@@ -3,7 +3,7 @@ namespace app
 
 // From this width on, the fields stand left of the songs.
 priv const RELEASE_WIDE: f32 = 860.0
-priv const RELEASE_FIELDS: f32 = 320.0
+priv const RELEASE_FIELDS: f32 = 240.0
 // How high and wide the cover of the form stands.
 priv const RELEASE_COVER: f32 = 240.0
 
