@@ -203,6 +203,13 @@ pub fn App.picture_to_show(s: App) -> Option<NewPicture> {
             return .Some(NewPicture { folder: picked_cover_key(path), mark: thumb.mark, side: COVER_SIDE, pixels: thumb.pixels.clone() })
         }
     }
+    if s.adding is .Some(a) {
+        for file in a.files {
+            if file.thumb.mark != 0 && !s.holds(added_cover_key(file.path), file.thumb.mark) {
+                return .Some(NewPicture { folder: added_cover_key(file.path), mark: file.thumb.mark, side: COVER_SIDE, pixels: file.thumb.pixels.clone() })
+            }
+        }
+    }
     .None
 }
 

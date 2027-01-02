@@ -3,6 +3,8 @@ namespace app
 
 // Below this width the parts of a file stand one below the other.
 priv const SIDE_BY_SIDE: f32 = 560.0
+// How high and wide the cover of a file stands.
+priv const COVER: f32 = 72.0
 
 /// The content of the dialog "Add songs".
 pub fn adding_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
@@ -16,7 +18,7 @@ pub fn adding_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     let refusals = s.refusals()
     // The ring of the first and last part needs room inside the part that scrolls.
     let room: f32 = 5.0
-    let each = label + high + small + u * 3.0 + if stacked { high * 3.0 + u * 2.0 } else { high } + m
+    let each = label + high + small + COVER + u * 4.0 + if stacked { high * 3.0 + u * 2.0 } else { high } + m
     let full = each * a.files.len().to_f32() + (small * 2.0 + u + m) * refusals.len().to_f32() + room * 2.0
     let around = pad * 2.0 + l.font(.Title, "").line_height + l.font(.Text, "").line_height * 2.0 + m * 3.0 + high + small + 2.0
     let list = std.f32.max(std.f32.min(full, s.size.h - DIALOG_ROOM * 2.0 - around), 80.0)
@@ -46,6 +48,7 @@ pub fn adding_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
                     write(mut v, s, "label", s.say(.TitleName), .Label, l.p.text)
                     title_field(mut v, s, ix, file, wide, high)
                     write(mut v, s, "about", about_file(a.files[ix].format, a.files[ix].seconds, a.files[ix].bytes), .Small, l.p.quiet)
+                    cover_row(mut v, s, ix, a.files[ix].path, a.files[ix].thumb.mark)
                     if stacked {
                         band_button(mut v, s, ix, a.files[ix].band)
                         v.row("made", ui.Box { gap: u }) { mut v => made_with(mut v, s, ix, a.files[ix].fl) }
@@ -66,6 +69,26 @@ pub fn adding_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
         button(mut v, s, .Cancel, "cancel", s.say(.Cancel), false)
         v.spacer("room", .Fill, .Hug)
         if !a.files.is_empty() { button(mut v, s, .Done, "done", s.language.count(.AddOne, .AddMany, a.files.len()), true) }
+    }
+}
+
+// The cover of a file and the buttons to choose another or to add it without one.
+priv fn cover_row(mut v: ui.View<Msg>, s: App, ix: u64, path: str, mark: u32) {
+    let l = s.look
+    let radius = l.d.corners.medium.to_f32()
+    let picture = s.held_picture(added_cover_key(path))
+    v.row("cover", ui.Box { gap: l.d.space.s.to_f32(), align: .Center }) { mut v =>
+        if mark != 0 && picture != ui.ImageId.none() {
+            v.stack("picture", ui.Box { w: .Fixed(COVER), h: .Fixed(COVER) }) { mut v =>
+                v.image_styled("cover", ui.Size { w: COVER, h: COVER }, picture, v.style(ui.Style { radius }))
+                v.describe_label(s.say(.CoverTitle))
+            }
+        } else {
+            let frame = v.style(ui.Style { border: .Some(ink(l.p.line)), border_w: l.d.line_width.to_f32(), radius })
+            v.stack("none", ui.Box { w: .Fixed(COVER), h: .Fixed(COVER), style: frame }) { mut v => v.describe_label(s.say(.CoverNone)) }
+        }
+        button(mut v, s, .SongCoverPick { ix }, "pick", s.say(.LogoPick), false)
+        if mark != 0 { button(mut v, s, .SongCoverRemove { ix }, "remove", s.say(.CoverRemove), false) }
     }
 }
 

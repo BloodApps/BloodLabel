@@ -12,7 +12,7 @@ priv fn two_bands() -> App {
 }
 
 priv fn good(name: str) -> Looked {
-    .Good { path: "/in/$name.wav", title: name.clone(), artist: "", format: .Wav, bytes: 1000, seconds: 61, cover: .None }
+    .Good { path: "/in/$name.wav", title: name.clone(), artist: "", format: .Wav, bytes: 1000, seconds: 61, cover: .None, thumb: Thumb {} }
 }
 
 priv fn press(mut s: App, spot: Spot) {
@@ -91,7 +91,7 @@ test "title, band and what it was made with can be changed before adding" {
 
 test "the artist that the file names chooses the band" {
     let s = two_bands()
-    looked(mut s, [.Good { path: "/in/a.wav", title: "A", artist: "second tide", format: .Wav, bytes: 1, seconds: 1, cover: .None }])
+    looked(mut s, [.Good { path: "/in/a.wav", title: "A", artist: "second tide", format: .Wav, bytes: 1, seconds: 1, cover: .None, thumb: Thumb {} }])
     let .Some(a) = s.adding else { assert false; return }
     assert a.files[0].band == "/l/b"
 }
@@ -178,7 +178,7 @@ test "the disk jobs look into files and add them" {
         std.sys.Fs.write("/in/note.txt", tiny_wav()[0..3].to_vec())?
         let found = perform(.LookInto { paths: ["/in/Tide.wav", "/in/note.txt", "/in/gone.wav"] })
         assert found == Answer.LookedInto { files: [
-            .Good { path: "/in/Tide.wav", title: "Tide", artist: "", format: .Wav, bytes: 46, seconds: 1, cover: .None },
+            .Good { path: "/in/Tide.wav", title: "Tide", artist: "", format: .Wav, bytes: 46, seconds: 1, cover: .None, thumb: Thumb {} },
             .Bad { name: "note.txt", why: .Unknown },
             .Bad { name: "gone.wav", why: .Unreadable },
         ] }
@@ -230,4 +230,52 @@ test "chosen files with unreadable names are told" {
     s.answer(.Picked { picked: .Files { paths: [], left_out: 2 } })
     assert s.dialog is .None && s.notes.len() == 1
     assert s.notes[0].text == "Left out, because the app cannot read their names: 2"
+}
+
+test "the cover of a file can be changed and removed before adding" {
+    let s = two_bands()
+    looked(mut s, [good("Tide"), good("Sand")])
+    press(mut s, .SongCoverPick { ix: 1 })
+    assert s.folder_jobs == [FolderJob.PickFiles { title: "Choose a picture" }]
+    // The file is named by its path, so leaving out another one changes nothing.
+    press(mut s, .LeaveOut { ix: 0 })
+    s.answer(.Picked { picked: .Files { paths: ["/in/art.png"], left_out: 0 } })
+    assert s.jobs == [Job.ReadAddedCover { file: "/in/Sand.wav", path: "/in/art.png" }]
+    // Nothing is added while the picture is read.
+    s.jobs = []
+    press(mut s, .Done)
+    assert s.jobs.is_empty()
+    let png: Vec<u8> = [1, 2, 3]
+    s.answer(.AddedCoverRead { file: "/in/Sand.wav", found: .Some((png.clone(), Thumb { mark: 7 })) })
+    let .Some(picture) = s.picture_to_show() else { assert false; return }
+    assert picture.folder == "add:/in/Sand.wav" && picture.mark == 7
+    // A file that is no picture leaves what was there.
+    press(mut s, .SongCoverPick { ix: 0 })
+    s.answer(.Picked { picked: .Files { paths: ["/in/words.txt"], left_out: 0 } })
+    s.answer(.AddedCoverRead { file: "/in/Sand.wav", found: .None })
+    assert s.notes.len() == 1
+    s.jobs = []
+    press(mut s, .Done)
+    assert s.jobs == [Job.AddSongs { folder: "/l", songs: [NewSong { path: "/in/Sand.wav", title: "Sand", band: "/l/a", fl: false, cover: .Some(png) }] }]
+    s.answer(.Added { added: 0, failed: [.Bad { name: "Sand.wav", why: .NotWritten }] })
+    press(mut s, .Cancel)
+    // Removed, it is added without one.
+    looked(mut s, [.Good { path: "/in/a.wav", title: "A", artist: "", format: .Wav, bytes: 1, seconds: 1, cover: .Some([9]), thumb: Thumb { mark: 3 } }])
+    press(mut s, .SongCoverRemove { ix: 0 })
+    s.jobs = []
+    press(mut s, .Done)
+    assert s.jobs == [Job.AddSongs { folder: "/l", songs: [NewSong { path: "/in/a.wav", title: "A", band: "/l/a", fl: false, cover: .None }] }]
+}
+
+test "a chosen picture is read into the cover to keep and its small picture" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        std.sys.Fs.make_dir_all("/in")?
+        std.sys.Fs.write("/in/art.png", wide_png(40))?
+        std.sys.Fs.write("/in/words.txt", tiny_wav())?
+        let .AddedCoverRead { file, found } = perform(.ReadAddedCover { file: "/in/a.wav", path: "/in/art.png" }) else { assert false; return }
+        let .Some((png, thumb)) = move found else { assert false; return }
+        assert file == "/in/a.wav" && thumb.mark != 0
+        assert kept_cover(wide_png(40).view_of()) == .Some(png)
+        assert perform(.ReadAddedCover { file: "/in/a.wav", path: "/in/words.txt" }) == Answer.AddedCoverRead { file: "/in/a.wav", found: .None }
+    }
 }
