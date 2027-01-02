@@ -61,6 +61,16 @@ while IFS= read -r path; do
   fi
 done < <(find . ! -type d | LC_ALL=C sort)
 
+# A run path in the program would make it prefer libraries from there to those of the system.
+program=usr/lib/bloodlabel/bloodlabel
+if [ -f "$program" ] && [ "$(head -c 4 "$program" | od -An -tx1 | tr -d ' \n')" = 7f454c46 ]; then
+  command -v readelf >/dev/null || { echo "readelf is missing (package binutils)" >&2; exit 2; }
+  dynamic=$(LC_ALL=C readelf -d "$program")
+  if grep -qE '\((RPATH|RUNPATH)\)' <<<"$dynamic"; then
+    problem "$program" "a search path for libraries"
+  fi
+fi
+
 # search KIND PATTERN: the files that match, without showing the match. Also in the program.
 search() {
   local kind=$1 pattern=$2 file

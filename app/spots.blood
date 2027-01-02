@@ -51,6 +51,8 @@ pub enum Spot {
     Landr,
     ThemeChange,
     LessMotion,
+    /// The switch of the mascot.
+    Bloody,
     LanguageMenu,
     /// The choices of the waves around the player, in Settings.
     WaveKind { ix: u64 },
@@ -462,7 +464,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
         .ReleaseNew | .ReleaseOpen { ix: _ } | .ReleaseKind { ix: _ } | .ReleaseCoverPick | .ReleaseCoverRemove | .ReleaseTitle | .ReleasePlanned | .ReleaseMove { ix: _ } | .ReleaseRemove { ix: _ } | .ReleaseAdd | .ReleaseDelete | .ReleaseCancel | .ReleaseSave => .PageScroll,
         .MakeMusic | .ContinueDraft { ix: _ } | .MakingIdea | .MakingMood { ix: _ } | .MakingSinger { ix: _ } | .MakingWrites { ix: _ } | .MakingCancel | .MakingGo | .MakingTitle | .MakingLyrics | .MakingStyle | .MakingAvoid | .MakingBack | .MakingSave | .MakingMake | .CheckAgain | .ForgetTry | .TryWaiting | .OrderedBack | .LoadVersions | .MadePlay { ix: _ } | .MadeKeep { ix: _ } | .MadeStar { ix: _, n: _ } | .MadeOpen { ix: _ } | .MadeDetails | .MakingWrite | .MakingWriteYes | .LyricsPart { ix: _ } | .LyricsParts | .MakingMore | .MakingModel { ix: _ } | .MakingWeird { ix: _ } | .MakingStrength { ix: _ } => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
-        .ChangeFolder | .Suno | .CopyAddress | .Drive | .DriveLeave | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .WaveKind { ix: _ } | .WaveOpacity { ix: _ } | .WaveStrength { ix: _ } | .Update | .Licences | .Key | .KeyButton | .Address => .PageScroll,
+        .ChangeFolder | .Suno | .CopyAddress | .Drive | .DriveLeave | .Writer | .Landr | .ThemeChange | .LessMotion | .Bloody | .LanguageMenu | .WaveKind { ix: _ } | .WaveOpacity { ix: _ } | .WaveStrength { ix: _ } | .Update | .Licences | .Key | .KeyButton | .Address => .PageScroll,
         .Name | .GenreName | .Swatch { ix: _ } | .ColourName | .LogoPick | .LogoRemove | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story | .LinkField | .LinkTitle | .LinkBand | .MomentPlay { ix: _ } | .MomentEdit { ix: _ } | .MomentRemove { ix: _ } | .ReferenceUse { ix: _ } | .ReferenceRemove { ix: _ } | .FeaturedRemove { ix: _ } | .FeaturedBand { ix: _ } | .CreditRemove { ix: _ } | .ReleaseSong { ix: _ } => .DialogScroll,
         _ => .Nothing,
     }
@@ -840,7 +842,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             out.push(Halt { zone: .Page, spot: .Suno })
             if s.address() is .Some(_) { out.push(Halt { zone: .Page, spot: .CopyAddress }) }
             for spot in s.drive_stops() { out.push(Halt { zone: .Page, spot }) }
-            for spot in [Spot.Writer, Spot.Landr, Spot.ThemeChange, Spot.LessMotion, Spot.LanguageMenu] { out.push(Halt { zone: .Page, spot }) }
+            for spot in [Spot.Writer, Spot.Landr, Spot.ThemeChange, Spot.LessMotion, Spot.Bloody, Spot.LanguageMenu] { if !(spot is .Bloody) || !s.is_phone() { out.push(Halt { zone: .Page, spot }) } }
             for spot in s.wave_stops() { out.push(Halt { zone: .Page, spot }) }
             if s.has(.LabelFolder) { out.push(Halt { zone: .Page, spot: .ChangeFolder }) }
             if s.is_phone() { out.push(Halt { zone: .Page, spot: .Trash }) }

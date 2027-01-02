@@ -284,6 +284,11 @@ pub fn settings_page(mut v: ui.View<Msg>, s: App, wide: f32) {
         row(mut v, s, "theme", s.say(.Theme), value, wide - 2.0, reach) { mut v => button(mut v, s, .ThemeChange, "button", change, false) }
         divider(mut v, "one", l.d.line_width.to_f32(), l.p.line)
         switch_row(mut v, s, .LessMotion, "motion", s.say(.LessMotion), s.say(.LessMotionLine), s.settings.less_motion, wide - 2.0)
+        // He is not on a phone.
+        if !s.is_phone() {
+            divider(mut v, "three", l.d.line_width.to_f32(), l.p.line)
+            switch_row(mut v, s, .Bloody, "bloody", s.say(.Bloody), s.say(.BloodyLine), s.settings.bloody, wide - 2.0)
+        }
         divider(mut v, "two", l.d.line_width.to_f32(), l.p.line)
         let language = s.say(if s.language is .German { .German } else { .English })
         let menu = button_wide(mut v, s, language) + 24.0

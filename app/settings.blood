@@ -44,6 +44,8 @@ pub struct Settings {
     pub waves: str = "fine"
     pub waves_opacity: u64 = 50
     pub waves_strength: str = "strong"
+    /// The mascot keeps the user company.
+    pub bloody: bool = true
 }
 
 /// Whether the light mode was chosen.
@@ -79,6 +81,7 @@ pub fn read_settings(text: str, base: Settings) -> Option<Settings> {
     if text_of(v, "waves") is .Some(kind) { if WAVES.any(|w| w.0 == kind) { out.waves = move kind } }
     if v.get_view("waves_opacity") is .Some(found) { if found.as_u64() is .Some(percent) { if WAVE_OPACITIES.any(|p| p == percent) { out.waves_opacity = percent } } }
     if text_of(v, "waves_strength") is .Some(how) { if WAVE_STRENGTHS.any(|w| w.0 == how) { out.waves_strength = move how } }
+    if flag_of(v, "bloody") is .Some(on) { out.bloody = on }
     if flag_of(v, "show_comments") is .Some(on) { out.show_comments = on }
     if flag_of(v, "show_hearts") is .Some(on) { out.show_hearts = on }
     .Some(out)

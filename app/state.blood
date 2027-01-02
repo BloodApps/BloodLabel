@@ -607,6 +607,8 @@ pub struct App {
     pub sound: Volume = Volume {}
     /// The waves around the player.
     pub waves: Waves = Waves {}
+    /// The mascot.
+    pub mascot: Mascot = Mascot {}
     pub clip: Option<Clip> = .None
     /// The parts in the last picture.
     pub seen: Vec<Seen> = []
@@ -1333,6 +1335,7 @@ pub fn App.follow(mut s: App, m: player.Moment, info: Option<player.SongInfo>) -
     // The file can have been deleted by hand: the list is read again, and offers the download.
     if problem != s.deck.problem && problem is .Some(.Unreadable { detail: _ }) && s.label is .Ready { s.read_again() }
     s.deck.problem = move problem
+    s.hear_mascot(m.bands, m.state is .Playing)
     let waving = s.hear_waves(m.bands, m.state is .Playing, s.movement.now_ns)
     !same || silent != told || waving
 }
@@ -1800,6 +1803,11 @@ pub fn App.act(mut s: App, spot: Spot) {
             s.less_motion = !was
             s.switch_on(spot, was)
         }
+        .Bloody => {
+            let was = s.settings.bloody
+            s.settings.bloody = !was
+            s.switch_on(spot, was)
+        }
         .LanguageMenu => if s.tongues { s.tongues = false; s.go_to(.LanguageMenu) } else if s.dialog is .None && s.page is .Settings {
             s.tongues = true
             s.movement.go(.Menu, .Open, 0.0, 0.0, 0)
@@ -2111,6 +2119,7 @@ priv fn App.like_song(mut s: App, folder: str) {
             let liked = !s.bands[b].songs[t].liked
             s.bands[b].songs[t].liked = liked
             s.jobs.push(.LikeSong { folder: s.folder.clone(), song: folder.clone(), liked })
+            if liked { s.adore() }
             // The row leaves the list of liked songs: the keyboard goes to the filter that hid
             // it, not to the heart of the next song.
             if !liked && s.filter.liked && held is .Some((on, _)) && on == folder { s.go_to(.LikedOnly) }

@@ -109,6 +109,16 @@ clean
 ln -s /etc/hostname "$tmp/tree/usr/lib/bloodlabel/extra"
 expect fail "a link that points outside"
 
+# A run path needs a real program, so this one is compiled where there is a compiler.
+if command -v cc >/dev/null && command -v readelf >/dev/null; then
+  clean
+  echo 'int main(void) { return 0; }' >"$tmp/main.c"
+  cc "$tmp/main.c" -o "$tmp/tree/usr/lib/bloodlabel/bloodlabel"
+  expect pass "a program without a run path"
+  cc "$tmp/main.c" -Wl,-rpath,/usr/local/lib -o "$tmp/tree/usr/lib/bloodlabel/bloodlabel"
+  expect fail "a program with a run path"
+fi
+
 version=$(sed -n 's/^wgpu=//p' "$here/../../ui.sh")
 if [ "$(head -1 "$here/wgpu-native-notices.txt")" != "wgpu-native $version" ]; then
   echo "FAIL: the notices are not those of wgpu-native $version: run packaging/linux/wgpu-notices.sh" >&2

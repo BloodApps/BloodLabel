@@ -91,6 +91,8 @@ test "holding the heart marks the part that plays meanwhile" {
 
 test "a comment pops up at its place, and not again after it was closed there" {
     let (d, s) = marked_song(61_000)
+    // With the mascot there is no card: mascot_tests.blood.
+    s.settings.bloody = false
     let id = s.only_mark()
     assert s.marking.shown is .None
     s.deck.position_ms = 62_100
