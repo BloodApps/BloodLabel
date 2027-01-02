@@ -54,6 +54,7 @@ pub fn App.plays_made(s: App, song: str, ix: u64) -> bool {
 pub fn App.take_version_row(mut s: App, folder: str, version: str, action: controls.RowAction) {
     match action {
         .Download | .Format => s.open_version_formats(folder, version),
+        .Stop => s.stop_download(folder),
         .Delete => s.delete_version(folder, version),
         .Open => s.open_version_page(folder, version),
         .Play => s.play_version(folder, version),

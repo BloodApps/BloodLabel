@@ -362,6 +362,8 @@ pub struct App {
     pub loads: Vec<Load> = []
     /// The songs of forgotten downloads that still answer, once for each, see `forget_load`.
     pub orphans: Vec<str> = []
+    /// How many download jobs went out, which numbers them.
+    pub loads_sent: u64 = 0
     /// What the question about a download credit is about, while it is open.
     pub question: Option<Question> = .None
     /// How many readings of the label were asked for and have not answered yet.
@@ -2114,6 +2116,7 @@ priv fn App.like_song(mut s: App, folder: str) {
 priv fn App.take_row(mut s: App, folder: str, action: controls.RowAction) {
     match action {
         .Download | .Format => s.open_formats(folder),
+        .Stop => s.stop_download(folder),
         .Delete => s.delete_song(folder),
         .Open => s.open_song_page(folder),
         .Play | .Pause => {
