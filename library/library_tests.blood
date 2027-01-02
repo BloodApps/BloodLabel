@@ -229,3 +229,18 @@ test "a delete with an unknown end keeps the only copy" {
         assert artist_names(lib)? == ["Mira Muster"]
     }
 }
+
+test "a song moves to another artist with everything in it, and takes no folder of theirs" {
+    provide { std.sys.MemFs } {
+        let lib = Library.create("/label")?
+        let from = lib.create_artist(Artist { name: "Without Artist", kind: .Band })?
+        let to = lib.create_artist(Artist { name: "Copper Lanterns", kind: .Band })?
+        let song = lib.create_song(from, Song { title: "Paper Boats" })?
+        let taken = lib.create_song(to, Song { title: "Paper Boats" })?
+        std.sys.Fs.write("${song.folder()}/lyrics.md", std.bytes.of_str("words"))?
+        let moved = lib.move_song(song, to)?
+        assert moved != taken.folder() && moved.starts_with("${to.folder()}/songs/")
+        assert std.sys.Fs.exists("$moved/lyrics.md")? && !std.sys.Fs.exists(song.folder())?
+        assert lib.songs(to)?.entries.len() == 2 && lib.songs(from)?.entries.is_empty()
+    }
+}

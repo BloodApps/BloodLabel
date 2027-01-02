@@ -1301,3 +1301,17 @@ test "the page of a band searches its songs, and forgets the search on the way o
     s.show(.Band { folder })
     assert s.band_search == "" && s.shown_rows().len() == all
 }
+
+test "the menu of a song moves it to another band" {
+    let s = record_label(.English)
+    let d = on_songs(mut s, WINDOW)
+    s.jobs = []
+    let song = s.bands[s.shown_rows()[0].band].songs[s.shown_rows()[0].song].folder.clone()
+    let own = s.shown_rows()[0].band
+    let other: u64 = if own == 0 { 1 } else { 0 }
+    d.pick(mut s, 0, .SongMove { ix: 0 })
+    d.turn(mut s)
+    assert s.row_menu == .Some(song.clone()) && s.id_of(.MoveTo { ix: own }) is .None && s.focus is .MoveTo { ix: _ }
+    d.click(mut s, .MoveTo { ix: other })
+    assert s.row_menu is .None && s.jobs == [.MoveSong { folder: s.folder.clone(), song, band: s.bands[other].folder.clone() }]
+}

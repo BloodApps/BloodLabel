@@ -751,7 +751,44 @@ pub fn App.song_title_of(s: App, song: str) -> str {
 // there is only the bin.
 priv fn App.row_entries(s: App, ix: u64) -> Vec<Spot> {
     if !s.has(.AddFiles) { return [.SongBin { ix }] }
-    [.SongAdd { ix }, .SongAddLink { ix }, .SongReferences { ix }, .SongFeatured { ix }, .SongCover { ix }, .SongDetails { ix }, .SongBin { ix }]
+    let out: Vec<Spot> = [.SongAdd { ix }, .SongAddLink { ix }, .SongReferences { ix }, .SongFeatured { ix }, .SongCover { ix }, .SongDetails { ix }, .SongBin { ix }]
+    // With one band there is nowhere to move to.
+    if s.bands.len() > 1 { out = [.SongAdd { ix }, .SongAddLink { ix }, .SongReferences { ix }, .SongFeatured { ix }, .SongCover { ix }, .SongDetails { ix }, .SongMove { ix }, .SongBin { ix }] }
+    move out
+}
+
+// The bands the song at `ix` can move to: all but its own.
+priv fn App.other_bands(s: App, ix: u64) -> Vec<Spot> {
+    let places = s.shown_rows()
+    if ix >= places.len() { return [] }
+    let out: Vec<Spot> = []
+    for b in 0..s.bands.len() { if b != places[ix].band { out.push(.MoveTo { ix: b }) } }
+    move out
+}
+
+// The entry "Move to band": the menu now lists the bands.
+pub fn App.list_bands_to_move(mut s: App) {
+    let spots = s.row_menu_spots()
+    if spots.is_empty() { return }
+    s.row_moving = true
+    let bands = s.row_menu_spots()
+    if !bands.is_empty() { s.go_to(bands[0]) }
+}
+
+// A band was picked for the song of the open menu.
+pub fn App.move_open_song(mut s: App, band: u64) {
+    let .Some(song) = s.row_menu.clone() else { return }
+    if !s.row_moving || band >= s.bands.len() || s.switching > 0 { return }
+    // While something else knows the song by its folder, it stays there.
+    let held = s.load_of(song) is .Some(_) || s.adding_version == .Some(song.clone()) || s.adding_reference == .Some(song.clone()) || !(s.ordered(song) is .Done) || s.notes.any({ n => n.undo is .Some(undo) && undo.folder == song })
+    s.leave_row_menu()
+    if held {
+        let _ = s.notify(.Warn, s.say(.SongInUse))
+        return
+    }
+    if s.deck.path.starts_with("$song/") { s.orders.push(.Stop) }
+    s.unfolded.retain(|folder| folder != song)
+    s.jobs.push(.MoveSong { folder: s.folder.clone(), song, band: s.bands[band].folder.clone() })
 }
 
 priv fn App.row_entry_word(s: App, spot: Spot, song: ListedSong) -> str {
@@ -762,6 +799,8 @@ priv fn App.row_entry_word(s: App, spot: Spot, song: ListedSong) -> str {
         .SongFeatured { ix: _ } => if song.featured.is_empty() { s.say(.Featuring) } else { "${s.say(.Featuring)} (${song.featured.len()})" },
         .SongCover { ix: _ } => s.say(.CoverTitle),
         .SongDetails { ix: _ } => s.say(.Details),
+        .SongMove { ix: _ } => s.say(.MoveToBand),
+        .MoveTo { ix } => if ix < s.bands.len() { s.bands[ix].name.clone() } else { "" },
         _ => s.say(.Delete),
     }
 }
@@ -770,13 +809,14 @@ priv fn App.row_entry_word(s: App, spot: Spot, song: ListedSong) -> str {
 pub fn App.row_menu_spots(s: App) -> Vec<Spot> {
     let .Some(folder) = s.row_menu.clone() else { return [] }
     let .Some(ix) = s.row_of((folder, "")) else { return [] }
-    s.row_entries(ix)
+    if s.row_moving { s.other_bands(ix) } else { s.row_entries(ix) }
 }
 
 /// Opens the menu of the song in the folder `song`, with the keyboard on its first entry.
 pub fn App.open_row_menu(mut s: App, song: str) {
     let .Some(ix) = s.row_of((song.clone(), "")) else { return }
     s.row_menu = .Some(song.clone())
+    s.row_moving = false
     s.row_menu_at = ui.Rect.zero()
     s.go_to(s.row_entries(ix)[0])
 }
