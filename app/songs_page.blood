@@ -22,7 +22,7 @@ priv const STATES: [library.State; 5] = [.Draft, .InProgress, .Ready, .Kept, .Re
 pub fn App.shown_songs(s: App) -> Vec<Place> {
     match s.page {
         .Songs => listed(s.bands, s.filter),
-        .Band { folder } => listed(s.bands, Filter { band: .Some(folder.clone()) }),
+        .Band { folder } => listed(s.bands, Filter { band: .Some(folder.clone()), search: s.band_search.clone() }),
         _ => [],
     }
 }

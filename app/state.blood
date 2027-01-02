@@ -253,6 +253,7 @@ pub enum Msg {
     Filter { action: controls.FilterAction },
     /// The search of the roster.
     RosterFilter { action: controls.FilterAction },
+    BandFilter { action: controls.FilterAction },
     /// Typing the title of a release, or with `planned` its date.
     ReleaseTyped { planned: bool, change: ui.FieldChange },
     /// Typing in the title of a draft or, with `avoid`, in what it stays away from.
@@ -385,6 +386,8 @@ pub struct App {
     pub filter: Filter = Filter {}
     /// What the roster is searched by. Capital letters do not matter.
     pub roster_search: str = ""
+    /// What the songs on the page of a band are searched for.
+    pub band_search: str = ""
     /// The open menu of the filter bar, and where its button is.
     pub open_filter: Option<u64> = .None
     pub filter_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
@@ -805,6 +808,8 @@ pub fn App.show(mut s: App, move page: Page) {
     s.menu = false
     s.tongues = false
     s.open_filter = .None
+    // What was searched for on the page of a band does not follow to another page.
+    s.band_search = ""
     s.page = move page
     if s.page is .Settings { s.ask_credits() }
     if s.open_band() is .Some(ix) { s.last_band = ix }
@@ -1878,6 +1883,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         }
         .Filter { action } => s.take_filter(action),
         .RosterFilter { action } => s.take_roster_filter(action),
+        .BandFilter { action } => if action is .Search { text } { s.band_search = text.clone() },
         .Formats { action } => s.take_format(action),
         .SongTitle { ix, change } => s.type_title(ix, move change),
         .ReleaseTyped { planned, change } => s.type_release(planned, move change),

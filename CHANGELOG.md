@@ -6,6 +6,7 @@ The first version that installs like any other program.
 
 ### Added
 
+- The page of a band has a field that searches its songs.
 - The row of a song has a button with three dots for its menu: add a version or a link, references, featured artists, cover, details and delete. It takes the place of the bin and of the buttons below the versions.
 - The row of a song shows the letter of the version to keep, also while its versions are shut.
 - "Details" of a song: change its title, say who made the lyrics, music and voice, and keep the credits.

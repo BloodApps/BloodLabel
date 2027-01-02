@@ -1285,3 +1285,19 @@ test "a tooltip with a long title stays in the window of a small phone" {
     }
     assert found
 }
+
+test "the page of a band searches its songs, and forgets the search on the way out" {
+    let s = record_label(.English)
+    let d = on_songs(mut s, WINDOW)
+    let folder = s.bands[0].folder.clone()
+    let all = s.bands[0].songs.len()
+    s.show(.Band { folder: folder.clone() })
+    d.turn(mut s)
+    assert all > 0 && s.shown_rows().len() == all && s.id_of(.BandSearch) is .Some(_)
+    s.band_search = "no song has this"
+    d.turn(mut s)
+    assert s.shown_rows().is_empty() && on_screen(d, "No song fits your search.") && s.id_of(.BandSearch) is .Some(_)
+    s.show(.Songs)
+    s.show(.Band { folder })
+    assert s.band_search == "" && s.shown_rows().len() == all
+}

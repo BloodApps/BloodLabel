@@ -354,7 +354,10 @@ priv fn band_page(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
     if !b.solo { lineup(mut v, s, b, wide) }
     releases_section(mut v, s, b, wide)
     songs_head(mut v, s, wide)
-    if b.songs.is_empty() && s.suno is .SignedIn { kept: _ } {
+    if !b.songs.is_empty() { band_search(mut v, s, wide) }
+    if !b.songs.is_empty() && s.shown_songs().is_empty() {
+        write(mut v, s, "no match", s.say(.NoSongMatches), .Text, l.p.quiet)
+    } else if b.songs.is_empty() && s.suno is .SignedIn { kept: _ } {
         write(mut v, s, "no songs yet", s.say(.NoSongs), .Text, l.p.quiet)
     } else if b.songs.is_empty() {
         v.col("no songs", ui.Box { gap: l.d.space.m.to_f32() }) { mut v =>
@@ -364,6 +367,13 @@ priv fn band_page(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
     } else {
         song_rows(mut v, s, s.shown_rows(), wide, s.scrolls.page - s.rows_top, true)
     }
+}
+
+// The field that searches the songs of a band.
+priv fn band_search(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let words = s.say(.SearchSongs)
+    controls.filter_bar(mut v, "band-filters", controls.Filters { search: s.band_search.clone() }, controls.FilterWords { search: words.clone(), all: s.say(.FilterAll) }, s.look.controls_for(words, s.less_motion), wide) { move action => .BandFilter { action } }
+    mark(mut v, controls.filter_search_id(v.scope_id(), "band-filters"), .BandSearch, "")
 }
 
 /// The label folder is not there, for example because a drive is not connected.
