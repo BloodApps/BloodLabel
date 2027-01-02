@@ -210,6 +210,8 @@ priv fn song_words(s: App) -> controls.RowWords {
         hide_versions: s.say(.HideVersions)
         keep: s.say(.KeepVersion)
         kept: s.say(.KeptVersion)
+        keep_text: s.say(.ChooseVersion)
+        kept_text: s.say(.ChosenVersion)
         like: s.say(.LikeSong)
         liked: s.say(.LikedSong)
         comments: s.say(.Comments)
@@ -276,7 +278,11 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
     // The row of a song counts the comments of the version it stands for.
     let shown: Option<u64> = if p.line is .Version { v } { .Some(v) } else { s.commented_version(song) }
     if s.has_comments(p) && shown is .Some(i) { row.comments = .Some(song.versions[i].comments.len()) }
-    if s.has_fold(p) { row.fold = .Some(controls.RowFold { count: song.versions.len(), open: s.unfolded.contains(song.folder) }) }
+    if s.has_fold(p) {
+        let count = song.versions.len()
+        let text = s.language.count(.OneVersion, .VersionCount, count).replace("{n}", "$count")
+        row.fold = .Some(controls.RowFold { count, open: s.unfolded.contains(song.folder), text })
+    }
     // The button of the versions shows the kept one, so that the list says it while it is shut.
     if p.line is .Song { for v in 0..song.versions.len() { if song.versions[v].id == song.kept { row.chosen = .Some(version_mark(v)) } } }
     if p.line is .Version { v } {
@@ -389,7 +395,11 @@ priv fn song_line(mut v: ui.View<Msg>, s: App, places: Vec<Place>, ix: u64, wide
         let open = s.unfolded.contains(song.folder)
         mark(mut v, controls.media_fold_id(v.scope_id(), key), .SongFold { ix }, s.say(if open { .HideVersions } else { .ShowVersions }))
     }
-    if s.has_keep(p) { mark(mut v, controls.media_keep_id(v.scope_id(), key), .SongKeep { ix }, s.say(if song.kept == version { .KeptVersion } else { .KeepVersion })) }
+    if s.has_keep(p) {
+        // A wide row has the button with text, a narrow one the box.
+        let id = if wide >= controls.MEDIA_ROW_NARROW { controls.media_choose_id(v.scope_id(), key) } else { controls.media_keep_id(v.scope_id(), key) }
+        mark(mut v, id, .SongKeep { ix }, s.say(if song.kept == version { .KeptVersion } else { .KeepVersion }))
+    }
     if s.has_like(p) { mark(mut v, controls.media_like_id(v.scope_id(), key), .SongLike { ix }, s.say(if song.liked { .LikedSong } else { .LikeSong })) }
     if s.has_comments(p) { mark(mut v, controls.media_comments_id(v.scope_id(), key), .SongComments { ix }, s.say(.Comments)) }
     if s.has_format(p) { mark(mut v, controls.media_format_id(v.scope_id(), key), .SongFormat { ix }, fetch_tip) }

@@ -6,6 +6,8 @@ The first version that installs like any other program.
 
 ### Added
 
+- The versions of a song are roomier, each with a button to choose it, and the button on the song says
+  how many there are.
 - A member of a band can have a portrait, shown on their card.
 - The buttons to edit, copy and let go of a band are signs.
 - Several songs can be added to a release at once, from a dialog with a search.
