@@ -1,0 +1,48 @@
+/// The picture of the dialog "Title and style", see collab.blood.
+namespace app
+
+/// The dialog, `wide` points inside its edges.
+pub fn collab_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let l = s.look
+    let u = l.d.space.s.to_f32()
+    let high = l.d.control_height.to_f32()
+    dialog_head(mut v, s, s.say(.Collab), s.song_title_of(s.collab.song), wide, pad)
+    v.col("name", ui.Box { gap: l.d.space.xs.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        write(mut v, s, "label", s.say(.ColumnTitle), .Label, l.p.text)
+        v.stack("field", ui.Box { h: .Fixed(high) }) { mut v =>
+            let field = s.collab.title
+            v.rect("back", ui.Box { h: .Fill, style: v.style(field_style(s, .CollabTitle, false)) })
+            v.decorative()
+            focus_ring(mut v, s, .CollabTitle, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
+            let text = v.style(ui.Style { font: l.font(.Text, field.value), color: .Some(ink(l.p.text)), caret_ink: .Some(ink(l.p.text)), pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })
+            v.text_field("input", "", field, ui.FieldSpec { w: .Fixed(wide), h: .Fixed(high), font: .Some(l.font(.Text, field.value)), style: text }, |move change| Msg.CollabTyped { change })
+            v.on_key(.Enter, ui.Mods {}, .Press { spot: .CollabApply })
+            v.describe_label(s.say(.ColumnTitle))
+            mark(mut v, v.last_id(), .CollabTitle, "")
+        }
+    }
+    let choices = s.style_choices()
+    v.col("style", ui.Box { gap: u, pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        write(mut v, s, "label", s.say(.CollabStyle), .Label, l.p.text)
+        v.describe_heading()
+        if !choices.is_empty() {
+            let widths: Vec<f32> = []
+            for one in choices { widths.push(button_wide(mut v, s, one.name)) }
+            let starts = rows_of(widths, wide, u)
+            let now = s.collab.style.text().trim().clone()
+            for r in 0..starts.len() {
+                v.row_ix(r, ui.Box { gap: u }) { mut v =>
+                    let end = if r + 1 < starts.len() { starts[r + 1] } else { choices.len() }
+                    for ix in starts[r]..end { chip(mut v, s, .CollabLike { ix }, "like $ix", choices[ix].name, choices[ix].style == now) }
+                }
+            }
+        }
+        long_field(mut v, s, .CollabStyle, s.collab.style, .CollabStyleHint, .CollabStyle)
+        let _ = write_lines(mut v, "note", s.say(.CollabNote), l.font(.Small, ""), l.p.quiet, wide, 3)
+    }
+    v.row("buttons", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        button(mut v, s, .Cancel, "cancel", s.say(.Cancel), false)
+        v.spacer("room", .Fill, .Hug)
+        button(mut v, s, .CollabApply, "apply", s.say(.CollabApply), true)
+    }
+}

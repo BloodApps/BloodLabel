@@ -310,6 +310,7 @@ pub fn fit(mut s: App, mut w: ui.Scene<Msg>, measure: |str| -> f32) {
         if s.draft.about.lay_out(wide, measure) { w.invalidate() }
         if s.draft.main_style.lay_out(wide, measure) { w.invalidate() }
     }
+    if s.dialog is .Some(.Collab) && s.collab.style.lay_out(wide, measure) { w.invalidate() }
     if s.making_ix() is .Some(m) {
         let (_, lyrics, side) = s.making_widths()
         if s.makings[m].idea.lay_out(s.making_content() - 24.0, measure) { w.invalidate() }

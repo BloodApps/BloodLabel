@@ -21,6 +21,8 @@ pub struct ListedSong {
     pub featured: Vec<library.Person> = [],
     /// Who made its lyrics, music and voice, see details.blood.
     pub ai: library.AiUse = library.AiUse { lyrics: .None, music: .None, voice: .None },
+    /// The style prompt for Suno.
+    pub style: str = "",
     /// Its credits: who did what.
     pub credits: Vec<library.Person> = [],
     /// Its cover, small. Without one the mark is 0.
