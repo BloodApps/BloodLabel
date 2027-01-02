@@ -48,7 +48,7 @@ priv fn idea_page(mut v: ui.View<Msg>, s: App, m: u64, band: Band) {
         let all = moods()
         let names: Vec<str> = []
         for one in all { names.push(s.say(mood_text(one))) }
-        chip_rows(mut v, s, names, wide) { mut v, ix => chip(mut v, s, .MakingMood { ix }, "mood$ix", names[ix], form.mood == .Some(all[ix])) }
+        chip_rows(mut v, s, "chips", names, wide) { mut v, ix => chip(mut v, s, .MakingMood { ix }, "mood$ix", names[ix], form.mood == .Some(all[ix])) }
     }
     let who = singers(band)
     if !who.is_empty() && form.writes != .Nobody {
@@ -61,7 +61,7 @@ priv fn idea_page(mut v: ui.View<Msg>, s: App, m: u64, band: Band) {
         part_label(mut v, s, .LyricsLabel)
         let names: Vec<str> = [s.say(.WriteForMe), s.say(.IWrite), s.say(.Instrumental)]
         let chosen = s.writes_place()
-        chip_rows(mut v, s, names, wide) { mut v, ix => chip(mut v, s, .MakingWrites { ix }, "writes$ix", names[ix], chosen == ix) }
+        chip_rows(mut v, s, "chips", names, wide) { mut v, ix => chip(mut v, s, .MakingWrites { ix }, "writes$ix", names[ix], chosen == ix) }
     }
     let pad = l.d.space.m.to_f32()
     v.col("cost", ui.Box { w: .Fixed(wide), pad: ui.Insets.all(pad), gap: 2.0, style: v.style(ui.Style { bg: .Some(ink(l.p.panel)), radius: l.d.corners.medium.to_f32(), border: .Some(ink(l.p.line)), border_w: l.d.line_width.to_f32() }) }) { mut v =>
@@ -73,14 +73,14 @@ priv fn idea_page(mut v: ui.View<Msg>, s: App, m: u64, band: Band) {
 }
 
 // Chips from the left, on as many lines as they need.
-priv fn chip_rows(mut v: ui.View<Msg>, s: App, names: Vec<str>, wide: f32, draw: |mut ui.View<Msg>, u64| -> ()) {
+pub fn chip_rows(mut v: ui.View<Msg>, s: App, key: str, names: Vec<str>, wide: f32, draw: |mut ui.View<Msg>, u64| -> ()) {
     let u = s.look.d.space.s.to_f32()
     let widths: Vec<f32> = []
     for name in names { widths.push(button_wide(mut v, s, name)) }
     let firsts = rows_of(widths, wide, u)
     for r in 0..firsts.len() {
         let to = if r + 1 < firsts.len() { firsts[r + 1] } else { names.len() }
-        v.row("chips$r", ui.Box { gap: u }) { mut v =>
+        v.row("$key$r", ui.Box { gap: u }) { mut v =>
             for ix in firsts[r]..to { draw(mut v, ix) }
         }
     }
@@ -240,7 +240,7 @@ priv fn words_right(mut v: ui.View<Msg>, s: App, form: Making, wide: f32) {
             part_label(mut v, s, .VoiceLabel)
             let names: Vec<str> = []
             for one in who { names.push(one.name.clone()) }
-            chip_rows(mut v, s, names, wide) { mut v, ix => chip(mut v, s, .MakingSinger { ix }, "voice$ix", names[ix], who[ix].name == form.singer) }
+            chip_rows(mut v, s, "chips", names, wide) { mut v, ix => chip(mut v, s, .MakingSinger { ix }, "voice$ix", names[ix], who[ix].name == form.singer) }
         }
     }
     more_settings(mut v, s, form, wide)
@@ -259,16 +259,16 @@ priv fn more_settings(mut v: ui.View<Msg>, s: App, form: Making, wide: f32) {
         let names: Vec<str> = []
         for one in models { names.push(if one.is_empty() { s.say(.ModelDefault) } else { one.clone() }) }
         part_label(mut v, s, .ModelLabel)
-        chip_rows(mut v, s, names, wide) { mut v, ix => chip(mut v, s, .MakingModel { ix }, "model$ix", names[ix], models[ix] == form.model) }
+        chip_rows(mut v, s, "chips", names, wide) { mut v, ix => chip(mut v, s, .MakingModel { ix }, "model$ix", names[ix], models[ix] == form.model) }
         let weird = s.weirdness_choices()
         let strong = s.strength_choices()
         let auto = s.say(.Auto)
         let weird_names = weird.map(|one| if one is .Some(p) { "$p %" } else { auto.clone() })
         let strong_names = strong.map(|one| if one is .Some(p) { "$p %" } else { auto.clone() })
         part_label(mut v, s, .WeirdnessLabel)
-        chip_rows(mut v, s, weird_names, wide) { mut v, ix => chip(mut v, s, .MakingWeird { ix }, "weird$ix", weird_names[ix], weird[ix] == form.weirdness) }
+        chip_rows(mut v, s, "chips", weird_names, wide) { mut v, ix => chip(mut v, s, .MakingWeird { ix }, "weird$ix", weird_names[ix], weird[ix] == form.weirdness) }
         part_label(mut v, s, .StrengthLabel)
-        chip_rows(mut v, s, strong_names, wide) { mut v, ix => chip(mut v, s, .MakingStrength { ix }, "strong$ix", strong_names[ix], strong[ix] == form.strength) }
+        chip_rows(mut v, s, "chips", strong_names, wide) { mut v, ix => chip(mut v, s, .MakingStrength { ix }, "strong$ix", strong_names[ix], strong[ix] == form.strength) }
     }
 }
 

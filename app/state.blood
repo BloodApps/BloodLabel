@@ -586,6 +586,8 @@ pub struct App {
     pub orders: Vec<Order> = []
     /// The volume, as far as it is not in the settings.
     pub sound: Volume = Volume {}
+    /// The waves around the player.
+    pub waves: Waves = Waves {}
     pub clip: Option<Clip> = .None
     /// The parts in the last picture.
     pub seen: Vec<Seen> = []
@@ -1303,7 +1305,8 @@ pub fn App.follow(mut s: App, m: player.Moment, info: Option<player.SongInfo>) -
     // The file can have been deleted by hand: the list is read again, and offers the download.
     if problem != s.deck.problem && problem is .Some(.Unreadable { detail: _ }) && s.label is .Ready { s.read_again() }
     s.deck.problem = move problem
-    !same || silent != told
+    let waving = s.hear_waves(m.bands, m.state is .Playing, s.movement.now_ns)
+    !same || silent != told || waving
 }
 
 /// Play, pause or play again.
@@ -1607,6 +1610,7 @@ pub fn App.act(mut s: App, spot: Spot) {
         .MakingModel { ix } => s.choose_model(ix),
         .MakingWeird { ix } => s.choose_weirdness(ix),
         .MakingStrength { ix } => s.choose_strength(ix),
+        .WaveKind { ix: _ } | .WaveOpacity { ix: _ } | .WaveStrength { ix: _ } => s.choose_waves(spot),
         .MakingGo => if s.dialog is .None { s.make_words() },
         .MakingCancel => if s.dialog is .None { s.cancel_making() },
         .MakingBack => if s.dialog is .None { s.back_to_idea() },
@@ -1825,6 +1829,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
             if next is .ThemeCard { ix: _ } || next is .Mode { ix: _ } || next is .ReleaseKind { ix: _ } { s.act(next) }
             if next is .MakingSinger { ix: _ } || next is .MakingWrites { ix: _ } { s.act(next) }
             if next is .MakingModel { ix: _ } || next is .MakingWeird { ix: _ } || next is .MakingStrength { ix: _ } { s.act(next) }
+            if next is .WaveKind { ix: _ } || next is .WaveOpacity { ix: _ } || next is .WaveStrength { ix: _ } { s.act(next) }
             // A second choice of a mood would take it off again.
             if next is .MakingMood { ix } && !s.has_mood(ix) { s.act(next) }
             if next is .Choice { ix } && s.pen.way != ix { s.act(next) }

@@ -36,6 +36,8 @@ pub fn player_bar(mut v: ui.View<Msg>, s: App, room: f32) {
         compact: song_compact
         folds: d.can_play()
         volume: .Some(s.volume())
+        waves: s.sound_waves()
+        pulse: s.waves.pulse
     }
     let words = controls.PlayerWords {
         idle: s.say(.PlayerIdle)
