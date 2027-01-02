@@ -200,7 +200,7 @@ pub fn App.credit_needed(mut s: App, song: str, version: str, asks: LoadState) {
 // The row that the keyboard is on at `spot`: its song, and the version or the button below them.
 fn App.row_at(s: App, spot: Spot) -> Option<(str, str)> {
     let ix: u64 = match spot {
-        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongLike { ix } | .SongComments { ix } | .SongFormat { ix } | .SongLink { ix } | .SongBin { ix } | .SongMore { ix } | .SongAdd { ix } | .SongAddLink { ix } | .SongReferences { ix } | .SongFeatured { ix } | .SongCover { ix } => ix,
+        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongLike { ix } | .SongComments { ix } | .SongFormat { ix } | .SongLink { ix } | .SongBin { ix } | .SongMore { ix } | .SongSelect { ix } | .SongAdd { ix } | .SongAddLink { ix } | .SongReferences { ix } | .SongFeatured { ix } | .SongCover { ix } => ix,
         _ => return .None,
     }
     let places = s.shown_rows()
@@ -310,7 +310,7 @@ pub fn App.tidy_loads(mut s: App) {
 /// Opens the next question about a credit, once no dialog and no menu is in the way. Says whether
 /// it did.
 pub fn App.ask_next(mut s: App) -> bool {
-    if s.dialog is .Some(_) || s.menu || s.tongues || s.open_filter is .Some(_) || s.format_menu is .Some(_) || s.row_menu is .Some(_) || s.setup { return false }
+    if s.dialog is .Some(_) || s.menu || s.tongues || s.open_filter is .Some(_) || s.format_menu is .Some(_) || s.row_menu is .Some(_) || s.picked_menu || s.setup { return false }
     let found: Option<Question> = .None
     for load in s.loads {
         if load.now is .Asks { left, again, mp3 } {
