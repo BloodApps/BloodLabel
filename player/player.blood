@@ -60,6 +60,8 @@ pub struct Player {
     priv meter: std.sync.Mutex<Meter>
     priv last_song: std.sync.Atomic<u64>
     priv silent: std.sync.WaitFlag
+    /// How often the sound task has asked for a speaker.
+    priv opens: std.sync.Atomic<u64>
     priv device: str
 }
 
@@ -129,6 +131,7 @@ pub fn Player.new(device: str) -> Player {
         meter: std.sync.Mutex.new(meter_new())
         last_song: std.sync.Atomic.new(0)
         silent: std.sync.WaitFlag.new()
+        opens: std.sync.Atomic.new(0)
         device: device.clone()
     }
 }
@@ -433,6 +436,8 @@ priv fn play_sound(p: Player) needs { sound.Native } {
     let mono = Vec.filled<f32>(BLOCK, 0.0)
     let quitting = false
     let patience: u64 = 0
+    // No speaker is opened before this. Commands end the wait, and many come while songs load.
+    let next_try: u64 = 0
     while !quitting || (!mixer_resting(m) && output is .Some(_)) {
         // Nothing to play: wait for a command. An open speaker still gets silence every
         // 10 ms, so that it does not run dry. After it ran dry the server starts again
@@ -449,6 +454,12 @@ priv fn play_sound(p: Player) needs { sound.Native } {
         if mixer_resting(m) && output is .None { continue }
         if output is .None {
             if quitting { break }
+            let now = std.perf.now_ns()
+            if now < next_try {
+                patience = next_try - now
+                continue
+            }
+            p.opens.fetch_add(1, .SeqCst)
             match (try sound.Playback.open(sound.Format { rate: RATE, channels: 2 }, p.device)) {
                 .Ok(speaker) => {
                     output = .Some(speaker)
@@ -456,6 +467,7 @@ priv fn play_sound(p: Player) needs { sound.Native } {
                 }
                 .Err(e) => {
                     show_speaker(p, .None, .Some(e))
+                    next_try = std.perf.now_ns() + RETRY_NS
                     patience = RETRY_NS
                     continue
                 }
@@ -481,6 +493,7 @@ priv fn play_sound(p: Player) needs { sound.Native } {
                 show_speaker(p, output, .Some(e))
                 // What was still on its way is not heard any more.
                 p.shown.with { mut s => trail_sync(mut s.trail, 0, std.perf.now_ns()) }
+                next_try = std.perf.now_ns() + RETRY_NS / 5
                 patience = RETRY_NS / 5
             }
         }
