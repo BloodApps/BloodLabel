@@ -85,6 +85,8 @@ pub enum Dialog {
     MakeSongs,
     /// Asks before an order to Suno is forgotten.
     ForgetOrder,
+    /// The songs that can be added to a release, see `App.song_pick`.
+    ReleaseSongs,
     /// How the sign-in at Google goes, see `App.drive`.
     DriveSignIn,
 }
@@ -271,7 +273,7 @@ pub enum Msg {
     /// Moving and removing the songs of a release.
     Reorder { action: controls.OrderAction },
     /// The menu that adds a song to a release.
-    SongMenu { action: controls.ChoiceAction },
+    SongFilter { action: controls.FilterAction },
     RowMenu { action: controls.ChoiceAction },
     PickedMenu { action: controls.ChoiceAction },
     /// A button of the row of a song.
@@ -380,7 +382,7 @@ pub struct App {
     /// The row of a release that is dragged, and where it would land.
     pub dragged: Option<controls.Dragged> = .None
     /// The menu that adds a song to a release is open, and where its button is.
-    pub song_menu: Option<ui.Rect> = .None
+    pub song_pick: Option<SongPick> = .None
     pub trash: Vec<TrashItem> = []
     pub trash_read: bool = false
     /// What the question about deleting for good is about.
@@ -828,7 +830,7 @@ priv fn App.go_back(mut s: App) {
 }
 
 pub fn App.show(mut s: App, move page: Page) {
-    s.song_menu = .None
+    s.song_pick = .None
     s.dragged = .None
     s.menu = false
     s.tongues = false
@@ -1545,6 +1547,7 @@ priv fn App.done(mut s: App) {
         .Some(.AddSongs) => s.write_songs(),
         .Some(.SunoLink) => s.link_done(),
         .Some(.Moments) => s.save_moment(),
+        .Some(.ReleaseSongs) => s.add_ticked_songs(),
         .Some(.DropBand) => s.drop_band(),
         .Some(.Purge) | .Some(.EmptyTrash) => s.purge(),
         .Some(.LeaveRelease) => s.discard_release(),
@@ -1593,6 +1596,7 @@ priv fn App.cancel(mut s: App) {
         // The file dialog can still be open behind this one, so what it was asked for stays.
         .Some(.DropBand) | .Some(.Licences) => s.close_dialog(),
         .Some(.Moments) => { s.moments = .None; s.close_dialog() }
+        .Some(.ReleaseSongs) => { s.song_pick = .None; s.close_dialog() }
         .Some(.Purge) | .Some(.EmptyTrash) => { s.doomed = []; s.close_dialog() }
         .Some(.LeaveRelease) | .Some(.LeaveDraft) => { s.closing = false; s.close_dialog() }
         .Some(.MakeSongs) => s.cancel_make(),
@@ -1623,8 +1627,10 @@ pub fn App.act(mut s: App, spot: Spot) {
         // A press on the handle is a move to where the row is, which `ui` sends by itself.
         .ReleaseMove { ix: _ } => (),
         .ReleaseRemove { ix } => s.take_out(ix),
-        .ReleaseAdd => if s.song_menu is .Some(_) { s.take_song_menu(.Close) } else { s.open_song_menu() },
-        .ReleaseSong { ix } => s.take_song_menu(.Pick { choice: ix }),
+        .ReleaseAdd => s.open_song_pick(),
+        .ReleaseSong { ix } => if s.dialog is .Some(.ReleaseSongs) { s.tick_pick(ix) },
+        .PickSearch => (),
+        .PickAdd => if s.dialog is .Some(.ReleaseSongs) { s.add_ticked_songs() },
         .ReleaseDelete => s.delete_release(),
         .ReleaseCoverPick => if s.dialog is .None { s.pick_release_cover() },
         .ReleaseCoverRemove => if s.dialog is .None { s.remove_release_cover() },
@@ -1860,7 +1866,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .DriveSignIn { action } => s.take_drive_sign_in(action),
         .Press { spot } => s.act(spot),
         .Step { back } => { s.by_key = true; s.go_to(s.next_stop(back)) }
-        .Zones { back } => if s.dialog is .None && !s.menu && !s.tongues && s.song_menu is .None && !s.marking.menu { s.by_key = true; s.go_to(s.next_zone(back)) },
+        .Zones { back } => if s.dialog is .None && !s.menu && !s.tongues && !s.marking.menu { s.by_key = true; s.go_to(s.next_zone(back)) },
         .Rove { to } => {
             s.by_key = true
             let next = s.roved(to)
@@ -1949,7 +1955,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Note { action } => s.take_note(move action),
         .MarkMenu { action } => s.take_mark_menu(action),
         .Reorder { action } => s.take_order(action),
-        .SongMenu { action } => s.take_song_menu(action),
+        .SongFilter { action } => if action is .Search { text } { s.search_pick(text) },
         .RowMenu { action } => s.take_row_menu(action),
         .PickedMenu { action } => s.take_picked_menu(action),
         .BandMenu { action } => if s.dialog is .Some(.SunoLink) { s.take_link_bands(action) } else { s.take_band_menu(action) },
@@ -2156,7 +2162,7 @@ pub fn App.toggle_window_menu(mut s: App) {
     s.close_filter()
     s.close_row_menu()
     s.picked_menu = false
-    s.song_menu = .None
+    s.song_pick = .None
     // A card or the menu of the player's line would come back when the window menu closes.
     if s.marking.menu { s.take_mark_menu(.Close) }
     if s.is_marking() { s.take_note(.Close) }

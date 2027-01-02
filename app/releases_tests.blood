@@ -37,7 +37,8 @@ priv fn rows(s: App) -> Vec<str> {
 
 priv fn add(mut s: App, choice: u64) {
     say(mut s, .Press { spot: .ReleaseAdd })
-    say(mut s, .SongMenu { action: .Pick { choice } })
+    say(mut s, .Press { spot: .ReleaseSong { ix: choice } })
+    say(mut s, .Press { spot: .PickAdd })
 }
 
 // A new release with the songs "Paper Boats" and "Harbour Lights" in the form of the first band.
@@ -70,19 +71,31 @@ test "a new release is filled with the keyboard and saved" {
         assert s.drafts[0].kind == .Album
         d.key(mut s, .Left)
         assert s.drafts[0].kind == .Ep && s.focus == .ReleaseKind { ix: 1 }
-        // The menu has the songs that are not in it yet, and the keyboard goes back to its button.
+        // The dialog has the songs that are not in it yet, and the keyboard goes back to its button.
         d.click(mut s, .ReleaseAdd)
-        assert s.song_choices().len() == 3 && s.focus == .ReleaseSong { ix: 0 }
-        d.key(mut s, .Down)
-        assert s.focus == .ReleaseSong { ix: 1 }
-        d.key(mut s, .Enter)
-        assert rows(s) == ["Paper Boats"] && s.song_menu is .None && s.focus == .ReleaseAdd
-        d.click(mut s, .ReleaseAdd)
+        d.turn(mut s)
+        assert s.pickable_songs().len() == 3 && s.dialog == .Some(.ReleaseSongs) && s.focus == .PickSearch
         d.key(mut s, .Escape)
-        assert s.song_menu is .None && s.focus == .ReleaseAdd
+        d.turn(mut s)
+        assert s.dialog is .None && s.song_pick is .None && s.focus == .ReleaseAdd
         d.click(mut s, .ReleaseAdd)
+        d.turn(mut s)
         d.click(mut s, .ReleaseSong { ix: 0 })
-        assert rows(s) == ["Paper Boats", "Harbour Lights"]
+        d.turn(mut s)
+        d.click(mut s, .ReleaseSong { ix: 0 })
+        d.turn(mut s)
+        assert (s.song_pick.clone().map({ move p => p.ticked.len() }) ?? 9) == 0
+        d.click(mut s, .ReleaseSong { ix: 1 })
+        d.turn(mut s)
+        // A song stays ticked while the search hides it.
+        say(mut s, .SongFilter { action: .Search { text: "harbour" } })
+        d.turn(mut s)
+        assert s.pickable_songs().len() == 1
+        d.click(mut s, .ReleaseSong { ix: 0 })
+        d.turn(mut s)
+        d.click(mut s, .PickAdd)
+        d.turn(mut s)
+        assert s.dialog is .None && rows(s).len() == 2 && s.focus == .ReleaseAdd
         d.click(mut s, .ReleaseSave)
         settle_jobs(mut s)
         d.turn(mut s)

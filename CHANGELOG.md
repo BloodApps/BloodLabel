@@ -6,6 +6,7 @@ The first version that installs like any other program.
 
 ### Added
 
+- Several songs can be added to a release at once, from a dialog with a search.
 - A download that is being prepared or runs can be stopped, at the ring of its row or in the choice of the format.
 - Several songs can be ticked and moved to a band or deleted together.
 - A song can move to another band: "Move to band" in its menu.
