@@ -273,6 +273,7 @@ pub enum Msg {
     /// The menu that adds a song to a release.
     SongMenu { action: controls.ChoiceAction },
     RowMenu { action: controls.ChoiceAction },
+    PickedMenu { action: controls.ChoiceAction },
     /// A button of the row of a song.
     Row { folder: str, action: controls.RowAction },
     /// A button of the row of one version of a song.
@@ -409,6 +410,10 @@ pub struct App {
     pub row_menu: Option<str> = .None
     /// The menu of a song lists the bands it can move to.
     pub row_moving: bool = false
+    /// The ticked songs, by their folders, and the list of bands for them.
+    pub ticked: Vec<str> = []
+    pub picked_menu: bool = false
+    pub picked_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     pub row_menu_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     pub format_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     /// The version whose row that choice belongs to, empty for the row of the song.
@@ -830,6 +835,8 @@ pub fn App.show(mut s: App, move page: Page) {
     s.open_filter = .None
     // What was searched for on the page of a band does not follow to another page.
     s.band_search = ""
+    s.ticked = []
+    s.picked_menu = false
     s.page = move page
     if s.page is .Settings { s.ask_credits() }
     if s.open_band() is .Some(ix) { s.last_band = ix }
@@ -1662,7 +1669,16 @@ pub fn App.act(mut s: App, spot: Spot) {
         .Trash => if !s.setup && s.dialog is .None { s.show_trash() },
         .SongAdd { ix } => if s.dialog is .None { s.leave_row_menu(); s.show_versions_of(ix); s.add_version(ix) },
         .SongMove { ix: _ } => s.list_bands_to_move(),
-        .MoveTo { ix } => s.move_open_song(ix),
+        .MoveTo { ix } => if s.picked_menu { s.move_picked(ix) } else { s.move_open_song(ix) },
+        .PickedMove => if s.dialog is .None { s.open_picked_menu() },
+        .PickedDelete => if s.dialog is .None { s.delete_picked() },
+        .PickedNone => { s.ticked = []; s.go_to(.AllSongs) }
+        .SongSelect { ix } => if s.dialog is .None {
+            // On a phone it is also an entry of the menu of the song.
+            s.leave_row_menu()
+            let places = s.shown_rows()
+            if ix < places.len() { s.pick_song(s.row_name(places[ix]).0) }
+        },
         // The three dots, as the keyboard and the tests press them.
         .SongMore { ix } => if s.dialog is .None {
             let places = s.shown_rows()
@@ -1877,6 +1893,8 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                     else if s.is_marking() { s.take_note(.Close) }
                     else if s.format_menu is .Some(_) { s.close_formats() }
                     else if s.row_menu is .Some(_) { s.close_row_menu() }
+                    else if s.picked_menu { s.picked_menu = false; s.go_to(.PickedMove) }
+                    else if !s.ticked.is_empty() { s.ticked = [] }
                     else if s.open_filter is .Some(_) { s.close_filter() }
                     else if s.can_go_back() { s.act(.Back) },
             } }
@@ -1933,6 +1951,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .Reorder { action } => s.take_order(action),
         .SongMenu { action } => s.take_song_menu(action),
         .RowMenu { action } => s.take_row_menu(action),
+        .PickedMenu { action } => s.take_picked_menu(action),
         .BandMenu { action } => if s.dialog is .Some(.SunoLink) { s.take_link_bands(action) } else { s.take_band_menu(action) },
         .LinkTyped { title, change } => s.type_link(title, move change),
         .MomentTyped { text, change } => s.type_moment(text, move change),
@@ -2120,8 +2139,9 @@ priv fn App.take_row(mut s: App, folder: str, action: controls.RowAction) {
         .Like => s.like_song(folder),
         .Comments => s.open_moments(folder, ""),
         .More => s.open_row_menu(folder),
-        // Only the row of a version has this, and no row of this list a box.
-        .Keep | .Select => (),
+        .Select => s.pick_song(folder),
+        // Only the row of a version has this.
+        .Keep => (),
     }
 }
 
@@ -2135,6 +2155,7 @@ pub fn App.toggle_window_menu(mut s: App) {
     s.close_formats()
     s.close_filter()
     s.close_row_menu()
+    s.picked_menu = false
     s.song_menu = .None
     // A card or the menu of the player's line would come back when the window menu closes.
     if s.marking.menu { s.take_mark_menu(.Close) }

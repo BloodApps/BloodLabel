@@ -76,7 +76,7 @@ test "Tab goes through the filter bar, and the arrows through the songs that can
     let s = record_label(.English)
     let d = on_songs(mut s, WINDOW)
     let way = round(mut d, mut s, false)
-    assert way == [Spot.Roster, .AllSongs, .Band { ix: 0 }, .AddBand, .Trash, .Settings, .AddFiles, .AddLink, .Search, .FilterChip { ix: 0 }, .FilterChip { ix: 1 }, .FilterChip { ix: 2 }, .FilterChip { ix: 3 }, .Missing, .LikedOnly, .Song { ix: 0 }, .SongLike { ix: 0 }, .SongMore { ix: 0 }]
+    assert way == [Spot.Roster, .AllSongs, .Band { ix: 0 }, .AddBand, .Trash, .Settings, .AddFiles, .AddLink, .Search, .FilterChip { ix: 0 }, .FilterChip { ix: 1 }, .FilterChip { ix: 2 }, .FilterChip { ix: 3 }, .Missing, .LikedOnly, .SongSelect { ix: 0 }, .Song { ix: 0 }, .SongLike { ix: 0 }, .SongMore { ix: 0 }]
     d.focus_on(mut s, .Song { ix: 0 })
     d.key(mut s, .Down)
     assert s.focus == .Song { ix: 2 }
@@ -167,7 +167,7 @@ test "a thousand songs: only what can be seen is drawn, and the last one is reac
     s.jobs = []
     s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Copper Lanterns", songs }], unreadable: 0, songs: 0 })
     let d = on_songs(mut s, WINDOW)
-    assert s.seen.len() < 100
+    assert s.seen.len() < 150
     d.focus_on(mut s, .Song { ix: 0 })
     d.key(mut s, .End)
     d.turn(mut s)
@@ -1361,4 +1361,48 @@ test "stopping after a yes says that the credit may be spent" {
     d.turn(mut s)
     assert s.suno_jobs == [.StopDownload { number: s.loads_sent }]
     assert said(d, "Download abgebrochen. Der Credit dafür ist vielleicht schon verbraucht.")
+}
+
+test "ticked songs move or are deleted together" {
+    let s = record_label(.English)
+    let d = on_songs(mut s, WINDOW)
+    s.jobs = []
+    let first = s.row_name(s.shown_rows()[0]).0
+    let second = s.row_name(s.shown_rows()[1]).0
+    d.click(mut s, .SongSelect { ix: 0 })
+    d.click(mut s, .SongSelect { ix: 1 })
+    d.turn(mut s)
+    assert s.ticked == [first.clone(), second.clone()] && on_screen(d, "2 songs selected")
+    d.click(mut s, .PickedNone)
+    d.turn(mut s)
+    assert s.ticked.is_empty() && s.id_of(.PickedDelete) is .None
+    d.click(mut s, .SongSelect { ix: 0 })
+    d.turn(mut s)
+    d.click(mut s, .PickedMove)
+    d.turn(mut s)
+    d.turn(mut s)
+    let other: u64 = if first.starts_with("${s.bands[0].folder}/") { 1 } else { 0 }
+    d.click(mut s, .MoveTo { ix: other })
+    assert s.jobs == [.MoveSong { folder: s.folder.clone(), song: first.clone(), band: s.bands[other].folder.clone() }] && s.ticked.is_empty()
+    d.turn(mut s)
+    s.jobs = []
+    d.click(mut s, .SongSelect { ix: 1 })
+    d.turn(mut s)
+    d.click(mut s, .PickedDelete)
+    assert s.jobs == [.DeleteSong { folder: s.folder.clone(), song: second }] && s.ticked.is_empty()
+}
+
+test "on a phone the boxes come with the first song picked from its menu" {
+    let s = record_label(.English)
+    let d = on_songs(mut s, ui.Size { w: 390.0, h: 844.0 })
+    assert s.id_of(.SongSelect { ix: 0 }) is .None
+    d.pick(mut s, 0, .SongSelect { ix: 0 })
+    d.turn(mut s)
+    assert s.ticked.len() == 1
+    assert s.id_of(.PickedNone) is .Some(_)
+    assert on_screen(d, "1 song selected")
+    assert s.id_of(.SongSelect { ix: 1 }) is .Some(_)
+    d.click(mut s, .PickedNone)
+    d.turn(mut s)
+    assert s.ticked.is_empty() && s.id_of(.SongSelect { ix: 0 }) is .None
 }

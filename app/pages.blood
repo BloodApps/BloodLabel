@@ -365,6 +365,7 @@ priv fn band_page(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
             button(mut v, s, .ConnectSuno, "connect", s.say(.ConnectSuno), true)
         }
     } else {
+        picked_bar(mut v, s, wide)
         song_rows(mut v, s, s.shown_rows(), wide, s.scrolls.page - s.rows_top, true)
     }
 }

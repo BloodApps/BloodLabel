@@ -128,11 +128,12 @@ pub fn App.next_in_column(s: App, places: Vec<Place>, from: u64, back: bool, col
     let at = from
     loop {
         // Every row has a bin or a menu, also one whose sound cannot be had.
-        let ix = if column is .SongBin { ix: _ } || column is .SongMore { ix: _ } { at } else {
+        let ix = if column is .SongBin { ix: _ } || column is .SongMore { ix: _ } || column is .SongSelect { ix: _ } { at } else {
             let .Some(found) = s.next_usable(places, at, back) else { return .None }
             found
         }
         let there = match column {
+            .SongSelect { ix: _ } => !s.has_keep(places[ix]),
             .SongFold { ix: _ } => s.has_fold(places[ix]),
             .SongKeep { ix: _ } => s.has_keep(places[ix]),
             .SongLike { ix: _ } => s.has_like(places[ix]),
@@ -203,6 +204,7 @@ priv fn song_words(s: App) -> controls.RowWords {
         // A song has the menu, a version the bin: `song_line` takes out the one a row lacks.
         delete: .Some(s.say(.Delete))
         more: .Some(s.say(.RowMore))
+        select: if s.has_boxes() { .Some(s.say(.SelectSong)) } else { .None }
         version: s.say(.VersionMark)
         show_versions: s.say(.ShowVersions)
         hide_versions: s.say(.HideVersions)
@@ -269,7 +271,7 @@ pub fn App.song_row(s: App, p: Place) -> controls.MediaRow {
         title: s.song_title(song.title)
         subtitle: quiet.clone()
     }
-    if p.line is .Song { row.picture = s.cover_picture(song) }
+    if p.line is .Song { row.picture = s.cover_picture(song); row.selected = .Some(s.ticked.contains(song.folder)) }
     if s.has_like(p) { row.like = .Some(song.liked) }
     // The row of a song counts the comments of the version it stands for.
     let shown: Option<u64> = if p.line is .Version { v } { .Some(v) } else { s.commented_version(song) }
@@ -381,6 +383,7 @@ priv fn song_line(mut v: ui.View<Msg>, s: App, places: Vec<Place>, ix: u64, wide
     } else {
         controls.media_row(mut v, key, row, words, look, wide) { action => .VersionRow { folder: folder.clone(), version: version.clone(), action } }
     }
+    if version.is_empty() && s.has_boxes() { mark(mut v, controls.media_select_id(v.scope_id(), key), .SongSelect { ix }, s.say(.SelectSong)) }
     if s.can_use(p) { mark(mut v, controls.media_sound_id(v.scope_id(), key), .Song { ix }, tip) }
     if s.has_fold(p) {
         let open = s.unfolded.contains(song.folder)
@@ -505,6 +508,7 @@ pub fn songs_page(mut v: ui.View<Msg>, s: App, wide: f32) {
     v.row("across", ui.Box { h: .Fill, justify: .Center }) { mut v =>
         v.col("songs page", ui.Box { w: .Fixed(across), h: .Fill, pad: ui.Insets { left: pad, top: pad, right: pad, bottom: 0.0 }, gap, style: v.style(s.page_comes()) }) { mut v =>
             if !songs_top(mut v, s, inner) { return }
+            picked_bar(mut v, s, inner)
             // The names of the columns stay above the rows.
             v.col("table", ui.Box { h: .Fill }) { mut v =>
                 if !s.shown_songs().is_empty() { song_head(mut v, s, inner) }
@@ -521,7 +525,7 @@ pub fn songs_page(mut v: ui.View<Msg>, s: App, wide: f32) {
 /// The same on a phone, inside the part that scrolls: below the header and the filter bar there
 /// would be no room for the list, so they scroll away with it.
 pub fn phone_songs(mut v: ui.View<Msg>, s: App, wide: f32) {
-    if songs_top(mut v, s, wide) { songs_list(mut v, s, wide, s.scrolls.page - s.rows_top) }
+    if songs_top(mut v, s, wide) { picked_bar(mut v, s, wide); songs_list(mut v, s, wide, s.scrolls.page - s.rows_top) }
 }
 
 /// How far the rows of the list begin below the top of what scrolls them.
@@ -760,7 +764,11 @@ priv fn App.row_entries(s: App, ix: u64) -> Vec<Spot> {
     let out: Vec<Spot> = [.SongAdd { ix }, .SongAddLink { ix }, .SongReferences { ix }, .SongFeatured { ix }, .SongCover { ix }, .SongDetails { ix }, .SongBin { ix }]
     // With one band there is nowhere to move to.
     if s.bands.len() > 1 { out = [.SongAdd { ix }, .SongAddLink { ix }, .SongReferences { ix }, .SongFeatured { ix }, .SongCover { ix }, .SongDetails { ix }, .SongMove { ix }, .SongBin { ix }] }
-    move out
+    // Where the rows have no boxes, this is how the first song gets picked.
+    if s.has_boxes() { return move out }
+    let all: Vec<Spot> = [.SongSelect { ix }]
+    for entry in out { all.push(entry) }
+    move all
 }
 
 // The bands the song at `ix` can move to: all but its own.
@@ -785,20 +793,130 @@ pub fn App.list_bands_to_move(mut s: App) {
 pub fn App.move_open_song(mut s: App, band: u64) {
     let .Some(song) = s.row_menu.clone() else { return }
     if !s.row_moving || band >= s.bands.len() || s.switching > 0 { return }
-    // While something else knows the song by its folder, it stays there.
-    let held = s.load_of(song) is .Some(_) || s.adding_version == .Some(song.clone()) || s.adding_reference == .Some(song.clone()) || !(s.ordered(song) is .Done) || s.notes.any({ n => n.undo is .Some(undo) && undo.folder == song })
     s.leave_row_menu()
-    if held {
-        let _ = s.notify(.Warn, s.say(.SongInUse))
-        return
-    }
+    if !s.send_song(song, band) { let _ = s.notify(.Warn, s.say(.SongInUse)) }
+}
+
+// Asks for the song in the folder `song` to move to `band`. `false` if it has to stay: while
+// something else knows it by its folder.
+priv fn App.send_song(mut s: App, song: str, band: u64) -> bool {
+    if s.load_of(song) is .Some(_) || s.adding_version == .Some(song.clone()) || s.adding_reference == .Some(song.clone()) || !(s.ordered(song) is .Done) || s.notes.any({ n => n.undo is .Some(undo) && undo.folder == song }) { return false }
     if s.deck.path.starts_with("$song/") { s.orders.push(.Stop) }
     s.unfolded.retain(|folder| folder != song)
-    s.jobs.push(.MoveSong { folder: s.folder.clone(), song, band: s.bands[band].folder.clone() })
+    s.jobs.push(.MoveSong { folder: s.folder.clone(), song: song.clone(), band: s.bands[band].folder.clone() })
+    true
+}
+
+/// If the rows of songs have boxes. A phone has no room for them beside the titles, so there they
+/// come with the first song picked from its menu.
+pub fn App.has_boxes(s: App) -> bool { s.size.w >= controls.MEDIA_ROW_NARROW || !s.ticked.is_empty() }
+
+/// The ticked songs that the open page lists, from the top.
+pub fn App.picked_songs(s: App) -> Vec<str> {
+    let out: Vec<str> = []
+    if s.ticked.is_empty() { return move out }
+    for p in s.shown_songs() {
+        let folder = s.bands[p.band].songs[p.song].folder.clone()
+        if s.ticked.contains(folder) { out.push(move folder) }
+    }
+    move out
+}
+
+/// The box of a song: ticks it, or takes the tick away.
+pub fn App.pick_song(mut s: App, song: str) {
+    if s.ticked.contains(song) { s.ticked.retain(|folder| folder != song) } else { s.ticked.push(song.clone()) }
+}
+
+// "Move to band" for the ticked songs: lists the bands.
+pub fn App.open_picked_menu(mut s: App) {
+    if s.picked_songs().is_empty() || s.bands.len() < 2 { return }
+    s.picked_menu = true
+    s.picked_at = ui.Rect.zero()
+    s.go_to(.MoveTo { ix: 0 })
+}
+
+/// What the user did in the list of bands for the ticked songs.
+pub fn App.take_picked_menu(mut s: App, action: controls.ChoiceAction) {
+    if !s.picked_menu { return }
+    match action {
+        .Pick { choice } => s.move_picked(choice),
+        .Close => { s.picked_menu = false; s.go_to(.PickedMove) }
+        .Set { .. } => (),
+        .Step { down } => {
+            s.by_key = true
+            let at = if s.focus is .MoveTo { ix } { ix } else { 0 }
+            s.go_to(.MoveTo { ix: if down { std.num.min(at + 1, s.bands.len() - 1) } else if at > 0 { at - 1 } else { 0 } })
+        }
+    }
+}
+
+// The ticked songs go to `band`; those that are in use stay and keep their tick.
+pub fn App.move_picked(mut s: App, band: u64) {
+    if !s.picked_menu || band >= s.bands.len() || s.switching > 0 { return }
+    s.picked_menu = false
+    let held: Vec<str> = []
+    let chosen = s.picked_songs()
+    for song in chosen {
+        // A song that is there already only loses its tick.
+        if song.starts_with("${s.bands[band].folder}/") { continue }
+        if !s.send_song(song.clone(), band) { held.push(song.clone()) }
+    }
+    if !held.is_empty() { let _ = s.notify(.Warn, s.say(.SongInUse)) }
+    s.ticked = move held
+    s.go_to(.AllSongs)
+}
+
+/// Puts the ticked songs into the trash, each with its own "Undo".
+pub fn App.delete_picked(mut s: App) {
+    let chosen = s.picked_songs()
+    for song in chosen { s.delete_song(song) }
+    s.ticked = []
+}
+
+/// What can be done with the ticked songs, above the list.
+pub fn picked_bar(mut v: ui.View<Msg>, s: App, wide: f32) {
+    let count = s.picked_songs().len()
+    if count == 0 { return }
+    let l = s.look
+    let count_text = s.language.count(.PickedOne, .Picked, count)
+    let gap = l.d.space.s.to_f32()
+    // A narrow page has the buttons on their own line.
+    if wide < 620.0 {
+        v.col("picked", ui.Box { w: .Fixed(wide), gap }) { mut v =>
+            write(mut v, s, "count", count_text, .Text, l.p.text)
+            v.row("buttons", ui.Box { gap }) { mut v => picked_buttons(mut v, s) }
+        }
+        return
+    }
+    v.row("picked", ui.Box { w: .Fixed(wide), gap, align: .Center }) { mut v =>
+        write(mut v, s, "count", count_text, .Text, l.p.text)
+        v.spacer("room", .Fill, .Hug)
+        picked_buttons(mut v, s)
+    }
+}
+
+fn picked_buttons(mut v: ui.View<Msg>, s: App) {
+    if s.bands.len() > 1 { button(mut v, s, .PickedMove, "move", s.say(.MoveToBand), false) }
+    button(mut v, s, .PickedDelete, "delete", s.say(.Delete), false)
+    button(mut v, s, .PickedNone, "none", s.say(.Cancel), false)
+}
+
+/// The open list of bands for the ticked songs, over the whole window.
+pub fn picked_menu_layer(mut v: ui.View<Msg>, s: App) {
+    // Where its button is known only after a picture.
+    if !s.picked_menu || s.picked_at.w <= 0.0 { return }
+    let choices: Vec<controls.Choice> = []
+    let all = s.say(.MoveToBand)
+    for b in s.bands { all = "$all ${b.name}"; choices.push(controls.Choice { label: b.name.clone() }) }
+    let look = s.look.controls_for(all, s.less_motion)
+    controls.choice_menu(mut v, "picked menu", s.say(.MoveToBand), choices, look, s.picked_at, s.size) { move action => .PickedMenu { action } }
+    let scope = v.scope_id()
+    for i in 0..s.bands.len() { mark(mut v, controls.choice_item_id(scope, "picked menu", i), .MoveTo { ix: i }, "") }
 }
 
 priv fn App.row_entry_word(s: App, spot: Spot, song: ListedSong) -> str {
     match spot {
+        .SongSelect { ix: _ } => s.say(.SelectSong),
         .SongAdd { ix: _ } => s.say(.AddVersion),
         .SongAddLink { ix: _ } => s.say(.AddLink),
         .SongReferences { ix: _ } => if song.references == 0 { s.say(.References) } else { "${s.say(.References)} (${song.references})" },

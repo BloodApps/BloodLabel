@@ -34,7 +34,7 @@ priv fn below_bar(mut v: ui.View<Msg>, s: App) {
 priv fn screen(mut v: ui.View<Msg>, s: App) {
     let l = s.look
     v.stack("root", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.bg)) }) }) { mut v =>
-        if s.dialog is .None && !s.menu && !s.tongues && s.open_filter is .None && s.format_menu is .None && s.row_menu is .None && s.song_menu is .None && s.window_menu is .None && !s.marking.menu { shortcuts(mut v, s) }
+        if s.dialog is .None && !s.menu && !s.tongues && s.open_filter is .None && s.format_menu is .None && s.row_menu is .None && !s.picked_menu && s.song_menu is .None && s.window_menu is .None && !s.marking.menu { shortcuts(mut v, s) }
         v.col("frame", ui.Box { h: .Fill }) { mut v =>
             if s.is_wide() {
                 v.row("over", ui.Box { h: .Fill }) { mut v =>
@@ -57,6 +57,7 @@ priv fn screen(mut v: ui.View<Msg>, s: App) {
         if s.open_filter is .Some(_) && s.dialog is .None { filter_layer(mut v, s) }
         if s.format_menu is .Some(_) && s.dialog is .None { format_layer(mut v, s) }
         if s.row_menu is .Some(_) && s.dialog is .None { row_menu_layer(mut v, s) }
+        if s.picked_menu && s.dialog is .None { picked_menu_layer(mut v, s) }
         if s.song_menu is .Some(_) && s.dialog is .None { song_layer(mut v, s) }
         if s.parts_shown() { parts_layer(mut v, s) }
         if s.dialog is .Some(which) { dialog(mut v, s, which) }
@@ -106,7 +107,7 @@ pub fn shortcuts(mut v: ui.View<Msg>, s: App) {
     v.key(.Tab, ui.Mods {}, .Step { back: false })
     v.key(.Tab, shift, .Step { back: true })
     // On the roster of a phone the back key is left to Android, which leaves the app with it.
-    if !s.is_phone() || s.dialog is .Some(_) || s.tongues || s.format_menu is .Some(_) || s.row_menu is .Some(_) || s.open_filter is .Some(_) || s.is_marking() || s.can_go_back() {
+    if !s.is_phone() || s.dialog is .Some(_) || s.tongues || s.format_menu is .Some(_) || s.row_menu is .Some(_) || s.picked_menu || s.open_filter is .Some(_) || s.is_marking() || s.can_go_back() {
         v.key(.Escape, ui.Mods {}, .Escape)
     }
     let place = s.focus.place()
