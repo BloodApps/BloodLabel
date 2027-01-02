@@ -77,6 +77,11 @@ pub enum Spot {
     SongBin { ix: u64 },
     /// The three dots of the row of a song, which open its menu.
     SongMore { ix: u64 },
+    /// The box that ticks the song of a row, and what stands above the list for the ticked ones.
+    SongSelect { ix: u64 },
+    PickedMove,
+    PickedDelete,
+    PickedNone,
     /// "Move to band" in the menu of a song, and a band it lists then.
     SongMove { ix: u64 },
     MoveTo { ix: u64 },
@@ -350,7 +355,7 @@ pub fn Spot.place(spot: Spot) -> Option<u64> {
         .Song { ix } => .Some(ix),
         .SongLink { ix } => .Some(ix),
         .SongFormat { ix } => .Some(ix),
-        .SongBin { ix } | .SongMore { ix } | .SongMove { ix } | .MoveTo { ix } => .Some(ix),
+        .SongBin { ix } | .SongMore { ix } | .SongSelect { ix } | .SongMove { ix } | .MoveTo { ix } => .Some(ix),
         .SongFold { ix } => .Some(ix),
         .SongKeep { ix } => .Some(ix),
         .SongLike { ix } => .Some(ix),
@@ -392,6 +397,7 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
         .SongFormat { ix: _ } => .SongFormat { ix },
         .SongBin { ix: _ } => .SongBin { ix },
         .SongMore { ix: _ } => .SongMore { ix },
+        .SongSelect { ix: _ } => .SongSelect { ix },
         .SongMove { ix: _ } => .SongMove { ix },
         .MoveTo { ix: _ } => .MoveTo { ix },
         .SongFold { ix: _ } => .SongFold { ix },
@@ -440,7 +446,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
     match spot {
         .Band { ix: _ } => .SideScroll,
         .MenuBand { ix: _ } => .MenuScroll,
-        .SignNew | .RosterSearch | .BandSearch | .ClearRosterSearch | .ClearRosterSearchHere | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .SongMore { ix: _ } | .SongFold { ix: _ } | .SongKeep { ix: _ } | .SongLike { ix: _ } | .SongComments { ix: _ } | .SongAdd { ix: _ } | .SongAddLink { ix: _ } | .SongReferences { ix: _ } | .SongFeatured { ix: _ } | .SongDetails { ix: _ } | .SongCover { ix: _ } | .ClearFiltersHere | .DropBand | .EditBand | .CopyBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
+        .SignNew | .RosterSearch | .BandSearch | .ClearRosterSearch | .ClearRosterSearchHere | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .SongMore { ix: _ } | .SongSelect { ix: _ } | .PickedMove | .PickedDelete | .PickedNone | .SongFold { ix: _ } | .SongKeep { ix: _ } | .SongLike { ix: _ } | .SongComments { ix: _ } | .SongAdd { ix: _ } | .SongAddLink { ix: _ } | .SongReferences { ix: _ } | .SongFeatured { ix: _ } | .SongDetails { ix: _ } | .SongCover { ix: _ } | .ClearFiltersHere | .DropBand | .EditBand | .CopyBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
         .ReleaseNew | .ReleaseOpen { ix: _ } | .ReleaseKind { ix: _ } | .ReleaseTitle | .ReleasePlanned | .ReleaseMove { ix: _ } | .ReleaseRemove { ix: _ } | .ReleaseAdd | .ReleaseDelete | .ReleaseCancel | .ReleaseSave => .PageScroll,
         .MakeMusic | .ContinueDraft { ix: _ } | .MakingIdea | .MakingMood { ix: _ } | .MakingSinger { ix: _ } | .MakingWrites { ix: _ } | .MakingCancel | .MakingGo | .MakingTitle | .MakingLyrics | .MakingStyle | .MakingAvoid | .MakingBack | .MakingSave | .MakingMake | .CheckAgain | .ForgetTry | .TryWaiting | .OrderedBack | .LoadVersions | .MadePlay { ix: _ } | .MadeKeep { ix: _ } | .MadeStar { ix: _, n: _ } | .MadeOpen { ix: _ } | .MadeDetails | .MakingWrite | .MakingWriteYes | .LyricsPart { ix: _ } | .LyricsParts | .MakingMore | .MakingModel { ix: _ } | .MakingWeird { ix: _ } | .MakingStrength { ix: _ } => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
@@ -600,6 +606,11 @@ pub fn App.stops(s: App) -> Vec<Halt> {
     if s.format_menu is .Some(_) {
         let ix = if s.focus is .FormatItem { ix } { ix } else { 0 }
         out.push(Halt { zone: .Above, spot: .FormatItem { ix } })
+        return out
+    }
+    if s.picked_menu {
+        let ix = if s.focus is .MoveTo { ix } { ix } else { 0 }
+        out.push(Halt { zone: .Above, spot: .MoveTo { ix } })
         return out
     }
     if s.row_menu is .Some(_) {
@@ -826,7 +837,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
 /// The row of the list of songs that has the keyboard, on its button, its format or its link.
 pub fn App.focused_row(s: App) -> Option<u64> {
     match s.focus {
-        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongLike { ix } | .SongComments { ix } | .SongFormat { ix } | .SongLink { ix } | .SongBin { ix } | .SongMore { ix } | .SongAdd { ix } | .SongAddLink { ix } | .SongReferences { ix } | .SongFeatured { ix } | .SongDetails { ix } | .SongCover { ix } => .Some(ix),
+        .Song { ix } | .SongFold { ix } | .SongKeep { ix } | .SongLike { ix } | .SongComments { ix } | .SongFormat { ix } | .SongLink { ix } | .SongBin { ix } | .SongMore { ix } | .SongSelect { ix } | .SongAdd { ix } | .SongAddLink { ix } | .SongReferences { ix } | .SongFeatured { ix } | .SongDetails { ix } | .SongCover { ix } => .Some(ix),
         _ => .None,
     }
 }
@@ -837,7 +848,8 @@ pub fn App.same_column(s: App, places: Vec<Place>, ix: u64) -> Spot { s.same_col
 
 /// `same_column` for the column of `spot`.
 pub fn App.same_column_as(s: App, spot: Spot, places: Vec<Place>, ix: u64) -> Spot {
-    if spot is .SongFold { ix: _ } && ix < places.len() && s.has_fold(places[ix]) { .SongFold { ix } }
+    if spot is .SongSelect { ix: _ } && ix < places.len() && s.has_boxes() && !s.has_keep(places[ix]) { .SongSelect { ix } }
+    else if spot is .SongFold { ix: _ } && ix < places.len() && s.has_fold(places[ix]) { .SongFold { ix } }
     else if spot is .SongKeep { ix: _ } && ix < places.len() && s.has_keep(places[ix]) { .SongKeep { ix } }
     else if spot is .SongLike { ix: _ } && ix < places.len() && s.has_like(places[ix]) { .SongLike { ix } }
     else if spot is .SongComments { ix: _ } && ix < places.len() && s.has_comments(places[ix]) { .SongComments { ix } }
@@ -857,6 +869,12 @@ priv fn App.row_stop(s: App, mut out: Vec<Halt>) {
     let at: u64 = if s.focused_row() is .Some(held) && held < places.len() { held } else {
         s.next_usable(places, 0, false) ?? 0
     }
+    if !s.picked_songs().is_empty() {
+        if s.bands.len() > 1 { out.push(Halt { zone: .Page, spot: .PickedMove }) }
+        out.push(Halt { zone: .Page, spot: .PickedDelete })
+        out.push(Halt { zone: .Page, spot: .PickedNone })
+    }
+    if s.has_boxes() && !s.has_keep(places[at]) { out.push(Halt { zone: .Page, spot: .SongSelect { ix: at } }) }
     if s.can_use(places[at]) { out.push(Halt { zone: .Page, spot: .Song { ix: at } }) }
     if s.has_keep(places[at]) { out.push(Halt { zone: .Page, spot: .SongKeep { ix: at } }) }
     if s.has_like(places[at]) { out.push(Halt { zone: .Page, spot: .SongLike { ix: at } }) }
