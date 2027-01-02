@@ -136,7 +136,7 @@ test "what the phone test does not have never reaches the worker" {
     s.sending = ["/l/a/new"]
     s.suno_jobs = [
         .Check,
-        .Download { job: .Get { label: "/l", song: song.clone(), format: .Mp3, yes: true, version: "1", target: "" } },
+        .Download { job: .Get { label: "/l", song: song.clone(), format: .Mp3, yes: true, version: "1", target: "", number: 0 } },
         .Order { job: .Balance { number: 7 } },
         .Order { job: .Send { label: "/l", song: "/l/a/new" } },
         .Credits { number: 1 },

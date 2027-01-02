@@ -192,6 +192,7 @@ priv fn song_words(s: App) -> controls.RowWords {
         play_elsewhere: s.say(.PlayAtSuno)
         unavailable: s.say(.NoSoundFile)
         loading: s.say(.Downloading)
+        stop: .Some(s.say(.StopDownload))
         unknown: s.say(.Unknown)
         title: s.say(.ColumnTitle)
         source: s.say(.FilterSource)
@@ -358,7 +359,7 @@ priv fn App.sound_tip(s: App, row: controls.MediaRow) -> str {
         .Missing => .Download,
         .Elsewhere => .PlayAtSuno,
         .Failed => .DownloadRetry,
-        .Loading => if row.percent == 0 { .PreparingDownload } else { .Downloading },
+        .Loading => .StopDownload,
         _ => .Play,
     }
     "${s.say(word)}: ${row.title}"
@@ -657,7 +658,8 @@ pub fn App.format_choices(s: App, song: str) -> Vec<controls.Choice> {
             continue
         }
         let running = coming is .Some(asked) && audio_name(asked) == name
-        let choice = controls.Choice { label: s.language.fill(if running { .FormatComing } else { .DownloadAs }, "f", name) }
+        // The one that is on its way can be stopped here: the row of a sound that is here has no ring.
+        let choice = controls.Choice { label: s.language.fill(if running { .FormatStop } else { .DownloadAs }, "f", name) }
         if !running { choice.sign = .Some(.Download) }
         // Beside a format that is here, this one is the other of two.
         if about.sound.is_some() { choice.on = .Some(false) }
@@ -709,6 +711,10 @@ priv fn App.choose_format(mut s: App, ix: u64) {
     s.close_formats()
     if ix >= FORMATS.len() { return }
     let format = FORMATS[ix]
+    if s.load_of(song) is .Some(.Running { percent: _ }) && (s.asked_format(song) is .Mp3) == (format is .Mp3) && s.target_of(song) == version && !(about is .Some(here) && here.formats.contains(format)) {
+        s.stop_download(song)
+        return
+    }
     if about is .Some(found) && found.formats.contains(format) {
         // A format that did not come is not said any more once one that is here is chosen.
         s.loads.retain(|load| !(load.song == song && load.now is .Failed { problem: _ }))

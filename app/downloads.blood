@@ -18,6 +18,12 @@ pub struct Load {
     pub format: suno.AudioFormat = .Wav
     /// The id of the version whose row asked, empty for the row of the song.
     pub target: str = ""
+    /// The number of the job that runs, to stop it.
+    pub number: u64 = 0
+    /// A yes to a credit went with that job.
+    pub paid: bool = false
+    /// When it was asked for, see `ANSWER_AFTER_NS`.
+    pub since_ns: u64 = 0
 }
 
 /// How far a download is.
@@ -71,12 +77,12 @@ pub fn App.load_of(s: App, song: str) -> Option<LoadState> {
     .None
 }
 
-// Also keeps the format that was asked for, and for which row.
+// Keeps what else is known about the download: its job, its format and its row.
 priv fn App.set_load(mut s: App, song: str, now: LoadState) {
-    let format = s.asked_format(song)
-    let target = s.target_of(song)
-    s.loads.retain(|load| load.song != song)
-    s.loads.push(Load { song: song.clone(), now, format, target })
+    for i in 0..s.loads.len() {
+        if s.loads[i].song == song { s.loads[i].now = now; return }
+    }
+    s.loads.push(Load { song: song.clone(), now })
 }
 
 /// The version whose row asked for the download of the song, empty for the row of the song.
@@ -97,9 +103,26 @@ priv fn App.has_song(s: App, song: str) -> bool {
 }
 
 priv fn App.send_download(mut s: App, song: str, target: str, format: suno.AudioFormat, yes: bool, move version: str) {
+    s.loads_sent += 1
+    let number = s.loads_sent
     s.loads.retain(|load| load.song != song)
-    s.loads.push(Load { song: song.clone(), now: .Running { percent: 0 }, format, target: target.clone() })
-    s.suno_jobs.push(.Download { job: .Get { label: s.folder.clone(), song: song.clone(), format, yes, version, target: target.clone() } })
+    s.loads.push(Load { song: song.clone(), now: .Running { percent: 0 }, format, target: target.clone(), number, paid: yes, since_ns: s.movement.now_ns })
+    s.suno_jobs.push(.Download { job: .Get { label: s.folder.clone(), song: song.clone(), format, yes, version, target: target.clone(), number } })
+}
+
+/// Stops the download of the song that runs: Suno is not asked further and no file is kept. The
+/// downloads of other songs go on. Stopping never spends a credit, and says so if one may be spent.
+/// A stop right after the download was asked for does not count: the ring has just taken the place
+/// of another button, and the click may have been meant for that.
+pub fn App.stop_download(mut s: App, song: str) {
+    let found: Option<(u64, bool, u64)> = .None
+    for load in s.loads { if load.song == song && load.now is .Running { percent: _ } { found = .Some((load.number, load.paid, load.since_ns)) } }
+    let .Some((number, paid, since)) = found else { return }
+    if s.movement.now_ns - since < ANSWER_AFTER_NS { return }
+    s.suno_jobs.push(.StopDownload { number })
+    s.forget_load(song)
+    if paid { let _ = s.notify(.Warn, s.say(.StoppedMayHaveCost)) }
+    else { s.tell("${s.song_title_of(song)}: ${s.say(.DownloadStopped)}") }
 }
 
 /// Asks Suno for the file of the song as `format`, without a yes to any cost. `target` is the

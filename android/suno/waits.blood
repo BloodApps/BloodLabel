@@ -82,7 +82,7 @@ pub fn keep_back(mut s: app.App) -> Vec<Missing> {
     for job in move std.mem.replace(mut s.suno_jobs, []) {
         match job {
             .Download { job: load } => {
-                if load is .Get { label: _, song, format: _, yes: _, version: _, target: _ } { songs.push(song.clone()) }
+                if load is .Get { label: _, song, format: _, yes: _, version: _, target: _, number: _ } { songs.push(song.clone()) }
                 if !found.contains(.Download) { found.push(.Download) }
             }
             .Order { job: order } => {
