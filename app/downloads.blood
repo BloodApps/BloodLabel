@@ -112,8 +112,8 @@ priv fn App.send_download(mut s: App, song: str, target: str, format: suno.Audio
 
 /// Stops the download of the song that runs: Suno is not asked further and no file is kept. The
 /// downloads of other songs go on. Stopping never spends a credit, and says so if one may be spent.
-/// A stop right after the download was asked for does not count, so that a double click on the
-/// download button does not end it.
+/// A stop right after the download was asked for does not count: the ring has just taken the place
+/// of another button, and the click may have been meant for that.
 pub fn App.stop_download(mut s: App, song: str) {
     let found: Option<(u64, bool, u64)> = .None
     for load in s.loads { if load.song == song && load.now is .Running { percent: _ } { found = .Some((load.number, load.paid, load.since_ns)) } }

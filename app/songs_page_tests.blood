@@ -469,9 +469,6 @@ test "the download button shows how far it is, and goes when the sound is there"
     s.answer(.Downloading { song: SLOW, percent: 40 })
     d.turn(mut s)
     assert row_of(s, 1).percent == 40 && on_screen(d, "Downloading, 40 %")
-    // The ring keeps the keyboard and asks for nothing.
-    d.click(mut s, .Song { ix: 1 })
-    assert unnumbered(s.suno_jobs) == []
     s.answer(.Downloaded { song: SLOW, about: arrived() })
     d.turn(mut s)
     assert row_of(s, 1).sound == .Ready && row_of(s, 1).subtitle == "Copper Lanterns · Draft" && row_of(s, 1).format == "WAV"
@@ -1277,7 +1274,7 @@ test "the tooltip of the button follows what the button does" {
     assert tip_at(s, .Song { ix: 1 }) == "Stop the download: Slow Morning"
     s.answer(.Downloading { song: SLOW, percent: 40 })
     d.turn(mut s)
-    assert tip_at(s, .Song { ix: 1 }) == "${s.say(.Downloading)}: Slow Morning"
+    assert tip_at(s, .Song { ix: 1 }) == "Stop the download: Slow Morning"
     s.answer(.DownloadFailed { song: SLOW, problem: .Offline })
     d.turn(mut s)
     assert tip_at(s, .Song { ix: 1 }) == "${s.say(.DownloadRetry)}: Slow Morning"
@@ -1334,11 +1331,13 @@ test "the ring of a download stops it, and what it still says is not shown" {
     let d = on_songs(mut s, WINDOW)
     s.press_download(SLOW, "", .Wav)
     s.suno_jobs = []
-    // A double click on the download button lands on the ring: that does not stop it.
+    // A click that was meant for what was there before the ring does not stop it.
     let _ = on(mut s, .Row { folder: SLOW, action: .Stop }, ui.Cmds.new<Msg>())
     assert s.suno_jobs == [] && row_of(s, 1).sound == .Loading
+    d.turn(mut s)
     s.movement.now_ns += 1_000_000_000
-    let _ = on(mut s, .Row { folder: SLOW, action: .Stop }, ui.Cmds.new<Msg>())
+    d.turn(mut s)
+    d.click(mut s, .Song { ix: 1 })
     d.turn(mut s)
     assert s.suno_jobs == [.StopDownload { number: s.loads_sent }]
     assert row_of(s, 1).sound == .Elsewhere && row_of(s, 1).fetch && s.notes.len() == 0
