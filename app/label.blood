@@ -92,6 +92,8 @@ pub enum Job {
     Feature { folder: str, song: str, before: Vec<library.Person>, after: Vec<library.Person> },
     /// Writes the title of a song and who made its parts.
     Detail { folder: str, song: str, before: SongDetails, after: SongDetails },
+    /// Write the title and the style of a song with further artists.
+    Collab { folder: str, song: str, before_title: str, before_style: str, title: str, style: str },
     /// Give the song in the folder `song` the cover from the picture file `path`, or take its cover
     /// away without one.
     SetCover { folder: str, song: str, path: Option<str> },
@@ -301,6 +303,7 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Clock, std.sys.Fs, std.s
         .SetCover { folder, song, path } => set_cover(folder, song, path.clone()),
         .Feature { folder, song, before, after } => feature(folder, song, before.clone(), after.clone()),
         .Detail { folder, song, before, after } => detail(folder, song, before.clone(), after.clone()),
+        .Collab { folder, song, before_title, before_style, title, style } => write_collab(folder, song, before_title, before_style, title.clone(), style.clone()),
         .Comment { folder, song, version, old, new } => comment(folder, song, version, old.clone(), new.clone()),
         .KeepVersion { folder, song, version, keep } => keep_version(folder, song, version, keep),
         .RateVersion { folder, song, version, stars } => rate_version(folder, song, version, stars),
@@ -339,6 +342,16 @@ priv fn detail(label: str, song: str, move before: SongDetails, move after: Song
     entry.value.title = after.title.clone()
     entry.value.ai_use = after.ai
     entry.value.credits = after.credits.clone()
+    try { lib.save(mut entry)? } catch { e => { let _ = e; return .SongNotChanged } }
+    .SongChanged { song: song_listed(lib, entry) }
+}
+
+// Writes the title and style, unless the file no longer says what the dialog showed.
+priv fn write_collab(label: str, song: str, before_title: str, before_style: str, move title: str, move style: str) -> Answer needs { std.sys.Fs } {
+    let .Some((lib, entry)) = find_song(label, song) else { return .SongNotChanged }
+    if entry.value.title != before_title || entry.value.style != before_style { return .SongNotChanged }
+    entry.value.title = move title
+    entry.value.style = move style
     try { lib.save(mut entry)? } catch { e => { let _ = e; return .SongNotChanged } }
     .SongChanged { song: song_listed(lib, entry) }
 }
@@ -555,6 +568,7 @@ pub fn song_listed(lib: library.Library, song: library.Entry<library.Song>) -> L
         id: song.value.id.clone()
         featured: song.value.featured.clone()
         ai: song.value.ai_use
+        style: song.value.style.clone()
         credits: song.value.credits.clone()
         cover: cover_of(lib, song)
         references: references_of(lib, song)

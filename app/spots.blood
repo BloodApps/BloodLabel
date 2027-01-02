@@ -277,6 +277,12 @@ pub enum Spot {
     FeaturedName,
     FeaturedRole,
     FeaturedAdd,
+    /// "Title and style" in the dialog of the further artists, and the parts of that dialog.
+    CollabOpen,
+    CollabTitle,
+    CollabLike { ix: u64 },
+    CollabStyle,
+    CollabApply,
     ReferenceLink,
     ReferenceName,
     ReferenceAdd,
@@ -360,7 +366,7 @@ pub fn Spot.place(spot: Spot) -> Option<u64> {
         .SongAdd { ix } => .Some(ix),
         .SongAddLink { ix } => .Some(ix),
         .SongReferences { ix } | .SongFeatured { ix } | .SongDetails { ix } | .SongCover { ix } => .Some(ix),
-        .FeaturedRemove { ix } | .FeaturedBand { ix } | .CreditRemove { ix } => .Some(ix),
+        .FeaturedRemove { ix } | .FeaturedBand { ix } | .CreditRemove { ix } | .CollabLike { ix } => .Some(ix),
         .TrashRestore { ix } => .Some(ix),
         .TrashPurge { ix } => .Some(ix),
         .ReleaseKind { ix } | .ReleaseSong { ix } | .MarkMenuItem { ix } => .Some(ix),
@@ -409,6 +415,7 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
         .FeaturedRemove { ix: _ } => .FeaturedRemove { ix },
         .FeaturedBand { ix: _ } => .FeaturedBand { ix },
         .CreditRemove { ix: _ } => .CreditRemove { ix },
+        .CollabLike { ix: _ } => .CollabLike { ix },
         .TrashRestore { ix: _ } => .TrashRestore { ix },
         .TrashPurge { ix: _ } => .TrashPurge { ix },
         .ReleaseKind { ix: _ } => .ReleaseKind { ix },
@@ -435,7 +442,7 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
 pub fn Spot.same_stop(a: Spot, b: Spot) -> bool { a.neighbour(0) == b.neighbour(0) }
 
 /// Whether the part is a field for typing, which always shows its focus.
-pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .GenreName || spot is .ColourName || spot is .MainStyle || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .BandSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } || spot is .LinkField || spot is .LinkTitle || spot is .FeaturedName || spot is .FeaturedRole || spot is .DetailsTitle || spot is .CreditName || spot is .CreditRole || spot is .ReferenceLink || spot is .ReferenceName || spot is .MomentTime || spot is .MomentText || spot is .NoteWords || spot is .ReleaseTitle || spot is .ReleasePlanned || spot is .MakingIdea || spot is .MakingTitle || spot is .MakingLyrics || spot is .MakingStyle || spot is .MakingAvoid }
+pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .GenreName || spot is .ColourName || spot is .MainStyle || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .BandSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } || spot is .LinkField || spot is .LinkTitle || spot is .FeaturedName || spot is .FeaturedRole || spot is .DetailsTitle || spot is .CreditName || spot is .CreditRole || spot is .CollabTitle || spot is .CollabStyle || spot is .ReferenceLink || spot is .ReferenceName || spot is .MomentTime || spot is .MomentText || spot is .NoteWords || spot is .ReleaseTitle || spot is .ReleasePlanned || spot is .MakingIdea || spot is .MakingTitle || spot is .MakingLyrics || spot is .MakingStyle || spot is .MakingAvoid }
 
 /// The part that scrolls `spot`, if any.
 pub fn Spot.scroller(spot: Spot) -> Spot {
@@ -557,8 +564,15 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         .Some(.Featuring) => {
             for ix in 0..s.featured_list().len() { out.push(Halt { zone: .Above, spot: .FeaturedRemove { ix } }) }
             for ix in 0..s.featurable().len() { out.push(Halt { zone: .Above, spot: .FeaturedBand { ix } }) }
-            for spot in [Spot.FeaturedName, Spot.FeaturedRole, Spot.Cancel, Spot.FeaturedAdd] { out.push(Halt { zone: .Above, spot }) }
+            for spot in [Spot.FeaturedName, Spot.FeaturedRole, Spot.Cancel] { out.push(Halt { zone: .Above, spot }) }
+            if !s.featured_list().is_empty() { out.push(Halt { zone: .Above, spot: .CollabOpen }) }
+            out.push(Halt { zone: .Above, spot: .FeaturedAdd })
             return out
+        }
+        .Some(.Collab) => {
+            out.push(Halt { zone: .Above, spot: .CollabTitle })
+            for ix in 0..s.style_choices().len() { out.push(Halt { zone: .Above, spot: .CollabLike { ix } }) }
+            for spot in [Spot.CollabStyle, Spot.Cancel, Spot.CollabApply] { out.push(Halt { zone: .Above, spot }) }
         }
         .Some(.Details) => {
             out.push(Halt { zone: .Above, spot: .DetailsTitle })

@@ -64,6 +64,8 @@ pub enum Dialog {
     Featuring,
     /// The title of a song, who made its parts and its credits, see `App.details`.
     Details,
+    /// The title and style of a song with further artists, see `App.collab`.
+    Collab,
     /// The cover of a song, see `App.open_cover`.
     Cover,
     /// Asks before the band of the open page goes to the trash.
@@ -247,6 +249,8 @@ pub enum Msg {
     FeatureTyped { role: bool, change: ui.FieldChange },
     /// Typing into a field of the dialog "Details".
     DetailTyped { spot: Spot, change: ui.FieldChange },
+    /// Typing into the title in the dialog "Title and style".
+    CollabTyped { change: ui.FieldChange },
     /// Typing into the field of a reference link, or with `name` into that of its name.
     RefTyped { name: bool, change: ui.FieldChange },
     /// The search, a menu or a switch of the list of songs.
@@ -523,6 +527,8 @@ pub struct App {
     pub featuring: Option<Featuring> = .None
     /// The dialog "Details", while it is open.
     pub details: Option<Details> = .None
+    /// What the dialog "Title and style" holds, while it is open.
+    pub collab: Collab
     /// The dialog "Reference tracks", while it is open.
     pub references: Option<References> = .None
     /// The folder of the song that gets the files that are being chosen as references.
@@ -612,6 +618,7 @@ pub fn App.new(language: Language, move folder: str, move home: str, known: bool
         label: .Reading { since_ns: now_ns }
         draft: Draft { about: Area.new(), main_style: Area.new() }
         member: MemberDraft.new("")
+        collab: Collab { style: Area.new() }
     }
 }
 
@@ -950,6 +957,7 @@ pub fn App.edit_long(mut s: App, field: Spot, move edit: AreaEdit) {
         .Story => if !s.member.saving { let _ = s.member.story.edit(move edit) },
         .VoiceText => if !s.member.saving { if s.member.voice.edit(move edit) { s.member.voiced = true } },
         .MainStyle => if !s.draft.saving { let _ = s.draft.main_style.edit(move edit) },
+        .CollabStyle => { let _ = s.collab.style.edit(move edit) }
         .MakingIdea | .MakingLyrics | .MakingStyle => s.edit_making(field, move edit),
         _ => if !s.draft.saving { let _ = s.draft.about.edit(move edit) },
     }
@@ -1564,6 +1572,7 @@ priv fn App.cancel(mut s: App) {
         .Some(.References) => s.close_references(),
         .Some(.Featuring) => s.close_featuring(),
         .Some(.Details) => s.close_details(),
+        .Some(.Collab) => s.close_dialog(),
         .Some(.Cover) => s.close_cover(),
         .Some(.FilePath) => {
             s.adding_version = .None
@@ -1704,6 +1713,9 @@ pub fn App.act(mut s: App, spot: Spot) {
         .FeaturedRemove { ix } => if s.dialog is .Some(.Featuring) { s.remove_featured(ix) },
         .FeaturedBand { ix } => if s.dialog is .Some(.Featuring) { s.add_featured_band(ix) },
         .FeaturedAdd => if s.dialog is .Some(.Featuring) { s.add_featured() },
+        .CollabOpen => if s.dialog is .Some(.Featuring) { s.open_collab() },
+        .CollabLike { ix } => if s.dialog is .Some(.Collab) { s.pick_style(ix) },
+        .CollabApply => if s.dialog is .Some(.Collab) { s.apply_collab() },
         .ReferenceAdd => s.add_reference_link(),
         .ReferenceFile => s.pick_reference_files(),
         .ReferenceUse { ix } => s.use_reference(ix),
@@ -1925,6 +1937,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .RefTyped { name, change } => s.type_reference(name, move change),
         .FeatureTyped { role, change } => s.type_featured(role, move change),
         .DetailTyped { spot, change } => s.type_detail(spot, move change),
+        .CollabTyped { change } => s.type_collab(move change),
         .Row { folder, action } => s.take_row(folder, action),
         .VersionRow { folder, version, action } => s.take_version_row(folder, version, action),
         .MadeRate { ix, stars } => s.rate_made(ix, stars),

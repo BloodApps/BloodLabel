@@ -1,0 +1,119 @@
+/// The dialog "Title and style" of a song with further artists: a title with "feat." and a style
+/// that can mix those of the bands, or be the one of a single band. "Apply" writes both into
+/// `song.json`.
+namespace app
+
+/// What the dialog holds.
+pub struct Collab {
+    /// The folder of the song.
+    pub song: str = ""
+    /// What the song said when the dialog opened: a file that says something else by now is not
+    /// written over.
+    pub before_title: str = ""
+    pub before_style: str = ""
+    pub title: ui.TextField = ui.TextField {}
+    pub style: Area
+}
+
+/// One way to set the style: the name on its chip and what it puts into the field.
+@derive(Eq, Show)
+pub struct StyleChoice {
+    pub name: str,
+    pub style: str,
+}
+
+// "One, two" of several styles, without the full stops between them.
+priv fn mixed(styles: Vec<str>) -> str {
+    let parts: Vec<str> = []
+    for one in styles { parts.push(if one.ends_with(".") { one[..one.len() - 1].clone() } else { one.clone() }) }
+    std.text.join(parts, ", ")
+}
+
+// `title` with "(feat. …)" behind it, unless it names them already or there is nobody to name.
+priv fn with_featured(title: str, featured: Vec<library.Person>) -> str {
+    if featured.is_empty() || std.text.lower(title).contains("feat.") { return title.clone() }
+    "$title (feat. ${featured_names(featured)})"
+}
+
+/// The styles that can be chosen: a mix of all when there are at least two, then the main style of
+/// the song's band and of every further artist that is a band of the label and has one.
+pub fn App.style_choices(s: App) -> Vec<StyleChoice> {
+    let out: Vec<StyleChoice> = []
+    for b in s.bands {
+        for song in b.songs {
+            if song.folder != s.collab.song { continue }
+            let named: Vec<str> = []
+            let styles: Vec<str> = []
+            if !b.main_style.trim().is_empty() { named.push(b.name.clone()); styles.push(b.main_style.trim().clone()) }
+            for person in song.featured {
+                for other in s.bands {
+                    if other.folder == b.folder || other.name != person.name || other.main_style.trim().is_empty() { continue }
+                    named.push(other.name.clone())
+                    styles.push(other.main_style.trim().clone())
+                    break
+                }
+            }
+            if styles.len() > 1 { out.push(StyleChoice { name: s.say(.CollabMix), style: mixed(styles.clone()) }) }
+            for i in 0..named.len() { out.push(StyleChoice { name: s.language.fill(.CollabLike, "band", named[i]), style: styles[i].clone() }) }
+            return out
+        }
+    }
+    out
+}
+
+/// "Title and style" in the dialog "Featured artists": that one closes, and this one opens.
+pub fn App.open_collab(mut s: App) {
+    let .Some(f) = s.featuring else { return }
+    if s.switching > 0 { return }
+    let folder = f.song.clone()
+    let .Some(one) = s.listed_song(folder) else { return }
+    s.close_featuring()
+    s.collab.song = folder
+    s.collab.before_title = one.title.clone()
+    s.collab.before_style = one.style.clone()
+    s.collab.title.set(with_featured(one.title, one.featured))
+    let _ = s.collab.style.edit(.SelectAll)
+    let _ = s.collab.style.edit(.Put { text: one.style.clone() })
+    // A song without a style starts with the first choice, the mix where there is one.
+    if one.style.trim().is_empty() {
+        let choices = s.style_choices()
+        if !choices.is_empty() { let _ = s.collab.style.edit(.Put { text: choices[0].style.clone() }) }
+    }
+    s.open_form(.Collab, .CollabTitle)
+}
+
+/// Typing into the title.
+pub fn App.type_collab(mut s: App, move change: ui.FieldChange) {
+    let _ = s.collab.title.apply_change(change)
+}
+
+/// A chip: its style takes the place of what is in the field, which can be undone there.
+pub fn App.pick_style(mut s: App, ix: u64) {
+    let choices = s.style_choices()
+    if ix >= choices.len() { return }
+    let _ = s.collab.style.edit(.SelectAll)
+    let _ = s.collab.style.edit(.Put { text: choices[ix].style.clone() })
+}
+
+/// "Apply".
+pub fn App.apply_collab(mut s: App) {
+    // While another folder opens, the job would look into the old one.
+    if s.switching > 0 { return }
+    let song = s.collab.song.clone()
+    let before_title = s.collab.before_title.clone()
+    let before_style = s.collab.before_style.clone()
+    let typed = s.collab.title.value.trim().clone()
+    // An emptied title keeps the old one.
+    let title = if typed.is_empty() { before_title.clone() } else { typed }
+    let style = s.collab.style.text().trim().clone()
+    s.close_dialog()
+    if title == before_title && style == before_style { return }
+    for b in mut s.bands {
+        for t in mut b.songs {
+            if t.folder != song { continue }
+            t.title = title.clone()
+            t.style = style.clone()
+        }
+    }
+    s.jobs.push(.Collab { folder: s.folder.clone(), song, before_title, before_style, title, style })
+}

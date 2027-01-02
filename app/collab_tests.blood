@@ -1,0 +1,64 @@
+/// The dialog "Title and style": what it offers, what it writes and what it leaves alone. The harness
+/// is that of keys_tests.blood.
+namespace app
+
+priv const JOINT: str = "/l/a/songs/Slow Fire"
+
+// Two bands with a main style each. The second one is featured on the song of the first, whose
+// dialog "Featured artists" is open.
+priv fn joint() -> (App, Desk) {
+    let s = App.new(.English, "/l", "/home/x", false, 0)
+    s.jobs = []
+    let song = ListedSong { folder: JOINT.clone(), title: "Slow Fire", featured: [library.Person { name: "Quiet Harbour" }] }
+    let first = Band { folder: "/l/a", name: "Copper Lanterns", main_style: "Warm folk with fiddle.", songs: [move song] }
+    s.answer(.Bands { bands: [move first, Band { folder: "/l/b", name: "Quiet Harbour", main_style: "jazz chords" }], unreadable: 0, songs: 0 })
+    s.page = .Songs
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    d.pick(mut s, 0, .SongFeatured { ix: 0 })
+    (move s, move d)
+}
+
+test "the title names the featured artists and the style mixes the bands or follows one" {
+    let (s, d) = joint()
+    d.click(mut s, .CollabOpen)
+    assert s.dialog == .Some(.Collab) && s.featuring is .None && s.focus == .CollabTitle
+    assert s.collab.title.value == "Slow Fire (feat. Quiet Harbour)"
+    let choices = s.style_choices()
+    assert choices.len() == 3
+    assert choices[0] == StyleChoice { name: "Mix", style: "Warm folk with fiddle, jazz chords" }
+    assert choices[1] == StyleChoice { name: "Like Copper Lanterns", style: "Warm folk with fiddle." }
+    assert choices[2] == StyleChoice { name: "Like Quiet Harbour", style: "jazz chords" }
+    // A song without a style starts with the mix.
+    assert s.collab.style.text() == "Warm folk with fiddle, jazz chords"
+    d.turn(mut s)
+    d.click(mut s, .CollabLike { ix: 2 })
+    assert s.collab.style.text() == "jazz chords"
+    d.click(mut s, .CollabApply)
+    assert s.dialog == .None
+    assert s.jobs == [.Collab { folder: "/l", song: JOINT.clone(), before_title: "Slow Fire", before_style: "", title: "Slow Fire (feat. Quiet Harbour)", style: "jazz chords" }]
+    assert s.bands[0].songs[0].style == "jazz chords"
+
+    // Opened again, the title is left as it is, and Escape writes nothing.
+    s.jobs = []
+    d.turn(mut s)
+    d.pick(mut s, 0, .SongFeatured { ix: 0 })
+    d.turn(mut s)
+    d.click(mut s, .CollabOpen)
+    assert s.collab.title.value == "Slow Fire (feat. Quiet Harbour)" && s.collab.style.text() == "jazz chords"
+    d.key(mut s, .Escape)
+    assert s.dialog == .None && s.jobs.is_empty()
+}
+
+test "the title and style are written, but not over a file that changed" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let lib = library.Library.create("/l")?
+        let artist = lib.create_artist(library.Artist { name: "Copper Lanterns", kind: .Band })?
+        let folder = lib.create_song(artist, library.Song { title: "Slow Fire" })?.folder()
+        let job = Job.Collab { folder: "/l", song: folder.clone(), before_title: "Slow Fire", before_style: "", title: "Slow Fire (feat. Lamps)", style: "jazz chords" }
+        let written = perform(move job)
+        let .SongChanged { song } = move written else { assert false; return }
+        assert song.title == "Slow Fire (feat. Lamps)" && song.style == "jazz chords"
+        assert perform(.Collab { folder: "/l", song: folder.clone(), before_title: "Slow Fire", before_style: "", title: "Other", style: "" }) is .SongNotChanged
+    }
+}

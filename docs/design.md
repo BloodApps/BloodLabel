@@ -357,6 +357,7 @@ Further artists of a song, shown behind its band as "feat.". The band of the son
 - **Dialog** (700 wide) with the same name: a line with the title of the song, one row per artist (the name, below it what they do, and [Remove] / [Entfernen]), then "From your label" / "Aus deinem Label" with one button per other band that the song does not name yet. Below, the fields "Name" and "What they do (optional)" / "Aufgabe (freiwillig)" and [Close] [Add] / [Schliessen] [Hinzufügen]. Enter in a field adds. With many artists only the list scrolls.
 - **Saved at once:** every change is written into the song, unless the file changed on the disk meanwhile. A name that is there already only gets the new role. At most 20.
 - **In the list** the second line reads "Band feat. A, B · …". Renaming or dropping a band of the label leaves the names in the songs as they were typed.
+- **Title and style** / **Titel und Stil:** a button in the dialog once there is a further artist. The dialog offers the title with "(feat. …)" and the style of the song: "Mix" joins the main styles of the band and of the featured bands of the label, "Like …" takes that of one of them, and the text can be changed freely. "Apply" writes both into the song; "Create music" starts from that style. A note reminds that real people need their consent and that no well-known artists belong in a style.
 - Desktop only, like "Add files".
 
 ### Cover
