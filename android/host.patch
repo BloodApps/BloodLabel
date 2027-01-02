@@ -102,23 +102,26 @@
  BLOOD_ANDROID_EXPORT void ANativeActivity_onCreate(
      ANativeActivity *activity, void *saved_state, size_t saved_state_size) {
      if (activity == NULL || activity->callbacks == NULL) return;
-@@ -2591,6 +2665,20 @@
+@@ -2591,6 +2665,23 @@
          AConfiguration_fromAssetManager(host->config, activity->assetManager);
      }
  
 +    // BloodLabel: the app finds its folders through HOME and its language through LANG, as on
-+    // Linux. HOME is the private folder of this app.
-+    if (activity->internalDataPath != NULL) {
++    // Linux. HOME is the private folder of this app. Android can start the activity again in a
++    // process whose threads read the environment, so it is set only once.
++    static bool bloodlabel_environment = false;
++    if (!bloodlabel_environment && activity->internalDataPath != NULL) {
 +        (void)setenv("HOME", activity->internalDataPath, 1);
 +    }
 +    // Before the first call of Blood, which starts the worker that looks for a sign-in.
 +    bl_vault_attach(activity->vm, activity->clazz);
 +    bl_phone_attach(activity->vm, activity->clazz);
-+    if (host->config != NULL) {
++    if (!bloodlabel_environment && host->config != NULL) {
 +        char language[2] = {0, 0};
 +        AConfiguration_getLanguage(host->config, language);
 +        if (language[0] == 'd' && language[1] == 'e') (void)setenv("LANG", "de_CH.UTF-8", 1);
 +    }
++    bloodlabel_environment = true;
 +
      host->activity = activity;
      host->ui_thread = pthread_self();

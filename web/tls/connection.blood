@@ -117,11 +117,12 @@ priv fn reach(address: std.sys.SocketAddr, until: u64, cancel: std.tasks.CancelT
 
 /// Connects to `host`, trying one address after the other. Nothing is sent yet. The name lookup
 /// cannot be interrupted; `close`, `stop_all` and the time limits are looked at again after it.
+/// A time limit that ends here is `NotSent`, not `TimedOut`, so that the request may be sent again.
 priv fn dial(host: str, port: u16, until: u64, cancel: std.tasks.CancelToken) -> std.os.Fd needs { http.HostLookup, std.sys.Net, std.sys.Poll, std.sys.Clock } fails { web.TransportError } {
     let addresses: Vec<str> = try { http.HostLookup.resolve(host)? } catch { _ => fail .NotSent }
     for i in 0..addresses.len() {
         if cancelled(cancel) { fail .Stopped }
-        let time = left(until) ?? fail .TimedOut
+        let time = left(until) ?? fail .NotSent
         let ip: std.sys.IpAddr = match http.parse_ip(addresses[i]) {
             .Some(http.Ip.V4 { addr }) => .V4(std.sys.Ipv4Addr.from_bits(addr)),
             .Some(http.Ip.V6 { hi, lo }) => .V6(std.sys.Ipv6Addr { hi, lo }),
@@ -133,7 +134,6 @@ priv fn dial(host: str, port: u16, until: u64, cancel: std.tasks.CancelToken) ->
         if move reached is .Some(fd) { return fd }
     }
     if cancelled(cancel) { fail .Stopped }
-    if left(until) is .None { fail .TimedOut }
     fail .NotSent
 }
 
@@ -168,6 +168,8 @@ priv fn handshake(move fd: std.os.Fd, host: str, mut poll: std.sys.Poller, mut e
                 let waited: Result<(), web.TransportError> = try wait(tls.io.Handshake.borrow_fd(waiting), mut poll, mut events, readiness(false, writing), until, cancel)
                 if waited is .Err(error) {
                     tls.io.Handshake.close(move waiting)
+                    // Nothing of the request has left yet.
+                    if error == web.TransportError.TimedOut { fail .NotSent }
                     fail error
                 }
                 continue(waiting)

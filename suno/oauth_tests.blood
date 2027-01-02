@@ -285,6 +285,8 @@ test "time that the app slept through does not count against the code" {
             let server = fork { suno_fake.serve() }
             defer suno_fake.finish(move server)
             let site = Site.local(suno_fake.Fake.port())
+            // A sleep counts no longer than a connection may take, here far less than the time there is.
+            site.connect_ms = 50
             provide { Asleep(8, 500) } {
                 provide { Suno.Live(site) } {
                     assert sign_in_error() == .None
@@ -359,6 +361,42 @@ test "a network that stays away ends the sign-in after five attempts or more" {
                     let start = std.sys.Clock.now()
                     assert sign_in_error() == .Some(.Offline)
                     assert Exchanges.tries() > 5 && std.sys.Clock.now() - start >= 300000000
+                }
+            }
+        }
+    }
+}
+
+/// A network where every attempt for tokens takes `ms` before it fails.
+priv layer Slow(ms: u64): web.Transport, Exchanges needs { web.Transport, std.sys.Clock } {
+    let count: std.sync.Atomic<u64> = std.sync.Atomic.new(0u64)
+
+    fn open(request: web.Request) -> u64 fails { web.TransportError } {
+        if request.url.ends_with("/auth/token") {
+            count.fetch_add(1, .SeqCst)
+            std.sys.Clock.sleep(std.time.millis(ms.to_i64()))
+            fail .NotSent
+        }
+        web.Transport.open(request)?
+    }
+    fn head(id: u64) -> web.Head fails { web.TransportError } { web.Transport.head(id)? }
+    fn read(id: u64, mut out: [u8]) -> u64 fails { web.TransportError } { web.Transport.read(id, mut out)? }
+    fn close(id: u64) { web.Transport.close(id) }
+    fn stop_all() { web.Transport.stop_all() }
+    fn tries() -> u64 { count.load(.SeqCst) }
+}
+
+test "slow attempts use up the time for the code" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let site = Site.local(suno_fake.Fake.port())
+            site.code_for_ms = 600
+            provide { Slow(100) } {
+                provide { Suno.Live(site) } {
+                    assert sign_in_error() == .Some(.Offline)
+                    assert Exchanges.tries() >= 5 && Exchanges.tries() <= 6
                 }
             }
         }
