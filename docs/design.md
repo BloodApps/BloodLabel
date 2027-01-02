@@ -264,7 +264,7 @@ The button at the start of a row says what can be done with the sound:
 |---|---|---|
 | there | play or pause (`accent` while it is the current song). No download icon | band and status |
 | missing, from Suno | link icon, which plays it at Suno, in the browser. The download icon stands in the column of the format | band and status |
-| loading | progress ring, not a button | Preparing the download / Download wird vorbereitet, and once there is a percent: Downloading, {p} % / Wird heruntergeladen, {p} % |
+| loading | progress ring with a square: a press stops the download ("Stop the download" / "Download abbrechen") | Preparing the download / Download wird vorbereitet, and once there is a percent: Downloading, {p} % / Wird heruntergeladen, {p} % |
 | download failed | retry icon, edge `bad`, which opens the choice again | Download failed. Check your internet. / Download misslungen. Prüf dein Internet. (in `bad`; another reason gets its own sentence) |
 | missing, not from Suno | a dash, not a button | {band} · No sound file / {band} · Tondatei fehlt |
 
@@ -272,7 +272,8 @@ The button at the start of a row says what can be done with the sound:
 - **Tooltips:** the button at the start of a row says what it does and the whole title ("Play: {title}"), which the row may have cut. The button of a song that is only at Suno says "Play at Suno" / "Bei Suno abspielen", and the link "Open at Suno" / "Bei Suno öffnen".
 - **WAV or MP3:** the download icon in the column of the format opens a menu under it, "Download WAV" / "WAV herunterladen" and "Download MP3" / "MP3 herunterladen". Once a Suno song has its sound, the format in the row is a button with a small arrow down ("Choose the format" / "Format wählen"). Its menu has both formats, with a check at the one in use; the one that is not there yet is offered as "Download {f}".
   - Choosing a format that is there switches to it at once. Suno is not asked.
-  - While the other format comes, the sound that is there stays usable, and the second line says "Preparing {f}" / "{f} wird vorbereitet", then "Downloading {f}, {p} %" / "{f} wird heruntergeladen, {p} %". If it does not come, the second line says why, in `warn`, and the format can be chosen again.
+  - While the other format comes, the sound that is there stays usable, and the second line says "Preparing {f}" / "{f} wird vorbereitet", then "Downloading {f}, {p} %" / "{f} wird heruntergeladen, {p} %". If it does not come, the second line says why, in `warn`, and the format can be chosen again. While it comes, its line in the menu stops it: "Stop the {f} download" / "{f}-Download abbrechen".
+- **Stopping a download** asks Suno no further, spends nothing and keeps no file; the downloads of other songs go on. If a yes to a credit had gone out, a message says that the credit may already be spent, and the next download says so too where Suno asks again. A press right after the download was asked for does not count.
   - Both files stay beside the song, and the chosen one is the song's sound, also after a restart. A song that plays stays the current one when its format changes, and the new format is used from the next start.
   - A song that is not from Suno has no download. If its folder has both files, the menu switches between them.
 - **Link:** only songs from Suno have it, "Open at Suno" / "Bei Suno öffnen". It opens the browser and never downloads.

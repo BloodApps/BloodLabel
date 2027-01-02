@@ -412,7 +412,20 @@ priv fn from_suno(language: Language) -> App {
     s
 }
 
-priv fn asked(yes: bool, format: suno.AudioFormat) -> SunoJob { .Download { job: .Get { label: "/l", song: SLOW, format, yes, version: if yes { "v1" } else { "" }, target: "" } } }
+// The jobs without the numbers of the downloads, which only tell one from another.
+fn unnumbered(jobs: Vec<SunoJob>) -> Vec<SunoJob> {
+    let out: Vec<SunoJob> = []
+    for job in jobs {
+        let plain: SunoJob = match job {
+            .Download { job: .Get { label, song, format, yes, version, target, number: _ } } => .Download { job: .Get { label: label.clone(), song: song.clone(), format, yes, version: version.clone(), target: target.clone(), number: 0 } },
+            other => other.clone(),
+        }
+        out.push(move plain)
+    }
+    out
+}
+
+priv fn asked(yes: bool, format: suno.AudioFormat) -> SunoJob { .Download { job: .Get { label: "/l", song: SLOW, format, yes, version: if yes { "v1" } else { "" }, target: "", number: 0 } } }
 
 priv fn row_of(s: App, song: u64) -> controls.MediaRow { s.song_row(Place { band: 0, song }) }
 
@@ -431,14 +444,14 @@ test "a song from Suno without its sound has a download button and the link to i
     assert s.id_of(.Song { ix: 1 }) is .Some(_)
     assert s.id_of(.SongLink { ix: 0 }) is .Some(_) && s.id_of(.SongLink { ix: 1 }) is .Some(_) && s.id_of(.SongLink { ix: 2 }) is .None
     // Nothing is downloaded by itself.
-    assert s.suno_jobs == []
+    assert unnumbered(s.suno_jobs) == []
 }
 
 test "the link opens the page at Suno and downloads nothing" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
     d.click(mut s, .SongLink { ix: 1 })
-    assert s.suno_jobs == [.Open { url: "https://suno.com/song/song-2" }]
+    assert unnumbered(s.suno_jobs) == [.Open { url: "https://suno.com/song/song-2" }]
     assert row_of(s, 1).sound == .Elsewhere && s.orders == []
     s.answer(.NotOpened)
     d.turn(mut s)
@@ -449,23 +462,20 @@ test "the download button shows how far it is, and goes when the sound is there"
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
     d.fetch(mut s, 1)
-    assert s.suno_jobs == [asked(false, .Wav)]
+    assert unnumbered(s.suno_jobs) == [asked(false, .Wav)]
     s.suno_jobs = []
     d.turn(mut s)
     assert row_of(s, 1).sound == .Loading && row_of(s, 1).percent == 0
     s.answer(.Downloading { song: SLOW, percent: 40 })
     d.turn(mut s)
     assert row_of(s, 1).percent == 40 && on_screen(d, "Downloading, 40 %")
-    // The ring keeps the keyboard and asks for nothing.
-    d.click(mut s, .Song { ix: 1 })
-    assert s.suno_jobs == []
     s.answer(.Downloaded { song: SLOW, about: arrived() })
     d.turn(mut s)
     assert row_of(s, 1).sound == .Ready && row_of(s, 1).subtitle == "Copper Lanterns · Draft" && row_of(s, 1).format == "WAV"
     assert on_screen(d, "3 songs, 3 with sound on this computer.")
     d.click(mut s, .Song { ix: 1 })
     assert s.orders == [Order.Play { path: "$SLOW/song.wav", title: "Slow Morning", band: "Copper Lanterns" }]
-    assert s.suno_jobs == []
+    assert unnumbered(s.suno_jobs) == []
 }
 
 test "a failed download says why, and the button tries again" {
@@ -478,7 +488,7 @@ test "a failed download says why, and the button tries again" {
     assert row_of(s, 1).sound == .Failed
     assert on_screen(d, "Download failed. Check your internet.")
     d.fetch(mut s, 1)
-    assert s.suno_jobs == [asked(false, .Wav)]
+    assert unnumbered(s.suno_jobs) == [asked(false, .Wav)]
     assert row_of(s, 1).sound == .Loading
     // Every reason has a sentence of its own.
     let said: Vec<str> = []
@@ -524,9 +534,9 @@ test "a download that costs a credit asks first and says how many are left" {
     assert said(d, "Downloading “Slow Morning” costs your last download credit.")
     assert said(d, "An earlier answer got lost. The first credit may already be spent.")
     d.click(mut s, .Format { ix: 1 })
-    assert s.suno_jobs == []
+    assert unnumbered(s.suno_jobs) == []
     d.click(mut s, .Done)
-    assert s.dialog == .None && s.suno_jobs == [asked(true, .Mp3)]
+    assert s.dialog == .None && unnumbered(s.suno_jobs) == [asked(true, .Mp3)]
     assert row_of(s, 1).sound == .Loading
 }
 
@@ -550,7 +560,7 @@ test "the question about a credit is used with the keyboard alone, and speaks Ge
     d.key(mut s, .Tab)
     assert s.focus == .Done
     d.key(mut s, .Enter)
-    assert s.suno_jobs == [asked(true, .Mp3)]
+    assert unnumbered(s.suno_jobs) == [asked(true, .Mp3)]
 }
 
 test "the question waits while another dialog is open" {
@@ -587,7 +597,7 @@ test "the arrows move through the rows, and Tab reaches the link of one" {
     // The third song has no link, so the arrows stay on the last one that has.
     assert s.focus == .SongLink { ix: 1 }
     d.key(mut s, .Enter)
-    assert s.suno_jobs == [.Open { url: "https://suno.com/song/song-2" }]
+    assert unnumbered(s.suno_jobs) == [.Open { url: "https://suno.com/song/song-2" }]
     d.shift(mut s, .Tab)
     assert s.focus == .SongFormat { ix: 1 }
 }
@@ -637,7 +647,7 @@ test "a click that lands as the question appears spends nothing" {
     assert s.dialog == .Some(.Credit) && s.suno_jobs == []
     d.turn(mut s)
     d.click(mut s, .Done)
-    assert s.dialog == .None && s.suno_jobs == [asked(true, .Wav)]
+    assert s.dialog == .None && unnumbered(s.suno_jobs) == [asked(true, .Wav)]
 }
 
 test "after a yes, the other questions are asked anew, with the credits of then" {
@@ -655,7 +665,7 @@ test "after a yes, the other questions are asked anew, with the credits of then"
     d.turn(mut s)
     // The old number of the second question is not shown: Suno is asked again, after the first.
     assert s.dialog == .None && row_of(s, 1).sound == .Loading
-    assert s.suno_jobs == [.Download { job: .Get { label: "/l", song: PAPER, format: .Wav, yes: true, version: "v0", target: "" } }, asked(false, .Wav)]
+    assert unnumbered(s.suno_jobs) == [.Download { job: .Get { label: "/l", song: PAPER, format: .Wav, yes: true, version: "v0", target: "", number: 0 } }, asked(false, .Wav)]
 }
 
 test "a question goes away with its label, and nothing is sent for it" {
@@ -715,11 +725,11 @@ test "a second press does nothing while the download runs or its question waits"
     let _d = on_songs(mut s, WINDOW)
     s.press_download(SLOW, "", .Wav)
     s.press_download(SLOW, "", .Wav)
-    assert s.suno_jobs == [asked(false, .Wav)]
+    assert unnumbered(s.suno_jobs) == [asked(false, .Wav)]
     s.suno_jobs = []
     s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
     s.press_download(SLOW, "", .Wav)
-    assert s.suno_jobs == []
+    assert unnumbered(s.suno_jobs) == []
 }
 
 test "the question waits for an open menu and for the first start" {
@@ -769,7 +779,7 @@ test "the keyboard does not move to another song when its row leaves the list" {
     // Its row is gone: the keyboard is on the switch that hid it, not on the next song.
     assert s.focus == .Missing
     d.key(mut s, .Enter)
-    assert s.suno_jobs == []
+    assert unnumbered(s.suno_jobs) == []
 }
 
 test "after the question, the keyboard is back on its song, also when a row above has left" {
@@ -815,7 +825,7 @@ test "an answer that was on its way when a yes was said is asked for again" {
     // Made before the yes, so its number is old.
     s.answer(.CreditNeeded { song: SLOW, left: .Some(1), again: false, version: "v1", mp3: false })
     d.turn(mut s)
-    assert s.dialog == .None && s.suno_jobs == [asked(false, .Wav)] && row_of(s, 1).sound == .Loading
+    assert s.dialog == .None && unnumbered(s.suno_jobs) == [asked(false, .Wav)] && row_of(s, 1).sound == .Loading
     // The answer to that one is current.
     s.answer(.CreditNeeded { song: SLOW, left: .Some(5), again: false, version: "v1", mp3: false })
     d.turn(mut s)
@@ -828,7 +838,7 @@ test "the first start leaves no reading of the label open" {
     assert s.jobs.is_empty() && s.reads == 0
 }
 
-priv fn picked(format: suno.AudioFormat) -> SunoJob { .Download { job: .Get { label: "/l", song: PAPER, format, yes: false, version: "", target: "" } } }
+priv fn picked(format: suno.AudioFormat) -> SunoJob { .Download { job: .Get { label: "/l", song: PAPER, format, yes: false, version: "", target: "", number: 0 } } }
 
 // How `Paper Boats` is once it has both files and uses the one called `name`.
 priv fn with_both(name: str, format: library.SoundFormat) -> library.About {
@@ -841,12 +851,12 @@ test "the download button asks for WAV or MP3 before anything is downloaded" {
     let d = on_songs(mut s, WINDOW)
     d.focus_on(mut s, .SongFormat { ix: 1 })
     d.key(mut s, .Enter)
-    assert s.suno_jobs == [] && s.focus == .FormatItem { ix: 0 }
+    assert unnumbered(s.suno_jobs) == [] && s.focus == .FormatItem { ix: 0 }
     assert on_screen(d, "Download WAV") && on_screen(d, "Download MP3")
     d.key(mut s, .Down)
     assert s.focus == .FormatItem { ix: 1 }
     d.key(mut s, .Enter)
-    assert s.suno_jobs == [asked(false, .Mp3)]
+    assert unnumbered(s.suno_jobs) == [asked(false, .Mp3)]
     assert s.format_menu is .None && s.focus == .SongFormat { ix: 1 } && !on_screen(d, "Download MP3")
 }
 
@@ -869,13 +879,13 @@ test "a downloaded song gets the other format and switches between the two" {
     let choices = s.format_choices(PAPER)
     assert choices.len() == 2 && choices[0].on == .Some(true) && choices[0].sign is .None && choices[1].on == .Some(false) && choices[1].sign == .Some(controls.Icon.Download)
     d.click(mut s, .FormatItem { ix: 1 })
-    assert s.suno_jobs == [picked(.Mp3)] && s.focus == .SongFormat { ix: 0 }
+    assert unnumbered(s.suno_jobs) == [picked(.Mp3)] && s.focus == .SongFormat { ix: 0 }
     // The WAV stays usable while the MP3 comes.
     s.answer(.Downloading { song: PAPER, percent: 40 })
     d.turn(mut s)
     assert row_of(s, 0).sound == .Ready && row_of(s, 0).format == "WAV" && on_screen(d, "Downloading MP3, 40 %")
     let coming = s.format_choices(PAPER)
-    assert coming[1].label == "Downloading MP3" && coming[1].sign is .None
+    assert coming[1].label == "Stop the MP3 download" && coming[1].sign is .None
 
     s.answer(.Downloaded { song: PAPER, about: with_both("song.mp3", .Mp3) })
     d.turn(mut s)
@@ -886,13 +896,13 @@ test "a downloaded song gets the other format and switches between the two" {
     assert s.focus == .FormatItem { ix: 1 }
     d.click(mut s, .FormatItem { ix: 0 })
     // Both are here: Suno is not asked.
-    assert s.suno_jobs == [] && s.jobs.len() == 1
+    assert unnumbered(s.suno_jobs) == [] && s.jobs.len() == 1
     assert s.jobs[0] is .UseSound { folder, song, format } && folder == "/l" && song == PAPER && format == .Wav
     // Choosing the one that is in use does nothing.
     s.jobs = []
     d.click(mut s, .SongFormat { ix: 0 })
     d.click(mut s, .FormatItem { ix: 1 })
-    assert s.suno_jobs == [] && s.jobs.is_empty()
+    assert unnumbered(s.suno_jobs) == [] && s.jobs.is_empty()
 }
 
 test "a second format that fails says why and keeps the sound that is here" {
@@ -908,7 +918,7 @@ test "a second format that fails says why and keeps the sound that is here" {
     s.suno_jobs = []
     d.click(mut s, .SongFormat { ix: 0 })
     d.click(mut s, .FormatItem { ix: 1 })
-    assert s.suno_jobs == [picked(.Mp3)] && !row_of(s, 0).warn
+    assert unnumbered(s.suno_jobs) == [picked(.Mp3)] && !row_of(s, 0).warn
 }
 
 test "a question about a second format starts with that format" {
@@ -1069,7 +1079,7 @@ test "a question that is asked anew keeps MP3" {
     s.suno_jobs = []
     d.click(mut s, .Done)
     d.turn(mut s)
-    assert s.suno_jobs == [.Download { job: .Get { label: "/l", song: SLOW, format: .Wav, yes: true, version: "v1", target: "" } }, picked(.Mp3)]
+    assert unnumbered(s.suno_jobs) == [.Download { job: .Get { label: "/l", song: SLOW, format: .Wav, yes: true, version: "v1", target: "", number: 0 } }, picked(.Mp3)]
 }
 
 test "the keyboard stays in the question when its chips go" {
@@ -1102,7 +1112,7 @@ test "an old answer about MP3 is asked for again as MP3" {
     s.suno_jobs = []
     s.answer(.CreditNeeded { song: SLOW, left: .Some(2), again: false, version: "v1", mp3: true })
     d.turn(mut s)
-    assert s.suno_jobs == [asked(false, .Mp3)]
+    assert unnumbered(s.suno_jobs) == [asked(false, .Mp3)]
 }
 
 // What a screen reader is told, tooltips and waiting.
@@ -1261,10 +1271,10 @@ test "the tooltip of the button follows what the button does" {
     assert tip_at(s, .Song { ix: 0 }) == "${s.say(.Resume)}: Paper Boats"
     d.fetch(mut s, 1)
     d.turn(mut s)
-    assert tip_at(s, .Song { ix: 1 }) == "Preparing the download: Slow Morning"
+    assert tip_at(s, .Song { ix: 1 }) == "Stop the download: Slow Morning"
     s.answer(.Downloading { song: SLOW, percent: 40 })
     d.turn(mut s)
-    assert tip_at(s, .Song { ix: 1 }) == "${s.say(.Downloading)}: Slow Morning"
+    assert tip_at(s, .Song { ix: 1 }) == "Stop the download: Slow Morning"
     s.answer(.DownloadFailed { song: SLOW, problem: .Offline })
     d.turn(mut s)
     assert tip_at(s, .Song { ix: 1 }) == "${s.say(.DownloadRetry)}: Slow Morning"
@@ -1314,6 +1324,43 @@ test "the menu of a song moves it to another band" {
     assert s.row_menu == .Some(song.clone()) && s.id_of(.MoveTo { ix: own }) is .None && s.focus is .MoveTo { ix: _ }
     d.click(mut s, .MoveTo { ix: other })
     assert s.row_menu is .None && s.jobs == [.MoveSong { folder: s.folder.clone(), song, band: s.bands[other].folder.clone() }]
+}
+
+test "the ring of a download stops it, and what it still says is not shown" {
+    let s = from_suno(.English)
+    let d = on_songs(mut s, WINDOW)
+    s.press_download(SLOW, "", .Wav)
+    s.suno_jobs = []
+    // A click that was meant for what was there before the ring does not stop it.
+    let _ = on(mut s, .Row { folder: SLOW, action: .Stop }, ui.Cmds.new<Msg>())
+    assert s.suno_jobs == [] && row_of(s, 1).sound == .Loading
+    d.turn(mut s)
+    s.movement.now_ns += 1_000_000_000
+    d.turn(mut s)
+    d.click(mut s, .Song { ix: 1 })
+    d.turn(mut s)
+    assert s.suno_jobs == [.StopDownload { number: s.loads_sent }]
+    assert row_of(s, 1).sound == .Elsewhere && row_of(s, 1).fetch && s.notes.len() == 0
+    // The job that ends answers once more, and nothing of it is shown.
+    s.answer(.DownloadFailed { song: SLOW, problem: .Other })
+    d.turn(mut s)
+    assert row_of(s, 1).sound == .Elsewhere && s.orphans == []
+}
+
+test "stopping after a yes says that the credit may be spent" {
+    let s = from_suno(.German)
+    let d = on_songs(mut s, WINDOW)
+    d.fetch(mut s, 1)
+    s.answer(.CreditNeeded { song: SLOW, left: .Some(7), again: false, version: "v1", mp3: false })
+    d.turn(mut s)
+    s.movement.now_ns += 1_000_000_000
+    s.answer_question(true)
+    s.suno_jobs = []
+    s.movement.now_ns += 1_000_000_000
+    s.stop_download(SLOW)
+    d.turn(mut s)
+    assert s.suno_jobs == [.StopDownload { number: s.loads_sent }]
+    assert said(d, "Download abgebrochen. Der Credit dafür ist vielleicht schon verbraucht.")
 }
 
 test "ticked songs move or are deleted together" {

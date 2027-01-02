@@ -19,6 +19,9 @@ pub enum SunoJob {
     /// Show the page of a song in the browser. It downloads nothing.
     Open { url: str },
     Download { job: DownloadJob },
+    /// Ends the `DownloadJob.Get` with this number: it asks Suno no further, spends nothing and keeps
+    /// no file. Sent after its `Download`.
+    StopDownload { number: u64 },
     /// Ask about the links of the dialog that adds them, see lookup.blood.
     Lookup { number: u64, links: Vec<suno.PageLink>, title: bool },
     /// Make songs, or wait for them, see order_link.blood.
@@ -64,6 +67,9 @@ priv const LAST_STOPS: u32 = 50
 pub fn suno_work(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>) needs { suno.Suno, suno.Browser, std.sys.Fs, std.sys.Clock, std.sys.Random, std.tasks.Tasks } {
     let downloads: std.sync.Channel<DownloadJob> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move downloads)
+    // The downloads that the user stopped, by their numbers.
+    let stops: std.sync.Mutex<Vec<u64>> = std.sync.Mutex.new(Vec<u64>.new())
+    defer { let _ = std.sync.Mutex.into_inner(move stops) }
     let closing = std.sync.Atomic.new(false)
     let over = std.sync.Atomic.new(false)
     let busy = std.sync.Atomic.new(false)
@@ -99,10 +105,10 @@ pub fn suno_work(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answ
             counted.store(true, .SeqCst)
         }
         let loading = fork {
-            download_work(downloads, answers, closing, busy)
+            download_work(downloads, stops, answers, closing, busy)
             over.store(true, .SeqCst)
         }
-        take_jobs(jobs, answers, downloads, lookups, orders, waits, counts, busy, sending, counting)
+        take_jobs(jobs, answers, downloads, stops, lookups, orders, waits, counts, busy, sending, counting)
         closing.store(true, .SeqCst)
         let _ = downloads.try_send(.Quit)
         let _ = lookups.try_send(.Quit)
@@ -154,12 +160,12 @@ pub fn credits_work(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<A
 }
 
 // Takes the jobs until the app closes.
-priv fn take_jobs(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>, downloads: std.sync.Channel<DownloadJob>, lookups: std.sync.Channel<SunoJob>, orders: std.sync.Channel<OrderJob>, waits: std.sync.Channel<OrderJob>, counts: std.sync.Channel<SunoJob>, busy: std.sync.Atomic<bool>, sending: std.sync.Atomic<bool>, counting: std.sync.Atomic<bool>) needs { suno.Suno, suno.Browser, std.sys.Clock, std.tasks.Tasks } {
+priv fn take_jobs(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>, downloads: std.sync.Channel<DownloadJob>, stops: std.sync.Mutex<Vec<u64>>, lookups: std.sync.Channel<SunoJob>, orders: std.sync.Channel<OrderJob>, waits: std.sync.Channel<OrderJob>, counts: std.sync.Channel<SunoJob>, busy: std.sync.Atomic<bool>, sending: std.sync.Atomic<bool>, counting: std.sync.Atomic<bool>) needs { suno.Suno, suno.Browser, std.sys.Clock, std.tasks.Tasks } {
     loop {
         let .Ok(job) = try jobs.recv() else { return }
         match move job {
             .Check => { let _ = answers.try_send(.Suno { state: suno.Suno.state() }) }
-            .SignIn => if sign_in(jobs, answers, downloads, lookups, orders, waits, counts, busy, sending) { return },
+            .SignIn => if sign_in(jobs, answers, downloads, stops, lookups, orders, waits, counts, busy, sending) { return },
             .SignOut => {
                 // An order that is on its way still needs the sign-in.
                 scope {
@@ -174,6 +180,7 @@ priv fn take_jobs(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Ans
             }
             .Open { url } => open_page(url, answers),
             .Download { job } => { let _ = downloads.try_send(move job) }
+            .StopDownload { number } => stop_job(stops, number),
             .Lookup { number, links, title } => { let _ = lookups.try_send(.Lookup { number, links: links.clone(), title }) }
             .Order { job } => send_order_job(move job, orders, waits),
             .Credits { number } => { let _ = counts.try_send(.Credits { number }) }
@@ -193,7 +200,9 @@ priv fn open_page(url: str, answers: std.sync.Channel<Answer>) needs { suno.Brow
 }
 
 // Waits for the sign-in and passes on what there is to show. Says whether the app is closing.
-priv fn sign_in(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>, downloads: std.sync.Channel<DownloadJob>, lookups: std.sync.Channel<SunoJob>, orders: std.sync.Channel<OrderJob>, waits: std.sync.Channel<OrderJob>, counts: std.sync.Channel<SunoJob>, busy: std.sync.Atomic<bool>, sending: std.sync.Atomic<bool>) -> bool needs { suno.Suno, suno.Browser, std.sys.Clock, std.tasks.Tasks } {
+priv fn stop_job(stops: std.sync.Mutex<Vec<u64>>, number: u64) { stops.with { mut list => list.push(number) } }
+
+priv fn sign_in(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answer>, downloads: std.sync.Channel<DownloadJob>, stops: std.sync.Mutex<Vec<u64>>, lookups: std.sync.Channel<SunoJob>, orders: std.sync.Channel<OrderJob>, waits: std.sync.Channel<OrderJob>, counts: std.sync.Channel<SunoJob>, busy: std.sync.Atomic<bool>, sending: std.sync.Atomic<bool>) -> bool needs { suno.Suno, suno.Browser, std.sys.Clock, std.tasks.Tasks } {
     let done = std.sync.Atomic.new(false)
     let quit = false
     let broken = false
@@ -215,6 +224,7 @@ priv fn sign_in(jobs: std.sync.Channel<SunoJob>, answers: std.sync.Channel<Answe
                     .Quit => { cancelled = true; quit = true }
                     .Open { url } => open_page(url, answers),
                     .Download { job: next } => { let _ = downloads.try_send(move next) }
+                    .StopDownload { number } => stop_job(stops, number),
                     .Lookup { number, links, title } => { let _ = lookups.try_send(.Lookup { number, links: links.clone(), title }) }
                     .Order { job: next } => send_order_job(move next, orders, waits),
                     .Credits { number } => { let _ = counts.try_send(.Credits { number }) }

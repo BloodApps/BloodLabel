@@ -6,6 +6,7 @@ The first version that installs like any other program.
 
 ### Added
 
+- A download that is being prepared or runs can be stopped, at the ring of its row or in the choice of the format.
 - Several songs can be ticked and moved to a band or deleted together.
 - Bloody, the mascot, keeps you company: he rests above the player, gets out of the way of the mouse, dances to the music with waves of his own, says the comments of the song in a speech bubble and has hearts for eyes where you love it. The settings turn him off.
 - A song can move to another band: "Move to band" in its menu.
