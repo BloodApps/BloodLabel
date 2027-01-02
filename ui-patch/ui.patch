@@ -1571,7 +1571,7 @@ index 7f33bc1..d269ec5 100644
      ffi: .Some { value: Ffi {
          symbols: ["blood_ui_*", "blood_mac_*", "blood_linux_*", "blood_win_*", "blood_android_*"]
          // Common C sources would root desktop callbacks even in a zero-import WebAssembly build.
-@@ -39,10 +38,12 @@ Package {
+@@ -39,13 +38,15 @@ Package {
                  "optional=xkbcommon",
                  "optional=xcb",
                  "optional=xcb-randr",
@@ -1583,7 +1583,11 @@ index 7f33bc1..d269ec5 100644
 +                "optional=fribidi",
                  "optional=dbus-1",
              ]
-             ld_flags: ["-L/usr/local/lib", "-Wl,-rpath,/usr/local/lib"]
+-            ld_flags: ["-L/usr/local/lib", "-Wl,-rpath,/usr/local/lib"]
++            ld_flags: ["-L/usr/local/lib"]
+         }
+         // Zero-external-DLL Windows native desktop shell: owned D3D12 + DirectWrite + Win32/DComp + UIA.
+         windows: Link {
 diff --git a/ui_host_abi_gen.h b/ui_host_abi_gen.h
 index eb4ee48..6e8c666 100644
 --- a/ui_host_abi_gen.h
