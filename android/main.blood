@@ -46,6 +46,7 @@ pub fn open(snapshot: [u8]) -> u64 {
         // `app.start` asks at once whether somebody is signed in, and the first event passes it on.
         phone.suno.begin()
         let phone = Phone { app: app.start(app.Options { system: .Android }), surface: ui.android.Surface.new<app.Msg>(1024, .Dark) }
+        phone.app.start_logo()
         match std.hot.try_box_new(move phone) {
             .Ok(handle) => handle,
             .Err(_) => 0u64,
@@ -101,7 +102,7 @@ pub fn event(handle: u64, kind: u32, mods: u32, a: i32, b: i32, now_ns: u64, red
         // Messages go away by themselves and tooltips come by themselves, so go on drawing then.
         // The same while Suno has to answer: what it says is taken with the next event.
         let waiting = phone.waits.wants_frames(phone.app, now_ns, kind != ui.engine.EV_TICK)
-        if waiting || moved || phone.app.movement.is_moving() || phone.app.is_flowing() || !phone.app.notes.is_empty() {
+        if waiting || moved || phone.app.movement.is_moving() || phone.app.is_flowing() || phone.app.logo_plays() || !phone.app.notes.is_empty() {
             flags = flags | ui.android.REQ_WANTS_FRAME
         }
         let _ = std.hot.try_box_put(handle, move phone)

@@ -13,6 +13,8 @@ pub enum Spot {
     // The button of the window menu and the search of the open menu.
     MenuButton,
     MenuSearch,
+    // The logo with the name of the app, which moves under the mouse. It cannot be pressed.
+    Logo,
     // Side bar or top bar.
     Roster,
     AllSongs,

@@ -17,6 +17,15 @@ pub fn App.id_of(s: App, spot: Spot) -> Option<ui.Id> {
 /// How long a part may take to get the keyboard.
 priv const FOCUS_WITHIN_MS: u64 = 500
 
+// Whether the mouse is over the part `spot`, which may be one that cannot be pressed.
+priv fn App.holds_pointer(s: App, w: ui.Scene<Msg>, spot: Spot) -> bool {
+    if !(w.eph.pointer is .Hovers) { return false }
+    let .Some(id) = s.id_of(spot) else { return false }
+    let .Some(r) = w.rect_of(id) else { return false }
+    let (x, y) = (w.eph.pointer_x, w.eph.pointer_y)
+    x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h
+}
+
 priv fn App.tip_of(s: App, spot: Spot) -> str {
     for part in s.seen { if part.spot == spot { return part.tip.clone() } }
     ""
@@ -166,6 +175,9 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
     // `ui` knows only of parts that can be pressed under the mouse, and a message is none.
     s.on_note = .None
     s.mascot.pointer = if w.eph.pointer is .Hovers { .Some((w.eph.pointer_x, w.eph.pointer_y - s.above())) } else { .None }
+    // Nor is the logo, which moves while the mouse is on it.
+    let on_logo = s.dialog is .None && s.holds_pointer(w, .Logo)
+    if s.over_logo(on_logo) { changed = true }
     if w.eph.pointer is .Hovers {
         let (x, y) = (w.eph.pointer_x, w.eph.pointer_y)
         for part in s.seen { if part.spot is .Note { id } { if w.rect_of(part.id) is .Some(r) {

@@ -1,0 +1,56 @@
+/// The movement of the logo: once when the app starts, again under the mouse, and not with less motion.
+namespace app
+
+priv const SEC: u64 = 1_000_000_000
+
+priv fn full(x: f32) -> bool { x > 0.999 && x < 1.001 }
+
+priv fn resting(p: LogoPose) -> bool {
+    full(p.record) && full(p.groove) && full(p.middle) && full(p.size) && full(p.tip) && p.light == 0.0 && (p.turn == 0.0 || std.f32.abs(p.turn - 2.0 * std.f32.PI) < 0.001)
+}
+
+test "the logo puts itself together from nothing, and every round ends as it was drawn" {
+    let first = logo_pose(0.0, 0.0)
+    assert first.record == 0.0 && first.groove == 0.0 && first.middle == 0.0 && first.size == 0.0
+    assert resting(logo_pose(1.6, 0.0)) && resting(logo_pose(1.6, 4.0))
+    let halfway = logo_pose(1.6, 2.0)
+    assert halfway.light > 0.9 && halfway.turn > 2.0 && halfway.turn < 5.0
+}
+
+test "the logo moves once when the app starts, and then rests" {
+    let s = ready()
+    assert !s.logo_plays()
+    s.start_logo()
+    assert s.tick(10 * SEC) && s.logo_plays()
+    assert s.logo_now().record == 0.0
+    assert s.tick(11 * SEC) && !resting(s.logo_now())
+    // One more picture shows it at rest.
+    assert s.tick(12 * SEC) && !s.logo_plays() && resting(s.logo_now())
+    assert !s.tick(13 * SEC)
+}
+
+test "under the mouse the logo goes round, and it finishes its round when the mouse leaves" {
+    let s = ready()
+    let _ = s.tick(100 * SEC)
+    assert s.over_logo(true) && s.logo_plays()
+    // A round starts at rest, and it does not end while the mouse stays.
+    assert resting(s.logo_now())
+    let _ = s.tick(102 * SEC)
+    assert !resting(s.logo_now())
+    let _ = s.tick(109 * SEC)
+    assert s.logo_plays()
+    let _ = s.over_logo(false)
+    let _ = s.tick(111 * SEC)
+    assert s.logo_plays()
+    let _ = s.tick(112 * SEC)
+    assert !s.logo_plays() && resting(s.logo_now())
+}
+
+test "with less motion the logo only rests" {
+    let s = ready()
+    s.less_motion = true
+    s.start_logo()
+    let _ = s.tick(10 * SEC)
+    assert !s.logo_plays() && resting(s.logo_now())
+    assert !s.over_logo(true) && !s.logo_plays()
+}

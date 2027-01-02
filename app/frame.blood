@@ -219,7 +219,8 @@ fn brand(mut v: ui.View<Msg>, s: App, font: ui.Font) {
     let l = s.look
     let dot = if contrast(l.p.accent, l.p.side) < 2.0 { l.p.side_text } else { l.p.accent }
     v.row("brand", ui.Box { w: .Fixed(brand_wide(mut v, font)), align: .Center }) { mut v =>
-        logo(mut v, "logo", font.size_pt)
+        mark(mut v, v.scope_id(), .Logo, "")
+        logo(mut v, s, "logo", font.size_pt)
         v.spacer("after logo", .Fixed(LOGO_GAP), .Hug)
         v.text("name", title(), v.style(ui.Style { font, color: .Some(ink(l.p.side_text)) }))
         v.text("dot", ".", v.style(ui.Style { font, color: .Some(ink(dot)) }))
@@ -420,7 +421,10 @@ priv fn side_column(mut v: ui.View<Msg>, s: App, across: f32, items: f32, inner:
             v.col("items", ui.Box { w: .Fixed(items), h: .Fill, gap: u, pad }) { mut v =>
                 if !s.name_in_bar() {
                     if folded {
-                        v.row("top", ui.Box { w: .Fill, justify: .Center, pad: ui.Insets.xy(0.0, u) }) { mut v => logo(mut v, "logo", l.font(.Title, title()).size_pt) }
+                        v.row("top", ui.Box { w: .Fill, justify: .Center, pad: ui.Insets.xy(0.0, u) }) { mut v =>
+                            mark(mut v, v.scope_id(), .Logo, "")
+                            logo(mut v, s, "logo", l.font(.Title, title()).size_pt)
+                        }
                     } else {
                         v.row("top", ui.Box { pad: ui.Insets.xy(m + u, u) }) { mut v => brand(mut v, s, brand_font(mut v, s, inner - u * 2.0)) }
                     }
