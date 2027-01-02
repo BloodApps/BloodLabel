@@ -29,6 +29,8 @@ pub struct MemberDraft {
     /// How the voice sounds, in the user's own words.
     pub voice: Area
     pub story: Area
+    /// `Member.picture` as the form has it.
+    pub picture: str = ""
     /// The member has no name, and somebody tried to save it.
     pub name_missing: bool = false
     /// It is on its way to the disk.
@@ -51,6 +53,7 @@ pub fn MemberDraft.of(band: str, move member: library.Member) -> MemberDraft {
     d.tone = member.tone
     let _ = d.voice.edit(.Put { text: member.voice.clone() })
     let _ = d.story.edit(.Put { text: member.story.clone() })
+    d.picture = member.picture.clone()
     d.before = .Some(member)
     d
 }
@@ -80,6 +83,7 @@ pub fn MemberDraft.member(d: MemberDraft) -> library.Member {
         voice: if sings { d.voice.text().trim().clone() } else { "" }
         vocals: if sings { d.vocals } else { .None }
         tone: if sings { d.tone } else { .None }
+        picture: d.picture.clone()
     }
 }
 
@@ -94,7 +98,7 @@ pub fn MemberDraft.is_untouched(d: MemberDraft) -> bool {
             kept.story = before.story.trim().clone()
             d.member() == kept
         }
-        .None => d.name.value.trim().is_empty() && d.story.text().trim().is_empty() && d.voice.text().trim().is_empty(),
+        .None => d.name.value.trim().is_empty() && d.story.text().trim().is_empty() && d.voice.text().trim().is_empty() && d.picture.is_empty(),
     }
 }
 
@@ -176,7 +180,10 @@ pub fn lineup(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
     v.describe_heading()
     write(mut v, s, "line-up line", s.say(if b.members.is_empty() { .NoMembers } else { .LineUpLine }), .Text, l.p.quiet)
     let (across, card) = columns(wide)
-    let high = controls.profile_card_height(l.controls_for("", s.less_motion))
+    // As high as a card of a member beside it, which has its portrait on top.
+    let alone = s.open_band().map({ move b => s.bands[b].members.is_empty() }) ?? true
+    let portrait = if alone { 0.0 } else { controls.PROFILE_PORTRAIT + l.d.space.s.to_f32() }
+    let high = controls.profile_card_height(l.controls_for("", s.less_motion)) + portrait
     let cells = b.members.len() + 1
     let rows = (cells + across - 1) / across
     v.col("members", ui.Box { w: .Fixed(wide), gap: 16.0 }) { mut v =>
@@ -201,6 +208,7 @@ priv fn member_card(mut v: ui.View<Msg>, s: App, ix: u64, m: library.Member, wid
         text: m.story.clone()
         note: line
         actions: [s.say(.EditMember)]
+        portrait: .Some(s.open_band().map({ move b => s.face_of(s.bands[b].folder, m.picture) }) ?? ui.ImageId.none())
         shadow: .Some(l.shadows.card)
     }
     let key = "member $ix"
@@ -275,6 +283,10 @@ pub fn member_form(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
                 write(mut v, s, "label", s.say(.Story), .Label, l.p.text)
                 long_field(mut v, s, .Story, d.story, .StoryHint, .Story)
             }
+            v.row("portrait", ui.Box { gap: u }) { mut v =>
+                button(mut v, s, .FacePick, "pick", s.say(.LogoPick), false)
+                if !d.picture.is_empty() { button(mut v, s, .FaceRemove, "remove", s.say(.LogoRemove), false) }
+            }
             preview(mut v, s, wide)
         }
     }
@@ -341,7 +353,7 @@ priv fn preview(mut v: ui.View<Msg>, s: App, wide: f32) {
     let voice = s.voice_line(m)
     let role = s.role_word(m.role)
     let name = if m.name.is_empty() { s.say(.MemberName) } else { m.name.clone() }
-    let card = controls.ProfileCard { name, subtitle: if voice.is_empty() { role } else if role.is_empty() { voice } else { "$role · $voice" }, shadow: .Some(l.shadows.card) }
+    let card = controls.ProfileCard { name, subtitle: if voice.is_empty() { role } else if role.is_empty() { voice } else { "$role · $voice" }, shadow: .Some(l.shadows.card), portrait: .Some(s.face_of(s.member.band, m.picture)) }
     let look = l.controls_for(card.name, s.less_motion)
     controls.profile_card(mut v, "preview", card, look, wide) { _ => .Press { spot: .Nothing } }
 }

@@ -120,6 +120,9 @@ test "a draft opens again as it was left, and Back saves" {
         s.read_again()
         disk_work(mut s)
         let d = shown_page(mut s)
+        // Below the members and their portraits.
+        s.go_to(.ContinueDraft { ix: 0 })
+        d.turn(mut s)
         d.click(mut s, .ContinueDraft { ix: 0 })
         disk_work(mut s)
         d.turn(mut s)

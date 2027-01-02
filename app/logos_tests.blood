@@ -119,3 +119,23 @@ test "without a file dialog the app says that no logo can be chosen" {
     assert s.dialog == .Some(.NewBand)
     assert s.notes.len() == 1 && s.notes[0].text == "This system offers no file dialog to choose a picture."
 }
+
+test "the portrait of a member is chosen in their form" {
+    let s = one_band(Thumb {})
+    let d = desk(WINDOW)
+    s.page = .Band { folder: "/l/a" }
+    d.turn(mut s)
+    d.press(mut s, .AddMember)
+    d.press(mut s, .FacePick)
+    assert s.folder_jobs == [.PickFiles { title: s.say(.LogoPick) }]
+    s.answer(.Picked { picked: .Files { paths: ["/home/x/face.png"], left_out: 0 } })
+    assert s.jobs == [.KeepFace { folder: "/l", band: "/l/a", path: "/home/x/face.png" }]
+    s.jobs = []
+    let thumb = face_thumb(red_png(500, 400).view_of()) ?? Thumb {}
+    assert thumb.pixels.len() == FACE_SIDE.to_u64() * FACE_SIDE.to_u64() * 4
+    s.answer(.FaceKept { face: .Some(Face { file: "member-1.png", thumb }) })
+    assert s.member.member().picture == "member-1.png"
+    assert s.picture_to_show().map({ move p => p.side }) == .Some(FACE_SIDE)
+    d.press(mut s, .FaceRemove)
+    assert s.member.member().picture == ""
+}

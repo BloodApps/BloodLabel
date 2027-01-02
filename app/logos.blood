@@ -69,6 +69,77 @@ fn fitted(w: u32, h: u32, side: u32) -> (u32, u32) {
     (std.num.max(1u64, w.to_u64() * side.to_u64() / longest).to_u32(), std.num.max(1u64, h.to_u64() * side.to_u64() / longest).to_u32())
 }
 
+/// How wide and high the portrait of a member is, in pixels.
+pub const FACE_SIDE: u32 = 360
+
+/// The portrait of a member as the window shows it.
+@derive(Eq, Show)
+pub struct Face {
+    /// `Member.picture`.
+    pub file: str,
+    pub thumb: Thumb,
+}
+
+/// The middle of the picture file `file` as a square. None if it is no picture the app can read.
+pub fn face_thumb(file: [u8]) -> Option<Thumb> {
+    let full: Option<image.Image> = try image.decode(file, image.Caps.default())
+    let .Some(full) = move full else { return .None }
+    let short = std.num.max(1u64, std.num.min(full.w, full.h).to_u64())
+    let side = FACE_SIDE.to_u64()
+    let w = std.num.max(side, (full.w.to_u64() * side + short - 1) / short)
+    let h = std.num.max(side, (full.h.to_u64() * side + short - 1) / short)
+    let small: Option<image.Image> = try image.resize(full, w.to_u32(), h.to_u32())
+    let .Some(small) = move small else { return .None }
+    let (left, top) = ((w - side) / 2, (h - side) / 2)
+    let pixels: Vec<u8> = []
+    for y in 0..side {
+        let row = ((top + y) * w + left) * 4
+        for i in 0..side * 4 { pixels.push(small.pixels[row + i]) }
+    }
+    let mark = std.hash.crc32c(pixels.view_of())
+    .Some(Thumb { pixels, mark: if mark == 0 { 1 } else { mark } })
+}
+
+// The key under which the window holds the portrait `file` of the band in `band`.
+fn face_key(band: str, file: str) -> str { "$band/pictures/$file" }
+
+/// The picture of the portrait `file` of the band in `band`, or none.
+pub fn App.face_of(s: App, band: str, file: str) -> ui.ImageId {
+    if file.is_empty() { return ui.ImageId.none() }
+    s.held_picture(face_key(band, file))
+}
+
+// Asks the system for a portrait for the member whose form is open.
+fn App.pick_face(mut s: App) {
+    if !(s.dialog is .Some(.Member)) || s.picking || s.member.saving { return }
+    s.face_for = .Some(s.member.band.clone())
+    s.picking = true
+    s.folder_jobs.push(.PickFiles { title: s.say(.LogoPick) })
+}
+
+fn App.take_face(mut s: App, move picked: Picked) {
+    let .Some(band) = std.mem.replace(mut s.face_for, .None) else { return }
+    match move picked {
+        .Files { paths, left_out: _ } => if !paths.is_empty() { s.jobs.push(.KeepFace { folder: s.folder.clone(), band: band.clone(), path: paths[0].clone() }) },
+        .NoFileDialog | .Unavailable => { let _ = s.notify(.Warn, s.say(.LogoNoDialog)) },
+        .Nothing | .Folder { path: _ } => {}
+    }
+}
+
+// The kept portrait goes into the open form, and to the band so that the window gets its picture.
+fn App.face_kept(mut s: App, move face: Option<Face>) {
+    let .Some(face) = move face else { let _ = s.notify(.Warn, s.say(.FaceNotKept)); return }
+    if !(s.dialog is .Some(.Member)) { return }
+    s.member.picture = face.file.clone()
+    for i in 0..s.bands.len() {
+        if s.bands[i].folder != s.member.band { continue }
+        let band = s.bands[i].clone()
+        band.faces.retain(|f| f.file != face.file)
+        band.faces.push(face.clone())
+        s.bands[i] = move band
+    }
+}
+
 /// A logo or cover the window holds as a picture. `folder` is that of its band or song, `mark`
 /// tells whether it is still the one of the label.
 pub struct ShownPicture {
@@ -109,6 +180,12 @@ pub fn App.picture_to_show(s: App) -> Option<NewPicture> {
     for b in s.bands {
         if b.logo.mark != 0 && !s.holds(b.folder, b.logo.mark) {
             return .Some(NewPicture { folder: b.folder.clone(), mark: b.logo.mark, side: LOGO_SIDE, pixels: b.logo.pixels.clone() })
+        }
+        for face in b.faces {
+            let key = face_key(b.folder, face.file)
+            if !s.holds(key, face.thumb.mark) {
+                return .Some(NewPicture { folder: move key, mark: face.thumb.mark, side: FACE_SIDE, pixels: face.thumb.pixels.clone() })
+            }
         }
         for song in b.songs {
             if song.cover.mark != 0 && !s.holds(song.folder, song.cover.mark) {

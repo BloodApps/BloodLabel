@@ -84,6 +84,9 @@ pub struct Member {
     pub vocals: Option<Vocals> = .None,
     @std.Json(omit_empty)
     pub tone: Option<Tone> = .None,
+    /// The file name of the portrait in the `pictures` folder of the artist, "" without one.
+    @std.Json(omit_empty)
+    pub picture: str = "",
 }
 
 /// Somebody in the credits of a song.
