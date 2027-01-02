@@ -54,12 +54,12 @@ test "the letters of the versions go on after Z" {
 test "a song with versions opens and shuts, and the title stays the same for each" {
     let s = versions_label(.English)
     let d = versions_page(mut s)
-    assert s.shown_rows().len() == 2 && !seen_text(d, "Add a version")
+    assert s.shown_rows().len() == 2
     d.open_versions(mut s)
-    // The song, its two versions, the button below them, and the other song.
+    // The song, its two versions, and the other song.
     let rows = s.shown_rows()
-    assert rows.len() == 5 && rows[1].line == .Version { v: 0 } && rows[2].line == .Version { v: 1 } && rows[3].line == .Add
-    assert seen_text(d, "A") && seen_text(d, "B") && seen_text(d, "Add a version")
+    assert rows.len() == 4 && rows[1].line == .Version { v: 0 } && rows[2].line == .Version { v: 1 }
+    assert seen_text(d, "A") && seen_text(d, "B")
     assert seen_text(d, "Own file · 2026-03-04") && seen_text(d, "Suno · 2026-03-04")
     let titles: u64 = 0
     for (text, _) in texts_of(d.w) { if text == "Paper Boats" { titles += 1 } }
@@ -67,7 +67,7 @@ test "a song with versions opens and shuts, and the title stays the same for eac
     // Still two songs, not five.
     assert seen_text(d, "2 songs, 1 with sound on this computer.")
     d.open_versions(mut s)
-    assert s.shown_rows().len() == 2 && !seen_text(d, "Add a version")
+    assert s.shown_rows().len() == 2
 }
 
 test "the row of a song shows the badge of the version to keep" {
@@ -284,14 +284,14 @@ test "the bin of a version takes that version alone, and the keyboard goes to th
     d.click(mut s, .SongBin { ix: 1 })
     assert s.jobs == [.DeleteVersion { folder: "/l", song: SONG.clone(), version: "file-1" }]
     assert s.bands[0].songs.len() == 2 && s.bands[0].songs[0].versions.len() == 1
-    assert s.shown_rows().len() == 4 && s.focus == .SongBin { ix: 1 }
+    assert s.shown_rows().len() == 3 && s.focus == .SongBin { ix: 1 }
     assert s.row_name(s.shown_rows()[1]).1 == "song-2"
-    // The last one leaves the keyboard on the bin of the song, whose rows shut with nothing to show.
+    // The last one leaves the keyboard on the three dots of the song, whose rows shut with nothing to show.
     d.click(mut s, .SongBin { ix: 1 })
-    assert s.shown_rows().len() == 2 && s.focus == .SongBin { ix: 0 }
+    assert s.shown_rows().len() == 2 && s.focus == .SongMore { ix: 0 }
 }
 
-test "the keyboard reaches the fold, the keeping and the button that adds a version" {
+test "the keyboard reaches the fold, the keeping and the menu that adds a version" {
     let s = versions_label(.English)
     let d = versions_page(mut s)
     d.put_on(mut s, .SongFold { ix: 0 })
@@ -301,10 +301,6 @@ test "the keyboard reaches the fold, the keeping and the button that adds a vers
     d.key(mut s, .Down)
     assert s.focus == .SongKeep { ix: 2 }
     d.put_on(mut s, .Song { ix: 2 })
-    d.key(mut s, .Down)
-    assert s.focus == .SongAdd { ix: 3 }
-    d.key(mut s, .Up)
-    assert s.focus == .Song { ix: 2 }
     // Tab goes along the row that has the keyboard.
     d.key(mut s, .Tab)
     assert s.focus == .SongKeep { ix: 2 }
@@ -320,11 +316,11 @@ test "the keyboard reaches the fold, the keeping and the button that adds a vers
     assert s.focus == .SongBin { ix: 2 }
 }
 
-test "a file is added to the song whose button asked for it" {
+test "a file is added to the song whose menu asked for it" {
     let s = versions_label(.English)
     let d = versions_page(mut s)
     d.open_versions(mut s)
-    d.click(mut s, .SongAdd { ix: 3 })
+    d.pick(mut s, 0, .SongAdd { ix: 0 })
     assert s.folder_jobs == [.PickFiles { title: "Add a version" }]
     s.answer(.Picked { picked: .Files { paths: ["/home/x/take two.wav"], left_out: 0 } })
     assert s.jobs == [.AddVersions { folder: "/l", song: SONG.clone(), paths: ["/home/x/take two.wav"] }]
@@ -336,7 +332,7 @@ test "a dialog that was left adds nothing later" {
     let s = versions_label(.English)
     let d = versions_page(mut s)
     d.open_versions(mut s)
-    d.click(mut s, .SongAdd { ix: 3 })
+    d.pick(mut s, 0, .SongAdd { ix: 0 })
     s.answer(.Picked { picked: .Nothing })
     assert s.adding_version is .None && s.jobs == []
 }
@@ -352,9 +348,12 @@ test "the words of the versions are German too" {
     let s = versions_label(.German)
     let d = versions_page(mut s)
     d.open_versions(mut s)
-    assert seen_text(d, "Version hinzufügen") && seen_text(d, "Eigene Datei · 04.03.2026")
+    assert seen_text(d, "Eigene Datei · 04.03.2026")
     let words = s.song_row(s.shown_rows()[2])
     assert words.subtitle == "Suno · 04.03.2026"
+    d.click(mut s, .SongMore { ix: 0 })
+    d.turn(mut s)
+    assert seen_text(d, "Version hinzufügen")
 }
 
 // A label with one song of two own files, and the folder it is in.
@@ -521,7 +520,7 @@ test "leaving the question about a band keeps what the open file dialog was aske
     let s = versions_label(.English)
     let d = versions_page(mut s)
     d.open_versions(mut s)
-    d.click(mut s, .SongAdd { ix: 3 })
+    d.pick(mut s, 0, .SongAdd { ix: 0 })
     s.open_form(.DropBand, .Cancel)
     d.turn(mut s)
     d.key(mut s, .Escape)
@@ -537,8 +536,9 @@ test "a song that lost its last version can get a new one" {
     let song = ListedSong { folder: SONG.clone(), title: "Paper Boats" }
     s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Copper Lanterns", songs: [move song] }], unreadable: 0, songs: 0 })
     let d = versions_page(mut s)
-    d.click(mut s, .SongFold { ix: 0 })
-    assert s.shown_rows().len() == 2 && seen_text(d, "Add a version")
+    d.click(mut s, .SongMore { ix: 0 })
+    d.turn(mut s)
+    assert s.shown_rows().len() == 1 && seen_text(d, "Add a version")
 }
 
 test "the trash tells two versions of a song apart, and \"Undo\" keeps only what is back" {

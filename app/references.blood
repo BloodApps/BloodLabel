@@ -61,7 +61,7 @@ pub enum ReferenceChange {
     Remove { reference: str },
 }
 
-/// The button "References" below the versions of the song at the row `ix`.
+/// "References" in the menu of the song at the row `ix`.
 pub fn App.open_references(mut s: App, ix: u64) {
     if !s.has(.AddFiles) || s.dialog is .Some(_) || s.picking || s.switching > 0 { return }
     let places = s.shown_rows()

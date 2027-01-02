@@ -62,6 +62,13 @@ fn Desk.click(mut d: Desk, mut s: App, spot: Spot) {
     d.send(mut s, .Up { x, y })
 }
 
+// The entry `spot` of the menu behind the three dots of the row at `ix`.
+fn Desk.pick(mut d: Desk, mut s: App, ix: u64, spot: Spot) {
+    d.click(mut s, .SongMore { ix })
+    d.turn(mut s)
+    d.click(mut s, spot)
+}
+
 priv fn some_bands(n: u64) -> Vec<Band> {
     let out: Vec<Band> = []
     for i in 0..n { out.push(Band { folder: "/l/$i", name: "Band ${100 + i}", genre: "Folk", about: "Invented.", members: [library.Member { name: "Ada Example" }], songs: if i % 2 == 0 { [ListedSong { folder: "/l/$i/songs/Paper Boats", title: "Paper Boats" }] } else { [] } }) }

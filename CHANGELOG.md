@@ -6,6 +6,7 @@ The first version that installs like any other program.
 
 ### Added
 
+- The row of a song has a button with three dots for its menu: add a version or a link, references, featured artists, cover, details and delete. It takes the place of the bin and of the buttons below the versions.
 - The row of a song shows the letter of the version to keep, also while its versions are shut.
 - "Details" of a song: change its title, say who made the lyrics, music and voice, and keep the credits.
 - The player floats over the page, which reaches down to the bottom of the window. The button on the page of a band is now called "New song".
@@ -17,8 +18,8 @@ The first version that installs like any other program.
 - "Make 2 versions" in "Create music" asks Suno for the songs of a draft. The balance is shown and nothing is spent before the yes. The app waits for the versions in the background, also after a restart, and an order whose answer was lost can be checked without paying twice.
 - In the lyrics of "Create music", parts in square brackets such as "[Chorus]" stand out. Typing "[" opens a window of suggestions at the caret, grouped into structure, vocals, instrumental and mood; typing narrows them, and Up, Down and Enter choose one.
 - "Create music" on the page of a band starts a song from an idea: what it is about, its mood, who sings and who writes the lyrics, then title, lyrics, style and what to stay away from. It is saved as a draft that can be opened again. "Write the lyrics" asks the writer of the settings for them; for Claude, which costs money, only a second button sends.
-- A song can have a cover: "Cover" below its versions takes a PNG or JPEG, and the list shows it on the button that plays the song.
-- Further artists of a song: "Featured artists" below the versions adds them by name, or from the bands of the label, and the list shows "feat." behind the band.
+- A song can have a cover: "Cover" in its menu takes a PNG or JPEG, and the list shows it on the button that plays the song.
+- Further artists of a song: "Featured artists" in its menu adds them by name, or from the bands of the label, and the list shows "feat." behind the band.
 - Songs can be liked with the heart in their row, and the list of songs can show the liked ones only.
 - A band can have its logo in the badge instead of the initials: "Choose a picture" in the form of the band takes a PNG or JPEG, and "Remove logo" takes it away again.
 - A moment of a song can be marked with a comment. The speech bubble in the row of a song or a version opens its comments; pressing the time of one plays the song from there.
@@ -75,7 +76,7 @@ The first version that installs like any other program.
 
 ### Added
 
-- "References" below the versions of a song keeps tracks that the song should sound like: a copy of a sound file or an https link. A file plays in the app, a link opens in the browser. They are no versions, and a removed one is in the trash.
+- "References" in the menu of a song keeps tracks that the song should sound like: a copy of a sound file or an https link. A file plays in the app, a link opens in the browser. They are no versions, and a removed one is in the trash.
 - "Suno link" adds a song, or one more version of a song, by its link at Suno, without a file. Two links pasted at once become two versions. A song that is only at Suno plays there, in the browser, and has its download button in the column of the format.
 - A first version of an MCP server, `bloodlabel_mcp`, with which an AI assistant can make a song in FL Studio from one of your templates and render it. You still run each channel's notes in the piano roll with a key press. It was tried against a fake FL Studio only.
 - A song with several versions opens and shuts in the list. Each version has its own letter, colour, source and day, plays its own file and can be kept, deleted and brought back. "Add a version" adds your own files to a song.

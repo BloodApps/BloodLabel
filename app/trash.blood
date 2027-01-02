@@ -66,7 +66,7 @@ pub fn App.delete_song(mut s: App, folder: str) {
     s.jobs.push(.DeleteSong { folder: s.folder.clone(), song: folder.clone() })
     // The next row, else the one before, else what adds songs.
     let left = s.shown_rows().len()
-    if left > 0 { s.go_to(.SongBin { ix: std.num.min(ix, left - 1) }) }
+    if left > 0 { s.go_to(s.same_column_as(.SongMore { ix: 0 }, s.shown_rows(), std.num.min(ix, left - 1))) }
     else if s.page is .Songs { s.go_to(if s.has(.AddFiles) && s.filter.is_on() == false { .AddFiles } else { .AllSongs }) }
     else { s.go_to(if s.is_phone() { .Back } else { .Roster }) }
 }
@@ -226,7 +226,7 @@ pub fn App.go_to_found(mut s: App) {
     // The row of the song comes before those of its versions.
     let places = s.shown_rows()
     for ix in 0..places.len() {
-        if s.bands[places[ix].band].songs[places[ix].song].folder == folder { s.find = .None; s.go_to(.SongBin { ix }); return }
+        if s.bands[places[ix].band].songs[places[ix].song].folder == folder { s.find = .None; s.go_to(.SongMore { ix }); return }
     }
     // A release that "Undo" brought back, on the page of its band.
     if s.open_band() is .Some(b) {
