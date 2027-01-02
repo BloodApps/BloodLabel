@@ -357,6 +357,7 @@ Further artists of a song, shown behind its band as "feat.". The band of the son
 - **Dialog** (700 wide) with the same name: a line with the title of the song, one row per artist (the name, below it what they do, and [Remove] / [Entfernen]), then "From your label" / "Aus deinem Label" with one button per other band that the song does not name yet. Below, the fields "Name" and "What they do (optional)" / "Aufgabe (freiwillig)" and [Close] [Add] / [Schliessen] [Hinzufügen]. Enter in a field adds. With many artists only the list scrolls.
 - **Saved at once:** every change is written into the song, unless the file changed on the disk meanwhile. A name that is there already only gets the new role. At most 20.
 - **In the list** the second line reads "Band feat. A, B · …". Renaming or dropping a band of the label leaves the names in the songs as they were typed.
+- **Title and style** / **Titel und Stil:** a button in the dialog once there is a further artist. The dialog offers the title with "(feat. …)" and the style of the song: "Mix" joins the main styles of the band and of the featured bands of the label, "Like …" takes that of one of them, and the text can be changed freely. "Apply" writes both into the song; "Create music" starts from that style. A note reminds that real people need their consent and that no well-known artists belong in a style.
 - Desktop only, like "Add files".
 
 ### Cover
@@ -412,6 +413,7 @@ A release puts songs of one band in an order, as a single, EP or album.
 
 - **On the page of a band**, between the line-up and the songs: "Releases" / "Veröffentlichungen", one row for each ("EP · 4 songs · 2027-03-01") and "New album or EP" / "Neues Album oder EP".
 - **The form** is a page of its own: the choice Single, EP or Album with a hint on the usual number of songs, which never stops anything, the title, a planned date as free text, and the songs in BloodTheme's `order_list`. A song is taken out with its cross and put in with "+ Add a song", which lists the songs of the band that are not in yet. The order changes by dragging a handle, or with the arrow keys on it. From 860 wide the fields stand left of the songs, and a phone stacks the buttons.
+- **Cover:** above the title, a square with the buttons "Choose a picture" / "Bild wählen" and, once there is one, "Remove cover" / "Cover entfernen". The middle square of the picture is used. It is written with "Save", so Cancel leaves the old one.
 - **Saving** needs a title. A release that was changed on disk meanwhile is not overwritten.
 - **Nothing typed is lost:** the form of a release is kept while other pages are open, and Cancel and closing the window ask before changes are dropped.
 - **Delete** moves the release to the trash, with Undo. Its songs stay where they are.

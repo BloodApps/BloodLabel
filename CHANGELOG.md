@@ -24,7 +24,7 @@ The first version that installs like any other program.
 - In the lyrics of "Create music", parts in square brackets such as "[Chorus]" stand out. Typing "[" opens a window of suggestions at the caret, grouped into structure, vocals, instrumental and mood; typing narrows them, and Up, Down and Enter choose one.
 - "Create music" on the page of a band starts a song from an idea: what it is about, its mood, who sings and who writes the lyrics, then title, lyrics, style and what to stay away from. It is saved as a draft that can be opened again. "Write the lyrics" asks the writer of the settings for them; for Claude, which costs money, only a second button sends.
 - A song can have a cover: "Cover" in its menu takes a PNG or JPEG, and the list shows it on the button that plays the song.
-- Further artists of a song: "Featured artists" in its menu adds them by name, or from the bands of the label, and the list shows "feat." behind the band.
+- Further artists of a song: "Featured artists" in its menu adds them by name, or from the bands of the label, and the list shows "feat." behind the band. "Title and style" then offers a title with "feat." and a style mixed from the bands.
 - Songs can be liked with the heart in their row, and the list of songs can show the liked ones only.
 - A band can have its logo in the badge instead of the initials: "Choose a picture" in the form of the band takes a PNG or JPEG, and "Remove logo" takes it away again.
 - A moment of a song can be marked with a comment. The speech bubble in the row of a song or a version opens its comments; pressing the time of one plays the song from there.
@@ -37,7 +37,7 @@ The first version that installs like any other program.
 - Ctrl+Q closes the window.
 - The Android test build can sign in to Suno, show the credits, look up links to songs and open their pages in the browser. Downloading and making songs are not in it yet.
 - Settings show how many Suno credits are left, and a sign-in that you cancel says so.
-- Singles, EPs and albums: the page of a band lists its releases, and a form puts the songs in order, by dragging or with the keyboard. A deleted release goes to the trash, and its songs stay.
+- Singles, EPs and albums: the page of a band lists its releases, and a form puts the songs in order, by dragging or with the keyboard. A release gets a cover from a picture of your own. A deleted release goes to the trash, and its songs stay.
 
 ### Changed
 

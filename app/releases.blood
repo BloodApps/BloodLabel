@@ -16,6 +16,18 @@ pub struct ListedRelease {
     pub planned: str = "",
     /// The `ListedSong.id` of its songs, in their order.
     pub songs: Vec<str> = [],
+    /// Its cover, small. Without one the mark is 0.
+    pub cover: Thumb = Thumb {},
+}
+
+/// What "Save" does with the cover of a release.
+@derive(Eq, Show)
+pub enum NewCover {
+    /// Leaves it as it is.
+    Same,
+    /// The picture file at `path`, with its small picture for the form.
+    Picked { path: str, thumb: Thumb },
+    Removed,
 }
 
 /// One song in the form.
@@ -40,6 +52,7 @@ pub struct ReleaseDraft {
     pub planned: ui.TextField = ui.TextField {}
     /// The songs in their order. Those that are not there keep their place and are not shown.
     pub picks: Vec<Pick> = []
+    pub cover: NewCover = .Same
     pub saving: bool = false
     pub title_missing: bool = false
     priv next: u64 = 1
@@ -53,7 +66,7 @@ pub fn ReleaseDraft.is_touched(d: ReleaseDraft) -> bool {
     let (title, planned, kind, songs): (str, str, library.ReleaseKind, Vec<str>) = if d.before is .Some(b) {
         (b.title.clone(), b.planned.clone(), b.kind, b.songs.clone())
     } else { ("", "", .Ep, []) }
-    d.title.value.trim() != title.trim() || d.planned.value.trim() != planned.trim() || d.kind != kind || d.picks.len() != songs.len() || {
+    d.cover != .Same || d.title.value.trim() != title.trim() || d.planned.value.trim() != planned.trim() || d.kind != kind || d.picks.len() != songs.len() || {
         let moved = false
         for i in 0..d.picks.len() {
             // A song that got no id yet cannot have been in the release.
@@ -267,7 +280,62 @@ pub fn App.save_release(mut s: App) {
     let after = ListedRelease { folder: "", title, kind: draft.kind, planned: draft.planned.value.trim().clone() }
     let picks: Vec<Pick> = []
     for p in draft.picks { picks.push(p.clone()) }
-    s.jobs.push(.SaveRelease { folder: s.folder.clone(), band: draft.band.clone(), before: draft.before.clone(), after, picks })
+    let cover = draft.cover.clone()
+    s.jobs.push(.SaveRelease { folder: s.folder.clone(), band: draft.band.clone(), before: draft.before.clone(), after, picks, cover })
+}
+
+/// The name under which the window holds the picture of a file that was chosen but not saved.
+pub fn picked_cover_key(path: str) -> str { "pick:$path" }
+
+/// Whether the form at `d` shows a cover: a chosen one, or that of the release as long as it stays.
+pub fn App.draft_has_cover(s: App, d: u64) -> bool {
+    match s.drafts[d].cover {
+        .Picked { .. } => true,
+        .Removed => false,
+        .Same => s.drafts[d].before is .Some(b) && b.cover.mark != 0,
+    }
+}
+
+/// The picture of that cover, none while the window does not hold it.
+pub fn App.draft_cover_picture(s: App, d: u64) -> ui.ImageId {
+    if !s.draft_has_cover(d) { return ui.ImageId.none() }
+    if s.drafts[d].cover is .Picked { path, thumb: _ } { return s.held_picture(picked_cover_key(path)) }
+    s.held_picture(s.drafts[d].folder())
+}
+
+/// "Choose a picture" in the form: asks the system for one.
+pub fn App.pick_release_cover(mut s: App) {
+    let .Some(d) = s.draft_ix() else { return }
+    if s.drafts[d].saving || s.picking || s.dialog is .Some(_) { return }
+    s.release_cover_for = .Some((s.drafts[d].band.clone(), s.drafts[d].folder()))
+    s.picking = true
+    s.folder_jobs.push(.PickFiles { title: s.say(.LogoPick) })
+}
+
+/// What the dialog of the system answered: the picture is read and made small off the window.
+pub fn App.take_release_cover(mut s: App, move picked: Picked) {
+    let .Some((band, release)) = std.mem.replace(mut s.release_cover_for, .None) else { return }
+    match move picked {
+        .Files { paths, left_out: _ } => if !paths.is_empty() { s.jobs.push(.ReadCover { band, release, path: paths[0].clone() }) },
+        .NoFileDialog | .Unavailable => { let _ = s.notify(.Warn, s.say(.LogoNoDialog)) },
+        .Nothing | .Folder { path: _ } => {}
+    }
+}
+
+/// The picture at `path` can be a cover: the form of that release shows it, and "Save" keeps it.
+pub fn App.release_cover_read(mut s: App, band: str, release: str, move path: str, move thumb: Thumb) {
+    let .Some(d) = s.draft_of_release(band, release) else { return }
+    if s.drafts[d].saving { return }
+    s.drafts[d].cover = .Picked { path, thumb }
+}
+
+/// "Remove cover": takes a chosen picture out again, or else the cover of the release on "Save".
+pub fn App.remove_release_cover(mut s: App) {
+    let .Some(d) = s.draft_ix() else { return }
+    if s.drafts[d].saving { return }
+    let had = s.drafts[d].before is .Some(b) && b.cover.mark != 0
+    s.drafts[d].cover = if had { .Removed } else { .Same }
+    s.go_to(.ReleaseCoverPick)
 }
 
 // Drops the form of the open page and shows its band.
@@ -315,7 +383,7 @@ pub fn App.unsaved_release(s: App) -> Option<(str, str)> {
 }
 
 /// The disk wrote the release, which had the folder `was` ("" for a new one).
-pub fn App.release_saved(mut s: App, was: str, title: str, move band: Band) {
+pub fn App.release_saved(mut s: App, was: str, title: str, move band: Band, cover_kept: bool) {
     let folder = band.folder.clone()
     let here = s.draft_of_release(folder, was)
     let shown = here.is_some() && s.draft_ix() == here
@@ -328,6 +396,7 @@ pub fn App.release_saved(mut s: App, was: str, title: str, move band: Band) {
         s.go_to(.ReleaseNew)
     }
     let _ = s.notify(.Ok, s.language.fill(.ReleaseSavedNote, "title", title))
+    if !cover_kept { let _ = s.notify(.Bad, s.say(.CoverNotSaved)) }
 }
 
 /// Nothing was written.
@@ -400,13 +469,35 @@ fn releases_listed(lib: library.Library, artist: library.Entry<library.Artist>) 
     let out: Vec<ListedRelease> = []
     let listing: Option<library.Listing<library.Release>> = try lib.releases(artist)
     let .Some(found) = move listing else { return out }
-    for entry in found.entries { out.push(release_listed(entry)) }
+    for entry in found.entries { out.push(release_listed(lib, entry)) }
     out
 }
 
-priv fn release_listed(entry: library.Entry<library.Release>) -> ListedRelease {
+priv fn release_listed(lib: library.Library, entry: library.Entry<library.Release>) -> ListedRelease needs { std.sys.Fs } {
     let r = entry.value
-    ListedRelease { folder: entry.folder(), title: r.title.clone(), kind: r.kind, planned: r.planned.clone(), songs: r.songs.clone() }
+    ListedRelease { folder: entry.folder(), title: r.title.clone(), kind: r.kind, planned: r.planned.clone(), songs: r.songs.clone(), cover: release_thumb(lib, entry) }
+}
+
+// The small picture of the release's cover. One that cannot be read leaves the form without.
+priv fn release_thumb(lib: library.Library, entry: library.Entry<library.Release>) -> Thumb needs { std.sys.Fs } {
+    let path = lib.release_cover(entry) catch { std.sys.IoError { .. } => .None }
+    let .Some(file) = move path else { return Thumb {} }
+    let .Some(bytes) = read_picture(file) else { return Thumb {} }
+    cover_thumb(bytes.view_of()) ?? Thumb {}
+}
+
+// Writes what "Save" says about the cover into the folder of `entry`. False if that failed.
+priv fn keep_release_cover(lib: library.Library, entry: library.Entry<library.Release>, cover: NewCover) -> bool needs { std.sys.Fs } {
+    match cover {
+        .Same => true,
+        .Removed => { let done: Option<()> = try lib.remove_release_cover(entry); done is .Some(_) }
+        .Picked { path, thumb: _ } => {
+            let .Some(bytes) = read_picture(path.clone()) else { return false }
+            let .Some(png) = kept_cover(bytes.view_of()) else { return false }
+            let done: Option<()> = try lib.set_release_cover(entry, png.view_of())
+            done is .Some(_)
+        }
+    }
 }
 
 // Whether the file still holds what the form was filled with.
@@ -415,7 +506,7 @@ priv fn same_release(now: library.Release, then: ListedRelease) -> bool {
 }
 
 // Writes a release. Songs that are in one for the first time get their id on the way.
-fn save_release(folder: str, band: str, before: Option<ListedRelease>, move after: ListedRelease, picks: Vec<Pick>) -> Answer needs { std.sys.Fs, std.sys.Random } {
+fn save_release(folder: str, band: str, before: Option<ListedRelease>, move after: ListedRelease, picks: Vec<Pick>, cover: NewCover) -> Answer needs { std.sys.Fs, std.sys.Random } {
     let .Ok(lib) = try library.Library.open(folder) else { return .ReleaseNotSaved }
     let .Ok(artists) = try lib.artists() else { return .ReleaseNotSaved }
     for artist in artists.entries {
@@ -439,6 +530,7 @@ fn save_release(folder: str, band: str, before: Option<ListedRelease>, move afte
         }
         let value = library.Release { title: after.title.clone(), kind: after.kind, planned: after.planned.clone(), songs: move ids }
         let was = ""
+        let cover_kept = true
         if before is .Some(old) {
             was = old.folder.clone()
             let .Ok(listing) = try lib.releases(artist) else { return .ReleaseNotSaved }
@@ -451,14 +543,17 @@ fn save_release(folder: str, band: str, before: Option<ListedRelease>, move afte
                 let saved: Option<()> = try lib.rename_release(mut changed)
                 // Naming the folder comes second and can fail alone. Then the release is saved.
                 done = saved is .Some(_) || lib.releases_hold(artist, value)
+                // `changed` knows the folder under its new name.
+                if done { cover_kept = keep_release_cover(lib, changed, cover) }
             }
             if !done { return .ReleaseNotSaved }
         } else {
             let made: Option<library.Entry<library.Release>> = try lib.create_release(artist, value.clone())
-            if made is .None { return .ReleaseNotSaved }
+            let .Some(entry) = move made else { return .ReleaseNotSaved }
+            cover_kept = keep_release_cover(lib, entry, cover)
         }
         let (listed, _) = band_of(lib, artist)
-        return .ReleaseSaved { was: move was, title: after.title.clone(), band: move listed }
+        return .ReleaseSaved { was: move was, title: after.title.clone(), band: move listed, cover_kept }
     }
     .ReleaseNotSaved
 }

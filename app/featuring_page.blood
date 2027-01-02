@@ -37,6 +37,7 @@ pub fn featuring_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
     v.row("buttons", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
         button(mut v, s, .Cancel, "cancel", s.say(.ReferenceClose), false)
         v.spacer("room", .Fill, .Hug)
+        if !people.is_empty() { button(mut v, s, .CollabOpen, "collab", s.say(.Collab), false) }
         button(mut v, s, .FeaturedAdd, "add", s.say(.FeaturedAdd), true)
     }
 }

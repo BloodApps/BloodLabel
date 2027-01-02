@@ -64,6 +64,8 @@ pub enum Dialog {
     Featuring,
     /// The title of a song, who made its parts and its credits, see `App.details`.
     Details,
+    /// The title and style of a song with further artists, see `App.collab`.
+    Collab,
     /// The cover of a song, see `App.open_cover`.
     Cover,
     /// Asks before the band of the open page goes to the trash.
@@ -247,6 +249,8 @@ pub enum Msg {
     FeatureTyped { role: bool, change: ui.FieldChange },
     /// Typing into a field of the dialog "Details".
     DetailTyped { spot: Spot, change: ui.FieldChange },
+    /// Typing into the title in the dialog "Title and style".
+    CollabTyped { change: ui.FieldChange },
     /// Typing into the field of a reference link, or with `name` into that of its name.
     RefTyped { name: bool, change: ui.FieldChange },
     /// The search, a menu or a switch of the list of songs.
@@ -522,10 +526,14 @@ pub struct App {
     pub cover_of_song: Option<str> = .None
     /// The song whose cover the open file dialog is for.
     pub cover_for: Option<str> = .None
+    /// The band and release whose form asked the system for a cover.
+    pub release_cover_for: Option<(str, str)> = .None
     /// The dialog "Featured artists", while it is open.
     pub featuring: Option<Featuring> = .None
     /// The dialog "Details", while it is open.
     pub details: Option<Details> = .None
+    /// What the dialog "Title and style" holds, while it is open.
+    pub collab: Collab
     /// The dialog "Reference tracks", while it is open.
     pub references: Option<References> = .None
     /// The folder of the song that gets the files that are being chosen as references.
@@ -615,6 +623,7 @@ pub fn App.new(language: Language, move folder: str, move home: str, known: bool
         label: .Reading { since_ns: now_ns }
         draft: Draft { about: Area.new(), main_style: Area.new() }
         member: MemberDraft.new("")
+        collab: Collab { style: Area.new() }
     }
 }
 
@@ -955,6 +964,7 @@ pub fn App.edit_long(mut s: App, field: Spot, move edit: AreaEdit) {
         .Story => if !s.member.saving { let _ = s.member.story.edit(move edit) },
         .VoiceText => if !s.member.saving { if s.member.voice.edit(move edit) { s.member.voiced = true } },
         .MainStyle => if !s.draft.saving { let _ = s.draft.main_style.edit(move edit) },
+        .CollabStyle => { let _ = s.collab.style.edit(move edit) }
         .MakingIdea | .MakingLyrics | .MakingStyle => s.edit_making(field, move edit),
         _ => if !s.draft.saving { let _ = s.draft.about.edit(move edit) },
     }
@@ -1176,7 +1186,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .Picked { picked } => {
             s.picking = false
             // A logo is chosen from the open form of its band, so its answer does not wait.
-            if s.logo_for is .Some(_) { s.take_logo(move picked) } else if s.cover_for is .Some(_) { s.take_cover(move picked) } else if s.adding_reference is .Some(_) && s.dialog == .Some(.References) {
+            if s.logo_for is .Some(_) { s.take_logo(move picked) } else if s.cover_for is .Some(_) { s.take_cover(move picked) } else if s.release_cover_for is .Some(_) { s.take_release_cover(move picked) } else if s.adding_reference is .Some(_) && s.dialog == .Some(.References) {
                 // The files for the dialog of the references, which stays while they are chosen.
                 // The field for a path opens in its place, and what was typed is kept.
                 if picked is .NoFileDialog { s.close_dialog() }
@@ -1252,7 +1262,8 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .LogoSaved { band } => s.logo_saved(move band),
         .CoverNotSaved { unreadable } => { let _ = s.notify(.Bad, s.say(if unreadable { .CoverUnreadable } else { .CoverNotSaved })) },
         .LogoNotSaved { unreadable } => { let _ = s.notify(.Bad, s.say(if unreadable { .LogoUnreadable } else { .LogoNotSaved })) },
-        .ReleaseSaved { was, title, band } => s.release_saved(was, title, move band),
+        .ReleaseSaved { was, title, band, cover_kept } => s.release_saved(was, title, move band, cover_kept),
+        .CoverRead { band, release, path, thumb } => s.release_cover_read(band, release, move path, move thumb),
         .ReleaseNotSaved => s.release_not_saved(),
         .DraftOpened { band, song, sketch } => s.draft_opened(band, song, sketch),
         .DraftSaved { was, song, sketch, band } => s.draft_saved(was, song, sketch, move band),
@@ -1568,6 +1579,7 @@ priv fn App.cancel(mut s: App) {
         .Some(.References) => s.close_references(),
         .Some(.Featuring) => s.close_featuring(),
         .Some(.Details) => s.close_details(),
+        .Some(.Collab) => s.close_dialog(),
         .Some(.Cover) => s.close_cover(),
         .Some(.FilePath) => {
             s.adding_version = .None
@@ -1612,6 +1624,8 @@ pub fn App.act(mut s: App, spot: Spot) {
         .ReleaseAdd => if s.song_menu is .Some(_) { s.take_song_menu(.Close) } else { s.open_song_menu() },
         .ReleaseSong { ix } => s.take_song_menu(.Pick { choice: ix }),
         .ReleaseDelete => s.delete_release(),
+        .ReleaseCoverPick => if s.dialog is .None { s.pick_release_cover() },
+        .ReleaseCoverRemove => if s.dialog is .None { s.remove_release_cover() },
         .ReleaseCancel => s.cancel_release(),
         .ReleaseSave => if s.dialog is .None { s.save_release() },
         .MakeMusic => if s.dialog is .None { s.new_music() },
@@ -1715,6 +1729,9 @@ pub fn App.act(mut s: App, spot: Spot) {
         .FeaturedRemove { ix } => if s.dialog is .Some(.Featuring) { s.remove_featured(ix) },
         .FeaturedBand { ix } => if s.dialog is .Some(.Featuring) { s.add_featured_band(ix) },
         .FeaturedAdd => if s.dialog is .Some(.Featuring) { s.add_featured() },
+        .CollabOpen => if s.dialog is .Some(.Featuring) { s.open_collab() },
+        .CollabLike { ix } => if s.dialog is .Some(.Collab) { s.pick_style(ix) },
+        .CollabApply => if s.dialog is .Some(.Collab) { s.apply_collab() },
         .ReferenceAdd => s.add_reference_link(),
         .ReferenceFile => s.pick_reference_files(),
         .ReferenceUse { ix } => s.use_reference(ix),
@@ -1939,6 +1956,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .RefTyped { name, change } => s.type_reference(name, move change),
         .FeatureTyped { role, change } => s.type_featured(role, move change),
         .DetailTyped { spot, change } => s.type_detail(spot, move change),
+        .CollabTyped { change } => s.type_collab(move change),
         .Row { folder, action } => s.take_row(folder, action),
         .VersionRow { folder, version, action } => s.take_version_row(folder, version, action),
         .MadeRate { ix, stars } => s.rate_made(ix, stars),
