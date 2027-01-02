@@ -103,8 +103,9 @@ test "waiting for a connection ends with the time limits, close and stop_all" {
         let waiting = web.Request { connect_ms: 10000, total_ms: 10000, ..local(port) }
 
         let start = std.perf.now_ns()
-        assert failure(web.Request { connect_ms: 300, total_ms: 0, ..local(port) }) == .Some(.TimedOut)
-        assert failure(web.Request { total_ms: 300, ..waiting.clone() }) == .Some(.TimedOut)
+        // A connection that never came has sent nothing, so it is `NotSent`.
+        assert failure(web.Request { connect_ms: 300, total_ms: 0, ..local(port) }) == .Some(.NotSent)
+        assert failure(web.Request { total_ms: 300, ..waiting.clone() }) == .Some(.NotSent)
         assert std.perf.now_ns() - start < 3_000_000_000
 
         let stopping = std.perf.now_ns()
