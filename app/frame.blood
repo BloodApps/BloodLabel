@@ -243,6 +243,7 @@ priv fn two_lines(mut v: ui.View<Msg>, s: App, first: str, second: str, width: f
 // The colour behind an item of the side bar as it looks in this picture, which long text fades into.
 priv fn item_ground(s: App, spot: Spot, on: bool) -> ui.Color {
     let l = s.look
+    if s.keyboard_on(spot) { return ink(mix(l.p.raised, l.p.side_text, 0.2)) }
     ink(if on { l.p.raised } else { mix(l.p.side, l.p.raised, s.movement.at(spot, .Hover, 0.0)) })
 }
 
@@ -667,7 +668,7 @@ priv fn band_menu(mut v: ui.View<Msg>, s: App) {
                     for ix in from..to {
                         v.col_ix(ix, ui.Box { h: .Fixed(step) }) { mut v =>
                             let on = open == .Some(ix)
-                            let b = Shape { h: step, hover: .Some(l.p.raised), fill: if s.focus == (Spot.MenuBand { ix }) { .Some(l.p.raised) } else { .None }, radius: l.d.corners.small.to_f32(), ring: l.p.accent_text, ring_away: -RING_WIDE, pad: ui.Insets.xy(m - MENU_PAD, 0.0), justify: .Start, gap: 8.0 }
+                            let b = Shape { h: step, hover: .Some(l.p.raised), fill: if s.focus == (Spot.MenuBand { ix }) { .Some(l.p.raised) } else { .None }, radius: l.d.corners.small.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(m - MENU_PAD, 0.0), justify: .Start, gap: 8.0 }
                             let width = MENU_WIDE - 2.0 - MENU_PAD * 2.0 - (m - MENU_PAD) * 2.0 - 24.0
                             let cut = v.measure_text(s.bands[ix].name, l.font(.Label, s.bands[ix].name)) > width
                             press_box(mut v, s, .MenuBand { ix }, "band", s.bands[ix].name, if cut { s.bands[ix].name } else { "" }, b) { mut v =>

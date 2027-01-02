@@ -1,7 +1,7 @@
 /// The window bar that the app draws itself on a computer, in place of the title bar of the system.
 /// It is BloodTheme's `controls.window_bar`. With the side bar, that bar lies over the page only, so
 /// that the side bar reaches the top of the window, and the name of the app stands in the middle of the
-/// window. The buttons of the window menu and of the side bar are at the top left.
+/// window. The button of the window menu is at the top left, the one of the side bar where the page begins.
 namespace app
 
 /// How much of the window lies above the screen: the camera strip of a phone, or the window bar of a
@@ -46,8 +46,10 @@ pub fn window_strip(mut v: ui.View<Msg>, s: App) {
         } else {
             // The side bar reaches the top, also while it folds or unfolds.
             let side = s.side_across(mut v)
-            // On macOS the buttons of the system lie over the side bar, so ours stand beside it.
-            let head = controls.WindowBar { menu, left: .Some(!s.side_folded()), buttons: false }
+            // On macOS the buttons of the system lie over the side bar, so our menu button stands beside it.
+            let head = controls.WindowBar { menu, buttons: false }
+            // The button of the side bar stands where the page begins.
+            let toggle: Option<bool> = .Some(!s.side_folded())
             if s.system_buttons {
                 v.rect("side", ui.Box { w: .Fixed(side), h: .Fixed(high) })
             } else {
@@ -61,7 +63,7 @@ pub fn window_strip(mut v: ui.View<Msg>, s: App) {
                 let word = std.f32.ceil(v.measure_text(title(), font)) + 1.0 + l.d.space.m.to_f32() * 2.0
                 let buttons = if s.system_buttons { 0.0f32 } else { controls.WINDOW_BUTTON_WIDTH * 3.0 }
                 let before = std.f32.max(std.f32.round((s.size.w - word) / 2.0) - side, 0.0)
-                let start = if s.system_buttons { head } else { controls.WindowBar { buttons: false } }
+                let start = controls.WindowBar { menu: if s.system_buttons { menu } else { .None }, left: toggle, buttons: false }
                 controls.window_bar(mut v, "start", start, words, look, before) { move action => .Window { action } }
                 if s.system_buttons { mark(mut v, controls.window_button_id(v.scope_id(), "start", .Menu), .MenuButton, "") }
                 window_name(mut v, s, font, word)
