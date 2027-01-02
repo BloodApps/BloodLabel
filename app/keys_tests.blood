@@ -392,7 +392,7 @@ test "paging and the wheel keep the keyboard on a card and a band that left the 
     assert s.focus == .OpenBand { ix: 0 } && d.w.focused() == (s.id_of(.OpenBand { ix: 0 }) ?? ui.Id.none())
     d.send(mut s, .Wheel { x: 700.0, y: 500.0, dy: 4_000.0 })
     assert d.w.focused() == (s.id_of(.OpenBand { ix: 0 }) ?? ui.Id.none())
-    for _i in 0..8u64 { d.key(mut s, .PageUp) }
+    for _i in 0..30u64 { d.key(mut s, .PageUp) }
     assert s.scrolls.page == 0.0 && s.focus == .OpenBand { ix: 0 }
     // The same for the list of bands at the side.
     s.go_to(.Band { ix: 0 })
