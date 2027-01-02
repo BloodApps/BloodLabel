@@ -119,6 +119,9 @@ pub enum Spot {
     ReleaseAdd,
     /// A line of the menu of songs that can be added.
     ReleaseSong { ix: u64 },
+    /// The search of the dialog that adds songs to a release, and its button that adds them.
+    PickSearch,
+    PickAdd,
     ReleaseDelete,
     ReleaseCancel,
     ReleaseSave,
@@ -450,7 +453,7 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
 pub fn Spot.same_stop(a: Spot, b: Spot) -> bool { a.neighbour(0) == b.neighbour(0) }
 
 /// Whether the part is a field for typing, which always shows its focus.
-pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .GenreName || spot is .ColourName || spot is .MainStyle || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .BandSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } || spot is .LinkField || spot is .LinkTitle || spot is .FeaturedName || spot is .FeaturedRole || spot is .DetailsTitle || spot is .CreditName || spot is .CreditRole || spot is .CollabTitle || spot is .CollabStyle || spot is .ReferenceLink || spot is .ReferenceName || spot is .MomentTime || spot is .MomentText || spot is .NoteWords || spot is .ReleaseTitle || spot is .ReleasePlanned || spot is .MakingIdea || spot is .MakingTitle || spot is .MakingLyrics || spot is .MakingStyle || spot is .MakingAvoid }
+pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .GenreName || spot is .ColourName || spot is .MainStyle || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .BandSearch || spot is .PickSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } || spot is .LinkField || spot is .LinkTitle || spot is .FeaturedName || spot is .FeaturedRole || spot is .DetailsTitle || spot is .CreditName || spot is .CreditRole || spot is .CollabTitle || spot is .CollabStyle || spot is .ReferenceLink || spot is .ReferenceName || spot is .MomentTime || spot is .MomentText || spot is .NoteWords || spot is .ReleaseTitle || spot is .ReleasePlanned || spot is .MakingIdea || spot is .MakingTitle || spot is .MakingLyrics || spot is .MakingStyle || spot is .MakingAvoid }
 
 /// The part that scrolls `spot`, if any.
 pub fn Spot.scroller(spot: Spot) -> Spot {
@@ -462,7 +465,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
         .MakeMusic | .ContinueDraft { ix: _ } | .MakingIdea | .MakingMood { ix: _ } | .MakingSinger { ix: _ } | .MakingWrites { ix: _ } | .MakingCancel | .MakingGo | .MakingTitle | .MakingLyrics | .MakingStyle | .MakingAvoid | .MakingBack | .MakingSave | .MakingMake | .CheckAgain | .ForgetTry | .TryWaiting | .OrderedBack | .LoadVersions | .MadePlay { ix: _ } | .MadeKeep { ix: _ } | .MadeStar { ix: _, n: _ } | .MadeOpen { ix: _ } | .MadeDetails | .MakingWrite | .MakingWriteYes | .LyricsPart { ix: _ } | .LyricsParts | .MakingMore | .MakingModel { ix: _ } | .MakingWeird { ix: _ } | .MakingStrength { ix: _ } => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Drive | .DriveLeave | .Writer | .Landr | .ThemeChange | .LessMotion | .Bloody | .LanguageMenu | .WaveKind { ix: _ } | .WaveOpacity { ix: _ } | .WaveStrength { ix: _ } | .Update | .Licences | .Key | .KeyButton | .Address => .PageScroll,
-        .Name | .GenreName | .Swatch { ix: _ } | .ColourName | .LogoPick | .LogoRemove | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story | .LinkField | .LinkTitle | .LinkBand | .MomentPlay { ix: _ } | .MomentEdit { ix: _ } | .MomentRemove { ix: _ } | .ReferenceUse { ix: _ } | .ReferenceRemove { ix: _ } | .FeaturedRemove { ix: _ } | .FeaturedBand { ix: _ } | .CreditRemove { ix: _ } => .DialogScroll,
+        .Name | .GenreName | .Swatch { ix: _ } | .ColourName | .LogoPick | .LogoRemove | .MainStyle | .Suggest | .SuggestYes | .Genre { ix: _ } | .About | .ThemeCard { ix: _ } | .Mode { ix: _ } | .SongTitle { ix: _ } | .SongBand { ix: _ } | .SongOwn { ix: _ } | .SongFl { ix: _ } | .LeaveOut { ix: _ } | .MemberName | .Role { ix: _ } | .Sex { ix: _ } | .ToneChip { ix: _ } | .VoiceText | .Story | .LinkField | .LinkTitle | .LinkBand | .MomentPlay { ix: _ } | .MomentEdit { ix: _ } | .MomentRemove { ix: _ } | .ReferenceUse { ix: _ } | .ReferenceRemove { ix: _ } | .FeaturedRemove { ix: _ } | .FeaturedBand { ix: _ } | .CreditRemove { ix: _ } | .ReleaseSong { ix: _ } => .DialogScroll,
         _ => .Nothing,
     }
 }
@@ -547,6 +550,12 @@ pub fn App.stops(s: App) -> Vec<Halt> {
         }
         .Some(.FilePath) => {
             for spot in [Spot.Path, Spot.Cancel, Spot.Done] { out.push(Halt { zone: .Above, spot }) }
+            return out
+        }
+        .Some(.ReleaseSongs) => {
+            out.push(Halt { zone: .Above, spot: .PickSearch })
+            for ix in 0..s.pickable_songs().len() { out.push(Halt { zone: .Above, spot: .ReleaseSong { ix } }) }
+            for spot in [Spot.Cancel, Spot.PickAdd] { out.push(Halt { zone: .Above, spot }) }
             return out
         }
         .Some(.Moments) => {
@@ -649,11 +658,6 @@ pub fn App.stops(s: App) -> Vec<Halt> {
     if s.menu {
         let ix = if s.focus is .MenuBand { ix } { ix } else { s.open_band() ?? 0 }
         out.push(Halt { zone: .Above, spot: .MenuBand { ix } })
-        return out
-    }
-    if s.song_menu is .Some(_) {
-        let ix = if s.focus is .ReleaseSong { ix } { ix } else { 0 }
-        out.push(Halt { zone: .Above, spot: .ReleaseSong { ix } })
         return out
     }
     if s.marking.menu {
@@ -1001,7 +1005,7 @@ pub fn App.roved(s: App, to: Rove) -> Spot {
         .WaveKind { ix: _ } => WAVES.len(),
         .WaveOpacity { ix: _ } => WAVE_OPACITIES.len(),
         .WaveStrength { ix: _ } => WAVE_STRENGTHS.len(),
-        .ReleaseSong { ix: _ } => s.songs_to_add().len(),
+        .ReleaseSong { ix: _ } => s.pickable_songs().len(),
         .MarkMenuItem { ix: _ } => MARK_MENU_LINES,
         .TrashRestore { ix: _ } | .TrashPurge { ix: _ } => s.trash.len(),
         _ => s.bands.len(),
