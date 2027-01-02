@@ -539,7 +539,7 @@ test "a download that costs a credit asks first and says how many are left" {
     d.click(mut s, .Format { ix: 1 })
     assert unnumbered(s.suno_jobs) == []
     d.click(mut s, .Done)
-    assert s.dialog == .None && s.suno_jobs == [asked(true, .Mp3)]
+    assert s.dialog == .None && unnumbered(s.suno_jobs) == [asked(true, .Mp3)]
     assert row_of(s, 1).sound == .Loading
 }
 
@@ -650,7 +650,7 @@ test "a click that lands as the question appears spends nothing" {
     assert s.dialog == .Some(.Credit) && s.suno_jobs == []
     d.turn(mut s)
     d.click(mut s, .Done)
-    assert s.dialog == .None && s.suno_jobs == [asked(true, .Wav)]
+    assert s.dialog == .None && unnumbered(s.suno_jobs) == [asked(true, .Wav)]
 }
 
 test "after a yes, the other questions are asked anew, with the credits of then" {
@@ -828,7 +828,7 @@ test "an answer that was on its way when a yes was said is asked for again" {
     // Made before the yes, so its number is old.
     s.answer(.CreditNeeded { song: SLOW, left: .Some(1), again: false, version: "v1", mp3: false })
     d.turn(mut s)
-    assert s.dialog == .None && s.suno_jobs == [asked(false, .Wav)] && row_of(s, 1).sound == .Loading
+    assert s.dialog == .None && unnumbered(s.suno_jobs) == [asked(false, .Wav)] && row_of(s, 1).sound == .Loading
     // The answer to that one is current.
     s.answer(.CreditNeeded { song: SLOW, left: .Some(5), again: false, version: "v1", mp3: false })
     d.turn(mut s)
@@ -888,7 +888,7 @@ test "a downloaded song gets the other format and switches between the two" {
     d.turn(mut s)
     assert row_of(s, 0).sound == .Ready && row_of(s, 0).format == "WAV" && on_screen(d, "Downloading MP3, 40 %")
     let coming = s.format_choices(PAPER)
-    assert coming[1].label == "Downloading MP3" && coming[1].sign is .None
+    assert coming[1].label == "Stop the MP3 download" && coming[1].sign is .None
 
     s.answer(.Downloaded { song: PAPER, about: with_both("song.mp3", .Mp3) })
     d.turn(mut s)
@@ -1274,7 +1274,7 @@ test "the tooltip of the button follows what the button does" {
     assert tip_at(s, .Song { ix: 0 }) == "${s.say(.Resume)}: Paper Boats"
     d.fetch(mut s, 1)
     d.turn(mut s)
-    assert tip_at(s, .Song { ix: 1 }) == "Preparing the download: Slow Morning"
+    assert tip_at(s, .Song { ix: 1 }) == "Stop the download: Slow Morning"
     s.answer(.Downloading { song: SLOW, percent: 40 })
     d.turn(mut s)
     assert tip_at(s, .Song { ix: 1 }) == "${s.say(.Downloading)}: Slow Morning"
@@ -1332,7 +1332,7 @@ test "the menu of a song moves it to another band" {
 test "the ring of a download stops it, and what it still says is not shown" {
     let s = from_suno(.English)
     let d = on_songs(mut s, WINDOW)
-    d.fetch(mut s, 1)
+    s.press_download(SLOW, "", .Wav)
     s.suno_jobs = []
     // A double click on the download button lands on the ring: that does not stop it.
     let _ = on(mut s, .Row { folder: SLOW, action: .Stop }, ui.Cmds.new<Msg>())
@@ -1361,5 +1361,5 @@ test "stopping after a yes says that the credit may be spent" {
     s.stop_download(SLOW)
     d.turn(mut s)
     assert s.suno_jobs == [.StopDownload { number: s.loads_sent }]
-    assert on_screen(d, "Der Credit dafür ist vielleicht schon verbraucht.")
+    assert said(d, "Download abgebrochen. Der Credit dafür ist vielleicht schon verbraucht.")
 }
