@@ -171,6 +171,37 @@ priv fn empty_info() -> SongInfo {
     SongInfo { loaded_ms: 0, complete: false, problem: .None }
 }
 
+test "commands do not make the player ask for a speaker more often" {
+    provide { Decoder, sound.Native, std.tasks.PoolTasks } { provide { std.sys.Host } {
+        let dir = std.r#test.TempDir.with_prefix("br_player")?
+        defer remove(move dir)
+        let path = write_level(dir, "a.wav", 48000, LEVEL)?
+        let p = Player.new("br_no_such_device")
+        scope {
+            let running = fork { p.run() }
+            let song = p.load_file(path)
+            let _ = wait_for(p, song)
+            p.play(song)
+            let start = std.perf.now_ns()
+            while p.opens.load(.SeqCst) == 0 && ms_since(start) < 5000 { sleep_ms(1) }
+            // A command every 5 ms, as while a song loads.
+            let first = std.perf.now_ns()
+            while ms_since(first) < 300 {
+                p.set_volume(0.5)
+                sleep_ms(5)
+            }
+            // One try, and perhaps a second one on a very slow computer.
+            assert p.opens.load(.SeqCst) <= 2
+            // The next one comes on its own, half a second after the first.
+            while p.opens.load(.SeqCst) < 2 && ms_since(first) < 5000 { sleep_ms(5) }
+            assert p.opens.load(.SeqCst) >= 2
+            p.quit()
+            std.tasks.Task.join_ok(move running)
+        }
+        p.close()
+    } }
+}
+
 test "without a speaker the position waits and the player still ends at once" {
     provide { Decoder, sound.Native, std.tasks.PoolTasks } { provide { std.sys.Host } {
         let dir = std.r#test.TempDir.with_prefix("br_player")?
