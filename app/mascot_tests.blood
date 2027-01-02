@@ -1,0 +1,93 @@
+/// The mascot in the app: where he stands, that he says the comments of the song, and his switch. The
+/// harness is that of keys_tests.blood, and the song is that of player_marks_tests.blood.
+namespace app
+
+// A few turns of the loop in main.blood, where the mascot lives on with every turn.
+priv fn live(mut d: Desk, mut s: App, turns: u64) {
+    for _i in 0..turns {
+        d.now += 16_000_000
+        let _ = s.tick(d.now)
+        let _ = s.tick_mascot()
+        d.w.invalidate()
+        let _ = d.w.step_with(s, mut d.sh, ui.OutlineText {}, draw)
+        let _ = settle(mut s, mut d.w)
+    }
+}
+
+test "the mascot rests above the player, and gets out of the way of the mouse" {
+    for size in SIZES {
+        let s = commented(.English)
+        let d = desk(size)
+        s.deck = Deck { state: .Paused, title: "Paper Boats", band: "Copper Lanterns", path: "$NOTED/versions/file-1.wav", position_ms: 5_000, loaded_ms: 189_000, complete: true }
+        d.turn(mut s)
+        live(mut d, mut s, 60)
+        let .Some((x, y)) = s.mascot.him.place() else { assert false; return }
+        let island = s.marking.at.island
+        assert x > s.side_wide() && x < s.size.w && y > 0.0 && y + controls.BLOODY_RADIUS < island.y
+        // The mouse comes to where he is, in the picture and not only on the layer.
+        d.w.input_with(mut s, .Move { x, y: y + s.above() }, draw, on)
+        live(mut d, mut s, 240)
+        let .Some((to, down)) = s.mascot.him.place() else { assert false; return }
+        assert (to - x) * (to - x) + (down - y) * (down - y) > controls.BLOODY_RADIUS * controls.BLOODY_RADIUS * 2.0
+        assert to > s.side_wide() && to < s.size.w && down + controls.BLOODY_RADIUS < island.y
+    }
+}
+
+test "the mascot says a comment in place of its card, and without him the card comes" {
+    let (d, s) = marked_song(61_000)
+    live(mut d, mut s, 20)
+    s.deck.position_ms = 62_100
+    live(mut d, mut s, 20)
+    assert s.marking.shown is .Some(_) && s.mascot_speaks() && s.mascot.said == s.marking.shown && s.marking.at.card is .None
+    s.settings.bloody = false
+    live(mut d, mut s, 20)
+    assert s.marking.at.card is .Some(_) && s.mascot.said is .None && s.mascot_waits() is .None
+    // A sign that is pressed shows its card, with him as well.
+    s.settings.bloody = true
+    d.click(mut s, .MarkSign { id: s.deck_marks()[0].0 })
+    live(mut d, mut s, 5)
+    assert s.marking.open is .Some(_) && s.marking.at.card is .Some(_)
+}
+
+test "a loved place is loved by the mascot, and its hearts rise from him" {
+    let (d, s) = marked_song(9_000)
+    s.put_comment((0, 0, 0), .None, .Some(library.Comment { at_ms: 10_000, until_ms: .Some(20_000), text: "", loved: true }))
+    live(mut d, mut s, 30)
+    assert !s.plays_loved()
+    s.deck.position_ms = 10_050
+    live(mut d, mut s, 2)
+    assert s.plays_loved() && s.marking.bursts.len() == 1
+    let .Some((x, _)) = s.mascot_top() else { assert false; return }
+    assert (s.marking.bursts[0].0.x - x).abs() < 20.0
+}
+
+test "the mascot is switched off in the settings, and that is kept" {
+    let s = label(2)
+    s.config = "/c/settings.json"
+    s.page = .Settings
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    assert s.has_mascot()
+    s.go_to(.Bloody)
+    d.turn(mut s)
+    d.key(mut s, .Enter)
+    assert !s.settings.bloody && !s.has_mascot() && !s.tick_mascot() && s.jobs.len() == 1
+    let .Some(read) = read_settings(s.settings.to_text(), Settings {}) else { assert false; return }
+    assert !read.bloody && Settings {}.bloody
+}
+
+test "the mascot is not on a phone, in the first start or behind a dialog" {
+    let s = label(2)
+    let d = desk(ui.Size { w: 390.0, h: 800.0 })
+    d.turn(mut s)
+    assert !s.has_mascot() && !s.tick_mascot()
+    let s = label(2)
+    let d = desk(WINDOW)
+    d.turn(mut s)
+    assert s.has_mascot() && s.tick_mascot()
+    s.dialog = .Some(.Licences)
+    assert !s.has_mascot()
+    s.dialog = .None
+    s.setup = true
+    assert !s.has_mascot()
+}

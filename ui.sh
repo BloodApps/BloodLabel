@@ -9,7 +9,7 @@ cd "$(dirname "$0")"
 commit=c28f09053cb2fdabfd3bd6ee6aa8222ad3614309
 # The commit of BloodTheme that `theme` and `controls` come from. Git checks what it downloads
 # against the id.
-theme_commit=7bcbeb98725670030c538bf8832bd90c7de9479a
+theme_commit=a0709745edc7c868f3cfa847ee8de481a4baae94
 wgpu=29.0.1.1
 wgpu_sha256=95a4d90c071005a98d03eab348beaa6b07e16eb00d1dcdb9f8348f75eb97ec5a
 

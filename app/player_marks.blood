@@ -200,6 +200,16 @@ pub fn App.wave_shown(s: App) -> Vec<f32> {
 }
 
 // Whether hearts may fly: they are the liveliest thing the player does.
+/// The comment that popped up.
+pub fn App.shown_comment(s: App) -> Option<library.Comment> { if s.marking.shown is .Some(id) { s.deck_mark(id) } else { .None } }
+
+/// Whether the place that plays is loved, or is just getting its heart.
+pub fn App.plays_loved(s: App) -> bool {
+    if s.marking.held is .Some(_) { return true }
+    if !s.settings.show_hearts { return false }
+    if s.playing_mark(false) is .Some((_, c)) { c.loved } else { false }
+}
+
 priv fn App.hearts_fly(s: App) -> bool { s.settings.show_hearts && s.settings.popups == "animated" && !s.less_motion }
 
 /// What the line of the player shows, or `.None` for a song that cannot be marked.
@@ -476,6 +486,7 @@ priv fn App.hold_heart(mut s: App) {
         held.mark = .Some(move new)
     }
     s.marking.held = .Some(move held)
+    s.adore()
     s.wish_hearts(.Button, controls.HEARTS_MOST)
 }
 
@@ -598,7 +609,8 @@ pub fn App.place_marks(mut s: App, at: MarkPlaces) -> bool {
     let now = s.movement.now_ns
     let waiting: Vec<HeartWish> = []
     for wish in move std.mem.replace(mut s.marking.wishes, []) {
-        let from: Option<(f32, f32)> = match wish.place {
+        // The mascot sends up what the song brings.
+        let from: Option<(f32, f32)> = if !(wish.place is .Button) && s.mascot_top() is .Some(top) { .Some(top) } else { match wish.place {
             .Button => if at.heart is .Some(r) { .Some((r.x + r.w / 2.0, r.y + 6.0)) } else { .Some(s.mark_point(s.deck.shown_ms())) },
             .Line { ms } => .Some(s.heart_line(ms)),
             .Mark { id, ms } => {
@@ -607,7 +619,7 @@ pub fn App.place_marks(mut s: App, at: MarkPlaces) -> bool {
                 else if has && now < wish.since_ns + PLACE_WITHIN_NS { .None }
                 else { .Some(s.heart_line(ms)) }
             }
-        }
+        } }
         if from is .Some((x, y)) {
             s.marking.burst_id += 1
             s.marking.bursts.push((controls.HeartBurst { id: s.marking.burst_id, x, y, count: wish.count }, now))
@@ -661,7 +673,7 @@ pub fn marks_layer(mut v: ui.View<Msg>, s: App) {
             age_ms: s.age_ms(m.card_ns), mode_ms: s.age_ms(m.mode_ns)
         }
         note_card(mut v, s, "note${s.card_id() ?? 0}", card, e.text, (at_ms + end) / 2)
-    } else if s.card_id() is .Some(id) {
+    } else if s.card_id() is .Some(id) && !s.mascot_speaks() {
         if s.deck_mark(id) is .Some(c) {
             let card = controls.CommentCard {
                 at_ms: c.at_ms.to_u64(), until_ms: if until_of(c) >= c.at_ms.to_u64() + PART_MS { .Some(until_of(c)) } else { .None }

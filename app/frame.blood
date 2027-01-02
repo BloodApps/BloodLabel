@@ -51,7 +51,7 @@ priv fn screen(mut v: ui.View<Msg>, s: App) {
             }
             if s.is_phone() && !s.setup { tabs(mut v, s) }
         }
-        if s.dialog is .None { marks_layer(mut v, s); volume_layer(mut v, s) }
+        if s.dialog is .None { mascot_layer(mut v, s); marks_layer(mut v, s); volume_layer(mut v, s) }
         if s.menu { band_menu(mut v, s) }
         if s.tongues { language_menu(mut v, s) }
         if s.open_filter is .Some(_) && s.dialog is .None { filter_layer(mut v, s) }
