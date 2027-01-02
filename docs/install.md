@@ -47,5 +47,6 @@ The notices of all included parts are in `/usr/share/licenses/bloodlabel/` and i
 ## For developers
 
 - `packaging/linux/stage.sh` lays out the files, `notices.sh` gathers the licence notices, `pack.sh` makes the package and `check-package.sh` searches it for private data, keys, sample data and files that do not belong in it. `./check.sh` runs all of that.
+- The program carries no run path: libraries come from where the system loader looks. A library that is only in `/usr/local/lib` links, but the program finds it at start only if the loader knows that folder (a file in `/etc/ld.so.conf.d/` with the line `/usr/local/lib`, then `sudo ldconfig`).
 - After raising `wgpu` in `ui.sh`, run `packaging/linux/wgpu-notices.sh` (needs `cargo`) and commit the new notices.
 - `pacman` packages are made with `pack.sh` instead of `makepkg`, which would write the build folder and the list of installed packages into every package.

@@ -58,6 +58,7 @@ The first version that installs like any other program.
 
 ### Fixed
 
+- Linux: the program takes the libraries of the system, not older copies in `/usr/local/lib`.
 - A new window no longer shows an empty strip below the player.
 - After a sign-in, the page in the browser says to go back to BloodLabel, and an answer that arrives just as the time runs out is no longer thrown away. Signing in to Suno also works when a phone had put the app to sleep and its network comes back only after a while.
 - Every dialog has a cross at its top right, which closes it. With text in it the cross asks first, as Escape does.
