@@ -6,7 +6,7 @@ namespace app
 priv fn framed(size: ui.Size) -> (Desk, App) {
     let s = label(3)
     s.own_frame = true
-    let d = desk(ui.Size { w: size.w, h: size.h + controls.WINDOW_BAR_HEIGHT })
+    let d = desk(ui.Size { w: size.w, h: size.h + BAR_HIGH })
     d.turn(mut s)
     (d, s)
 }
@@ -42,11 +42,11 @@ priv fn has_text(d: Desk, text: str, top: f32, bottom: f32) -> bool {
 test "the side bar reaches the top of the window, and the window bar lies over the page" {
     for size in [ui.Size { w: SIDE_FROM, h: 700.0 }, WINDOW] {
         let (d, s) = framed(size)
-        assert s.above() == 0.0 && s.size.h == size.h + controls.WINDOW_BAR_HEIGHT
+        assert s.above() == 0.0 && s.size.h == size.h + BAR_HIGH
         let .Some(first) = s.id_of(.Roster) else { assert false; return }
         let .Some(item) = d.w.rect_of(first) else { assert false; return }
         // Below the two buttons at the head of the side bar, with as much room as at its sides.
-        assert item.y == controls.WINDOW_BAR_HEIGHT + s.look.d.space.m.to_f32()
+        assert item.y == BAR_HIGH + s.look.d.space.m.to_f32()
         assert item.x == s.look.d.space.m.to_f32()
         let .Some(menu) = d.w.rect_of(top_menu_button()) else { assert false; return }
         let .Some(fold) = d.w.rect_of(side_button()) else { assert false; return }
@@ -67,7 +67,7 @@ test "the button of the side bar moves with the edge of the side bar" {
 test "without the side bar, the screen begins below the window bar" {
     let narrow = ui.Size { w: SIDE_FROM - 100.0, h: 700.0 }
     let (d, s) = framed(narrow)
-    assert s.size == narrow && s.above() == controls.WINDOW_BAR_HEIGHT
+    assert s.size == narrow && s.above() == BAR_HIGH
 }
 
 test "a new window opens as high as the page and the window bar" {
@@ -81,26 +81,26 @@ test "a new window opens as high as the page and the window bar" {
 test "with the side bar, the name of the app stands in the window bar" {
     let (d, s) = framed(WINDOW)
     assert s.name_in_bar()
-    assert has_text(d, title(), 0.0, controls.WINDOW_BAR_HEIGHT)
-    assert !has_text(d, title(), controls.WINDOW_BAR_HEIGHT, 200.0)
+    assert has_text(d, title(), 0.0, BAR_HIGH)
+    assert !has_text(d, title(), BAR_HIGH, 200.0)
 }
 
 test "without the side bar, the name stays in the bar of the app" {
     let (d, s) = framed(WINDOW_MIN)
     assert !s.is_wide() && !s.name_in_bar()
-    assert !has_text(d, title(), 0.0, controls.WINDOW_BAR_HEIGHT)
-    assert has_text(d, title(), controls.WINDOW_BAR_HEIGHT, controls.WINDOW_BAR_HEIGHT + TOP_HIGH)
+    assert !has_text(d, title(), 0.0, BAR_HIGH)
+    assert has_text(d, title(), BAR_HIGH, BAR_HIGH + TOP_HIGH)
 }
 
 test "where the system draws its buttons, the app draws none and keeps its name in the bar" {
     let s = label(3)
     s.own_frame = true
     s.system_buttons = true
-    let d = desk(ui.Size { w: WINDOW.w, h: WINDOW.h + controls.WINDOW_BAR_HEIGHT })
+    let d = desk(ui.Size { w: WINDOW.w, h: WINDOW.h + BAR_HIGH })
     d.turn(mut s)
     assert d.w.rect_of(bar_button(.Close)) is .None
     assert s.name_in_bar()
-    assert has_text(d, title(), 0.0, controls.WINDOW_BAR_HEIGHT) && !has_text(d, title(), controls.WINDOW_BAR_HEIGHT, 200.0)
+    assert has_text(d, title(), 0.0, BAR_HIGH) && !has_text(d, title(), BAR_HIGH, 200.0)
 }
 
 test "minimize and maximize wait for the window loop" {
@@ -151,7 +151,7 @@ test "a button of the bar folds the side bar to a rail of signs and unfolds it a
     // The choice is written down for the next start.
     assert s.jobs.len() == 1 && s.jobs[0] is .Save { path: _, text: _ }
     // The name stays in the bar, and the pictures of the bands stay where they were.
-    assert has_text(d, title(), 0.0, controls.WINDOW_BAR_HEIGHT)
+    assert has_text(d, title(), 0.0, BAR_HIGH)
     let .Some(narrow_id) = s.id_of(.Band { ix: 0 }) else { assert false; return }
     let .Some(narrow) = d.w.rect_of(narrow_id) else { assert false; return }
     assert narrow.x == wide.x && narrow.y == wide.y && narrow.x + narrow.w <= s.side_wide()
@@ -163,7 +163,7 @@ test "a button of the bar folds the side bar to a rail of signs and unfolds it a
     d.press_id(mut s, side_button())
     d.turn(mut s)
     assert !s.settings.side_folded && s.side_wide() == SIDE_WIDE
-    assert has_text(d, title(), 0.0, controls.WINDOW_BAR_HEIGHT)
+    assert has_text(d, title(), 0.0, BAR_HIGH)
 }
 
 test "Ctrl+B folds the side bar, and a narrow window has none to fold" {
@@ -255,9 +255,11 @@ test "while nothing plays the player is small, until the progress is opened by h
 test "the name stands in the middle of the window" {
     for size in [ui.Size { w: SIDE_FROM, h: 700.0 }, WINDOW] {
         let (d, s) = framed(size)
-        let name = strip_page().child("name").child("row").child("text")
-        let .Some(word) = d.w.rect_of(name) else { assert false; return }
-        assert std.f32.abs(word.x + word.w / 2.0 - size.w / 2.0) <= 1.5
+        let row = strip_page().child("name").child("row")
+        let .Some(word) = d.w.rect_of(row.child("text")) else { assert false; return }
+        // The dot in the accent belongs to the name.
+        let .Some(dot) = d.w.rect_of(row.child("dot")) else { assert false; return }
+        assert std.f32.abs((word.x + dot.x + dot.w) / 2.0 - size.w / 2.0) <= 1.5
     }
 }
 

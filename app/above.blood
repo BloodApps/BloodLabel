@@ -288,8 +288,9 @@ priv fn logo_row(mut v: ui.View<Msg>, s: App, band: str) {
 // The fill and edge of a field.
 fn field_style(s: App, spot: Spot, bad: bool) -> ui.Style {
     let l = s.look
-    let edge = if bad { l.p.bad } else { mix(l.p.quiet, l.p.text, s.movement.at(spot, .Hover, 0.0)) }
-    ui.Style { bg: .Some(ink(l.p.panel)), border: .Some(ink(edge)), border_w: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32() }
+    let ground = mix(l.soft(), l.soft_over(), s.movement.at(spot, .Hover, 0.0))
+    // Only a field with a problem has an edge.
+    ui.Style { bg: .Some(ink(ground)), border: .Some(if bad { ink(l.p.bad) } else { ui.Color.clear() }), border_w: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32() }
 }
 
 priv fn name_field(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {

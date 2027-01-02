@@ -174,7 +174,7 @@ pub fn button_sized(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, text: str
     let b = if main {
         Shape { w, h: l.d.control_height.to_f32(), fill: .Some(l.p.accent), hover: .Some(l.accent_moved(false)), press: .Some(l.accent_moved(true)), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0) }
     } else {
-        Shape { w, h: l.d.control_height.to_f32(), fill: .Some(l.p.panel), hover: .Some(l.p.raised), edge: .Some(l.p.quiet), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0) }
+        Shape { w, h: l.d.control_height.to_f32(), fill: .Some(l.soft()), hover: .Some(l.soft_over()), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0) }
     }
     press_box(mut v, s, spot, key, text, "", b) { mut v => write(mut v, s, "text", text, .Label, if main { l.p.on_accent } else { l.p.text }) }
 }
@@ -193,10 +193,8 @@ pub fn chip(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, text: str, on: bo
     let lit = s.movement.at(spot, .On, if on { 1.0 } else { 0.0 })
     let b = Shape {
         w: .Fixed(button_wide(mut v, s, text)), h: l.d.control_height.to_f32()
-        fill: .Some(mix(l.p.panel, l.p.accent, lit))
-        hover: .Some(mix(l.p.raised, l.p.accent, lit))
-        edge: .Some(mix(l.p.quiet, l.p.accent_text, lit))
-        edge_wide: l.d.line_width.to_f32()
+        fill: .Some(mix(l.soft(), l.p.accent, lit))
+        hover: .Some(mix(l.soft_over(), l.p.accent, lit))
         radius: l.d.corners.medium.to_f32()
         ring: l.p.accent_text
         pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0)
@@ -210,7 +208,7 @@ pub fn tag(mut v: ui.View<Msg>, s: App, key: str, text: str, width: f32) {
     let l = s.look
     let big = std.text.upper(text)
     let font = l.font(.Tag, big)
-    v.row(key, ui.Box { w: .Hug, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 1.5 }, style: v.style(ui.Style { border: .Some(ink(l.p.quiet)), border_w: l.d.line_width.to_f32(), radius: l.d.corners.small.to_f32() }) }) { mut v =>
+    v.row(key, ui.Box { w: .Hug, pad: ui.Insets { left: 8.0, top: 0.0, right: 8.0, bottom: 1.5 }, style: v.style(ui.Style { bg: .Some(ink(l.soft())), radius: l.d.corners.small.to_f32() }) }) { mut v =>
         let _ = write_cut(mut v, "text", big, font, l.p.text, width - 18.0)
     }
 }
@@ -220,7 +218,7 @@ pub fn tag(mut v: ui.View<Msg>, s: App, key: str, text: str, width: f32) {
 pub fn badge(mut v: ui.View<Msg>, s: App, key: str, name: str, colour: Option<u32>, logo: ui.ImageId, size: f32) {
     let l = s.look
     let (fill, text) = l.badge(colour)
-    v.row(key, ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ink(fill)), border: .Some(ink(l.p.quiet)), border_w: l.d.line_width.to_f32(), corners: .Circle }) }) { mut v =>
+    v.row(key, ui.Box { w: .Fixed(size), h: .Fixed(size), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ink(if colour is .None { l.soft_over() } else { fill })), corners: .Circle }) }) { mut v =>
         if logo.is_none() { write(mut v, s, "text", initials(name), .Label, text) } else { v.image("logo", ui.Size { w: size, h: size }, logo) }
     }
     v.decorative()
