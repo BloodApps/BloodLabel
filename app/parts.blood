@@ -16,10 +16,8 @@ pub struct Shape {
     pub edge: Option<u32> = .None
     pub edge_wide: f32 = 1.0
     pub radius: f32 = 0.0
-    /// The colour of the focus ring.
+    /// What tints the part while it has the keyboard.
     pub ring: u32
-    /// How far it is away from the part. Less than 0 is inside, for lists that would cut it off.
-    pub ring_away: f32 = RING_AWAY
     pub pad: ui.Insets = ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 0.0 }
     pub align: ui.Align = .Center
     pub justify: ui.Justify = .Center
@@ -49,12 +47,20 @@ pub fn Shape.fill_now(b: Shape, s: App, spot: Spot) -> Option<ui.Color> {
     if now.a <= 0.0 { .None } else { .Some(now) }
 }
 
+/// Whether the part `spot` has the keyboard and shows it.
+pub fn App.keyboard_on(s: App, spot: Spot) -> bool { s.focus == spot && s.want is .None && s.by_key }
+
+// The fill of a part that has the keyboard: the one of a press where it has one, else its ground with
+// some of `ring` in it.
+priv fn Shape.keyboard_fill(b: Shape, l: Look) -> u32 { b.press ?? mix(b.fill ?? b.hover ?? l.p.panel, b.ring, 0.2) }
+
 /// A part that can be pressed, with `body` in a row inside. `name` is what a screen reader says.
 @inline
 pub fn press_box(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, name: str, tip: str, b: Shape, body: |mut ui.View<Msg>| -> ()) {
     let shrink = if s.less_motion || b.still { 0.0 } else { 1.0 - s.look.d.motion.press_scale.to_f32() / 100.0 }
     let style = v.style(ui.Style {
-        bg: b.fill_now(s, spot)
+        // A part with the keyboard is filled, not framed.
+        bg: if s.keyboard_on(spot) { .Some(ink(b.keyboard_fill(s.look))) } else { b.fill_now(s, spot) }
         border: if b.edge is .Some(c) { .Some(ink(c)) } else { .None }
         border_w: if b.edge is .Some(_) { b.edge_wide } else { 0.0 }
         radius: b.radius
@@ -64,7 +70,6 @@ pub fn press_box(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, name: str, t
         if !b.off { v.on_click(.Press { spot }) } else { v.describe(ui.DISABLED, "") }
         v.describe_label(name)
         mark(mut v, v.scope_id(), spot, tip)
-        focus_ring(mut v, s, spot, b.radius, b.ring, b.ring_away)
         v.row("in", ui.Box { h: .Fill, w: if b.w is .Hug { .Hug } else { .Fill }, align: b.align, justify: b.justify, gap: b.gap, pad: b.pad }) { mut v => body(mut v) }
     }
 }

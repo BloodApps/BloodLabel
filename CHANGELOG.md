@@ -8,7 +8,7 @@ The first version that installs like any other program.
 
 - The row of a song has a button with three dots for its menu: add a version or a link, references, featured artists, cover, details and delete. It takes the place of the bin and of the buttons below the versions.
 - The row of a song shows the letter of the version to keep, also while its versions are shut.
-- "Details" of a song: change its title and say who made the lyrics, music and voice.
+- "Details" of a song: change its title, say who made the lyrics, music and voice, and keep the credits.
 - The player floats over the page, which reaches down to the bottom of the window. The button on the page of a band is now called "New song".
 - After Suno has made a song, one button loads both versions into the app. Each download credit is still asked for first.
 - The page of a new song shows a card for each version, to play it, rate it with stars, keep it or open it at Suno.
@@ -36,6 +36,8 @@ The first version that installs like any other program.
 
 ### Changed
 
+- A button that has the keyboard is filled instead of getting a frame around it. Text fields keep their frame.
+- The pointer changes at the edge of the side bar, which can be dragged, and over text fields.
 - The player gives the progress more room, in the middle of the island. The eye shows how comments come up, and the view, as options side by side. Comments and hearts can be removed from their open card, or with Delete on their sign. The bright edges in the player are gone.
 - The side bar reaches the top of the window, and the name of the app stands in the middle at the top without the logo.
 - The open side bar shows a sign before "Overview", "All songs", the trash and "Settings".
@@ -43,7 +45,7 @@ The first version that installs like any other program.
   shows on hover.
 - The side bar can be dragged wider or narrower at its edge. Dragged shut, it folds.
 - A name that is too long for the side bar fades out instead of ending in dots.
-- On a computer the buttons for the window menu and the side bar are at the top left.
+- On a computer the button for the window menu is at the top left, and the one for the side bar where the page begins.
 
 ### Fixed
 

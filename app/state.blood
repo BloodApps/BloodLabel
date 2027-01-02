@@ -62,7 +62,7 @@ pub enum Dialog {
     References,
     /// The further artists of a song, see `App.featuring`.
     Featuring,
-    /// The title of a song and who made its parts, see `App.details`.
+    /// The title of a song, who made its parts and its credits, see `App.details`.
     Details,
     /// The cover of a song, see `App.open_cover`.
     Cover,
@@ -245,8 +245,8 @@ pub enum Msg {
     MomentTyped { text: bool, change: ui.FieldChange },
     /// Typing into the dialog "Featured artists": the name, or with `role` what the artist does.
     FeatureTyped { role: bool, change: ui.FieldChange },
-    /// Typing into the title in the dialog "Details".
-    DetailTyped { change: ui.FieldChange },
+    /// Typing into a field of the dialog "Details".
+    DetailTyped { spot: Spot, change: ui.FieldChange },
     /// Typing into the field of a reference link, or with `name` into that of its name.
     RefTyped { name: bool, change: ui.FieldChange },
     /// The search, a menu or a switch of the list of songs.
@@ -1669,6 +1669,8 @@ pub fn App.act(mut s: App, spot: Spot) {
         .MadeDetails => if s.page is .Ordered { band: _, song } { s.open_details(song.clone()) },
         .DetailsMaker { part, ix } => if s.dialog is .Some(.Details) { s.pick_maker(part, ix) },
         .DetailsSave => if s.dialog is .Some(.Details) { s.save_details() },
+        .CreditAdd => if s.dialog is .Some(.Details) { s.add_credit() },
+        .CreditRemove { ix } => if s.dialog is .Some(.Details) { s.remove_credit(ix) },
         .SongCover { ix } => { s.leave_row_menu(); s.open_cover(ix) }
         .CoverPick => if s.dialog is .Some(.Cover) { s.pick_cover() },
         .CoverRemove => if s.dialog is .Some(.Cover) { s.remove_cover() },
@@ -1891,7 +1893,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .MomentTyped { text, change } => s.type_moment(text, move change),
         .RefTyped { name, change } => s.type_reference(name, move change),
         .FeatureTyped { role, change } => s.type_featured(role, move change),
-        .DetailTyped { change } => s.type_detail(move change),
+        .DetailTyped { spot, change } => s.type_detail(spot, move change),
         .Row { folder, action } => s.take_row(folder, action),
         .VersionRow { folder, version, action } => s.take_version_row(folder, version, action),
         .MadeRate { ix, stars } => s.rate_made(ix, stars),

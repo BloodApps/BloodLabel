@@ -20,10 +20,11 @@ priv fn strip() -> ui.Id { ui.Id.root().child("window").child("strip") }
 
 priv fn strip_page() -> ui.Id { strip().child("page") }
 
-// The buttons at the top left, over the side bar: the window menu and the one that folds the side bar.
+// The button of the window menu is at the top left, over the side bar. The one that folds the side bar
+// stands where the page begins.
 priv fn top_menu_button() -> ui.Id { controls.window_button_id(strip(), "side", .Menu) }
 
-priv fn side_button() -> ui.Id { controls.window_button_id(strip(), "side", .ToggleLeft) }
+priv fn side_button() -> ui.Id { controls.window_button_id(strip_page(), "start", .ToggleLeft) }
 
 priv fn Desk.press_id(mut d: Desk, mut s: App, id: ui.Id) {
     let .Some(r) = d.w.rect_of(id) else { assert false; return }
@@ -49,18 +50,18 @@ test "the side bar reaches the top of the window, and the window bar lies over t
         assert item.x == s.look.d.space.m.to_f32()
         let .Some(menu) = d.w.rect_of(top_menu_button()) else { assert false; return }
         let .Some(fold) = d.w.rect_of(side_button()) else { assert false; return }
-        assert menu.x == 0.0 && menu.y == 0.0 && fold.x == menu.w && fold.x + fold.w <= s.side_wide()
+        assert menu.x == 0.0 && menu.y == 0.0 && fold.x == s.side_wide() && fold.y == 0.0
         let .Some(close) = d.w.rect_of(bar_button(.Close)) else { assert false; return }
         assert close.y == 0.0 && close.x + close.w == size.w
     }
 }
 
-test "the buttons at the top left fit on the folded side bar, too" {
+test "the button of the side bar moves with the edge of the side bar" {
     let (d, s) = framed(WINDOW)
     d.press_id(mut s, side_button())
     d.turn(mut s)
     let .Some(fold) = d.w.rect_of(side_button()) else { assert false; return }
-    assert s.side_folded() && fold.x + fold.w <= s.side_wide()
+    assert s.side_folded() && fold.x == s.side_wide()
 }
 
 test "without the side bar, the screen begins below the window bar" {

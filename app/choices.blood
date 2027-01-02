@@ -427,7 +427,7 @@ priv fn switch_row(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, name: str,
     let m = l.d.space.m.to_f32()
     let width = std.f32.max(wide - m * 4.0 - 52.0, 1.0)
     let high = row_high(mut v, s, line, width)
-    let b = Shape { w: .Fixed(wide), h: high, hover: .Some(l.p.raised), radius: l.d.corners.small.to_f32(), ring: l.p.accent_text, ring_away: -RING_WIDE - 1.0, pad: ui.Insets.xy(m, 0.0), justify: .Start, gap: m }
+    let b = Shape { w: .Fixed(wide), h: high, hover: .Some(l.p.raised), radius: l.d.corners.small.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(m, 0.0), justify: .Start, gap: m }
     press_box(mut v, s, spot, key, "$name. $line", "", b) { mut v =>
         row_words(mut v, s, name, line, width)
         v.spacer("room", .Fill, .Hug)
@@ -473,7 +473,7 @@ pub fn language_menu(mut v: ui.View<Msg>, s: App) {
                     let on = (ix == 1) == (s.language is .German)
                     let name = s.say(if ix == 1 { .German } else { .English })
                     let spot = Spot.LanguageItem { ix }
-                    let b = Shape { h: high, hover: .Some(l.p.raised), fill: if s.focus == spot { .Some(l.p.raised) } else { .None }, radius: l.d.corners.small.to_f32(), ring: l.p.accent_text, ring_away: -RING_WIDE, pad: ui.Insets.xy(l.d.space.m.to_f32() - MENU_PAD, 0.0), justify: .Start, gap: 8.0 }
+                    let b = Shape { h: high, hover: .Some(l.p.raised), fill: if s.focus == spot { .Some(l.p.raised) } else { .None }, radius: l.d.corners.small.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(l.d.space.m.to_f32() - MENU_PAD, 0.0), justify: .Start, gap: 8.0 }
                     v.col_ix(ix, ui.Box {}) { mut v =>
                         press_box(mut v, s, spot, "language", name, "", b) { mut v =>
                             v.row("name", ui.Box { w: .Fixed(TONGUES_WIDE - 70.0) }) { mut v => write(mut v, s, "text", name, .Label, l.p.text) }

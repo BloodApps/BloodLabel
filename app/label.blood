@@ -325,9 +325,10 @@ priv fn feature(label: str, song: str, move before: Vec<library.Person>, move af
 // Writes the details of a song, unless the file no longer says what the dialog showed.
 priv fn detail(label: str, song: str, move before: SongDetails, move after: SongDetails) -> Answer needs { std.sys.Fs } {
     let .Some((lib, entry)) = find_song(label, song) else { return .SongNotChanged }
-    if entry.value.title != before.title || entry.value.ai_use != before.ai { return .SongNotChanged }
+    if entry.value.title != before.title || entry.value.ai_use != before.ai || entry.value.credits != before.credits { return .SongNotChanged }
     entry.value.title = after.title.clone()
     entry.value.ai_use = after.ai
+    entry.value.credits = after.credits.clone()
     try { lib.save(mut entry)? } catch { e => { let _ = e; return .SongNotChanged } }
     .SongChanged { song: song_listed(lib, entry) }
 }
@@ -531,6 +532,7 @@ pub fn song_listed(lib: library.Library, song: library.Entry<library.Song>) -> L
         id: song.value.id.clone()
         featured: song.value.featured.clone()
         ai: song.value.ai_use
+        credits: song.value.credits.clone()
         cover: cover_of(lib, song)
         references: references_of(lib, song)
         liked: song.value.liked
