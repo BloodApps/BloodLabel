@@ -248,7 +248,7 @@ Changes apply at once, there is no Save button. The groups "Connections" / "Verb
 
 ## All songs
 
-One list of every song, reached from the side bar and the top bar: "All songs" / "Alle Songs" below Label roster, with the number of songs. The row is the same on the page of a band (#9). Row, filter bar and icons that other apps can use come from BloodTheme (#109).
+One list of every song, reached from the side bar and the top bar: "All songs" / "Alle Songs" below Label roster, with the number of songs. The row is the same on the page of a band (#9), which has its own search field below "Songs". Row, filter bar and icons that other apps can use come from BloodTheme (#109).
 
 - **Header:** tag "Songs", title "All your songs." / "Alle deine Songs.", one line with the count, the main button "Add files" / "Dateien hinzufügen" and beside it "Suno link" / "Suno-Link" (see Links to Suno). The line reads "{n} songs, {m} with sound on this computer." / "{n} Songs, {m} davon mit Ton auf diesem Computer.", with filters on "{n} of {m} songs" / "{n} von {m} Songs" and the button "Clear filters" / "Filter zurücksetzen".
 - **Filters:** a search field "Search title or band" / "Titel oder Band suchen" (230 wide), then menus "Source" / "Herkunft", "Format", "Band" and "Status", each with "All" / "Alle" first, and the chips "Sound missing" / "Ton fehlt" and "Liked only" / "Nur gelikte". A menu that filters is drawn like a chip that is on and shows the chosen value. All of them work together with the search.

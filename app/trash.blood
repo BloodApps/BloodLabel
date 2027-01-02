@@ -223,6 +223,8 @@ pub fn App.restored(mut s: App, ok: bool, name: str) {
 /// Puts the keyboard on what came back with "Undo", once the label was read with it.
 pub fn App.go_to_found(mut s: App) {
     let .Some(folder) = s.find.clone() else { return }
+    // A search must not hide what came back.
+    s.band_search = ""
     // The row of the song comes before those of its versions.
     let places = s.shown_rows()
     for ix in 0..places.len() {

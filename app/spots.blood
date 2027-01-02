@@ -30,6 +30,8 @@ pub enum Spot {
     SignNew,
     /// The search field of the roster.
     RosterSearch,
+    /// The field that searches the songs on the page of a band.
+    BandSearch,
     ClearRosterSearch,
     ClearRosterSearchHere,
     OpenBand { ix: u64 },
@@ -418,14 +420,14 @@ priv fn Spot.neighbour(spot: Spot, ix: u64) -> Spot {
 pub fn Spot.same_stop(a: Spot, b: Spot) -> bool { a.neighbour(0) == b.neighbour(0) }
 
 /// Whether the part is a field for typing, which always shows its focus.
-pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .GenreName || spot is .ColourName || spot is .MainStyle || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } || spot is .LinkField || spot is .LinkTitle || spot is .FeaturedName || spot is .FeaturedRole || spot is .DetailsTitle || spot is .CreditName || spot is .CreditRole || spot is .ReferenceLink || spot is .ReferenceName || spot is .MomentTime || spot is .MomentText || spot is .NoteWords || spot is .ReleaseTitle || spot is .ReleasePlanned || spot is .MakingIdea || spot is .MakingTitle || spot is .MakingLyrics || spot is .MakingStyle || spot is .MakingAvoid }
+pub fn Spot.is_field(spot: Spot) -> bool { spot is .Name || spot is .GenreName || spot is .ColourName || spot is .MainStyle || spot is .About || spot is .MemberName || spot is .VoiceText || spot is .Story || spot is .Path || spot is .Search || spot is .RosterSearch || spot is .BandSearch || spot is .Key || spot is .Address || spot is .SongTitle { ix: _ } || spot is .LinkField || spot is .LinkTitle || spot is .FeaturedName || spot is .FeaturedRole || spot is .DetailsTitle || spot is .CreditName || spot is .CreditRole || spot is .ReferenceLink || spot is .ReferenceName || spot is .MomentTime || spot is .MomentText || spot is .NoteWords || spot is .ReleaseTitle || spot is .ReleasePlanned || spot is .MakingIdea || spot is .MakingTitle || spot is .MakingLyrics || spot is .MakingStyle || spot is .MakingAvoid }
 
 /// The part that scrolls `spot`, if any.
 pub fn Spot.scroller(spot: Spot) -> Spot {
     match spot {
         .Band { ix: _ } => .SideScroll,
         .MenuBand { ix: _ } => .MenuScroll,
-        .SignNew | .RosterSearch | .ClearRosterSearch | .ClearRosterSearchHere | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .SongMore { ix: _ } | .SongFold { ix: _ } | .SongKeep { ix: _ } | .SongLike { ix: _ } | .SongComments { ix: _ } | .SongAdd { ix: _ } | .SongAddLink { ix: _ } | .SongReferences { ix: _ } | .SongFeatured { ix: _ } | .SongDetails { ix: _ } | .SongCover { ix: _ } | .ClearFiltersHere | .DropBand | .EditBand | .CopyBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
+        .SignNew | .RosterSearch | .BandSearch | .ClearRosterSearch | .ClearRosterSearchHere | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .SongMore { ix: _ } | .SongFold { ix: _ } | .SongKeep { ix: _ } | .SongLike { ix: _ } | .SongComments { ix: _ } | .SongAdd { ix: _ } | .SongAddLink { ix: _ } | .SongReferences { ix: _ } | .SongFeatured { ix: _ } | .SongDetails { ix: _ } | .SongCover { ix: _ } | .ClearFiltersHere | .DropBand | .EditBand | .CopyBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
         .ReleaseNew | .ReleaseOpen { ix: _ } | .ReleaseKind { ix: _ } | .ReleaseTitle | .ReleasePlanned | .ReleaseMove { ix: _ } | .ReleaseRemove { ix: _ } | .ReleaseAdd | .ReleaseDelete | .ReleaseCancel | .ReleaseSave => .PageScroll,
         .MakeMusic | .ContinueDraft { ix: _ } | .MakingIdea | .MakingMood { ix: _ } | .MakingSinger { ix: _ } | .MakingWrites { ix: _ } | .MakingCancel | .MakingGo | .MakingTitle | .MakingLyrics | .MakingStyle | .MakingAvoid | .MakingBack | .MakingSave | .MakingMake | .CheckAgain | .ForgetTry | .TryWaiting | .OrderedBack | .LoadVersions | .MadePlay { ix: _ } | .MadeKeep { ix: _ } | .MadeStar { ix: _, n: _ } | .MadeOpen { ix: _ } | .MadeDetails | .MakingWrite | .MakingWriteYes | .LyricsPart { ix: _ } | .LyricsParts | .MakingMore | .MakingModel { ix: _ } | .MakingWeird { ix: _ } | .MakingStrength { ix: _ } => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
@@ -668,6 +670,7 @@ pub fn App.stops(s: App) -> Vec<Halt> {
                 out.push(Halt { zone: .Page, spot: .ReleaseNew })
                 out.push(Halt { zone: .Page, spot: .MakeMusic })
                 for draft in 0..s.drafted_songs().len() { out.push(Halt { zone: .Page, spot: .ContinueDraft { ix: draft } }) }
+                if s.open_band() is .Some(b) && !s.bands[b].songs.is_empty() { out.push(Halt { zone: .Page, spot: .BandSearch }) }
             }
             if s.label is .Ready && empty && !(s.suno is .SignedIn { kept: _ }) { out.push(Halt { zone: .Page, spot: .ConnectSuno }) }
             s.row_stop(mut out)
