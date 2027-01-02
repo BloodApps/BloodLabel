@@ -59,6 +59,11 @@ The other tasks add no package:
 - No package uses raw memory (`std.Unsafe`). `check.sh` refuses it.
 - The app ships empty. User data goes to the user's data folder, never into the repository.
 
+## Limits of the player
+
+- A WAV, FLAC, AIFF, OGG or Opus file is decoded as a whole before it plays. A WAV of 200 MB needs about 1 GB of memory at its peak and several seconds to load. Files above 256 MB or 20 minutes are refused.
+- When the sound server hangs while a speaker is being opened, quitting waits for that and can take about 5 seconds.
+
 ## The window library
 
 `ui.sh` downloads Blood's window library `ui` at a fixed commit, applies `ui-patch/` and puts it into `build/deps/`. `app` and `scene` allow its C code with `allow_ffi: true`. `ui.sh` also downloads the packages `theme` and `controls` of [BloodTheme](https://github.com/BloodApps/BloodTheme) at a fixed commit into `build/deps/`. A new component that other apps can use is built there and not in `app/`. The patch also hands files that are dragged onto the window to the app (`br_drop.h`, `br_xdnd.h`), asks for the strong graphics chip and adds four functions, with which another package can draw into the window (`ui-patch/files/linux/br_scene_host.h`).
