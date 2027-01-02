@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # Puts Blood's window library `ui` into build/deps, with our patch for text, input methods and
-# dropped files on Linux, BloodTheme's `theme` and `controls` beside it, and on Linux also
+# dropped files on Linux, BloodTheme's `theme`, `controls` and `signin` beside it, and on Linux also
 # wgpu-native, which `ui` draws with. setup.sh calls this.
 set -euo pipefail
 cd "$(dirname "$0")"
 
 # The commit of the Blood release in workspace.blood. Change both together.
 commit=c28f09053cb2fdabfd3bd6ee6aa8222ad3614309
-# The commit of BloodTheme that `theme` and `controls` come from. Git checks what it downloads
+# The commit of BloodTheme that `theme`, `controls` and `signin` come from. Git checks what it downloads
 # against the id.
 theme_commit=03d4ede0018b0fb2566bf77d07b8220985a55329
 wgpu=29.0.1.1
@@ -58,6 +58,7 @@ END
 /LICENSE
 /theme/
 /controls/
+/signin/
 !*_tests.blood
 END
     git config http.lowSpeedLimit 1000
@@ -65,7 +66,7 @@ END
     git fetch -q --depth 1 --filter=blob:none https://github.com/BloodApps/BloodTheme.git "$theme_commit"
     git -c advice.detachedHead=false checkout -q "$theme_commit"
   )
-  mv build/theme-src/theme build/theme-src/controls build/deps/
+  mv build/theme-src/theme build/theme-src/controls build/theme-src/signin build/deps/
   mv build/theme-src/LICENSE build/deps/theme/
   rm -rf build/theme-src
   # `controls` asks for `ui` and `motion` of Blood itself. Here they are the ones beside it, `ui`

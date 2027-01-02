@@ -45,6 +45,7 @@ The first version that installs like any other program.
 
 ### Changed
 
+- The page in the browser after a sign-in is the one of BloodTheme, with the record of BloodLabel.
 - Buttons, fields, chips, tags and badges have a soft fill instead of a light frame.
 - The window bar is higher, and the name in it is written with its red dot.
 - A button that has the keyboard is filled instead of getting a frame around it. Text fields keep their frame.

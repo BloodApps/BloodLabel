@@ -3,7 +3,7 @@ Workspace {
         "secrets", "secrets/phone", "secrets/phone/probe", "suno", "suno/fake", "suno/try", "web", "web/tls", "web/tls/probe", "writer", "drive", "drive/fake", "drive/try", "flstudio", "flstudio/try", "flstudio/fake", "score", "visuals", "visuals/fake", "visuals/suno", "sync", "mcp",
         // The window library with our patch, and BloodTheme's packages. ui.sh puts them there.
         "build/deps/abi", "build/deps/color", "build/deps/gpu", "build/deps/motion", "build/deps/ui", "build/deps/ui/authority", "build/deps/ui/doc", "build/deps/ui/handoff", "build/deps/ui/render_plan", "build/deps/ui/tokens",
-        "build/deps/theme", "build/deps/controls"]
+        "build/deps/theme", "build/deps/signin", "build/deps/controls"]
     // What the HTTP client of Blood needs further down, for package web.tls.
     grants: [
         Grant { via: ["http", "schedule"], source: .Blood, caps: [.Clock] }
