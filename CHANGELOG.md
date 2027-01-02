@@ -76,6 +76,7 @@ The first version that installs like any other program.
 - Linux: with its own window bar, the pointer shows an arrow for resizing at the edges and corners of the window, and the corners are easier to hit.
 - After pause or the end of a song, going on no longer leaves a short gap in the sound.
 - An MP3 that was trimmed without encoding it again is no longer called damaged.
+- A screen reader now says what is wrong in a form, such as a missing name.
 
 ### Changed
 

@@ -112,12 +112,13 @@ pub fn App.take_writer(mut s: App) -> bool {
         let waiting = s.pen.found is .Unknown || s.pen.found is .Looking
         s.pen.wrong = if !key.is_empty() { if could_be_key(key) { .No } else { .Bad } } else if none { .Missing } else if waiting { .Wait } else { .No }
         if s.pen.found is .Unknown { s.look_for_key() }
-        if !(s.pen.wrong is .No) { s.go_to(.Key); return false }
+        if !(s.pen.wrong is .No) { s.tell(wrong_line(s).clone()); s.go_to(.Key); return false }
     }
     if way == 2 {
         let address = s.pen.address.value.trim().clone()
         if !is_local_address(address) {
             s.pen.address_wrong = true
+            s.tell(s.say(.AddressWrong).clone())
             s.go_to(.Address)
             return false
         }

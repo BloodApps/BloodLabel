@@ -279,3 +279,19 @@ test "a chosen picture is read into the cover to keep and its small picture" {
         assert perform(.ReadAddedCover { file: "/in/a.wav", path: "/in/words.txt" }) == Answer.AddedCoverRead { file: "/in/a.wav", found: .None }
     }
 }
+
+// `ui` marks the lines of a form as live but says nothing, so the app does.
+test "what is wrong in a form is told to a screen reader" {
+    let s = two_bands()
+    press(mut s, .AddFiles)
+    s.answer(.Picked { picked: .NoFileDialog })
+    s.said = []
+    s.path.set("nowhere")
+    press(mut s, .Done)
+    assert s.said == ["Type the whole path, starting with / or ~/."]
+    press(mut s, .Cancel)
+    press(mut s, .AddBand)
+    s.said = []
+    press(mut s, .Sign)
+    assert s.said.len() == 1 && s.draft.name_missing
+}
