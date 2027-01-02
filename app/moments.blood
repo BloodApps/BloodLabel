@@ -273,7 +273,7 @@ priv fn moment_row(mut v: ui.View<Msg>, s: App, c: library.Comment, ix: u64, pla
         // A place that is only loved has no words of its own.
         let words = if c.text.is_empty() { s.say(.MarkFavourite) } else { c.text.clone() }
         let name = "${s.say(.CommentPlay).replace("{t}", time)}: $words"
-        let b = Shape { w: .Fixed(time_wide), h: l.d.control_height.to_f32(), hover: .Some(l.p.raised), edge: .Some(l.p.quiet), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, justify: .Center, off: !playable, pad: ui.Insets.zero() }
+        let b = Shape { w: .Fixed(time_wide), h: l.d.control_height.to_f32(), fill: .Some(l.soft()), hover: .Some(l.soft_over()), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, justify: .Center, off: !playable, pad: ui.Insets.zero() }
         press_box(mut v, s, .MomentPlay { ix }, "play", name, "", b) { mut v => write(mut v, s, "text", time, .Label, if playable { l.p.text } else { l.p.quiet }) }
         v.col("text", ui.Box { w: .Fixed(text_wide) }) { mut v =>
             let _ = write_lines(mut v, "lines", words, l.font(.Small, words), l.p.text, text_wide, LINES)

@@ -53,8 +53,7 @@ priv fn tab(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, sign: Icon, text:
         w: .Fixed(wide), h: TABS_HIGH - l.d.space.s.to_f32() * 2.0
         fill: if on { .Some(l.p.raised) } else { .None }
         hover: .Some(l.p.raised)
-        edge: if on { .Some(l.p.side_text) } else { .None }
-        edge_wide: l.d.line_width.to_f32()
+        // The chosen tab is filled and has no frame.
         radius: l.d.corners.medium.to_f32()
         ring: l.p.side_text
     }

@@ -60,7 +60,7 @@ pub fn drop_layer(mut v: ui.View<Msg>, s: App) {
         v.decorative()
         v.col("middle", ui.Box { h: .Fill, align: .Center, justify: .Center, pad: ui.Insets.xy(pad, pad) }) { mut v =>
             v.col("area", ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, gap: l.d.space.m.to_f32(), pad: ui.Insets.xy(pad, pad), style: v.style(ui.Style {
-                overlay: true, border: .Some(ink(l.p.text)), border_w: l.d.line_width.to_f32() * 2.0, radius: l.d.corners.large.to_f32()
+                overlay: true, border: .Some(ink(l.p.accent_text)), border_w: l.d.line_width.to_f32() * 2.0, radius: l.d.corners.large.to_f32()
             }) }) { mut v =>
                 write(mut v, s, "title", s.say(.DropHere), .Title, l.p.text)
                 v.describe_heading()
