@@ -17,7 +17,7 @@ priv fn wide_png(side: u32) -> Vec<u8> {
     png ?? []
 }
 
-// One song with no sound, unfolded, with the dialog "Cover" open.
+// One song with no sound, with the dialog "Cover" open.
 priv fn covering(move cover: Thumb) -> (App, Desk) {
     let s = App.new(.English, "/l", "/home/x", false, 0)
     s.jobs = []
@@ -26,8 +26,7 @@ priv fn covering(move cover: Thumb) -> (App, Desk) {
     s.page = .Songs
     let d = desk(WINDOW)
     d.turn(mut s)
-    d.click(mut s, .SongFold { ix: 0 })
-    d.click(mut s, .SongCover { ix: 1 })
+    d.pick(mut s, 0, .SongCover { ix: 0 })
     (move s, move d)
 }
 
@@ -68,7 +67,7 @@ test "a cover is chosen in the dialog, shown in the row and removed again" {
     assert s.jobs == [.SetCover { folder: "/l", song: COVERED.clone(), path: .None }]
     d.key(mut s, .Escape)
     d.turn(mut s)
-    assert s.dialog == .None && s.cover_of_song is .None && s.focus == .SongCover { ix: 1 }
+    assert s.dialog == .None && s.cover_of_song is .None && s.focus == .SongMore { ix: 0 }
 }
 
 test "a cover is set and removed in the label" {

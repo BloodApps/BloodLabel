@@ -296,7 +296,7 @@ A song can have several versions, for example the two that Suno makes from one p
 - **Bin:** the bin of a version moves only this version to the trash, with Undo. A kept version that comes back by Undo is kept again, unless another one was kept meanwhile. Each deleted version has its own Undo. The trash has a section "Versions" / "Versionen": each row says the song, and its band, source, day, length and size, which tell two versions apart. Deleting one for good removes only its sound.
 - **Below the versions:** "Add a version" / "Version hinzufügen" and "Suno link" / "Suno-Link" (see Links to Suno). "Add a version" opens the file dialog. Each file becomes a version of this song, at most 100 at a time. A file that a song of the label holds already as its own file is named with the reason. One message names up to three refused files and counts the others.
 - **One download at a time** for each song: pressing download on another of its rows says to wait.
-- **Keyboard:** the fold and the button that keeps a version are Tab stops of their row, between its button and its format. The two buttons below the versions are a row of their own for Up and Down, with a Tab stop each.
+- **Keyboard:** the fold and the button that keeps a version are Tab stops of their row, between its button and its format. The three dots are the last stop of the row of a song. They open its menu (add a version or a link, references, featured artists, cover, details, delete); Up and Down go through it, Escape shuts it. The row of a version keeps its bin.
 
 ### Comments at moments
 
@@ -326,7 +326,7 @@ The same comments stand on the line of the player, where they can be written, lo
 
 A song that is made at Suno can be added by its link, without a file. It then plays at Suno until the user downloads it. Suno's embed player is a web page, and the app has no web view, so nothing plays it inside the app.
 
-- **Buttons:** "Suno link" / "Suno-Link" beside "Add files", for a new song, and below the versions of a song, for one more version.
+- **Buttons:** "Suno link" / "Suno-Link" beside "Add files", for a new song, and in the menu of a song, for one more version.
 - **Dialog** (700 wide) "Add a Suno link" / "Suno-Link hinzufügen": a field "Link", and for a new song a field "Title" / "Titel" and the menu "Band". [Cancel] [Add] / [Abbrechen] [Hinzufügen]. Enter in a field adds.
 - **Accepted** are `suno.com/song/`, `/embed/` and the short `/s/` links, alone or in a shared message, at most 10. Two links pasted at once become two versions of one song.
 - **Title:** may stay empty. The app then asks Suno, which needs a sign-in. If Suno does not say it, the dialog asks for one and the keyboard goes to the field.
@@ -339,7 +339,7 @@ A song that is made at Suno can be added by its link, without a file. It then pl
 
 Tracks that a song should sound like. They are kept beside the song and are no versions: its state, length and downloads never look at them. Nothing is sent to Suno, which would cost credits.
 
-- **Button:** "References" / "Referenzen" below the versions, with the number once there is one: "References (2)".
+- **Button:** "References" / "Referenzen" in the menu of a song, with the number once there is one: "References (2)".
 - **Dialog** (700 wide) "References": a line with the title of the song, then one row per reference, the one added first on top: [Play] or [Pause] for a file, [Open] / [Öffnen] for a link, the name and below it the address or "Sound file" / "Tondatei", and [Remove] / [Entfernen]. Below, the fields "Link" and "Name (optional)" / "Name (freiwillig)", the buttons [Add link] [Add file] / [Link hinzufügen] [Datei hinzufügen], and [Close] / [Schliessen]. With many references only the list scrolls.
 - **Links** must begin with `https://`. Without a name, the host is the name. A link opens in the browser. What was typed stays until the link is in the list.
 - **Files** are copied, the original stays. Only what the player can play is taken; the dialog says why a file is not added, and a message does once the dialog is closed. The name is the name of the file. The dialog of the system chooses them; without one, a field takes a path.
@@ -350,7 +350,7 @@ Tracks that a song should sound like. They are kept beside the song and are no v
 
 Further artists of a song, shown behind its band as "feat.". The band of the song stays the one it belongs to.
 
-- **Button:** "Featured artists" / "Mitwirkende" below the versions, with the number once there is one.
+- **Button:** "Featured artists" / "Mitwirkende" in the menu of a song, with the number once there is one.
 - **Dialog** (700 wide) with the same name: a line with the title of the song, one row per artist (the name, below it what they do, and [Remove] / [Entfernen]), then "From your label" / "Aus deinem Label" with one button per other band that the song does not name yet. Below, the fields "Name" and "What they do (optional)" / "Aufgabe (freiwillig)" and [Close] [Add] / [Schliessen] [Hinzufügen]. Enter in a field adds. With many artists only the list scrolls.
 - **Saved at once:** every change is written into the song, unless the file changed on the disk meanwhile. A name that is there already only gets the new role. At most 20.
 - **In the list** the second line reads "Band feat. A, B · …". Renaming or dropping a band of the label leaves the names in the songs as they were typed.
@@ -360,7 +360,7 @@ Further artists of a song, shown behind its band as "feat.". The band of the son
 
 A square picture of a song, its `cover.png`. A first version with an own picture; making one with an AI provider comes with images and video.
 
-- **Button:** "Cover" below the versions of a song.
+- **Button:** "Cover" in the menu of a song.
 - **Dialog** (440 wide) "Cover": the line "The picture of “{title}” in the list. Saved at once.", the cover at 160, or "No cover yet" in a frame, and [Close] [Remove cover] [Choose a picture]. The picture is a PNG or JPEG of at most 16 MB, chosen in the system's file dialog. Its middle square is saved, at most 1024 pixels wide. The chosen file is not touched.
 - **In the list** the cover fills the button that plays or downloads the song, with its sign on the dimmed picture (BloodTheme `media_row`).
 - Desktop only, like "Add files".
@@ -379,7 +379,7 @@ Parts in square brackets, such as "[Verse 1]", stand out in the lyrics in `accen
 
 "Make 2 versions" stands at the end of "Words and sound"; without Suno the same button reads "Connect Suno" and leads to the settings. It saves the draft, reads the balance and then asks "Make 2 versions?": that this uses Suno credits, how many there are, and that Suno does not tell the price in advance. The keyboard stands on [Cancel]. Only [Make 2 versions] sends an order.
 
-The order is written beside the song before it is sent. While Suno makes the songs, the page of the song says so and can be left; the draft shows in the songs of the band, and "Continue" leads back to the page. The app asks Suno until both versions are done, also after a restart, and adds them to the song. A version that Suno could not make is named with Suno's words. Once they are there, "Load both into the app" downloads the two newest versions one after the other, in the format of the first; a download that costs a credit is asked about for each on its own, and a no or a failure ends it. "Back to band" shows the versions under their song. The page has a card for each of the two newest versions, side by side where there is room, with its length and day and the buttons that play it (once it is loaded), keep it and open it at Suno. Five stars rate it; the rating stays in the version file, and a press on the last given star takes it away. Once a version is kept, "Details" opens the title of the song and who made its lyrics, music and voice: a person, AI or both. The same button is below the versions in the list.
+The order is written beside the song before it is sent. While Suno makes the songs, the page of the song says so and can be left; the draft shows in the songs of the band, and "Continue" leads back to the page. The app asks Suno until both versions are done, also after a restart, and adds them to the song. A version that Suno could not make is named with Suno's words. Once they are there, "Load both into the app" downloads the two newest versions one after the other, in the format of the first; a download that costs a credit is asked about for each on its own, and a no or a failure ends it. "Back to band" shows the versions under their song. The page has a card for each of the two newest versions, side by side where there is room, with its length and day and the buttons that play it (once it is loaded), keep it and open it at Suno. Five stars rate it; the rating stays in the version file, and a press on the last given star takes it away. Once a version is kept, "Details" opens the title of the song and who made its lyrics, music and voice: a person, AI or both. The same entry is in the menu of the song in the list.
 
 When the answer to an order is lost, the page says "Suno may have made the songs." "Check again" sends the same order, which Suno charges once; "Forget this try" asks first. A clear no, such as no credits left, removes the order and shows the draft again.
 
@@ -396,7 +396,7 @@ Told without moving the keyboard: every message at the bottom of the window, the
 Files come in with "Add files" or by dropping them onto the window (#114). Nothing goes to the internet, and the originals stay as they are.
 
 - **While files are dragged over the window:** the page is darkened, with a dashed edge in `text`, "Drop here" / "Hier ablegen" and "BloodLabel copies the files. The originals stay where they are, and nothing goes to the internet." / "BloodLabel kopiert die Dateien. Die Originale bleiben, wo sie sind, und nichts geht ins Internet."
-- **Versions of a song** are added below its versions (see Versions of a song), without this dialog.
+- **Versions of a song** are added from its menu (see Versions of a song), without this dialog.
 - **Dropped files** go the same way as chosen ones. While a dialog is open, nothing is darkened, and a drop says to close the dialog first. On Linux only: `ui` has no dropped files, so our patch adds them on Wayland and X11 (`ui-patch/files/linux/br_drop.h`), and `app/drop.c` hands them to the app.
 - **Dialog** (700 wide) "Add songs" / "Songs hinzufügen", "Check the title, the band and what the song was made with." / "Prüf Titel, Band und womit der Song gemacht ist." Per file: a title field (from the file, if it has one), format, length and size below it, menus "Band" and "Made with" / "Gemacht mit" ("Own file" / "Eigene Datei" preselected, or "FL Studio"), and a button that leaves the file out. [Cancel] [Add {n} songs] / [Abbrechen] [{n} Songs hinzufügen].
 - **A file that cannot be added** is named in the dialog with the reason, edge `bad`, for example "{file} is not added: the app cannot play this kind of file. Use WAV, MP3, FLAC, AIFF, OGG or Opus." The other reasons: damaged, over 256 MB (MP3: 64 MB), over 20 minutes, not readable, not written, and a sound that a song of the label holds already.

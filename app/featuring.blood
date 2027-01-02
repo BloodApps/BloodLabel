@@ -51,7 +51,7 @@ pub fn App.featurable(s: App) -> Vec<str> {
     out
 }
 
-/// The button "Featured artists" below the versions of the song at the row `ix`.
+/// "Featured artists" in the menu of the song at the row `ix`.
 pub fn App.open_featuring(mut s: App, ix: u64) {
     if !s.has(.AddFiles) || s.dialog is .Some(_) || s.switching > 0 { return }
     let places = s.shown_rows()

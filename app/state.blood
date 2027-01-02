@@ -265,6 +265,7 @@ pub enum Msg {
     Reorder { action: controls.OrderAction },
     /// The menu that adds a song to a release.
     SongMenu { action: controls.ChoiceAction },
+    RowMenu { action: controls.ChoiceAction },
     /// A button of the row of a song.
     Row { folder: str, action: controls.RowAction },
     /// A button of the row of one version of a song.
@@ -393,6 +394,9 @@ pub struct App {
     pub tags_reveal: bool = false
     /// The song whose choice of a format is open, by its folder, and where its button is.
     pub format_menu: Option<str> = .None
+    /// The song whose menu is open, and where its three dots are.
+    pub row_menu: Option<str> = .None
+    pub row_menu_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     pub format_at: ui.Rect = ui.Rect { x: 0.0, y: 0.0, w: 0.0, h: 0.0 }
     /// The version whose row that choice belongs to, empty for the row of the song.
     pub format_target: str = ""
@@ -1559,7 +1563,7 @@ priv fn App.cancel(mut s: App) {
 }
 
 /// What a press on `spot` does. A part that is not there any more does nothing.
-priv fn App.act(mut s: App, spot: Spot) {
+pub fn App.act(mut s: App, spot: Spot) {
     match spot {
         .Roster => if !s.setup { s.show(.Roster) },
         .SideRestart => if !s.setup && s.dialog is .None { s.restart() },
@@ -1620,7 +1624,12 @@ priv fn App.act(mut s: App, spot: Spot) {
         .MakingWrite => if s.dialog is .None { s.write_lyrics() },
         .MakingWriteYes => if s.dialog is .None { s.confirm_lyrics() },
         .Trash => if !s.setup && s.dialog is .None { s.show_trash() },
-        .SongAdd { ix } => if s.dialog is .None { s.add_version(ix) },
+        .SongAdd { ix } => if s.dialog is .None { s.leave_row_menu(); s.show_versions_of(ix); s.add_version(ix) },
+        // The three dots, as the keyboard and the tests press them.
+        .SongMore { ix } => if s.dialog is .None {
+            let places = s.shown_rows()
+            if ix < places.len() { s.open_row_menu(s.row_name(places[ix]).0) }
+        },
         .DropBand => s.ask_drop(),
         .TrashRestore { ix } => if s.dialog is .None { s.restore(ix) },
         .TrashPurge { ix } => s.ask_purge(.Some(ix)),
@@ -1653,14 +1662,14 @@ priv fn App.act(mut s: App, spot: Spot) {
         .MomentPlay { ix } => if s.dialog is .Some(.Moments) { s.play_moment(ix) },
         .MomentEdit { ix } => if s.dialog is .Some(.Moments) { s.edit_moment(ix) },
         .MomentRemove { ix } => if s.dialog is .Some(.Moments) { s.remove_moment(ix) },
-        .SongAddLink { ix } => if s.dialog is .None { s.add_version_link(ix) },
-        .SongReferences { ix } => s.open_references(ix),
-        .SongFeatured { ix } => s.open_featuring(ix),
-        .SongDetails { ix } => s.open_details_row(ix),
+        .SongAddLink { ix } => if s.dialog is .None { s.leave_row_menu(); s.show_versions_of(ix); s.add_version_link(ix) },
+        .SongReferences { ix } => { s.leave_row_menu(); s.open_references(ix) }
+        .SongFeatured { ix } => { s.leave_row_menu(); s.open_featuring(ix) }
+        .SongDetails { ix } => { s.leave_row_menu(); s.open_details_row(ix) }
         .MadeDetails => if s.page is .Ordered { band: _, song } { s.open_details(song.clone()) },
         .DetailsMaker { part, ix } => if s.dialog is .Some(.Details) { s.pick_maker(part, ix) },
         .DetailsSave => if s.dialog is .Some(.Details) { s.save_details() },
-        .SongCover { ix } => s.open_cover(ix),
+        .SongCover { ix } => { s.leave_row_menu(); s.open_cover(ix) }
         .CoverPick => if s.dialog is .Some(.Cover) { s.pick_cover() },
         .CoverRemove => if s.dialog is .Some(.Cover) { s.remove_cover() },
         .FeaturedRemove { ix } => if s.dialog is .Some(.Featuring) { s.remove_featured(ix) },
@@ -1822,6 +1831,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
                     else if s.marking.menu { s.take_mark_menu(.Close) }
                     else if s.is_marking() { s.take_note(.Close) }
                     else if s.format_menu is .Some(_) { s.close_formats() }
+                    else if s.row_menu is .Some(_) { s.close_row_menu() }
                     else if s.open_filter is .Some(_) { s.close_filter() }
                     else if s.can_go_back() { s.act(.Back) },
             } }
@@ -1875,6 +1885,7 @@ pub fn on(mut s: App, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
         .MarkMenu { action } => s.take_mark_menu(action),
         .Reorder { action } => s.take_order(action),
         .SongMenu { action } => s.take_song_menu(action),
+        .RowMenu { action } => s.take_row_menu(action),
         .BandMenu { action } => if s.dialog is .Some(.SunoLink) { s.take_link_bands(action) } else { s.take_band_menu(action) },
         .LinkTyped { title, change } => s.type_link(title, move change),
         .MomentTyped { text, change } => s.type_moment(text, move change),
@@ -2059,8 +2070,9 @@ priv fn App.take_row(mut s: App, folder: str, action: controls.RowAction) {
         .Fold => s.fold(folder),
         .Like => s.like_song(folder),
         .Comments => s.open_moments(folder, ""),
-        // Only the row of a version has this, and no row of this list a box or a menu.
-        .Keep | .Select | .More => (),
+        .More => s.open_row_menu(folder),
+        // Only the row of a version has this, and no row of this list a box.
+        .Keep | .Select => (),
     }
 }
 
@@ -2073,6 +2085,7 @@ pub fn App.toggle_window_menu(mut s: App) {
     s.tip = .None
     s.close_formats()
     s.close_filter()
+    s.close_row_menu()
     s.song_menu = .None
     // A card or the menu of the player's line would come back when the window menu closes.
     if s.marking.menu { s.take_mark_menu(.Close) }

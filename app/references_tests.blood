@@ -12,8 +12,7 @@ priv fn aiming(language: Language) -> (App, Desk) {
     s.page = .Songs
     let d = desk(WINDOW)
     d.turn(mut s)
-    d.click(mut s, .SongFold { ix: 0 })
-    d.click(mut s, .SongReferences { ix: 1 })
+    d.pick(mut s, 0, .SongReferences { ix: 0 })
     (move s, move d)
 }
 
@@ -36,7 +35,7 @@ priv fn write_link(mut s: App, link: str, name: str) {
     s.references = .Some(move r)
 }
 
-test "the button below the versions opens the references of the song and reads them" {
+test "the menu of a song opens the references of the song and reads them" {
     let (s, d) = aiming(.English)
     assert s.dialog == .Some(.References) && s.focus == .ReferenceLink
     assert s.jobs == [.ChangeReferences { folder: "/l", song: AIMED.clone(), change: .Read }]
@@ -46,7 +45,9 @@ test "the button below the versions opens the references of the song and reads t
     assert s.bands[0].songs[0].references == 2
     d.key(mut s, .Escape)
     d.turn(mut s)
-    assert s.dialog == .None && s.references is .None && s.focus == .SongReferences { ix: 1 }
+    assert s.dialog == .None && s.references is .None && s.focus == .SongMore { ix: 0 }
+    d.click(mut s, .SongMore { ix: 0 })
+    d.turn(mut s)
     assert says(d, "References (2)")
 }
 
@@ -132,8 +133,7 @@ test "many references fit the smallest window, and the list scrolls to the one w
     s.page = .Songs
     let d = desk(ui.Size { w: 1000.0, h: 700.0 })
     d.turn(mut s)
-    d.click(mut s, .SongFold { ix: 0 })
-    d.click(mut s, .SongReferences { ix: 1 })
+    d.pick(mut s, 0, .SongReferences { ix: 0 })
     s.answer(.References { song: AIMED.clone(), items: .Some(many(30)), problem: .None })
     d.turn(mut s)
     assert inside(s, d, .ReferenceLink) && inside(s, d, .ReferenceFile) && inside(s, d, .Cancel)
@@ -231,8 +231,7 @@ test "the keyboard comes back to the same song after a row above it left the lis
     s.filter.missing = true
     let d = desk(WINDOW)
     d.turn(mut s)
-    d.click(mut s, .SongFold { ix: 1 })
-    d.click(mut s, .SongReferences { ix: 2 })
+    d.pick(mut s, 1, .SongReferences { ix: 1 })
     s.answer(.References { song: "/l/a/songs/Birch", items: .Some([]), problem: .None })
     d.turn(mut s)
     // "Ash" gets its sound and is not missing any more, so "Birch" moves up.
@@ -241,7 +240,7 @@ test "the keyboard comes back to the same song after a row above it left the lis
     d.turn(mut s)
     d.key(mut s, .Escape)
     d.turn(mut s)
-    assert s.dialog == .None && s.focus == .SongReferences { ix: 1 }
+    assert s.dialog == .None && s.focus == .SongMore { ix: 0 }
 }
 
 priv fn close_aim(move dir: std.r#test.TempDir) needs { std.sys.Fs } { std.r#test.TempDir.close_quiet(move dir) }

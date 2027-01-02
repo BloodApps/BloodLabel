@@ -64,7 +64,7 @@ priv fn App.cover_song(s: App) -> Option<ListedSong> {
 /// The mark of the cover of the song whose dialog is open, 0 without one.
 pub fn App.cover_open_mark(s: App) -> u32 { if s.cover_song() is .Some(song) { song.cover.mark } else { 0 } }
 
-/// The button "Cover" below the versions of the song at the row `ix`.
+/// "Cover" in the menu of the song at the row `ix`.
 pub fn App.open_cover(mut s: App, ix: u64) {
     if !s.has(.AddFiles) || s.dialog is .Some(_) || s.switching > 0 { return }
     let places = s.shown_rows()

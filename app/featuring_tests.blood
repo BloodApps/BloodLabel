@@ -12,8 +12,7 @@ priv fn with_dialog(language: Language) -> (App, Desk) {
     s.page = .Songs
     let d = desk(WINDOW)
     d.turn(mut s)
-    d.click(mut s, .SongFold { ix: 0 })
-    d.click(mut s, .SongFeatured { ix: 1 })
+    d.pick(mut s, 0, .SongFeatured { ix: 0 })
     (move s, move d)
 }
 
@@ -45,11 +44,15 @@ test "a name is added with what the artist does, shown behind the band and remov
     d.turn(mut s)
     assert s.dialog == .None
     assert s.featuring is .None
-    assert s.focus == .SongFeatured { ix: 1 }
+    assert s.focus == .SongMore { ix: 0 }
     assert s.song_row(s.shown_rows()[0]).subtitle == "Copper Lanterns feat. Ada Example · No sound file"
+    d.click(mut s, .SongMore { ix: 0 })
+    d.turn(mut s)
     assert listed_on(d, "Featured artists (1)")
+    d.key(mut s, .Escape)
+    assert s.focus == .SongMore { ix: 0 }
     s.jobs = []
-    d.click(mut s, .SongFeatured { ix: 1 })
+    d.pick(mut s, 0, .SongFeatured { ix: 0 })
     d.turn(mut s)
     d.click(mut s, .FeaturedRemove { ix: 0 })
     assert s.jobs == [.Feature { folder: "/l", song: WITH.clone(), before: [person("Ada Example", "voice")], after: [] }]

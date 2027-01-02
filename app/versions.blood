@@ -126,7 +126,7 @@ pub fn App.delete_version(mut s: App, folder: str, version: str) {
     // The bin of the next version, else the one before, else of the song.
     let places = s.shown_rows()
     let here = ix < places.len() && places[ix].line is .Version { v: _ } && s.row_name(places[ix]).0 == folder
-    s.go_to(.SongBin { ix: if here || ix == 0 { ix } else { ix - 1 } })
+    s.go_to(s.same_column_as(.SongBin { ix: 0 }, s.shown_rows(), if here || ix == 0 { ix } else { ix - 1 }))
 }
 
 /// The button below the versions: asks for a file to add as one more.

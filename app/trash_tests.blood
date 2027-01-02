@@ -37,15 +37,15 @@ test "a deleted song leaves the list without a question, and Undo brings it back
         s.page = .Songs
         say(mut s, .Row { folder: s.bands[0].songs[0].folder.clone(), action: .Delete })
         assert s.dialog is .None && names(s) == ["Night Ferry"]
-        // The next row has the keyboard, on its bin.
-        assert s.focus == .SongBin { ix: 0 }
+        // The next row has the keyboard, on its three dots.
+        assert s.focus == .SongMore { ix: 0 }
         work_off(mut s)
         let .Some(id) = undo_note(s) else { assert false; return }
         assert s.notes.any(|n| n.text == "“Glass Rooftops” is in the trash.")
         say(mut s, .Press { spot: .Undo { id } })
         work_off(mut s)
         assert names(s) == ["Glass Rooftops", "Night Ferry"]
-        assert s.focus == .SongBin { ix: 0 } && undo_note(s) is .None
+        assert s.focus == .SongMore { ix: 0 } && undo_note(s) is .None
     }
 }
 

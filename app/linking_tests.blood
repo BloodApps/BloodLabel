@@ -128,11 +128,10 @@ test "an answer for a dialog that was left adds nothing" {
     assert s.jobs == []
 }
 
-test "the button below the versions adds to that song, and says what the label has already" {
+test "the menu of a song adds a link to it, and says what the label has already" {
     let s = label_to_link(.English)
     let d = link_desk(mut s)
-    d.click(mut s, .SongFold { ix: 0 })
-    d.click(mut s, .SongAddLink { ix: 1 })
+    d.pick(mut s, 0, .SongAddLink { ix: 0 })
     assert s.dialog == .Some(.SunoLink) && s.id_of(.LinkTitle) is .None && s.id_of(.LinkBand) is .None
     typed(mut s, at_suno(ONE), "")
     d.turn(mut s)
@@ -144,7 +143,7 @@ test "the button below the versions adds to that song, and says what the label h
     d.turn(mut s)
     assert s.dialog == .Some(.SunoLink) && reads(d, "Already in your label: “Harbour Lights”.")
 
-    // Then another link is added, and the keyboard stays below the new version.
+    // Then another link is added, and the keyboard stays at the three dots.
     typed(mut s, at_suno(TWO), "")
     d.turn(mut s)
     d.click(mut s, .Done)
@@ -153,7 +152,7 @@ test "the button below the versions adds to that song, and says what the label h
     s.answer(.LinksAdded { song: .Some(listed), added: 1, problem: .None })
     d.turn(mut s)
     assert s.dialog == .None && s.linking is .None
-    assert s.unfolded == [PAPER_BOATS.clone()] && s.shown_rows().len() == 3 && s.focus == .SongAddLink { ix: 2 }
+    assert s.unfolded == [PAPER_BOATS.clone()] && s.shown_rows().len() == 2 && s.focus == .SongMore { ix: 0 }
 }
 
 test "the keyboard goes through the dialog, and Escape shuts the menu of bands first" {
@@ -189,10 +188,9 @@ test "after the dialog the keyboard is back at the row it came from, also furthe
     s.answer(.Bands { bands: [Band { folder: "/l/a", name: "Copper Lanterns", songs: [move first, move second] }], unreadable: 0, songs: 0 })
     s.page = .Songs
     let d = link_desk(mut s)
-    d.click(mut s, .SongFold { ix: 1 })
-    d.click(mut s, .SongAddLink { ix: 2 })
+    d.pick(mut s, 1, .SongAddLink { ix: 1 })
     d.key(mut s, .Escape)
-    assert s.dialog == .None && s.focus == .SongAddLink { ix: 2 }
+    assert s.dialog == .None && s.focus == .SongMore { ix: 1 }
 }
 
 test "a link added to a song that plays a file keeps that file for it" {

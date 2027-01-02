@@ -82,8 +82,6 @@ pub enum RowKind {
     Song,
     /// One of its versions, by its index in `ListedSong.versions`.
     Version { v: u64 },
-    /// The button that adds another version, below the last one.
-    Add,
 }
 
 /// Whether the search or a filter leaves anything out.

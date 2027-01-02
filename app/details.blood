@@ -32,7 +32,7 @@ pub fn maker_of(ai: library.AiUse, part: u64) -> Option<library.Maker> {
     }
 }
 
-/// The button "Details" below the versions of the song at the row `ix`.
+/// "Details" in the menu of the song at the row `ix`.
 pub fn App.open_details_row(mut s: App, ix: u64) {
     let places = s.shown_rows()
     if ix >= places.len() { return }
