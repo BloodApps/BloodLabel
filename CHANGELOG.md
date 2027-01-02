@@ -6,6 +6,8 @@ The first version that installs like any other program.
 
 ### Added
 
+- The logo moves: it puts itself together when the app starts, and turns while the mouse is on the name.
+  With less motion it only rests.
 - The versions of a song are roomier, each with a button to choose it, and the button on the song says
   how many there are.
 - A member of a band can have a portrait, shown on their card.

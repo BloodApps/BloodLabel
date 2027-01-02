@@ -1,34 +1,192 @@
 /// The logo of BloodLabel: a record with a drop. It is drawn here because it belongs to this app and
 /// to no theme: its colours stay the same in all of them.
+///
+/// It moves as on the websites of the apps: it puts itself together when the app starts, and it turns
+/// while the mouse is on the name of the app. With less motion it only rests.
 namespace app
 
 priv const LOGO_TILE: u32 = 0x1c1517
 priv const LOGO_RECORD: u32 = 0xfca311
 priv const LOGO_DROP: u32 = 0xfed188
 
+// How long the entrance takes, and one round of the movement after it.
+priv const LOGO_IN_NS: u64 = 1_600_000_000
+priv const LOGO_ROUND_NS: u64 = 4_000_000_000
+priv const LOGO_IN: f32 = 1.6
+
+/// Whether the logo moves, and since when.
+pub struct LogoPlay {
+    // The entrance is still to be shown.
+    pending: bool = false
+    // When its entrance began, or would have begun. `.None` while it rests.
+    since_ns: Option<u64> = .None
+    // When it comes to rest. `.None` while the mouse is on it.
+    ends_ns: Option<u64> = .None
+    over: bool = false
+}
+
+/// The parts of the logo at one moment.
+@derive(Copy, Show)
+pub struct LogoPose {
+    /// How far the record, its groove and its middle are there: 0 to 1.
+    pub record: f32
+    pub groove: f32
+    pub middle: f32
+    /// The light on the record, and how far it has swayed in radians.
+    pub light: f32
+    pub sway: f32
+    /// How far the drop has turned around the middle, in radians.
+    pub turn: f32
+    /// The size of the drop, and 0 for a round bead up to 1 for the drop with its tip.
+    pub size: f32
+    pub tip: f32
+}
+
+// How far the way from `from` to `to` is at `t`, from 0 to 1.
+priv fn logo_way(t: f32, from: f32, to: f32) -> f32 { std.f32.max(std.f32.min((t - from) / (to - from), 1.0), 0.0) }
+
+// A part that arrives: fast at first, then ever slower.
+priv fn arrives(t: f32, from: f32, to: f32) -> f32 {
+    let left = 1.0 - logo_way(t, from, to)
+    1.0 - left * left * left * left
+}
+
+// A part that travels: slow at both ends.
+priv fn travels(t: f32, from: f32, to: f32) -> f32 {
+    let x = logo_way(t, from, to)
+    x * x * x * (x * (x * 6.0 - 15.0) + 10.0)
+}
+
+/// The logo `i` seconds after its entrance began and `l` seconds into a round. After the entrance and
+/// at the start of a round it rests: then it is the logo as it was drawn.
+pub fn logo_pose(i: f32, l: f32) -> LogoPose {
+    let swell = arrives(i, 0.0, 0.4) * 1.7
+    LogoPose {
+        record: arrives(i, 0.2, 0.85)
+        groove: travels(i, 0.5, 1.25)
+        middle: arrives(i, 0.35, 0.9)
+        light: travels(l, 0.2, 1.2) - travels(l, 2.8, 3.8)
+        sway: 0.05 * std.f32.sin(l * 2.0 * std.f32.PI)
+        turn: 2.0 * std.f32.PI * travels(l, 0.2, 3.8)
+        size: swell + (1.0 - swell) * travels(i, 0.25, 0.9)
+        tip: travels(i, 0.12, 0.7)
+    }
+}
+
+/// Has the logo put itself together with the next turn of the window loop.
+pub fn App.start_logo(mut s: App) { s.logo.pending = true }
+
+/// Whether the logo moves, so that the next picture looks different.
+pub fn App.logo_plays(s: App) -> bool { s.logo.since_ns is .Some(_) }
+
+/// Moves on in time. Says whether the window has to be drawn for the logo, also the one time when
+/// it has just come to rest.
+pub fn App.tick_logo(mut s: App, now_ns: u64) -> bool {
+    let played = s.logo_plays()
+    if s.logo.pending {
+        s.logo.pending = false
+        s.logo.since_ns = .Some(now_ns)
+        if !s.logo.over { s.logo.ends_ns = .Some(now_ns + LOGO_IN_NS) }
+    }
+    let done = if s.logo.ends_ns is .Some(end) { now_ns >= end } else { false }
+    if s.less_motion || done {
+        s.logo.since_ns = .None
+        s.logo.ends_ns = .None
+    }
+    played || s.logo_plays()
+}
+
+/// The mouse came to the logo or left it. While it is there the logo goes round and round, and it
+/// finishes its round after the mouse left. Says whether the window has to be drawn again.
+pub fn App.over_logo(mut s: App, over: bool) -> bool {
+    if s.logo.over == over { return false }
+    s.logo.over = over
+    let now = s.movement.now_ns
+    if over {
+        if s.less_motion { return false }
+        // From rest it starts with the first round, not with the entrance.
+        if s.logo.since_ns is .None { s.logo.since_ns = .Some(now - std.num.min(now, LOGO_IN_NS)) }
+        s.logo.ends_ns = .None
+        return true
+    }
+    if s.logo.since_ns is .Some(since) {
+        let past = now - std.num.min(now, since + LOGO_IN_NS)
+        let rounds = (past + LOGO_ROUND_NS - 1) / LOGO_ROUND_NS
+        s.logo.ends_ns = .Some(since + LOGO_IN_NS + rounds * LOGO_ROUND_NS)
+    }
+    false
+}
+
+/// The logo as it is in this picture.
+pub fn App.logo_now(s: App) -> LogoPose {
+    let .Some(since) = s.logo.since_ns else { return logo_pose(LOGO_IN, 0.0) }
+    if s.less_motion { return logo_pose(LOGO_IN, 0.0) }
+    let passed = s.movement.now_ns - std.num.min(s.movement.now_ns, since)
+    if passed < LOGO_IN_NS { return logo_pose(passed.to_f32() / 1_000_000_000.0, 0.0) }
+    logo_pose(LOGO_IN, ((passed - LOGO_IN_NS) % LOGO_ROUND_NS).to_f32() / 1_000_000_000.0)
+}
+
 /// The logo in a square of `side` points. It is only a picture: the name of the app stands beside it.
-pub fn logo(mut v: ui.View<Msg>, key: str, side: f32) {
+pub fn logo(mut v: ui.View<Msg>, s: App, key: str, side: f32) {
     // The sizes of the drawing, which is 1024 wide.
     let z = side / 1024.0
+    let p = s.logo_now()
+    let whole = ui.Size { w: side, h: side }
     v.stack(key, ui.Box { w: .Fixed(side), h: .Fixed(side) }) { mut v =>
         v.decorative()
         v.rect("tile", ui.Box { w: .Fill, h: .Fill, style: v.style(ui.Style { bg: .Some(ink(LOGO_TILE)), radius: 210.0 * z }) })
-        logo_disc(mut v, "record", LOGO_RECORD, 660.0 * z, 0.0)
-        logo_disc(mut v, "groove", LOGO_TILE, 414.0 * z, 0.0)
-        logo_disc(mut v, "label", LOGO_RECORD, 370.0 * z, 0.0)
-        logo_disc(mut v, "middle", LOGO_TILE, 256.0 * z, 0.0)
-        // The drop: a round bottom a little below the middle, and its tip above.
-        logo_disc(mut v, "drop", LOGO_DROP, 124.0 * z, 36.0 * z)
-        v.canvas("tip", ui.Size { w: side, h: side }) { mut c, _t =>
-            let colour = ink(LOGO_DROP)
-            c.tri_solid(ui.canvas.Pt.new(512.0 * z, 417.0 * z), ui.canvas.Pt.new(458.0 * z, 500.0 * z), ui.canvas.Pt.new(566.0 * z, 500.0 * z), colour, 0u32)
+        logo_disc(mut v, "record", LOGO_RECORD, 660.0 * z * p.record)
+        if p.light > 0.0 { v.canvas("light", whole) { mut c, _t => logo_light(mut c, z, p) } }
+        v.canvas("groove", whole) { mut c, _t =>
+            let top = 0.0 - std.f32.PI / 2.0
+            let width = 22.0 * z * arrives(p.groove * 9.0, 0.0, 1.0)
+            c.arc(ui.canvas.Pt.new(512.0 * z, 512.0 * z), 196.0 * z, top, top + 2.0 * std.f32.PI * p.groove, ui.canvas.StrokeStyle { width, ink: ink(LOGO_TILE), caps: ui.CAP_ROUND })
+        }
+        logo_disc(mut v, "middle", LOGO_TILE, 256.0 * z * p.middle)
+        v.canvas("drop", whole) { mut c, _t => logo_drop(mut c, z, p) }
+    }
+}
+
+// A filled circle of `across` points in the middle of the logo.
+priv fn logo_disc(mut v: ui.View<Msg>, key: str, colour: u32, across: f32) {
+    v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center }) { mut v =>
+        v.rect("disc", ui.Box { w: .Fixed(across), h: .Fixed(across), style: v.style(ui.Style { bg: .Some(ink(colour)), radius: across / 2.0 }) })
+    }
+}
+
+// Two beams of light on the record. They stay where they are while the drop turns, and their colour
+// is mixed here, because `ui` would mix a see-through white much brighter than a browser does.
+priv fn logo_light(mut c: ui.canvas.Ctx, z: f32, p: LogoPose) {
+    let colour = ink(mix(LOGO_RECORD, 0xffffff, 0.3 * p.light))
+    let mid = ui.canvas.Pt.new(512.0 * z, 512.0 * z)
+    // A little inside the record, because `ui` does not smooth the edge of a triangle on Linux.
+    let out = ui.canvas.Pt.new((512.0 + 322.0) * z, 512.0 * z)
+    let beams: [f32; 2] = [0.0 - 1.05, 2.09]
+    for from in beams {
+        let a = from + p.sway
+        for i: u64 in 0..5 {
+            let b = a + i.to_f32() * 0.1
+            c.tri_solid(mid, out.rotate(mid, b), out.rotate(mid, b + 0.1), colour, 0u32)
         }
     }
 }
 
-// A filled circle of `across` points in the middle of the logo, `down` points lower.
-priv fn logo_disc(mut v: ui.View<Msg>, key: str, colour: u32, across: f32, down: f32) {
-    v.col(key, ui.Box { w: .Fill, h: .Fill, align: .Center, justify: .Center, pad: ui.Insets { left: 0.0, top: down, right: 0.0, bottom: 0.0 } }) { mut v =>
-        v.rect("disc", ui.Box { w: .Fixed(across), h: .Fixed(across), style: v.style(ui.Style { bg: .Some(ink(colour)), radius: across / 2.0 }) })
-    }
+// The drop: a round bottom a little below the middle, and its tip above. Both turn around the middle.
+priv fn logo_drop(mut c: ui.canvas.Ctx, z: f32, p: LogoPose) {
+    if p.size <= 0.0 { return }
+    let colour = ink(LOGO_DROP)
+    let mid = ui.canvas.Pt.new(512.0 * z, 512.0 * z)
+    let (round, r) = (530.0 * z, 62.0 * z * p.size)
+    // How high the tip is over the middle of the round bottom, as a part of its radius: 1 is a bead.
+    let high = 1.0 + p.tip * 51.0 / 62.0
+    let centre = ui.canvas.Pt.new(512.0 * z, round).rotate(mid, p.turn)
+    // A dot is a very short line with round ends.
+    c.line(centre, ui.canvas.Pt.new(centre.x + 0.001, centre.y), ui.canvas.StrokeStyle { width: 2.0 * r, ink: colour, caps: ui.CAP_ROUND })
+    if high <= 1.0 { return }
+    // The sides leave the round bottom where they only touch it.
+    let across = r * std.f32.sqrt(1.0 - 1.0 / (high * high))
+    let tip = ui.canvas.Pt.new(512.0 * z, round - r * high).rotate(mid, p.turn)
+    let left = ui.canvas.Pt.new(512.0 * z - across, round - r / high).rotate(mid, p.turn)
+    let right = ui.canvas.Pt.new(512.0 * z + across, round - r / high).rotate(mid, p.turn)
+    c.tri_solid(tip, left, right, colour, 0u32)
 }

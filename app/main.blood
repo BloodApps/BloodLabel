@@ -331,6 +331,7 @@ priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, ans
     let gaps: Vec<u64> = []
     let last: u64 = 0
     let shown: u64 = 0
+    app.start_logo()
     let open = true
     while open {
         let began = std.perf.now_ns()

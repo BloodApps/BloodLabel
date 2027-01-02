@@ -324,6 +324,8 @@ pub struct App {
     /// Only colours and fades move.
     pub less_motion: bool = false
     pub movement: Movement
+    /// The movement of the logo, see logo.blood.
+    pub logo: LogoPlay = LogoPlay {}
     /// The colours before and after a change of the theme, while they fade into each other.
     priv fading: Option<(theme.Palette, theme.Palette)> = .None
     /// The size of the window in points.
@@ -733,7 +735,8 @@ pub fn App.tick(mut s: App, now_ns: u64) -> bool {
     let asked = s.ask_next()
     let marks = s.tick_marks()
     let volume = s.tick_volume()
-    asked || volume || moved || marks || s.notes.len() != before || now_ns < s.room_until_ns || s.is_flowing()
+    let logo = s.tick_logo(now_ns)
+    asked || volume || logo || moved || marks || s.notes.len() != before || now_ns < s.room_until_ns || s.is_flowing()
 }
 
 /// Whether something on the screen moves without an end: the progress of a song or the glass.
