@@ -205,20 +205,20 @@ test "a release is changed, deleted and brought back, and its songs stay" {
 test "a cover is chosen in the form, kept on Save and removed again" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let s = filled()?
-        std.sys.Fs.write("/pictures/sun.png", wide_png(24))?
-        std.sys.Fs.write("/pictures/notes.txt", std.bytes.of_str("no picture"))?
+        std.sys.Fs.write("/sun.png", wide_png(24))?
+        std.sys.Fs.write("/notes.txt", std.bytes.of_str("no picture"))?
         // Something that is no picture is refused, and the form stays without a cover.
         say(mut s, .Press { spot: .ReleaseCoverPick })
         assert s.release_cover_for.is_some() && s.picking
-        s.answer(.Picked { picked: .Files { paths: ["/pictures/notes.txt"], left_out: 0 } })
+        s.answer(.Picked { picked: .Files { paths: ["/notes.txt"], left_out: 0 } })
         settle_jobs(mut s)
         assert s.drafts[0].cover == .Same && !s.draft_has_cover(0)
 
         say(mut s, .Press { spot: .ReleaseCoverPick })
-        s.answer(.Picked { picked: .Files { paths: ["/pictures/sun.png"], left_out: 0 } })
+        s.answer(.Picked { picked: .Files { paths: ["/sun.png"], left_out: 0 } })
         settle_jobs(mut s)
         assert s.draft_has_cover(0) && s.drafts[0].is_touched()
-        assert s.picture_to_show() is .Some(shown) && shown.folder == picked_cover_key("/pictures/sun.png")
+        assert s.picture_to_show() is .Some(shown) && shown.folder == picked_cover_key("/sun.png")
         say(mut s, .Press { spot: .ReleaseSave })
         settle_jobs(mut s)
         let release = s.bands[0].releases[0].folder.clone()
