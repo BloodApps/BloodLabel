@@ -985,6 +985,7 @@ priv fn App.sign(mut s: App) {
     let name = s.draft.name.value.trim().clone()
     if name.is_empty() {
         s.draft.name_missing = true
+        s.tell(s.say(.BandNameMissing).clone())
         s.go_to(.Name)
         return
     }
@@ -993,6 +994,7 @@ priv fn App.sign(mut s: App) {
     let kept = s.draft.editing is .Some(e) && e.words.colour.trim() == typed
     if !typed.is_empty() && !kept && colour(typed).is_none() {
         s.draft.colour_wrong = true
+        s.tell(s.say(.ColourWrong).clone())
         s.go_to(.ColourName)
         return
     }
@@ -1062,6 +1064,7 @@ fn App.band_saved(mut s: App, was: str, move band: Band) {
 priv fn App.band_not_saved(mut s: App) {
     s.draft.saving = false
     s.draft.failed = true
+    s.tell(s.say(.BandNotSaved).clone())
     s.closing = false
     // The question may have come up meanwhile. The form has the reason.
     if s.dialog is .Some(.Discard) && s.discarding == .NewBand { s.dialog = .Some(.NewBand); s.go_to(.Sign) }
@@ -1285,6 +1288,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .NotSigned => {
             s.draft.saving = false
             s.draft.failed = true
+            s.tell(s.say(.NotSigned).clone())
             s.closing = false
             // The question may have come up meanwhile. The form has the reason.
             if s.dialog is .Some(.Discard) && s.discarding == .NewBand { s.dialog = .Some(.NewBand); s.go_to(.Sign) }
@@ -1545,7 +1549,7 @@ priv fn App.done(mut s: App) {
         .Some(.Writer) => if s.take_writer() { s.send_key(); s.keep(); s.close_dialog() },
         .Some(.FolderPath) => match typed_folder(s.path.value, s.home) {
             .Some(folder) => { s.close_dialog(); s.take_folder(folder) }
-            .None => { s.path_wrong = true; s.go_to(.Path) }
+            .None => { s.path_wrong = true; s.tell(s.say(.PathWrong).clone()); s.go_to(.Path) }
         },
         .Some(.FolderAsk) | .Some(.FolderCreate) => {
             let folder = std.mem.replace(mut s.picked, "")
@@ -1570,7 +1574,7 @@ priv fn App.done(mut s: App) {
                 if s.adding_reference is .Some(_) { s.take_reference_files([file]) }
                 else if s.adding_version is .None { s.take_files([file]) } else { s.take_version_files([file]) }
             }
-            .None => { s.path_wrong = true; s.go_to(.Path) }
+            .None => { s.path_wrong = true; s.tell(s.say(.PathWrong).clone()); s.go_to(.Path) }
         },
         _ => (),
     }

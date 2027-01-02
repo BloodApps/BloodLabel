@@ -294,6 +294,7 @@ pub fn App.save_release(mut s: App) {
     let title = s.drafts[d].title.value.trim().clone()
     if title.is_empty() {
         s.drafts[d].title_missing = true
+        s.tell(s.say(.ReleaseTitleMissing).clone())
         s.go_to(.ReleaseTitle)
         return
     }

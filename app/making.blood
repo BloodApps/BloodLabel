@@ -355,6 +355,7 @@ pub fn App.make_words(mut s: App) {
     if s.makings[m].saving || s.switching > 0 { return }
     if s.makings[m].idea.text().trim().is_empty() {
         s.makings[m].idea_missing = true
+        s.tell(s.say(.IdeaMissing).clone())
         s.go_to(.MakingIdea)
         return
     }

@@ -377,6 +377,7 @@ fn App.save_member(mut s: App) {
     if s.member.saving { return }
     if s.member.name.value.trim().is_empty() {
         s.member.name_missing = true
+        s.tell(s.say(.MemberNameMissing).clone())
         s.go_to(.MemberName)
         return
     }
@@ -402,6 +403,7 @@ pub fn App.member_saved(mut s: App, move band: Band) {
 pub fn App.member_not_saved(mut s: App) {
     s.member.saving = false
     s.member.failed = true
+    s.tell(s.say(.MemberNotSaved).clone())
     s.closing = false
     if s.dialog is .Some(.Discard) && s.discarding == .Member { s.dialog = .Some(.Member); s.go_to(.SaveMember) }
 }
