@@ -35,6 +35,8 @@ The first version that installs like any other program.
 
 ### Changed
 
+- Buttons, fields, chips, tags and badges have a soft fill instead of a light frame.
+- The window bar is higher, and the name in it is written with its red dot.
 - A button that has the keyboard is filled instead of getting a frame around it. Text fields keep their frame.
 - The pointer changes at the edge of the side bar, which can be dragged, and over text fields.
 - The player gives the progress more room, in the middle of the island. The eye shows how comments come up, and the view, as options side by side. Comments and hearts can be removed from their open card, or with Delete on their sign. The bright edges in the player are gone.

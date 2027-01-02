@@ -370,6 +370,6 @@ priv fn trash_row(mut v: ui.View<Msg>, s: App, ix: u64, wide: f32) {
 // A button of a row, whose name for a screen reader says which row it belongs to.
 pub fn named_button(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, text: str, name: str, wide: f32) {
     let l = s.look
-    let b = Shape { w: .Fixed(wide), h: l.d.control_height.to_f32(), fill: .Some(l.p.panel), hover: .Some(l.p.raised), edge: .Some(l.p.quiet), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text }
+    let b = Shape { w: .Fixed(wide), h: l.d.control_height.to_f32(), fill: .Some(l.soft()), hover: .Some(l.soft_over()), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text }
     press_box(mut v, s, spot, key, name, "", b) { mut v => write(mut v, s, "text", text, .Label, l.p.text) }
 }

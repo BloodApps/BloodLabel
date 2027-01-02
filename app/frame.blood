@@ -41,7 +41,7 @@ priv fn screen(mut v: ui.View<Msg>, s: App) {
                     side_bar(mut v, s)
                     v.col("main", ui.Box { h: .Fill }) { mut v =>
                         // The window bar lies here.
-                        if s.name_in_bar() { v.rect("under bar", ui.Box { h: .Fixed(controls.WINDOW_BAR_HEIGHT) }) }
+                        if s.name_in_bar() { v.rect("under bar", ui.Box { h: .Fixed(BAR_HIGH) }) }
                         main_part(mut v, s, s.size.w - s.side_wide())
                     }
                 }
@@ -325,7 +325,7 @@ priv fn songs_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing, inner: f32) {
 priv fn add_item(mut v: ui.View<Msg>, s: App, w: ui.Sizing, text: str) {
     let l = s.look
     let off = !s.can_sign()
-    let b = Shape { w, off, justify: .Center, edge: .Some(if off { l.p.line } else { l.p.side_quiet }), pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0), ..nav_shape(s, l.d.control_height.to_f32(), false) }
+    let b = Shape { w, off, justify: .Center, fill: if off { .None } else { .Some(l.soft()) }, hover: .Some(if off { l.p.side } else { l.soft_over() }), pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0), ..nav_shape(s, l.d.control_height.to_f32(), false) }
     press_box(mut v, s, .AddBand, "add", s.say(.SignNewBand), "", b) { mut v => write(mut v, s, "text", text, .Label, nav_texts(s, .AddBand, false, off).0) }
 }
 
@@ -426,7 +426,7 @@ priv fn side_column(mut v: ui.View<Msg>, s: App, across: f32, items: f32, inner:
                 v.col("head", ui.Box { w: .Fill }) { mut v =>
                     if s.name_in_bar() {
                         // The head of the window bar lies here, and on macOS the buttons of the system.
-                        v.row("move", ui.Box { w: .Fill, h: .Fixed(controls.WINDOW_BAR_HEIGHT + m) }) { mut v =>
+                        v.row("move", ui.Box { w: .Fill, h: .Fixed(BAR_HIGH + m) }) { mut v =>
                             v.on_drag({ ev => if ev.kind == .Start { .Some(.Window { action: .Drag }) } else { .None } })
                         }
                     }
@@ -700,7 +700,7 @@ priv fn tooltip(mut v: ui.View<Msg>, s: App, text: str, at: ui.Rect) {
     let below = at.y + at.h + 6.0
     let top = if below + high > s.size.h - 8.0 { std.f32.max(at.y - high - 6.0, 8.0) } else { below }
     v.col("tip", ui.Box { w: .Hug, h: .Hug, pad: ui.Insets { left, top, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { overlay: true, blocks_input: false }) }) { mut v =>
-        v.row("box", ui.Box { w: .Fixed(w), pad: ui.Insets.xy(12.0, 5.0), style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ink(l.p.raised)), border: .Some(ink(l.p.quiet)), border_w: l.d.line_width.to_f32(), radius: l.d.corners.small.to_f32() }) }) { mut v =>
+        v.row("box", ui.Box { w: .Fixed(w), pad: ui.Insets.xy(12.0, 5.0), style: v.style(ui.Style { overlay: true, blocks_input: false, bg: .Some(ink(l.p.raised)), border: .Some(ink(l.p.line)), border_w: l.d.line_width.to_f32(), radius: l.d.corners.small.to_f32() }) }) { mut v =>
             write(mut v, s, "text", text, .Small, l.p.text)
         }
     }

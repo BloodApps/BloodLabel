@@ -127,6 +127,12 @@ pub fn Look.controls_for(l: Look, text: str, less_motion: bool) -> controls.Look
     }
 }
 
+/// The ground of a resting button or mark, which shows what can be pressed without a frame.
+pub fn Look.soft(l: Look) -> u32 { mix(l.p.panel, l.p.text, 0.08) }
+
+/// `Look.soft` under the mouse, and the ground of what has to be seen while it is empty.
+pub fn Look.soft_over(l: Look) -> u32 { mix(l.p.panel, l.p.text, 0.15) }
+
 /// `rgb` (`0xRRGGBB`) as a colour of `ui`.
 pub fn ink(rgb: u32) -> ui.Color { ui.Color.from_rgb(rgb, 1.0) }
 

@@ -10,6 +10,7 @@ All looks come from BloodTheme's package `theme`, at the commit that `ui.sh` nam
 
 - Save `id` and mode (`"dark"`, `"light"`) in the settings. `theme.find(id)` gives the theme, `theme.all()` the list to choose from.
 - Always read the field: `space.m`, not 16. The numbers on this page are Vein's, to check against. **[app]** marks a value that the package does not have: keep these together in one place of `app`.
+- No light frames: a button, field, chip or badge stands out by its fill. Edges are dark (`line`) or carry a colour.
 - Controls are flat: no gradients, highlights, bevels or lit edges. Depth and materials exist only inside a 3D scene (`scene`). No approved screen shows a scene yet; its place comes with #11.
 
 | Palette field | Dark | Light | Used for |
@@ -19,7 +20,7 @@ All looks come from BloodTheme's package `theme`, at the commit that `ui.sh` nam
 | `panel` | `#202022` | `#ffffff` | cards, dialogs, messages, fields, buttons, empty tracks |
 | `raised` | `#27272a` | `#f2f3f6` | hovered or selected |
 | `line` | `#2a2b2f` | `#edeef1` | dividers, card edges, edge of a disabled control |
-| `text`, `quiet` | `#f2f3f4` `#a9adb3` | `#202225` `#60646c` | text, less important text. `quiet` is also the edge of buttons and fields |
+| `text`, `quiet` | `#f2f3f4` `#a9adb3` | `#202225` `#60646c` | text, less important text |
 | `accent`, `on_accent` | `#e01e37` `#ffffff` | `#d81a33` `#ffffff` | the one main button, what is switched on, progress |
 | `accent_text` | `#ff6b78` | `#b3122a` | accent as text, and the edge of selected or switched-on parts and focus |
 | `ok`, `warn`, `bad` | `#5fbf8a` `#e3b05a` `#f0843c` | `#1a7044` `#855600` `#a8430c` | status only, never decoration |
@@ -62,17 +63,17 @@ All looks come from BloodTheme's package `theme`, at the commit that `ui.sh` nam
 | Part | Rest | Hover, pressed | On, error, disabled |
 |---|---|---|---|
 | Main button | fill `accent`, text `on_accent`, padding `m` | see Theme | disabled: like the button |
-| Button | fill `panel`, edge `quiet`, text `text`, padding `m` | fill `raised` | disabled: text `quiet`, edge `line`, no hover |
+| Button | fill `soft` (`panel` with 8 % of `text`), no edge, text `text`, padding `m` | fill `soft` with 15 % | disabled: text `quiet`, edge `line`, no hover |
 | Danger button | text and edge `bad`, fill `panel`, never filled | fill `raised` | |
-| Chip | like the button | fill `raised` | on: fill `accent`, text `on_accent`, edge `accent_text` |
-| Choice card | edge `quiet`, padding `m`, radio 20 round | fill `raised` | on: edge `accent_text` 2 wide, radio `accent` with a dot of 8 in `on_accent` |
-| Field | fill `panel`, edge `quiet`, padding 8 × 12, placeholder `quiet` | edge `text` | error: edge `bad`, below it the reason in `bad`, small |
-| Switch | 52 × 30, round, fill `panel`, edge `quiet` 1.5, knob 22 `quiet` | fill `raised` | on: fill `accent`, edge `accent_text`, knob `on_accent` |
-| Tag | edge `quiet`, corners `small`, padding 0 × 8 | none, not a control | |
+| Chip | like the button | fill `soft` with 15 % | on: fill `accent`, text `on_accent` |
+| Choice card | fill `panel`, no edge, padding `m`, radio 20 round | fill `raised` | on: edge `accent_text` 2 wide, radio `accent` with a dot of 8 in `on_accent` |
+| Field | fill `soft`, no edge, padding 8 × 12, placeholder `quiet` | fill `soft` with 15 % | error: edge `bad`, below it the reason in `bad`, small |
+| Switch | 52 × 30, round, fill `panel` with 20 % of `text`, no edge, knob 22 `quiet` | 28 % | on: fill `accent`, knob `on_accent` |
+| Tag | fill `soft`, corners `small`, padding 0 × 8 | none, not a control | |
 | Badge | round: 28 side bar, 44 member, 56 band card. Initials, label style | none | |
 | Menu | `panel`, edge `line`, corners `medium`, window shadow, padding 6, items as high as controls | item `raised` | chosen item: check mark |
 
-- **Badge colour:** the first of the band's `colours` in `artist.json`, with black or white initials, whichever contrasts more. Without a colour: fill `raised`, initials `text`. Edge `quiet`.
+- **Badge colour:** the first of the band's `colours` in `artist.json`, with black or white initials, whichever contrasts more. Without a colour: fill `soft` with 15 %, initials `text`. No edge.
 - **Progress** (`.CalmLiquid`): track 16 high, round, fill `panel`, edge `accent_text`. The fill is flat `accent`, its front a wave 5 high that moves 1.6 rad/s, with a second wave behind it (`accent` halfway to `panel`) **[app]**. It moves only while something plays or loads and the window is visible; paused means still.
 - **Waiting** (`.SwayingGlass`): a round glass of 72 with flat `accent` that sways, ring `quiet` 2.5 **[app]**. Show it only after 300 ms and always with a text. Inside a row or button, use the text alone.
 - Icons: 16 or 20, in the colour of the text next to them. An icon without text needs an accessible name and a tooltip.
@@ -101,8 +102,8 @@ All looks come from BloodTheme's package `theme`, at the commit that `ui.sh` nam
 Sizes are in points. **[app]** applies to all of them, unless a field is named.
 
 - **Window:** starts at 1280 × 800, smallest 1000 × 700 (`Window.set_min_size`), without the window bar. A desktop may ignore that, so nothing may break below it; the page scrolls.
-- **Window bar:** on a computer the app takes the system's frame away and draws BloodTheme's `controls.window_bar`, 32 high, above everything, dialogs too: the window can always be moved, minimized and closed. With the side bar, the side bar reaches the top of the window: its head holds the button of the window menu, and the button that folds it stands where the bar over the page begins (on macOS, where the buttons of the system lie over the side bar, the menu button stands there too, before it). The bar over the page has "BloodLabel" in the middle of the window and the window buttons at its end; without the side bar the bar holds the menu button and the window buttons, and the name stays in the top bar. An empty part of the bar moves the window, a double click maximizes. Closing asks first about a new band that would be lost. On macOS the system's buttons stay at the top left, above the side bar. Where the frame cannot be taken away, the system keeps its title bar.
-- **Logo:** a record with a drop (`app/logo.blood`), in its own colours in every theme, before the name, as large as the letters. The window bar shows the name alone.
+- **Window bar:** on a computer the app takes the system's frame away and draws BloodTheme's `controls.window_bar`, as high as its bar with tabs (52), above everything, dialogs too: the window can always be moved, minimized and closed. With the side bar, the side bar reaches the top of the window: its head holds the button of the window menu, and the button that folds it stands where the bar over the page begins (on macOS, where the buttons of the system lie over the side bar, the menu button stands there too, before it). The bar over the page has "BloodLabel." (`h2`, the dot in `accent`) in the middle of the window and the window buttons at its end; without the side bar the bar holds the menu button and the window buttons, and the name stays in the top bar. An empty part of the bar moves the window, a double click maximizes. Closing asks first about a new band that would be lost. On macOS the system's buttons stay at the top left, above the side bar. Where the frame cannot be taken away, the system keeps its title bar.
+- **Logo:** a record with a drop (`app/logo.blood`), in its own colours in every theme, before the name, as large as the letters. The window bar shows the name without it.
 - **Window menu:** BloodTheme's `controls.window_menu`, opened by the button at the top left or F10, not while a dialog is open. The keyboard starts in its search; Up and Down mark an entry, Enter picks it, Tab changes the group, Escape or a press beside it closes. Groups: File (new band, add files, Suno link, Settings, Quit with Ctrl+Q), View (fold the side bar), Go to (Label roster, All songs, Trash), Window (minimize, maximize), Help (licences). An entry that could do nothing is left out, and so is an empty group.
 - **Frame:** the player bar (72 high) spans the bottom. Above it, from a window width of 1100, the side bar (280 wide unless dragged) and the page; below 1100 the top bar (64 high) and the page under it.
 - **Side bar:** padding `m`, gaps `s`, `line` on its right. Its edge is dragged (BloodTheme's `side_handle`) between 220 and 420 wide, 280 at first, and the width is kept; dragged under half way to folded it folds. A name too long for it fades out (`faded_text`). From the top: "BloodLabel." (`h2`, the dot in `accent`; smaller in a theme whose heading is too wide for the place), Label roster with the number of bands at the right, the small heading "Bands", the bands, "+ Sign a new band" ("+ New band" where the long text does not fit, on the last card of the roster too), at the bottom a card when a new version is ready ("New version ready", "Starts after a restart.", **Restart**; on `raised`, corners `medium`), Trash, Settings, and below it the version in small text ([version](version.md)). Only the list of bands scrolls (`v.list`, works with 200). Every item is one line, 36 high, with its sign or badge (28) first, corners `medium`. Overview and All songs show their number at the right; a band shows badge and name, and "genre · 3 members" or "genre · Solo" on hover. Hovered and selected: `raised`, without an edge.
@@ -124,7 +125,7 @@ Sizes are in points. **[app]** applies to all of them, unless a field is named.
 
 A window narrower than 600 points has its own layout, approved by the owner on 2026-12-31 in [the phone screens](https://claude.ai/artifact/XeMyrKMFB6Xep49rKQZgKn) (private). Wider windows are as above. **[app]** applies to all sizes here.
 
-- **Frame:** a top bar (56 high, `side`), the page, the player and three tabs. The top bar holds "BloodLabel.", on the page of a band an arrow with "Label roster" / "Übersicht" instead. The tabs (72 high) are Label roster, All songs and Settings, each with an icon over its name; the selected one is `raised` with an edge in `side_text`. There is no side bar, no menu of bands and no second button for a new band.
+- **Frame:** a top bar (56 high, `side`), the page, the player and three tabs. The top bar holds "BloodLabel.", on the page of a band an arrow with "Label roster" / "Übersicht" instead. The tabs (72 high) are Label roster, All songs and Settings, each with an icon over its name; the selected one is `raised`, without an edge. There is no side bar, no menu of bands and no second button for a new band.
 - **Whole screen:** the app has no bar of Android above or below it. The navigation bar comes with a swipe from the edge and goes again by itself. Beside a camera in the top edge is an empty strip in `side`, and everything else starts below it (`App.top_inset`).
 - **App icon:** a drop in the red of Vein with a record in it, on anthracite (`android/res`).
 - **Back key:** Android's back key closes the topmost menu or dialog, else leads to the roster. On the roster it leaves the app.

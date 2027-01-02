@@ -185,8 +185,9 @@ priv fn suno_step(mut v: ui.View<Msg>, s: App, wide: f32) {
 // The round mark of a choice card.
 priv fn radio(mut v: ui.View<Msg>, s: App, on: bool) {
     let l = s.look
-    let edge = if on { l.p.accent_text } else { l.p.quiet }
-    v.row("radio", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ink(if on { l.p.accent } else { l.p.panel })), border: .Some(ink(edge)), border_w: 1.5, corners: .Circle }) }) { mut v =>
+    // Only the chosen one has an edge, in the accent.
+    let edge = if on { ink(l.p.accent_text) } else { ui.Color.clear() }
+    v.row("radio", ui.Box { w: .Fixed(20.0), h: .Fixed(20.0), align: .Center, justify: .Center, style: v.style(ui.Style { bg: .Some(ink(if on { l.p.accent } else { mix(l.p.panel, l.p.text, 0.25) })), border: .Some(edge), border_w: 1.5, corners: .Circle }) }) { mut v =>
         if on { v.rect("dot", ui.Box { w: .Fixed(8.0), h: .Fixed(8.0), style: v.style(ui.Style { bg: .Some(ink(l.p.on_accent)), corners: .Circle }) }) }
     }
     v.decorative()
@@ -225,8 +226,8 @@ priv fn writers(mut v: ui.View<Msg>, s: App, width: f32) {
             let b = Shape {
                 w: .Fixed(width), h: writer_card_high(mut v, s, title, line, inner)
                 fill: .Some(l.p.panel), hover: .Some(l.p.raised)
-                edge: .Some(if chosen { l.p.accent_text } else { l.p.quiet })
-                edge_wide: if chosen { 2.0 } else { l.d.line_width.to_f32() }
+                edge: if chosen { .Some(l.p.accent_text) } else { .None }
+                edge_wide: 2.0
                 radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text
                 pad: ui.Insets.xy(m, 0.0), justify: .Start, gap: 12.0
             }
@@ -414,8 +415,8 @@ priv fn suno_row(mut v: ui.View<Msg>, s: App, wide: f32) {
 priv fn switch_mark(mut v: ui.View<Msg>, s: App, spot: Spot, on: bool) {
     let l = s.look
     let lit = s.movement.at(spot, .On, if on { 1.0 } else { 0.0 })
-    let rest = mix(l.p.panel, l.p.raised, s.movement.at(spot, .Hover, 0.0))
-    v.row("switch", ui.Box { w: .Fixed(52.0), h: .Fixed(30.0), align: .Center, pad: ui.Insets { left: 4.0 + 22.0 * lit, top: 0.0, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(ink(mix(rest, l.p.accent, lit))), border: .Some(ink(mix(l.p.quiet, l.p.accent_text, lit))), border_w: 1.5, corners: .Capsule }) }) { mut v =>
+    let rest = mix(mix(l.p.panel, l.p.text, 0.2), mix(l.p.panel, l.p.text, 0.28), s.movement.at(spot, .Hover, 0.0))
+    v.row("switch", ui.Box { w: .Fixed(52.0), h: .Fixed(30.0), align: .Center, pad: ui.Insets { left: 4.0 + 22.0 * lit, top: 0.0, right: 0.0, bottom: 0.0 }, style: v.style(ui.Style { bg: .Some(ink(mix(rest, l.p.accent, lit))), corners: .Capsule }) }) { mut v =>
         v.rect("knob", ui.Box { w: .Fixed(22.0), h: .Fixed(22.0), style: v.style(ui.Style { bg: .Some(ink(mix(l.p.quiet, l.p.on_accent, lit))), corners: .Circle }) })
     }
     v.decorative()
@@ -438,7 +439,7 @@ priv fn switch_row(mut v: ui.View<Msg>, s: App, spot: Spot, key: str, name: str,
 
 priv fn language_button(mut v: ui.View<Msg>, s: App, text: str) {
     let l = s.look
-    let b = Shape { w: .Fixed(button_wide(mut v, s, text) + 24.0), h: l.d.control_height.to_f32(), fill: .Some(l.p.panel), hover: .Some(l.p.raised), edge: .Some(l.p.quiet), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0), gap: 8.0 }
+    let b = Shape { w: .Fixed(button_wide(mut v, s, text) + 24.0), h: l.d.control_height.to_f32(), fill: .Some(l.soft()), hover: .Some(l.soft_over()), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(l.d.space.m.to_f32(), 0.0), gap: 8.0 }
     press_box(mut v, s, .LanguageMenu, "button", "${s.say(.LanguageName)}, $text", "", b) { mut v =>
         write(mut v, s, "text", text, .Label, l.p.text)
         icon(mut v, "down", .Down, 16.0, ink(l.p.text))
@@ -618,7 +619,7 @@ priv fn theme_card(mut v: ui.View<Msg>, s: App, ix: u64, t: theme.Theme, wide: f
     let p = if s.settings.is_light() { t.light } else { t.dark }
     let b = Shape {
         w: .Fixed(wide), h: THEME_HIGH, fill: .Some(l.p.panel), hover: .Some(l.p.raised)
-        edge: .Some(if on { l.p.accent_text } else { l.p.quiet }), edge_wide: if on { 2.0 } else { l.d.line_width.to_f32() }
+        edge: if on { .Some(l.p.accent_text) } else { .None }, edge_wide: 2.0
         radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text, pad: ui.Insets.xy(m, 0.0), justify: .Start, gap: 12.0
     }
     v.col_ix(ix, ui.Box { w: .Hug }) { mut v =>
@@ -627,7 +628,7 @@ priv fn theme_card(mut v: ui.View<Msg>, s: App, ix: u64, t: theme.Theme, wide: f
             write(mut v, s, "name", t.name, .Label, l.p.text)
             v.spacer("room", .Fill, .Hug)
             for (key, colour) in [("bg", p.bg), ("panel", p.panel), ("accent", p.accent), ("text", p.text)] {
-                v.rect(key, ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(ink(colour)), border: .Some(ink(l.p.quiet)), border_w: 1.0, corners: .Circle }) })
+                v.rect(key, ui.Box { w: .Fixed(16.0), h: .Fixed(16.0), style: v.style(ui.Style { bg: .Some(ink(colour)), border: .Some(ink(l.p.line)), border_w: 1.0, corners: .Circle }) })
                 v.decorative()
             }
         }

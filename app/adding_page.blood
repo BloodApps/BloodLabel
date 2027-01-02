@@ -85,7 +85,7 @@ priv fn title_field(mut v: ui.View<Msg>, s: App, ix: u64, field: ui.TextField, w
     let l = s.look
     let spot = Spot.SongTitle { ix }
     v.stack("field", ui.Box { h: .Fixed(high) }) { mut v =>
-        v.rect("back", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.p.panel)), border: .Some(ink(l.p.quiet)), border_w: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32() }) })
+        v.rect("back", ui.Box { h: .Fill, style: v.style(ui.Style { bg: .Some(ink(l.soft())), radius: l.d.corners.medium.to_f32() }) })
         v.decorative()
         focus_ring(mut v, s, spot, l.d.corners.medium.to_f32(), l.p.accent_text, RING_AWAY)
         let text = v.style(ui.Style { font: l.font(.Text, field.value), color: .Some(ink(l.p.text)), caret_ink: .Some(ink(l.p.text)), pad: ui.Insets.xy(12.0, 8.0), bg: .Some(ui.Color.clear()), hover_bg: .Some(ui.Color.clear()), pressed_bg: .Some(ui.Color.clear()) })

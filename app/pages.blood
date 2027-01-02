@@ -92,7 +92,7 @@ pub fn header_with(mut v: ui.View<Msg>, s: App, wide: f32, label: str, name: str
                 }
             }
         }
-        divider(mut v, "divider", l.d.line_width.to_f32(), l.p.text)
+        divider(mut v, "divider", l.d.line_width.to_f32(), l.p.line)
     }
 }
 
@@ -249,7 +249,7 @@ priv fn band_card(mut v: ui.View<Msg>, s: App, ix: u64, wide: f32, high: f32, sl
     }
     v.col("card ${b.folder}", ui.Box { w: .Fixed(wide), h: .Fixed(high), gap: u, pad, style }) { mut v =>
         card_body(mut v, s, b, inner, 3)
-        let button = Shape { h: l.d.control_height.to_f32(), fill: .Some(l.p.panel), hover: .Some(l.p.raised), edge: .Some(l.p.quiet), edge_wide: l.d.line_width.to_f32(), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text }
+        let button = Shape { h: l.d.control_height.to_f32(), fill: .Some(l.soft()), hover: .Some(l.soft_over()), radius: l.d.corners.medium.to_f32(), ring: l.p.accent_text }
         press_box(mut v, s, .OpenBand { ix }, "open", open, if long { b.name } else { "" }, button) { mut v => write(mut v, s, "text", s.say(.OpenBand), .Label, l.p.text) }
     }
 }
@@ -291,7 +291,7 @@ fn dashes(mut v: ui.View<Msg>, s: App, wide: f32, high: f32) {
     let w = l.d.line_width.to_f32()
     let r = l.d.corners.medium.to_f32()
     let half = w / 2.0
-    let pen = ui.canvas.StrokeStyle { width: w, ink: ink(l.p.quiet) }
+    let pen = ui.canvas.StrokeStyle { width: w, ink: ink(l.soft_over()) }
     let none = ui.Size { w: 0.0, h: 0.0 }
     for (key, y) in [("top", half), ("bottom", high - half)] {
         v.canvas_static(key, none) { mut c => for (a, b) in dashes_of(r, wide - r) { c.line(ui.canvas.Pt.new(a, y), ui.canvas.Pt.new(b, y), pen) } }
@@ -408,7 +408,7 @@ pub fn glass(mut v: ui.View<Msg>, s: App, key: str) {
             c.tri_solid(ui.canvas.Pt.new(r + x0, r + y0), ui.canvas.Pt.new(r + x1, r + y1), ui.canvas.Pt.new(r + x1, r + b1), accent, 0u32)
             c.tri_solid(ui.canvas.Pt.new(r + x0, r + y0), ui.canvas.Pt.new(r + x1, r + b1), ui.canvas.Pt.new(r + x0, r + b0), accent, 0u32)
         }
-        c.arc(ui.canvas.Pt.new(r, r), r - line / 2.0, 0.0, std.f32.PI * 2.0, ui.canvas.StrokeStyle { width: line, ink: ink(l.p.quiet) })
+        c.arc(ui.canvas.Pt.new(r, r), r - line / 2.0, 0.0, std.f32.PI * 2.0, ui.canvas.StrokeStyle { width: line, ink: ink(l.p.line) })
     }
     v.decorative()
 }
