@@ -26,7 +26,7 @@ pub enum Why {
 /// What a task found out about a file.
 @derive(Eq, Show)
 pub enum Looked {
-    Good { path: str, title: str, artist: str, format: library.SoundFormat, bytes: u64, seconds: u32, cover: Option<Vec<u8>> },
+    Good { path: str, title: str, artist: str, format: library.SoundFormat, bytes: u64, seconds: u32, cover: Option<Vec<u8>>, thumb: Thumb },
     /// `name` is the name of the file, without its folder.
     Bad { name: str, why: Why },
 }
@@ -52,6 +52,10 @@ pub struct Addition {
     pub bytes: u64
     pub seconds: u32
     pub cover: Option<Vec<u8>>
+    /// The small picture of `cover`, for the dialog. Mark 0 without one.
+    pub thumb: Thumb
+    /// A picture the user chose for it is being read. Until then nothing is added.
+    pub reading: bool = false
     pub band: str
     pub fl: bool = false
 }
@@ -109,12 +113,12 @@ pub fn App.take_looked(mut s: App, move files: Vec<Looked>) {
     let usual = s.bands[std.num.min(s.last_band, s.bands.len() - 1)].folder.clone()
     for file in files {
         match file.clone() {
-            .Good { path, title, artist, format, bytes, seconds, cover } => {
+            .Good { path, title, artist, format, bytes, seconds, cover, thumb } => {
                 let band = usual.clone()
                 for b in s.bands { if std.text.lower(b.name) == std.text.lower(artist) { band = b.folder.clone() } }
                 let field = ui.TextField {}
                 field.set(title)
-                a.files.push(Addition { path, title: field, format, bytes, seconds, cover, band })
+                a.files.push(Addition { path, title: field, format, bytes, seconds, cover, thumb, band })
             }
             .Bad { name, why } => a.refused.push((name, why)),
         }
@@ -128,7 +132,7 @@ pub fn App.take_looked(mut s: App, move files: Vec<Looked>) {
 pub fn App.write_songs(mut s: App) {
     if s.adding_busy() { return }
     let .Some(a) = std.mem.replace(mut s.adding, .None) else { return }
-    if a.files.is_empty() { s.adding = .Some(move a); return }
+    if a.files.is_empty() || a.files.any(|f| f.reading) { s.adding = .Some(move a); return }
     let songs: Vec<NewSong> = []
     for file in a.files {
         let title = file.title.value.trim().clone()
@@ -181,6 +185,73 @@ pub fn App.leave_out(mut s: App, ix: u64) {
     a.files = move kept
     s.adding = .Some(move a)
     s.go_to(if left == 0 { .Cancel } else { .LeaveOut { ix: std.num.min(ix, left - 1) } })
+}
+
+/// The key under which the window holds the small picture of the file at `path`.
+pub fn added_cover_key(path: str) -> str { "add:$path" }
+
+/// "Choose a picture" at a file: asks the system for its cover.
+pub fn App.pick_added_cover(mut s: App, ix: u64) {
+    if s.picking || s.adding_busy() { return }
+    let .Some(a) = s.adding else { return }
+    if ix >= a.files.len() || a.files[ix].reading { return }
+    s.adding_cover = .Some(a.files[ix].path.clone())
+    s.picking = true
+    s.folder_jobs.push(.PickFiles { title: s.say(.LogoPick) })
+}
+
+/// What the dialog of the system answered. The file is named by its path: others can be left out
+/// while the system's dialog is open.
+pub fn App.take_added_cover(mut s: App, move picked: Picked) {
+    let .Some(file) = std.mem.replace(mut s.adding_cover, .None) else { return }
+    match move picked {
+        .Files { paths, left_out: _ } => if !paths.is_empty() && s.set_reading(file) { s.jobs.push(.ReadAddedCover { file, path: paths[0].clone() }) },
+        .NoFileDialog | .Unavailable => { let _ = s.notify(.Warn, s.say(.LogoNoDialog)) },
+        .Nothing | .Folder { path: _ } => {}
+    }
+}
+
+// Marks the file at `path` as waiting for its picture. False if it is not in the dialog.
+priv fn App.set_reading(mut s: App, path: str) -> bool {
+    let .Some(a) = std.mem.replace(mut s.adding, .None) else { return false }
+    let found = false
+    for i in 0..a.files.len() {
+        if a.files[i].path != path { continue }
+        a.files[i].reading = true
+        found = true
+    }
+    s.adding = .Some(move a)
+    found
+}
+
+/// Takes the chosen picture as the cover of the file at `file`: the PNG to keep and its small
+/// picture. None if it is no picture the app can read; the file then keeps what it had.
+pub fn App.added_cover_read(mut s: App, file: str, move found: Option<(Vec<u8>, Thumb)>) {
+    let .Some(a) = std.mem.replace(mut s.adding, .None) else { return }
+    let waited = false
+    for i in 0..a.files.len() {
+        if a.files[i].path != file || !a.files[i].reading { continue }
+        a.files[i].reading = false
+        waited = true
+        if found is .Some((png, thumb)) {
+            a.files[i].cover = .Some(png.clone())
+            a.files[i].thumb = thumb.clone()
+        }
+    }
+    s.adding = .Some(move a)
+    if waited && found is .None { let _ = s.notify(.Bad, s.say(.CoverUnreadable)) }
+}
+
+/// "Remove cover" at a file: it is added without one.
+pub fn App.remove_added_cover(mut s: App, ix: u64) {
+    if s.adding_busy() { return }
+    let .Some(a) = std.mem.replace(mut s.adding, .None) else { return }
+    if ix < a.files.len() {
+        a.files[ix].cover = .None
+        a.files[ix].thumb = Thumb {}
+    }
+    s.adding = .Some(move a)
+    s.go_to(.SongCoverPick { ix })
 }
 
 /// The chips "Own file" and "FL Studio".
@@ -286,7 +357,8 @@ priv fn not_added(path: str, why: Why) -> Looked {
 priv fn look_at_one(path: str) -> Looked needs { std.sys.Fs } {
     try {
         let found = library.look_into(path)?
-        Looked.Good { path: path.clone(), title: found.tags.title.clone(), artist: found.tags.artist.clone(), format: found.format, bytes: found.bytes, seconds: found.seconds, cover: found.tags.cover.clone() }
+        let thumb = if found.tags.cover is .Some(png) { cover_thumb(png.view_of()) ?? Thumb {} } else { Thumb {} }
+        Looked.Good { path: path.clone(), title: found.tags.title.clone(), artist: found.tags.artist.clone(), format: found.format, bytes: found.bytes, seconds: found.seconds, cover: found.tags.cover.clone(), thumb }
     } catch {
         library.Refusal.Unknown => not_added(path, .Unknown),
         library.Refusal.Damaged => not_added(path, .Damaged),

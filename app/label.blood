@@ -123,6 +123,8 @@ pub enum Job {
     SaveRelease { folder: str, band: str, before: Option<ListedRelease>, after: ListedRelease, picks: Vec<Pick>, cover: NewCover },
     /// Read the picture at `path` for the cover in the form of that release.
     ReadCover { band: str, release: str, path: str },
+    /// Read the picture at `path` as the cover of the sound file `file` of the dialog "Add songs".
+    ReadAddedCover { file: str, path: str },
     /// Move the release in the folder `release` of the band to the trash. Its songs stay.
     DeleteRelease { folder: str, band: str, release: str },
     /// Reads the two pages of "Create music" of a draft, see making.blood.
@@ -147,6 +149,8 @@ pub enum Answer {
     ReleaseSaved { was: str, title: str, band: Band, cover_kept: bool },
     /// The picture at `path` can be a cover.
     CoverRead { band: str, release: str, path: str, thumb: Thumb },
+    /// The PNG to keep and its small picture, none if the file is no picture the app can read.
+    AddedCoverRead { file: str, found: Option<(Vec<u8>, Thumb)> },
     /// `sketch` is `.None` if the draft could not be read.
     DraftOpened { band: str, song: str, sketch: Option<Sketch> },
     /// `was` is the folder before, empty for a new song, `song` the folder now.
@@ -293,6 +297,7 @@ pub fn perform(move job: Job) -> Answer needs { std.sys.Clock, std.sys.Fs, std.s
         .DropBand { folder, band } => delete(folder, band, .Band),
         .SaveRelease { folder, band, before, after, picks, cover } => save_release(folder, band, before, after, picks, cover),
         .ReadCover { band, release, path } => read_cover(band.clone(), release.clone(), path.clone()),
+        .ReadAddedCover { file, path } => read_added_cover(file.clone(), path.clone()),
         .DeleteRelease { folder, band, release } => delete_release(folder, band, release),
         .OpenDraft { folder, band, song } => open_draft(folder, band, song),
         .SaveDraft { folder, band, song, before, after, vocals } => save_draft(folder, band, song, before, after, vocals),
@@ -731,6 +736,17 @@ priv fn read_cover(move band: str, move release: str, move path: str) -> Answer 
     let .Some(bytes) = read_picture(path.clone()) else { return .CoverNotSaved { unreadable: true } }
     let .Some(thumb) = cover_thumb(bytes.view_of()) else { return .CoverNotSaved { unreadable: true } }
     .CoverRead { band, release, path, thumb }
+}
+
+// A picture that was chosen as the cover of a file that is about to be added.
+priv fn read_added_cover(move file: str, path: str) -> Answer needs { std.sys.Fs } {
+    let found: Option<(Vec<u8>, Thumb)> = .None
+    if read_picture(path) is .Some(bytes) {
+        if kept_cover(bytes.view_of()) is .Some(png) {
+            if cover_thumb(png.view_of()) is .Some(thumb) { found = .Some((png.clone(), thumb.clone())) }
+        }
+    }
+    .AddedCoverRead { file, found }
 }
 
 // The bytes of a picture file that is not too large to be a logo or a cover.
