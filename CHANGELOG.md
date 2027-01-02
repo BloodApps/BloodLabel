@@ -7,6 +7,7 @@ The first version that installs like any other program.
 ### Added
 
 - Several songs can be ticked and moved to a band or deleted together.
+- Bloody, the mascot, keeps you company: he rests above the player, gets out of the way of the mouse, dances to the music with waves of his own, says the comments of the song in a speech bubble and has hearts for eyes where you love it. The settings turn him off.
 - A song can move to another band: "Move to band" in its menu.
 - The page of a band has a field that searches its songs.
 - The row of a song has a button with three dots for its menu: add a version or a link, references, featured artists, cover, details and delete. It takes the place of the bin and of the buttons below the versions.

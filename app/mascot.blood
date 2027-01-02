@@ -1,0 +1,96 @@
+/// Bloody, the mascot, as company: where he may stand, what he hears and what he says.
+///
+/// BloodTheme has his body and how he moves (`controls.Bloody`). The app names free places above the
+/// player, hands him the pointer and the music, and has him say the comments that pop up, in place of
+/// their card. He is there on every page of a desktop window, but not over a dialog or in the first
+/// start, and not on a phone, where he would cover the list.
+namespace app
+
+// How far his middle stays away from the edges of the page, and how high above the player he rests.
+priv const EDGE: f32 = controls.BLOODY_RADIUS * 1.5
+priv const ABOVE: f32 = controls.BLOODY_RADIUS * 1.55
+
+/// The mascot, and what the last picture says about the place around him.
+pub struct Mascot {
+    pub him: controls.Bloody = controls.Bloody.new()
+    /// The mouse, if it is over the window, as the floating layers count.
+    pub pointer: Option<(f32, f32)> = .None
+    /// Where the part of the page that can be seen ends: above the player and the messages.
+    pub floor: f32 = 0.0
+    // The comment he says.
+    priv said: Option<u64> = .None
+}
+
+/// Whether he is in the window.
+pub fn App.has_mascot(s: App) -> bool { s.settings.bloody && !s.is_phone() && !s.setup && s.dialog is .None }
+
+/// Whether he says the comments that pop up. Their card is not shown then.
+pub fn App.mascot_speaks(s: App) -> bool { s.has_mascot() && s.marking.open is .None }
+
+/// Hands him what is heard now.
+pub fn App.hear_mascot(mut s: App, bands: [f32; 16], plays: bool) {
+    if s.has_mascot() { s.mascot.him.hear(bands, plays, s.movement.now_ns) }
+}
+
+/// He likes what the user likes: his eyes are hearts for a moment.
+pub fn App.adore(mut s: App) { s.mascot.him.adore() }
+
+/// Lets him live on. Says whether the window has to be drawn for him.
+pub fn App.tick_mascot(mut s: App) -> bool {
+    if !s.has_mascot() {
+        // What he was saying is over when he comes back.
+        s.mascot.him.hush()
+        s.mascot.said = .None
+        return false
+    }
+    if s.marking.shown != s.mascot.said {
+        s.mascot.said = s.marking.shown
+        s.mascot.him.hush()
+        if s.shown_comment() is .Some(c) { s.mascot.him.say(c.text, .Some(c.at_ms.to_u64()), s.settings.popups != "subtle") }
+    }
+    let world = s.mascot_world()
+    s.mascot.him.live(world, s.look.controls_for("", s.less_motion), s.movement.now_ns)
+    s.mascot_waits() is .Some(_)
+}
+
+/// In how many milliseconds he wants the next picture. `.None` while nothing of him moves.
+pub fn App.mascot_waits(s: App) -> Option<u64> { if s.has_mascot() { s.mascot.him.waits_ms() } else { .None } }
+
+/// Where hearts rise from him, if he is there.
+pub fn App.mascot_top(s: App) -> Option<(f32, f32)> {
+    if !s.has_mascot() { return .None }
+    let .Some((x, y)) = s.mascot.him.place() else { return .None }
+    .Some((x, y - controls.BLOODY_RADIUS))
+}
+
+// What is around him.
+priv fn App.mascot_world(s: App) -> controls.BloodyWorld {
+    let left = if s.is_wide() { s.side_wide() } else { 0.0 }
+    let floor = if s.mascot.floor > 0.0 { s.mascot.floor } else { s.size.h - s.player_high() }
+    let island = s.marking.at.island
+    // Without a player he rests in the corner.
+    let right = if island.w > 0.0 && !(s.deck.state is .Idle) { island.x + island.w } else { s.size.w - 8.0 }
+    let y = floor - ABOVE
+    // A card that was opened by hand keeps its place.
+    let card: Option<ui.Rect> = if s.marking.at.card is .Some((_, r)) { .Some(r) } else { .None }
+    let places: Vec<(f32, f32)> = []
+    for at in [(right - controls.BLOODY_RADIUS * 1.9, y), (left + (s.size.w - left) * 0.45, y), (left + (s.size.w - left) * 0.6, EDGE)] {
+        if card is .Some(r) { if at.0 > r.x - EDGE && at.0 < r.x + r.w + EDGE && at.1 > r.y - EDGE && at.1 < r.y + r.h + EDGE { continue } }
+        places.push(at)
+    }
+    controls.BloodyWorld {
+        room: ui.Rect { x: left + EDGE, y: EDGE, w: std.f32.max(s.size.w - left - EDGE * 2.0, 0.0), h: std.f32.max(floor - controls.BLOODY_RADIUS * 1.5 - EDGE, 0.0) }
+        places
+        pointer: s.mascot.pointer
+        // He watches what is being written.
+        watch: if s.marking.edit is .Some(_) { if card is .Some(r) { .Some((r.x + r.w / 2.0, r.y + r.h / 2.0)) } else { .None } } else { .None }
+        loved: s.deck.state is .Playing && s.plays_loved()
+    }
+}
+
+/// Draws him over the page and under everything that can be opened.
+pub fn mascot_layer(mut v: ui.View<Msg>, s: App) {
+    if !s.has_mascot() { return }
+    let text = if s.shown_comment() is .Some(c) { c.text.clone() } else { "" }
+    controls.bloody(mut v, "bloody", s.mascot.him, s.look.controls_for(text, s.less_motion), s.size)
+}

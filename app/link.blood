@@ -146,6 +146,7 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
             s.page_high = high
             changed = true
         }
+        s.mascot.floor = r.y + high - s.above()
     } }
     let press = s.spot_of(w.pressed())
     if press != s.press {
@@ -164,6 +165,7 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
     }
     // `ui` knows only of parts that can be pressed under the mouse, and a message is none.
     s.on_note = .None
+    s.mascot.pointer = if w.eph.pointer is .Hovers { .Some((w.eph.pointer_x, w.eph.pointer_y - s.above())) } else { .None }
     if w.eph.pointer is .Hovers {
         let (x, y) = (w.eph.pointer_x, w.eph.pointer_y)
         for part in s.seen { if part.spot is .Note { id } { if w.rect_of(part.id) is .Some(r) {

@@ -335,6 +335,8 @@ priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, ans
     while open {
         let began = std.perf.now_ns()
         let moving = app.tick(began)
+        // The mascot asks for fewer pictures while he rests.
+        let lively = app.tick_mascot()
         let news = exchange(mut app, jobs, answers, p, mut playing)
         send_out(mut app, suno_jobs, folder_jobs, writer_jobs)
         dropped.store(app.style_dropped, .SeqCst)
@@ -347,7 +349,7 @@ priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, ans
         // Nothing happens where no screen reader listens, and on Linux `ui` has none yet.
         for line in move std.mem.replace(mut app.said, []) { let _ = sh.a11y_announce(line, true) }
         prepare(mut app, mut w, mut sh, fonts)
-        if moving || news || dropped || o.frames > 0 { w.invalidate() }
+        if moving || lively || news || dropped || o.frames > 0 { w.invalidate() }
         let kind = w.step_host_with(app, mut sh, draw)
         if !(kind is ui.engine.FrameKind.Idle) || sh.has_pending_submit() { if sh.present(mut w, kind, w.wants_frame()) != 0 { shown += 1 } }
         let again = settle(mut app, mut w)
@@ -364,7 +366,7 @@ priv fn window(mut sh: ui.Window, mut app: App, jobs: std.sync.Channel<Job>, ans
         }
         let busy = moving || app.movement.is_moving() || app.is_flowing() || app.draft.saving || app.member.saving || w.wants_frame()
         // Between two pictures the loop only waits for input, an answer from a task or a tooltip.
-        let wait: u64 = if o.frames > 0 || again { 0 } else if busy { 12 } else { 100 }
+        let wait: u64 = if o.frames > 0 || again { 0 } else if busy { 12 } else { std.num.min(app.mascot_waits() ?? 100, 100) }
         open = {
             let into: [ui.engine.HostEvent] = std.buf.slice_mut<ui.engine.HostEvent>(mut ev, 0u64, 32u64)
             sh.poll_inputs_with(wait, mut into, mut w, mut app, ui.OutlineText {}, draw, on)
