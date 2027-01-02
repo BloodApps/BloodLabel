@@ -115,6 +115,16 @@ pub fn App.picture_to_show(s: App) -> Option<NewPicture> {
                 return .Some(NewPicture { folder: song.folder.clone(), mark: song.cover.mark, side: COVER_SIDE, pixels: song.cover.pixels.clone() })
             }
         }
+        for one in b.releases {
+            if one.cover.mark != 0 && !s.holds(one.folder, one.cover.mark) {
+                return .Some(NewPicture { folder: one.folder.clone(), mark: one.cover.mark, side: COVER_SIDE, pixels: one.cover.pixels.clone() })
+            }
+        }
+    }
+    for draft in s.drafts {
+        if draft.cover is .Picked { path, thumb } && !s.holds(picked_cover_key(path), thumb.mark) {
+            return .Some(NewPicture { folder: picked_cover_key(path), mark: thumb.mark, side: COVER_SIDE, pixels: thumb.pixels.clone() })
+        }
     }
     .None
 }

@@ -56,6 +56,16 @@ pub fn Library.set_release_cover(lib: Library, entry: Entry<Release>, png: [u8])
     set_png(lib, "${entry.folder()}/cover.png", png)?
 }
 
+/// Removes the cover of the release, like `Library.remove_cover`.
+pub fn Library.remove_release_cover(lib: Library, entry: Entry<Release>) needs { std.sys.Fs } fails { std.sys.IoError, Error } {
+    let lock = hold(lib)?
+    defer release(move lock)
+    let file = "${entry.folder()}/cover.png"
+    if if_file(file)?.is_none() { return }
+    std.sys.Fs.remove(file)?
+    sync_dir(entry.folder())?
+}
+
 /// The id of `song`, which `Release.songs` keeps. A song gets one the first time it is asked for;
 /// it is written into `song.json` at once. Other changes of `song.value` stay unsaved. Fails with
 /// `ChangedOnDisk` if somebody changed or deleted the file since it was read.

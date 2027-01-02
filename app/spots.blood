@@ -103,6 +103,8 @@ pub enum Spot {
     ReleaseNew,
     ReleaseOpen { ix: u64 },
     ReleaseKind { ix: u64 },
+    ReleaseCoverPick,
+    ReleaseCoverRemove,
     ReleaseTitle,
     ReleasePlanned,
     ReleaseMove { ix: u64 },
@@ -441,7 +443,7 @@ pub fn Spot.scroller(spot: Spot) -> Spot {
         .Band { ix: _ } => .SideScroll,
         .MenuBand { ix: _ } => .MenuScroll,
         .SignNew | .RosterSearch | .BandSearch | .ClearRosterSearch | .ClearRosterSearchHere | .OpenBand { ix: _ } | .AddCard | .ConnectSuno | .TryAgain | .Song { ix: _ } | .SongFormat { ix: _ } | .SongLink { ix: _ } | .SongBin { ix: _ } | .SongMore { ix: _ } | .SongFold { ix: _ } | .SongKeep { ix: _ } | .SongLike { ix: _ } | .SongComments { ix: _ } | .SongAdd { ix: _ } | .SongAddLink { ix: _ } | .SongReferences { ix: _ } | .SongFeatured { ix: _ } | .SongDetails { ix: _ } | .SongCover { ix: _ } | .ClearFiltersHere | .DropBand | .EditBand | .CopyBand | .EmptyTrash | .TrashRestore { ix: _ } | .TrashPurge { ix: _ } | .AddMember | .EditMember { ix: _ } => .PageScroll,
-        .ReleaseNew | .ReleaseOpen { ix: _ } | .ReleaseKind { ix: _ } | .ReleaseTitle | .ReleasePlanned | .ReleaseMove { ix: _ } | .ReleaseRemove { ix: _ } | .ReleaseAdd | .ReleaseDelete | .ReleaseCancel | .ReleaseSave => .PageScroll,
+        .ReleaseNew | .ReleaseOpen { ix: _ } | .ReleaseKind { ix: _ } | .ReleaseCoverPick | .ReleaseCoverRemove | .ReleaseTitle | .ReleasePlanned | .ReleaseMove { ix: _ } | .ReleaseRemove { ix: _ } | .ReleaseAdd | .ReleaseDelete | .ReleaseCancel | .ReleaseSave => .PageScroll,
         .MakeMusic | .ContinueDraft { ix: _ } | .MakingIdea | .MakingMood { ix: _ } | .MakingSinger { ix: _ } | .MakingWrites { ix: _ } | .MakingCancel | .MakingGo | .MakingTitle | .MakingLyrics | .MakingStyle | .MakingAvoid | .MakingBack | .MakingSave | .MakingMake | .CheckAgain | .ForgetTry | .TryWaiting | .OrderedBack | .LoadVersions | .MadePlay { ix: _ } | .MadeKeep { ix: _ } | .MadeStar { ix: _, n: _ } | .MadeOpen { ix: _ } | .MadeDetails | .MakingWrite | .MakingWriteYes | .LyricsPart { ix: _ } | .LyricsParts | .MakingMore | .MakingModel { ix: _ } | .MakingWeird { ix: _ } | .MakingStrength { ix: _ } => .PageScroll,
         .FilterItem { ix: _ } => .FilterScroll,
         .ChangeFolder | .Suno | .CopyAddress | .Drive | .DriveLeave | .Writer | .Landr | .ThemeChange | .LessMotion | .LanguageMenu | .WaveKind { ix: _ } | .WaveOpacity { ix: _ } | .WaveStrength { ix: _ } | .Update | .Licences | .Key | .KeyButton | .Address => .PageScroll,
@@ -768,6 +770,8 @@ pub fn App.stops(s: App) -> Vec<Halt> {
             if s.is_phone() { out.push(Halt { zone: .Header, spot: .Back }) }
             if s.label is .Ready && s.draft_ix() is .Some(d) {
                 out.push(Halt { zone: .Page, spot: .ReleaseKind { ix: s.kind_place() } })
+                out.push(Halt { zone: .Page, spot: .ReleaseCoverPick })
+                if s.draft_has_cover(d) { out.push(Halt { zone: .Page, spot: .ReleaseCoverRemove }) }
                 for spot in [Spot.ReleaseTitle, Spot.ReleasePlanned] { out.push(Halt { zone: .Page, spot }) }
                 for ix in 0..s.release_items().len() {
                     out.push(Halt { zone: .Page, spot: .ReleaseMove { ix } })

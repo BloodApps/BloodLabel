@@ -3,7 +3,9 @@ namespace app
 
 // From this width on, the fields stand left of the songs.
 priv const RELEASE_WIDE: f32 = 860.0
-priv const RELEASE_FIELDS: f32 = 320.0
+priv const RELEASE_FIELDS: f32 = 240.0
+// How high and wide the cover of the form stands.
+priv const RELEASE_COVER: f32 = 240.0
 
 /// The releases of the band on its page, with the button for a new one.
 pub fn releases_section(mut v: ui.View<Msg>, s: App, b: Band, wide: f32) {
@@ -124,6 +126,7 @@ priv fn release_fields(mut v: ui.View<Msg>, s: App, d: u64, wide: f32) {
     let l = s.look
     let u = l.d.space.s.to_f32()
     let draft = s.drafts[d]
+    release_cover(mut v, s, d, std.f32.min(wide, RELEASE_COVER))
     v.col("title", ui.Box { gap: u }) { mut v =>
         write(mut v, s, "label", s.say(.ReleaseTitle), .Label, l.p.text)
         release_field(mut v, s, .ReleaseTitle, draft.title, false, draft.title_missing, wide)
@@ -132,6 +135,30 @@ priv fn release_fields(mut v: ui.View<Msg>, s: App, d: u64, wide: f32) {
     v.col("planned", ui.Box { gap: u }) { mut v =>
         write(mut v, s, "label", s.say(.Planned), .Label, l.p.text)
         release_field(mut v, s, .ReleasePlanned, draft.planned, true, false, wide)
+    }
+}
+
+// The cover of the release, or an empty frame, with the buttons that choose and remove it.
+priv fn release_cover(mut v: ui.View<Msg>, s: App, d: u64, side: f32) {
+    let l = s.look
+    let u = l.d.space.s.to_f32()
+    let radius = l.d.corners.medium.to_f32()
+    let picture = s.draft_cover_picture(d)
+    v.col("cover", ui.Box { gap: u, w: .Fixed(side) }) { mut v =>
+        write(mut v, s, "label", s.say(.CoverTitle), .Label, l.p.text)
+        if picture != ui.ImageId.none() {
+            v.stack("picture", ui.Box { w: .Fixed(side), h: .Fixed(side) }) { mut v =>
+                v.image_styled("cover", ui.Size { w: side, h: side }, picture, v.style(ui.Style { radius }))
+                v.describe_label(s.say(.CoverTitle))
+            }
+        } else {
+            let frame = v.style(ui.Style { border: .Some(ink(l.p.line)), border_w: l.d.line_width.to_f32(), radius })
+            v.col("none", ui.Box { w: .Fixed(side), h: .Fixed(side), align: .Center, justify: .Center, style: frame }) { mut v =>
+                write(mut v, s, "text", s.say(.CoverNone), .Small, l.p.quiet)
+            }
+        }
+        button_sized(mut v, s, .ReleaseCoverPick, "pick", s.say(.LogoPick), false, side)
+        if s.draft_has_cover(d) { button_sized(mut v, s, .ReleaseCoverRemove, "remove", s.say(.CoverRemove), false, side) }
     }
 }
 

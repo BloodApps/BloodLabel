@@ -202,6 +202,41 @@ test "a release is changed, deleted and brought back, and its songs stay" {
     }
 }
 
+test "a cover is chosen in the form, kept on Save and removed again" {
+    provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
+        let s = filled()?
+        std.sys.Fs.write("/sun.png", wide_png(24))?
+        std.sys.Fs.write("/notes.txt", std.bytes.of_str("no picture"))?
+        // Something that is no picture is refused, and the form stays without a cover.
+        say(mut s, .Press { spot: .ReleaseCoverPick })
+        assert s.release_cover_for.is_some() && s.picking
+        s.answer(.Picked { picked: .Files { paths: ["/notes.txt"], left_out: 0 } })
+        settle_jobs(mut s)
+        assert s.drafts[0].cover == .Same && !s.draft_has_cover(0)
+
+        say(mut s, .Press { spot: .ReleaseCoverPick })
+        s.answer(.Picked { picked: .Files { paths: ["/sun.png"], left_out: 0 } })
+        settle_jobs(mut s)
+        assert s.draft_has_cover(0) && s.drafts[0].is_touched()
+        assert s.picture_to_show() is .Some(shown) && shown.folder == picked_cover_key("/sun.png")
+        say(mut s, .Press { spot: .ReleaseSave })
+        settle_jobs(mut s)
+        let release = s.bands[0].releases[0].folder.clone()
+        assert s.bands[0].releases[0].cover.mark != 0
+        assert std.sys.Fs.read("$release/cover.png")?.len() > 0
+
+        // Taken away, and the title changed: the folder gets its new name without the cover.
+        say(mut s, .Press { spot: .ReleaseOpen { ix: 0 } })
+        assert s.draft_has_cover(0) && !s.drafts[0].is_touched()
+        say(mut s, .Press { spot: .ReleaseCoverRemove })
+        assert !s.draft_has_cover(0) && s.drafts[0].is_touched()
+        s.drafts[0].title.set("Embers")
+        say(mut s, .Press { spot: .ReleaseSave })
+        settle_jobs(mut s)
+        assert s.bands[0].releases[0].title == "Embers" && s.bands[0].releases[0].cover.mark == 0
+    }
+}
+
 test "a release that was changed on the disk is not overwritten, and the form stays" {
     provide { std.sys.MemFs, std.sys.Clock.Test, std.sys.Random.Live } {
         let s = filled()?

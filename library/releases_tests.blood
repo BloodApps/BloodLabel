@@ -63,6 +63,10 @@ test "the cover of a release" {
         assert lib.release_cover(entry)? == .Some("/l/A/releases/R/cover.png")
         assert try { lib.set_release_cover(entry, std.bytes.of_str("GIF89a").view_of())?; false } catch { Error.NotPng => true, _ => ? }
         assert std.sys.Fs.read("/l/A/releases/R/cover.png")? == png
+        lib.remove_release_cover(entry)?
+        assert lib.release_cover(entry)?.is_none()
+        // No cover is no error.
+        lib.remove_release_cover(entry)?
     }
 }
 
