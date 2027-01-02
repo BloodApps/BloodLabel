@@ -349,7 +349,7 @@ priv fn App.close_mark(mut s: App, back: bool) {
 pub fn App.leave_mark(mut s: App, pressed: Spot) {
     if s.marking.edit is .None && s.marking.open is .None { return }
     // Stopping and going on stays allowed, to listen again while writing.
-    if pressed is .Play || pressed is .MarkComment || pressed is .MarkLove || pressed is .MarkLook { return }
+    if pressed is .Play || pressed is .MarkComment || pressed is .MarkLove || pressed is .MarkLook || pressed is .Mute || pressed is .VolumeLevel { return }
     s.close_mark(false)
 }
 

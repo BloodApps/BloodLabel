@@ -163,6 +163,9 @@ pub enum Spot {
     /// The name and the band of the song in the player, which lead to it.
     NowTitle,
     PlayerFold,
+    /// The speaker of the player, and the fader above it.
+    Mute,
+    VolumeLevel,
     NowArtist,
     Progress,
     /// A comment or a heart on the line, by its number, and the ends of the part being written about.
@@ -873,6 +876,7 @@ priv fn App.player_stops(s: App, mut out: Vec<Halt>) {
         for spot in s.mark_stops() { out.push(Halt { zone: .Player, spot }) }
         out.push(Halt { zone: .Player, spot: .Progress })
         if s.can_mark() { for spot in [Spot.MarkComment, Spot.MarkLove, Spot.MarkLook] { out.push(Halt { zone: .Player, spot }) } }
+        if s.sound.at is .Some(_) { out.push(Halt { zone: .Player, spot: .Mute }) }
     }
     if s.deck.can_play() && !(s.deck.state is .Idle || s.deck.state is .Failed) { out.push(Halt { zone: .Player, spot: .PlayerFold }) }
 }

@@ -107,7 +107,7 @@ test "Tab goes through the window in the order on the screen, and back" {
         let d = desk(size)
         d.turn(mut s)
         let bands: Spot = if size.w >= SIDE_FROM { .Band { ix: 0 } } else { .BandsMenu }
-        let way = [Spot.Roster, .AllSongs, bands, .AddBand, .Trash, .Settings, .SignNew, .RosterSearch, .OpenBand { ix: 0 }, .OpenBand { ix: 1 }, .OpenBand { ix: 2 }, .AddCard, .Play, .Progress, .PlayerFold]
+        let way = [Spot.Roster, .AllSongs, bands, .AddBand, .Trash, .Settings, .SignNew, .RosterSearch, .OpenBand { ix: 0 }, .OpenBand { ix: 1 }, .OpenBand { ix: 2 }, .AddCard, .Play, .Progress, .Mute, .PlayerFold]
         assert round(mut d, mut s, false) == way
         let back: Vec<Spot> = [Spot.PlayerFold]
         for i in 1..way.len() { back.push(way[way.len() - 1 - i]) }
@@ -346,7 +346,8 @@ test "Space plays when nothing has the keyboard, and the arrows jump" {
     d.key(mut s, .Space)
     assert s.orders == [Order.Pause]
     s.orders = []
-    // The last part of the window is the button that hides the progress, before it the progress.
+    // The last part of the window is the button that hides the progress, before it the speaker and the progress.
+    d.shift(mut s, .Tab)
     d.shift(mut s, .Tab)
     d.shift(mut s, .Tab)
     assert s.focus == .Progress

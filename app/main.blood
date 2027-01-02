@@ -250,6 +250,7 @@ pub fn exchange(mut s: App, jobs: std.sync.Channel<Job>, answers: std.sync.Chann
             }
         }
     }
+    if s.gain() != s.sound.told { s.sound.told = s.gain(); p.set_volume(s.sound.told) }
     // Once for each song, as soon as it is loaded.
     if playing is .Some(song) && s.deck.complete && s.deck.wave is .None { s.deck.wave = .Some(p.waveform(song, WAVE_PARTS)) }
     let info: Option<player.SongInfo> = if playing is .Some(song) { p.song_info(song) } else { .None }

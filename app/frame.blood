@@ -51,7 +51,7 @@ priv fn screen(mut v: ui.View<Msg>, s: App) {
             }
             if s.is_phone() && !s.setup { tabs(mut v, s) }
         }
-        if s.dialog is .None { marks_layer(mut v, s) }
+        if s.dialog is .None { marks_layer(mut v, s); volume_layer(mut v, s) }
         if s.menu { band_menu(mut v, s) }
         if s.tongues { language_menu(mut v, s) }
         if s.open_filter is .Some(_) && s.dialog is .None { filter_layer(mut v, s) }
@@ -142,6 +142,7 @@ pub fn shortcuts(mut v: ui.View<Msg>, s: App) {
         v.key(.Char { ch: 'c' }, ui.Mods {}, .Mark { action: .Comment })
         v.key(.Char { ch: 'h' }, ui.Mods {}, .Mark { action: .Love })
     }
+    if s.deck.can_play() && !s.focus.is_field() { v.key(.Char { ch: 'm' }, ui.Mods {}, .Press { spot: .Mute }) }
     v.key(.Char { ch: 'n' }, ui.Mods { cmd: true }, .NewBand)
     v.key(.Char { ch: ',' }, ui.Mods { cmd: true }, .OpenSettings)
     if s.focus is .Nothing && s.deck.can_play() { v.key(.Space, ui.Mods {}, .Press { spot: .Play }) }
