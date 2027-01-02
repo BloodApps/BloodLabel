@@ -515,6 +515,8 @@ pub struct App {
     pub cover_of_song: Option<str> = .None
     /// The song whose cover the open file dialog is for.
     pub cover_for: Option<str> = .None
+    /// The band and release whose form asked the system for a cover.
+    pub release_cover_for: Option<(str, str)> = .None
     /// The dialog "Featured artists", while it is open.
     pub featuring: Option<Featuring> = .None
     /// The dialog "Details", while it is open.
@@ -1161,7 +1163,7 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .Picked { picked } => {
             s.picking = false
             // A logo is chosen from the open form of its band, so its answer does not wait.
-            if s.logo_for is .Some(_) { s.take_logo(move picked) } else if s.cover_for is .Some(_) { s.take_cover(move picked) } else if s.adding_reference is .Some(_) && s.dialog == .Some(.References) {
+            if s.logo_for is .Some(_) { s.take_logo(move picked) } else if s.cover_for is .Some(_) { s.take_cover(move picked) } else if s.release_cover_for is .Some(_) { s.take_release_cover(move picked) } else if s.adding_reference is .Some(_) && s.dialog == .Some(.References) {
                 // The files for the dialog of the references, which stays while they are chosen.
                 // The field for a path opens in its place, and what was typed is kept.
                 if picked is .NoFileDialog { s.close_dialog() }
@@ -1237,7 +1239,8 @@ pub fn App.answer(mut s: App, move a: Answer) {
         .LogoSaved { band } => s.logo_saved(move band),
         .CoverNotSaved { unreadable } => { let _ = s.notify(.Bad, s.say(if unreadable { .CoverUnreadable } else { .CoverNotSaved })) },
         .LogoNotSaved { unreadable } => { let _ = s.notify(.Bad, s.say(if unreadable { .LogoUnreadable } else { .LogoNotSaved })) },
-        .ReleaseSaved { was, title, band } => s.release_saved(was, title, move band),
+        .ReleaseSaved { was, title, band, cover_kept } => s.release_saved(was, title, move band, cover_kept),
+        .CoverRead { band, release, path, thumb } => s.release_cover_read(band, release, move path, move thumb),
         .ReleaseNotSaved => s.release_not_saved(),
         .DraftOpened { band, song, sketch } => s.draft_opened(band, song, sketch),
         .DraftSaved { was, song, sketch, band } => s.draft_saved(was, song, sketch, move band),
@@ -1596,6 +1599,8 @@ pub fn App.act(mut s: App, spot: Spot) {
         .ReleaseAdd => if s.song_menu is .Some(_) { s.take_song_menu(.Close) } else { s.open_song_menu() },
         .ReleaseSong { ix } => s.take_song_menu(.Pick { choice: ix }),
         .ReleaseDelete => s.delete_release(),
+        .ReleaseCoverPick => if s.dialog is .None { s.pick_release_cover() },
+        .ReleaseCoverRemove => if s.dialog is .None { s.remove_release_cover() },
         .ReleaseCancel => s.cancel_release(),
         .ReleaseSave => if s.dialog is .None { s.save_release() },
         .MakeMusic => if s.dialog is .None { s.new_music() },

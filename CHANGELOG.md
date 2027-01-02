@@ -34,7 +34,7 @@ The first version that installs like any other program.
 - Ctrl+Q closes the window.
 - The Android test build can sign in to Suno, show the credits, look up links to songs and open their pages in the browser. Downloading and making songs are not in it yet.
 - Settings show how many Suno credits are left, and a sign-in that you cancel says so.
-- Singles, EPs and albums: the page of a band lists its releases, and a form puts the songs in order, by dragging or with the keyboard. A deleted release goes to the trash, and its songs stay.
+- Singles, EPs and albums: the page of a band lists its releases, and a form puts the songs in order, by dragging or with the keyboard. A release gets a cover from a picture of your own. A deleted release goes to the trash, and its songs stay.
 
 ### Changed
 
