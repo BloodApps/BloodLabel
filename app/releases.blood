@@ -223,44 +223,68 @@ pub fn App.songs_to_add(s: App) -> Vec<u64> {
     out
 }
 
-/// The lines of the menu that adds a song.
-pub fn App.song_choices(s: App) -> Vec<controls.Choice> {
+/// The dialog that adds songs to a release.
+pub struct SongPick {
+    /// What is typed into its search.
+    pub search: str = ""
+    /// The ticked songs, by their folders, in the order they were ticked.
+    pub ticked: Vec<str> = []
+}
+
+/// The places among the songs of the open band of those the dialog lists: the ones that are not in
+/// the form yet and fit the search.
+pub fn App.pickable_songs(s: App) -> Vec<u64> {
+    let .Some(pick) = s.song_pick else { return [] }
     let .Some(b) = s.nav_band() else { return [] }
-    let out: Vec<controls.Choice> = []
-    for i in s.songs_to_add() { out.push(controls.Choice { label: s.song_title(s.bands[b].songs[i].title) }) }
-    out
+    let search = std.text.lower(pick.search.trim())
+    let out: Vec<u64> = []
+    for i in s.songs_to_add() {
+        let title = s.song_title(s.bands[b].songs[i].title)
+        if search.is_empty() || std.text.lower(title).contains(search) { out.push(i) }
+    }
+    move out
 }
 
-/// "Add a song".
-pub fn App.open_song_menu(mut s: App) {
+/// "Add songs".
+pub fn App.open_song_pick(mut s: App) {
     if s.dialog is .Some(_) || s.songs_to_add().is_empty() { return }
-    // Where its button is known only after a picture.
-    s.song_menu = .Some(ui.Rect.zero())
-    s.go_to(.ReleaseSong { ix: 0 })
+    s.song_pick = .Some(SongPick {})
+    s.open_form(.ReleaseSongs, .PickSearch)
 }
 
-/// What the user does in that menu.
-pub fn App.take_song_menu(mut s: App, action: controls.ChoiceAction) {
-    if s.song_menu is .None { return }
-    let songs = s.songs_to_add()
-    match action {
-        .Pick { choice } => {
-            s.song_menu = .None
-            if choice < songs.len() && s.draft_ix() is .Some(d) && !s.drafts[d].saving && s.nav_band() is .Some(b) {
-                let song = s.bands[b].songs[songs[choice]]
-                s.drafts[d].add_pick(song.folder.clone(), song.id.clone())
+/// Ticks the song at `ix` of the dialog, or takes its tick away.
+pub fn App.tick_pick(mut s: App, ix: u64) {
+    let shown = s.pickable_songs()
+    let .Some(b) = s.nav_band() else { return }
+    if ix >= shown.len() { return }
+    let folder = s.bands[b].songs[shown[ix]].folder.clone()
+    let .Some(pick) = s.song_pick.clone() else { return }
+    let ticked: Vec<str> = []
+    for other in pick.ticked { if other != folder { ticked.push(other.clone()) } }
+    if ticked.len() == pick.ticked.len() { ticked.push(move folder) }
+    s.song_pick = .Some(SongPick { search: pick.search.clone(), ticked })
+}
+
+/// Types into the search of the dialog.
+pub fn App.search_pick(mut s: App, text: str) {
+    let .Some(pick) = s.song_pick.clone() else { return }
+    s.song_pick = .Some(SongPick { search: text.clone(), ticked: pick.ticked.clone() })
+}
+
+/// The ticked songs join the release, also those the search hides by now.
+pub fn App.add_ticked_songs(mut s: App) {
+    let .Some(pick) = s.song_pick.clone() else { return }
+    if pick.ticked.is_empty() { return }
+    if s.draft_ix() is .Some(d) && !s.drafts[d].saving && s.nav_band() is .Some(b) {
+        for folder in pick.ticked {
+            for i in s.songs_to_add() {
+                let song = s.bands[b].songs[i]
+                if song.folder == folder { s.drafts[d].add_pick(song.folder.clone(), song.id.clone()); break }
             }
-            s.go_to(.ReleaseAdd)
-        }
-        .Close => { s.song_menu = .None; s.go_to(.ReleaseAdd) }
-        .Set { .. } => (),
-        .Step { down } => {
-            if songs.is_empty() { return }
-            let at = if s.focus is .ReleaseSong { ix } { ix } else { 0 }
-            let n = songs.len()
-            s.go_to(.ReleaseSong { ix: (at + if down { 1 } else { n - 1 }) % n })
         }
     }
+    s.song_pick = .None
+    s.close_dialog()
 }
 
 /// "Save": writes the release. The page stays until the disk answers.
@@ -343,7 +367,7 @@ priv fn App.leave_release(mut s: App) {
     let .Release { band, release: _ } = s.page else { return }
     let band = band.clone()
     if s.draft_ix() is .Some(d) { let _: Option<ReleaseDraft> = try s.drafts.remove(d) }
-    s.song_menu = .None
+    s.song_pick = .None
     s.dragged = .None
     s.show(.Band { folder: band })
     s.turn_to_top()
@@ -390,7 +414,7 @@ pub fn App.release_saved(mut s: App, was: str, title: str, move band: Band, cove
     if here is .Some(d) { let _: Option<ReleaseDraft> = try s.drafts.remove(d) }
     for i in 0..s.bands.len() { if s.bands[i].folder == folder { s.bands[i] = band.clone() } }
     if shown {
-        s.song_menu = .None
+        s.song_pick = .None
         s.show(.Band { folder })
         s.turn_to_top()
         s.go_to(.ReleaseNew)
@@ -438,7 +462,7 @@ pub fn App.tidy_drafts(mut s: App) {
     // The release of the open page can be gone.
     if s.page is .Release { band, release: _ } && s.draft_ix() is .None {
         let band = band.clone()
-        s.song_menu = .None
+        s.song_pick = .None
         s.show(if s.bands.any(|b| b.folder == band) { .Band { folder: band.clone() } } else { .Roster })
     }
 }

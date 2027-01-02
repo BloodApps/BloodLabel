@@ -230,20 +230,50 @@ priv fn release_buttons(mut v: ui.View<Msg>, s: App, d: u64, wide: f32) {
     }
 }
 
-/// The open menu with the songs that can be added, over the page.
-pub fn song_layer(mut v: ui.View<Msg>, s: App) {
-    let .Some(at) = s.song_menu else { return }
-    // Where its button is known only after a picture.
-    if at.w <= 0.0 { return }
-    let name = s.say(.AddToReleaseName)
-    let choices = s.song_choices()
-    let all = ""
-    for choice in choices { all = "$all ${choice.label}" }
-    let count = choices.len()
-    let look = s.look.controls_for(all, s.less_motion)
-    controls.choice_menu(mut v, "song menu", name, choices, look, at, s.size) { move action => .SongMenu { action } }
-    let scope = v.scope_id()
-    for ix in 0..count { mark(mut v, controls.choice_item_id(scope, "song menu", ix), .ReleaseSong { ix }, "") }
+/// The dialog that adds songs to a release: a search, the songs with a box each and what to do.
+pub fn song_pick_dialog(mut v: ui.View<Msg>, s: App, wide: f32, pad: f32) {
+    let .Some(pick) = s.song_pick else { return }
+    let .Some(b) = s.nav_band() else { return }
+    let l = s.look
+    v.col("title", ui.Box { pad: s.head_pad(pad) }) { mut v =>
+        write(mut v, s, "title", s.say(.AddToReleaseName), .Title, l.p.text)
+        v.describe_heading()
+    }
+    let words = s.say(.SearchSongs)
+    let inner = wide
+    v.col("search", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        controls.filter_bar(mut v, "song-pick", controls.Filters { search: pick.search.clone() }, controls.FilterWords { search: words.clone(), all: s.say(.FilterAll) }, l.controls_for(words, s.less_motion), inner) { move action => .SongFilter { action } }
+        mark(mut v, controls.filter_search_id(v.scope_id(), "song-pick"), .PickSearch, "")
+    }
+    let shown = s.pickable_songs()
+    if shown.is_empty() {
+        v.col("none", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v => write(mut v, s, "text", s.say(.NoSongMatches), .Text, l.p.quiet) }
+    } else {
+        // Only the list scrolls, so that the search and the buttons stay in the window.
+        let full = controls.PICK_ROW_HEIGHT * shown.len().to_f32()
+        let around = pad * 2.0 + l.font(.Title, "").line_height + l.d.control_height.to_f32() * 2.0 + l.d.space.m.to_f32() * 4.0
+        let high = std.f32.max(std.f32.min(full, s.size.h - DIALOG_ROOM * 2.0 - around), controls.PICK_ROW_HEIGHT * 2.0)
+        v.scroll("songs", ui.Box { h: .Fixed(std.f32.min(full, high)) }) { mut v =>
+            mark(mut v, v.scope_id(), .DialogScroll, "")
+            v.col("in", ui.Box { pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+                for ix in 0..shown.len() {
+                    let song = s.bands[b].songs[shown[ix]]
+                    let title = s.song_title(song.title)
+                    let length = if song.about.seconds is .Some(seconds) { clock_text(seconds.to_u64() * 1000) } else { "" }
+                    let item = controls.PickItem { title: title.clone(), detail: length, picture: s.cover_picture(song), pictures: true, picked: pick.ticked.contains(song.folder) }
+                    controls.pick_row(mut v, ix, item, s.say(.SelectSong), l.controls_for(title, s.less_motion), wide, .Press { spot: .ReleaseSong { ix } })
+                    mark(mut v, controls.pick_row_id(v.scope_id(), ix), .ReleaseSong { ix }, "")
+                }
+            }
+        }
+    }
+    let count = pick.ticked.len()
+    let add = if count == 0 { s.say(.AddToReleaseName) } else { s.language.count(.AddOne, .AddMany, count) }
+    v.row("buttons", ui.Box { gap: l.d.space.s.to_f32(), pad: ui.Insets.xy(pad, 0.0) }) { mut v =>
+        v.spacer("room", .Fill, .Hug)
+        button(mut v, s, .Cancel, "cancel", s.say(.Cancel), false)
+        button(mut v, s, .PickAdd, "add", add, true)
+    }
 }
 
 /// The question before changes to a release are thrown away.

@@ -180,7 +180,6 @@ priv fn App.sync(mut s: App, mut w: ui.Scene<Msg>) -> bool {
     if s.row_menu is .Some(song) { if s.row_of((song.clone(), "")) is .Some(ix) { if s.id_of(.SongMore { ix }) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != s.row_menu_at { s.row_menu_at = r; changed = true } } } } }
     if s.picked_menu { if s.id_of(.PickedMove) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != s.picked_at { s.picked_at = r; changed = true } } } }
     if s.linking is .Some(l) && l.band_menu { if s.id_of(.LinkBand) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != l.band_at { if s.set_link_band_at(r) { changed = true } } } } }
-    if s.song_menu is .Some(at) { if s.id_of(.ReleaseAdd) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != at { s.song_menu = .Some(r); changed = true } } } }
     if s.adding is .Some(a) && a.band_menu is .Some(ix) { if s.id_of(.SongBand { ix }) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != a.band_at { if s.set_band_at(r) { changed = true } } } } }
     if s.id_of(.LanguageMenu) is .Some(id) { if w.rect_of(id) is .Some(r) { let r = s.below_top(r); if r != s.anchor { s.anchor = r; changed = true } } }
     if s.place_parts(mut w) { changed = true }

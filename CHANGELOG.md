@@ -6,6 +6,7 @@ The first version that installs like any other program.
 
 ### Added
 
+- Several songs can be added to a release at once, from a dialog with a search.
 - Several songs can be ticked and moved to a band or deleted together.
 - A song can move to another band: "Move to band" in its menu.
 - The page of a band has a field that searches its songs.
