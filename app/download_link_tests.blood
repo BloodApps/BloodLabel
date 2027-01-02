@@ -15,9 +15,9 @@ priv fn label_with_song(root: str) -> str needs { suno.Suno, std.sys.Fs, std.sys
     song.folder()
 }
 
-priv fn get(label: str, song: str) -> DownloadJob { .Get { label: label.clone(), song: song.clone(), format: .Wav, yes: false, version: "", target: "" } }
-priv fn get_mp3(label: str, song: str) -> DownloadJob { .Get { label: label.clone(), song: song.clone(), format: .Mp3, yes: false, version: "", target: "" } }
-priv fn get_yes(label: str, song: str, format: suno.AudioFormat) -> DownloadJob { .Get { label: label.clone(), song: song.clone(), format, yes: true, version: "song-1", target: "" } }
+priv fn get(label: str, song: str) -> DownloadJob { .Get { label: label.clone(), song: song.clone(), format: .Wav, yes: false, version: "", target: "", number: 0 } }
+priv fn get_mp3(label: str, song: str) -> DownloadJob { .Get { label: label.clone(), song: song.clone(), format: .Mp3, yes: false, version: "", target: "", number: 0 } }
+priv fn get_yes(label: str, song: str, format: suno.AudioFormat) -> DownloadJob { .Get { label: label.clone(), song: song.clone(), format, yes: true, version: "song-1", target: "", number: 0 } }
 
 // Does the jobs and returns every answer.
 priv fn downloaded(move todo: Vec<DownloadJob>) -> Vec<Answer> needs { suno.Suno, std.sys.Fs, std.sys.Clock, std.tasks.Tasks } {
@@ -26,9 +26,11 @@ priv fn downloaded(move todo: Vec<DownloadJob>) -> Vec<Answer> needs { suno.Suno
     let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
     defer std.sync.Channel.release(move answers)
     let closing = std.sync.Atomic.new(false)
+    let stops: std.sync.Mutex<Vec<u64>> = std.sync.Mutex.new(Vec<u64>.new())
+    defer { let _ = std.sync.Mutex.into_inner(move stops) }
     for job in move todo { let _ = jobs.try_send(move job) }
     let _ = jobs.try_send(.Quit)
-    download_work(jobs, answers, closing, std.sync.Atomic.new(false))
+    download_work(jobs, stops, answers, closing, std.sync.Atomic.new(false))
     let out: Vec<Answer> = []
     while answers.try_recv() is .Ok(answer) { out.push(move answer) }
     out
@@ -472,9 +474,11 @@ test "a job that waits when the app closes is not begun" {
                 defer std.sync.Channel.release(move jobs)
                 let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
                 defer std.sync.Channel.release(move answers)
+                let stops: std.sync.Mutex<Vec<u64>> = std.sync.Mutex.new(Vec<u64>.new())
+                defer { let _ = std.sync.Mutex.into_inner(move stops) }
                 let _ = jobs.try_send(get(label, song))
                 let _ = jobs.try_send(.Quit)
-                download_work(jobs, answers, std.sync.Atomic.new(true), std.sync.Atomic.new(false))
+                download_work(jobs, stops, answers, std.sync.Atomic.new(true), std.sync.Atomic.new(false))
                 assert answers.try_recv() is .Err(_) && suno_fake.Fake.seen().len() == before
             }
         }
@@ -706,6 +710,72 @@ test "a yes for one format keeps the doubt about an earlier yes for the other" {
                 std.sys.Fs.write("$song/.credit-song-1", std.bytes.of_str("mp3").view_of().to_vec())?
                 assert arrived_as(downloaded([get_yes(label, song, .Wav)]), song, "song-1.wav")
                 assert std.sys.Fs.read("$song/.credit-song-1")?.view_of() == std.bytes.of_str("mp3").view_of()
+            }
+        }
+    }
+}
+
+test "a job that was stopped while it waited asks Suno nothing" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                let jobs: std.sync.Channel<DownloadJob> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move answers)
+                let stops: std.sync.Mutex<Vec<u64>> = std.sync.Mutex.new(Vec<u64>.new())
+                defer { let _ = std.sync.Mutex.into_inner(move stops) }
+                let closing = std.sync.Atomic.new(false)
+                let busy = std.sync.Atomic.new(false)
+                let before = suno_fake.Fake.seen().len()
+                stops.with { mut list => list.push(0) }
+                let _ = jobs.try_send(get_yes(label, song, .Wav))
+                let _ = jobs.try_send(.Quit)
+                download_work(jobs, stops, answers, closing, busy)
+                assert answers.try_recv() is .Ok(.DownloadFailed { song: _, problem: .Other })
+                assert suno_fake.Fake.seen().len() == before && suno_fake.Fake.counts().downloads_spent == 0
+            }
+        }
+    }
+}
+
+test "stopping ends the wait for a file that Suno prepares" {
+    provide { std.sys.Host, std.tasks.PoolTasks, web.tls.Client, secrets.Secrets.Test(.None), suno_fake.Fake.Live, suno_fake.Visitor(.Agree) } {
+        scope {
+            let server = fork { suno_fake.serve() }
+            defer suno_fake.finish(move server)
+            let dir = std.r#test.TempDir.with_prefix("download")?
+            defer close_label(move dir)
+            let label = dir.join("label")?
+            provide { suno.Suno.Live(suno.Site.local(suno_fake.Fake.port())) } {
+                suno.Suno.sign_in()?
+                let song = label_with_song(label)?
+                let jobs: std.sync.Channel<DownloadJob> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move jobs)
+                let answers: std.sync.Channel<Answer> = std.sync.Channel.unbounded()
+                defer std.sync.Channel.release(move answers)
+                let stops: std.sync.Mutex<Vec<u64>> = std.sync.Mutex.new(Vec<u64>.new())
+                defer { let _ = std.sync.Mutex.into_inner(move stops) }
+                let closing = std.sync.Atomic.new(false)
+                let busy = std.sync.Atomic.new(false)
+                // Far more often than anybody waits: without the stop this would not end.
+                suno_fake.Fake.set(.Preparing { calls: 1_000 })
+                let _ = jobs.try_send(get(label, song))
+                let _ = jobs.try_send(.Quit)
+                scope {
+                    let working = fork { download_work(jobs, stops, answers, closing, busy) }
+                    while !suno_fake.Fake.seen().any({ s => s.tool == "audio-download" }) { blink() }
+                    stops.with { mut list => list.push(0) }
+                    std.tasks.Task.join_ok(move working)
+                }
+                assert answers.try_recv() is .Ok(.DownloadFailed { song: _, problem: .Other })
             }
         }
     }
